@@ -87,7 +87,7 @@ Outlook Assistant uses delegated Microsoft Graph permissions — it accesses you
 - **`User.Read`** — your display name and email, shown in `auth about` so you can confirm which mailbox is connected
 - **`Mail.Read`, `Mail.ReadWrite`, `Mail.Send`** — email operations across the 8 email tools
 - **`Calendars.Read`, `Calendars.ReadWrite`** — events listing, creation, and management
-- **`Contacts.Read`, `Contacts.ReadWrite`** — contact CRUD via `manage-contact`
+- **`Contacts.Read`, `Contacts.ReadWrite`** — contact CRUD and contact-folder listing (`list-folders`) via `manage-contact`
 - **`MailboxSettings.ReadWrite`** — auto-replies, working hours, master categories, Focused Inbox overrides
 - **`People.Read`** — `search-people` relevance-ranked lookups
 
@@ -170,7 +170,7 @@ If you installed globally, finish with `npm uninstall -g @littlebearapps/outlook
 
 **No.** Outlook Assistant runs entirely on your machine and talks directly to Microsoft Graph at `https://graph.microsoft.com`. Your email content, calendar, contacts, and tokens never transit any Little Bear Apps infrastructure — there is no LBA server in the loop. The only network traffic the MCP server initiates is the OAuth handshake with `login.microsoftonline.com` (Microsoft's identity service) and the Graph API calls themselves.
 
-The server's own logs stay on your machine too: it writes them to stderr, which your MCP client usually saves to a local log file. By default each tool call logs one line (the tool, action, outcome and how long it took) and never the call's arguments, so no search terms, addresses, subjects or message content. Setting `OUTLOOK_DEBUG=true` adds detail for troubleshooting, such as search terms, subjects and Graph error bodies, with email addresses and long IDs redacted. Tokens, device codes and secrets are never logged either way. See [Server Logs and Debug Logging](../troubleshooting.md#server-logs-and-debug-logging).
+The server's own logs stay on your machine too: it writes them to stderr, which your MCP client usually saves to a local log file. By default each tool call logs one line (the tool, action, outcome and how long it took) and never the call's arguments, so no search terms, addresses, subjects or message content. Setting `OUTLOOK_DEBUG=true` adds detail for troubleshooting, such as search terms, subjects and Graph error bodies, with email addresses and long IDs redacted. Tokens, device codes and secrets are never logged either way. See [Server Logs and Debug Logging](../troubleshooting.md#server-logs-and-debug-logging). When a Graph request fails, the error the tool returns (and so what your AI client sees) names only the HTTP status and Graph error code with a next step, never Graph's error text, which can include addresses and other mailbox detail (since v3.14.3, #408). The one exception is a `searchExpression` Graph rejects: the result quotes Graph's short reason so you can fix the syntax.
 
 What your MCP client (Claude Desktop, Claude Code, Cursor, Windsurf, etc.) does with the data the tools return is governed by *that* client's privacy policy. Most cloud-hosted AI assistants will send tool results upstream to the AI provider as part of the conversation context. If that's a concern, see the AI client's documentation on retention and training opt-outs, or use a self-hosted MCP host.
 

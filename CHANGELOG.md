@@ -7,6 +7,186 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.3] - 2026-11-17
+
+Patch release: live-test fixes, part 2 (milestone #11). Tool errors no
+longer show Microsoft Graph's error text: a failed request is reported by
+HTTP status and Graph error code, with a next step (#408). `manage-contact`
+can list contact folders and take a folder by name (#250). An invalid
+received date is refused instead of dropped (#402), rule replies give the
+sequence Exchange stored (#372), hidden newsletter padding no longer fills
+the `read-email` body budget (#370), and search output is tidier (#367,
+#368, #117, #376). Two community pull requests from **@jdotc1** (#391,
+#400). Thanks! Read the upgrade notes if you pass dates in a non-ISO format
+or match on the text of tool errors.
+
+<!-- LIVE-TEST CAVEAT: filled in after the live test -->
+
+### Upgrade notes
+
+- **Received dates must be ISO 8601** (#402). `receivedAfter` and
+  `receivedBefore` (in `search-emails`, its `groupByConversation` listing
+  and `export`'s `searchQuery`) accept `YYYY`, `YYYY-MM` or `YYYY-MM-DD`,
+  optionally with a time (`T` or a space, then `hh:mm`, seconds and
+  fractions optional) and a zone (`Z`, `±hh:mm` or `±hhmm`). Anything else
+  is now refused before sign-in or any request, naming the parameter and
+  the accepted format. That includes text JavaScript's `Date` used to read
+  in the server's local time, such as `Feb 28 2026` or `2026/02/28`, and
+  days that don't exist, such as `2026-02-30`, which used to roll over to
+  2 March. A date-time with no zone is still read in the server's local
+  time.
+- **Tool errors no longer quote Graph** (#408). Anything that matched on
+  Graph's error text in a tool result should match the status and code
+  instead, for example `Failed to read email (503 ServiceUnavailable).`
+  followed by `Next step: …`. With `OUTLOOK_DEBUG` on, the detail is still
+  in the server's debug log, with addresses and long IDs redacted.
+
+### Added
+
+- **`manage-contact` `list-folders` action and `folderName`** (#250). The
+  `list` action's `folder` parameter needed a contact folder ID, and no
+  tool could list one, so it was unusable. `list-folders` lists every
+  contact folder below the default Contacts folder with its name, ID and
+  parent path (`Family / Cousins`), up to 5 levels deep and 250 folders,
+  and says when the list was cut short; `_meta.folders` holds `{id, name,
+  path}`. It makes one request for the top level and one per folder to
+  find child folders. `list` now also takes `folderName`: an exact name at
+  any level, in any letter case, resolved to its ID. A name that isn't
+  found lists up to 25 folder paths, a name shared by several folders lists
+  each with its ID, and passing both `folder` and `folderName` is refused.
+  A `folder` ID that contains `/` or a dot segment is refused before any
+  request. `list-folders` is a read, so it works in read-only mode.
+- **A hint to use `to` in Sent Items** (#117). A search of Sent Items (your
+  own or a shared mailbox's) with `from` and no `to` notes that every
+  message there was sent from that mailbox, so `from` usually matches only
+  its own name or address, and suggests `to` for the recipient. With no
+  results it is the first suggestion. A Sent Items folder given by raw ID
+  isn't recognised.
+
+### Fixed
+
+- **`read-email` explains a malformed ID and sign-in or permission
+  failures** (#389, PR #391 by @jdotc1). A syntactically invalid ID
+  (`400 ErrorInvalidIdMalformed`) showed Graph's raw JSON; it now says the
+  ID is invalid and to take a current one from `search-emails`. A 401 asks
+  you to sign in, and a 403 says Graph refused the read and to check
+  `auth action=about`, as listings and searches have since v3.14.2 (#341).
+- **No tool error shows Graph's error body** (#408). Every other failure
+  in `read-email`, and about 90 similar places across the other tools,
+  passed the Graph client's message, which quotes the response body, to
+  the model with no next step. They now say what failed with the status
+  and Graph code only (or a network error code such as `ETIMEDOUT`), plus
+  a next step chosen for that failure: wait and retry for throttling,
+  timeouts and outages; check the IDs and values for a 400; look up a
+  current ID for a 404. `send-email`, `draft` send and `create-event` say
+  to check Sent Items or `list-events` before retrying, but only after a
+  server error, timeout or network failure, when the send or booking may
+  have gone through. Per-item lines (batch export, attachments, folder
+  moves, flags, `apply-category`) give status and code only. Our own
+  messages are unchanged, such as a folder that isn't found, the
+  shared-mailbox opt-in refusal (#338) and allowlist and export-path
+  refusals. A token response that can't be read is no longer quoted in the
+  error or the log, since it can hold tokens. Several checks that matched
+  Graph's text now read the status or code instead (delta's expired token,
+  the draft guard, the shared-mailbox 403 and 404, category delete,
+  meeting-room permissions). A test runs every tool and action against
+  failing Graph responses and fails if any result shows the body. One
+  deliberate exception is unchanged: a `searchExpression` Graph rejects
+  still quotes Graph's reason (its `message` field only, at most 300
+  characters), because that names the syntax problem (#340).
+- **`access-shared-mailbox` points at its folder list again for a missing
+  folder** (#408). A 404 while resolving a folder you named (a stale
+  `folderId`, or a well-known folder the mailbox doesn't have) says to list
+  the mailbox's folders first, instead of "shared mailbox not found".
+- **`read-email` skips hidden newsletter padding** (#370). Newsletters pad
+  their preview text with runs of invisible characters (U+034F, soft
+  hyphens, zero-width spaces), which used up about a third of the default
+  2,000-character body. Those runs are removed before the cap, in HTML and
+  plain-text bodies, the preview and conversation exports. Joiners that
+  belong to emoji sequences or scripts such as Persian and Devanagari are
+  kept (zero-width joiners used to be stripped everywhere, which split
+  emoji). Plain-text bodies also get Windows line endings normalised,
+  leading blank lines and trailing spaces trimmed, and runs of blank lines
+  squashed. A body that held only tags now shows "No content".
+- **The 📎 marker shows on listings and on `from`, `subject` and
+  `hasAttachments` searches** (#367) at `standard` verbosity, as it already
+  did on `query` and `searchExpression` searches. Delta syncs at `standard`
+  verbosity and the `access-shared-mailbox` table show it too. `minimal`
+  output is unchanged.
+- **No "raise `count`" advice where it can't help** (#368). When a search
+  stopped at its 250-message read cap, or `count` is already 50, the footer
+  now says to narrow the search (a date range, a `folder` or a sender)
+  instead, and leaves out filters already in use.
+- **`manage-rules` reports the sequence Exchange stored** (#372). Create
+  and reorder reported the number asked for ("with sequence 100", "to 20")
+  while Exchange stored another (6, 7). Create, reorder, and update when it
+  changes the sequence now read the rule list back after the write and
+  report that number ("Exchange stored it at sequence 7 (requested 20;
+  Exchange renumbers rules)"). If the list can't be read, the reply uses
+  Graph's answer to the write and says so, or says the number couldn't be
+  confirmed. Dry runs say the sequence shown is only the one requested.
+- **Smaller wording and metadata fixes from the v3.14.2 live test** (#376):
+  - `mailbox-settings` and `manage-focused-inbox` no longer put Graph's
+    `@odata.*` keys (one of them carries the signed-in address) in `_meta`.
+  - `update-email` `mark-read`/`mark-unread` with `ids` says the action
+    takes one `id`; with neither, the error has a next step.
+  - `apply-category` notes names that aren't in the master category list
+    (Outlook shows them uncoloured), with `_meta.notInMasterList`. What is
+    applied is unchanged.
+  - Delta sync lists a removed message as "Removed from this folder (moved
+    or deleted)", not "Deleted Items", and explains what the `updated` and
+    `deleted` counts include.
+  - After a send with `checkRecipients`, the footer no longer says mail
+    tips are Microsoft 365 only even when tips came back (when none come
+    back, the tips text says so). Tips with no warnings now add that this
+    is not proof the email will be delivered.
+  - A `to` search on a personal account sends the recipient filter Graph
+    refuses once, not twice.
+  - The `create-event` preview shows a `Z` or offset time as local time
+    with its offset, and previews where you are the only attendee say so
+    instead of "It has no attendees".
+  - `manage-rules`: the update dry run no longer tells you to use a dry
+    run; the comma-list hint repeats your values (at most three, each cut
+    to 40 characters); delete by `ruleId` names the rule and refuses an
+    unknown ID without using a session slot; an unknown `ruleName` points
+    at `action=list`; a blocked or used-up session limit refuses before any
+    request (create used to read the rule list first).
+  - "Found 1 event" (and folders, rules, attachments) instead of "Found 1
+    events".
+
+### Changed
+
+- **A few writes make one extra read.** `manage-rules` create, reorder,
+  and update when it changes the sequence, read the rule list after the
+  write to report the stored sequence (#372); delete by `ruleId` reads the
+  list first to name the rule (2 requests, was 1; if that read fails with
+  anything but a 401 or 403, the delete is still sent by ID) (#376).
+  `apply-category` reads the master category list once after a set or add
+  (#376); if that read fails, the note is left out. None of these reads
+  counts towards a session limit.
+- **CI tests on Node 24** (#403) as well as 18, 20 and 22. `engines` is
+  unchanged (`>=18.18`); requiring Node 22 stays in v4.0.0 (#325).
+- `server.js`: a comment now says a session limit of 0 or an invalid value
+  blocks a tool (#389, PR #391).
+
+### Dependencies
+
+Dependabot updates, applied on the release branch:
+`@modelcontextprotocol/inspector` 2.15.0 (#393), `dotenv` 18.0.10 (#392;
+browser auth server only), `supertest` 7.3.2 (#396), `globals` 17.14.0
+(#399), `@commitlint/cli` and `@commitlint/config-conventional` 21.2.4 and
+`prettier` 3.10.1 (#394, lockfile), `github/codeql-action` `init` and
+`analyze` 4.39.3 (#398, #395) and `anthropics/claude-code-action` 1.0.275
+(#397). `actions/setup-node` 7.1.0 (#350) was already on `main`.
+
+### Documentation
+
+- The roadmap lists the v3.14.3 issues (#407). `docs/troubleshooting.md`
+  covers the date refusal and the new error format. The tools reference,
+  README and plugin skill describe `list-folders` and `folderName`; the
+  find-emails and agents guides give the accepted date formats; the skill's
+  rules reference says Exchange may renumber rules.
+
 ## [3.14.2] - 2026-11-16
 
 Patch release: the v3.14.2 fix queue (milestone #10). Search, export,

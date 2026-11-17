@@ -1,24 +1,8 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-11-17, with v3.14.2 live). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-11-17, with v3.14.3 live). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
-
-## v3.14.3 — Live-test fixes, part 2
-
-The next patch: small user-facing fixes that are safe to ship alone, so v3.15.0 can stay structural. Most come from the v3.14.2 live test (2026-11-02) and are pre-existing in v3.14.1.
-
-- **#389** fix(read-email): malformed IDs and 401/403 still return raw or generic errors — community PR #391.
-- **#408** fix(read-email): other Graph failures still show the raw Graph error body — found while reviewing #391.
-- **#402** fix(search): an invalid receivedAfter/receivedBefore is silently dropped and widens the search — split from #288; community PR #400.
-- **#367** fix(search): no attachment marker at standard verbosity on listings and `from`/`subject`/`hasAttachments` searches
-- **#368** fix(search): footer says "raise `count`" when the read cap stopped the search or `count` is already 50
-- **#117** feat: improve search-emails experience for Sent Items and non-inbox folders — only the `from:` hint on Sent Items remains; ships with #368.
-- **#370** fix(read-email): hidden newsletter preheader padding fills the default body budget
-- **#372** fix(rules): create and reorder report the requested sequence, not the one Exchange stored
-- **#250** fix(contacts): manage-contact folder param is unusable (no way to list contact folders) — adds a `list-folders` action.
-- **#376** chore: cosmetic wording and metadata notes from the v3.14.2 live test
-- **#403** ci: add Node 24 to the CI test matrix — repo-only, split from #325.
 
 ## v3.15.0 — Structured outputs, paging & Hermes
 
@@ -80,6 +64,14 @@ Later backlog, after the v4.0.0 SDK move and tool split. Larger or Microsoft 365
 
 ## Recently shipped
 
+- **v3.14.3** (Nov 2026) — **Live-test fixes, part 2** (milestone #11, 11
+  issues). Tool errors give Graph's status and code with a next step, never
+  Graph's error text (#408, #389); `manage-contact` gains `list-folders` and
+  `folderName` (#250); invalid or non-ISO received dates are refused, not
+  dropped (#402); rule replies give the sequence Exchange stored (#372);
+  hidden newsletter padding no longer fills the `read-email` body (#370);
+  search output fixes (#367, #368, #117) and smaller wording fixes (#376);
+  CI tests on Node 24 (#403). Two community PRs from @jdotc1 (#391, #400).
 - **v3.14.2** (Nov 2026) — **Fix queue** (milestone #10, 31 issues). `query`
   searches run Graph `$search` again (#261), and filtered, `from`/`to` and
   KQL searches are more accurate (#328, #329, #331–#333, #340–#342, #364,

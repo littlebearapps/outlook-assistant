@@ -1,6 +1,6 @@
 # CLAUDE.md - Outlook Assistant
 
-MCP server for Microsoft Outlook via Graph API (v3.14.2). 22 tools across 9 modules. Runtime Node ≥ 18.18; dev tooling (lint-staged hook, `npm run inspect`) needs Node ≥ 22.22.1.
+MCP server for Microsoft Outlook via Graph API (v3.14.3). 22 tools across 9 modules. Runtime Node ≥ 18.18; dev tooling (lint-staged hook, `npm run inspect`) needs Node ≥ 22.22.1.
 
 ## Commands
 
@@ -61,6 +61,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 - **Shared mailboxes**: off unless `OUTLOOK_SHARED_MAILBOX` is set (`read` = read-only shared access); while it is off every `sharedMailbox` call, `access-shared-mailbox` included, is refused before any request (#338); addresses must be printable-ASCII emails (`utils/mailbox.js`); sending from a shared mailbox is never supported (`Mail.Send.Shared` not requested)
 - **Path/ID hardening** (`utils/graph-api.js`): `.`/`..` segments in resource paths (incl. percent-encoded, `$batch`, relative delta tokens) are refused before any request; full URLs (deltaToken/nextLink) must be `https://graph.microsoft.com`, so the token never leaves Graph
 - **File writes** (`attachments` download, `export` incl. conversations; all via `utils/safe-write.js`): caller paths must be absolute or start with `~`/`~/` (relative paths are refused); every output path is resolved (realpath of the parent; a last-component symlink is followed only to a directory, otherwise kept and refused) and must sit inside the system tmpdir (default), `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`, with no dot-prefixed segment below them (`confineOutputPath`); server-chosen names are sanitised and written with exclusive create (no overwrite, no symlink following, `-1`, `-2`, … suffixes) inside that directory; an explicit single-message `export` `savePath` file is created exclusively and replaced only with `overwrite: true`, never if it is a symlink, hard-linked or has a dotted segment below its allowed directory (`writeExplicitFile`, temp file + rename keeping the original mode); files are created 0600 and server-created directories 0700 (explicit fchmod/chmod, umask-independent; `ensureOutputDir`); a write that fails part-way removes the partial file
+- **Tool errors** (`graphFailureError` in `utils/graph-failure.js`, #408): a Graph failure is reported as status + code + next step, never Graph's response text (exception: a rejected `searchExpression` quotes Graph's short reason, #340); the detail goes to `log.debug`, redacted. Own-text throws use `ownError`. `test/dispatcher/no-graph-body.test.js` fails any tool/action that shows a body
 - **Logs** (`utils/logger.js`, #278): stderr only. By default one line per tool call (tool, action, outcome, ms; never arguments); `OUTLOOK_DEBUG` adds detail. `redact()` masks addresses, long IDs and credentials at every level. New logging goes through `log.info` (PII-free lines only) or `log.debug`, not `console.*`
 - **list-events**: invalid `startAfter`/`startBefore`/`subject` return `isError` before any Graph call
 - **Plugin skill and hook** (#282, #283; client-side, plugin installs only): the `using-outlook-assistant` skill restates the hard rules; `outlook-gate.js` asks with a plain-English reason before outward, destructive or persistent calls (level: Claude Code `confirm_level` setting, elsewhere `OUTLOOK_CONFIRM_LEVEL`) and marks retrieved content as untrusted. It runs in Claude Code, Copilot CLI / VS Code and Cursor, which differ in tool names, prompts and fail-open/closed: see [`docs/how-to/getting-started/supported-clients.md`](docs/how-to/getting-started/supported-clients.md), [`docs/cross-client-matrix.md`](docs/cross-client-matrix.md) and the maintenance rule
@@ -86,7 +87,8 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `utils/read-only.js` | `OUTLOOK_READ_ONLY` gate: refusal for any non-`read` call (`auth` sign-in actions exempt) |
 | `utils/logger.js` | Stderr logger: `log.info`/`log.debug`, per-call notes, `redact()`, `isDebugEnabled()` (`OUTLOOK_DEBUG`) |
 | `utils/tool-error.js` | `toolError(message, { nextStep })` and `authRequiredError()`: every handler error returns `isError: true` |
-| `utils/graph-failure.js` | What a failed Graph call means (`classifyFailure`: refusal, auth, forbidden, failure) and `accessError()`: the tool error for a 401 or 403, used by the search ladder, listings and the search export |
+| `utils/graph-failure.js` | What a failed Graph call means (`classifyFailure`, `failureLabel`: status + code), `accessError()` for a 401 or 403, and `graphFailureError()` (#408): the tool error for any caught Graph failure, never the response body; `ownError()` marks our own text so it is still shown |
+| `utils/date-filter.js` | `receivedAfter`/`receivedBefore` validator (#402): ISO 8601 only, rolled-over days refused, before sign-in or any request (search, conversations, export) |
 | `config.js` | API endpoint, auth settings, defaults |
 | `utils/schema-coerce.js` | MCP-boundary param coercion + validation (string→array/boolean/number, `additionalProperties: false`, required, enums) |
 | `auth/client-config.js` | Runtime client ID: GUID validation, `~/.outlook-assistant-config.json` read/save, env → saved resolution (must not require `config.js`) |
@@ -97,6 +99,8 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `utils/graph-api.js` | All Graph API calls go through here (includes $batch); dot-segment and Graph-host guards; retries 429 (POST only for waits ≤ 10 s, ≤ 20 s total) and 503/504 (not POST) honouring `Retry-After`, per-attempt inactivity timeout, max 4 requests in flight |
 | `utils/mailbox.js` | `buildMailboxPrefix` → `me` or `users/{mailbox}`; validates addresses and enforces the `OUTLOOK_SHARED_MAILBOX` opt-in |
 | `folder/resolve.js` | Path-aware folder resolver (ID, well-known alias, `Parent/Child` path, bare name), mailbox-aware |
+| `rules/sequence.js` | Reads a rule's stored sequence back from the rule list after a write (#372); Exchange renumbers rules |
+| `contacts/folders.js` | `manage-contact` `list-folders` walk (5 levels, 250 folders) and `folderName` → ID resolution (#250) |
 | `calendar/list.js` | `list-events` filter/order building (`startAfter`/`startBefore`/`subject`) |
 | `calendar/preview.js` | `dryRun` previews for `create-event` and `manage-event` update/cancel/decline/delete (attendees, external count; update adds who is added/removed) |
 | `email/mail-tips.js` | Pre-send recipient validation |
@@ -156,7 +160,7 @@ Common errors (auth, device code, search, timezones) and fixes live in [`docs/tr
 ## Testing
 
 ```bash
-npm test                    # Jest unit tests (109 suites / 3427 tests at v3.14.2)
+npm test                    # Jest unit tests (120 suites / 4391 tests at v3.14.3)
 npm run lint                # ESLint (0 errors expected)
 npm run format:check        # Prettier (CI runs this)
 node scripts/e2e-stdio.js <tool> '<argsJson>'  # Fresh stdio server: initialize + one tools/call

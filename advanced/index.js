@@ -26,6 +26,7 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
+  failureLabel,
   failureReason,
   graphFailureError,
   isOwnError,
@@ -129,11 +130,19 @@ async function handleAccessSharedMailbox(args) {
       // discovery hint — a Graph error (access denied, 5xx) must fall
       // through to the generic handler below rather than masquerading as
       // "folder not found" (#408: recognised by origin, not by text).
-      if (!isOwnError(resolveError)) {
+      // A Graph 404 for a folder the caller named (a stale folderId, a
+      // well-known folder this mailbox lacks) is a folder problem too,
+      // reported by status and code.
+      const folderGone =
+        (folderId || folder) && failureDetails(resolveError).status === 404;
+      if (!isOwnError(resolveError) && !folderGone) {
         throw resolveError;
       }
+      const reason = folderGone
+        ? `Folder "${folderId || mailFolder}" not found (${failureLabel(resolveError)}).`
+        : resolveError.message;
       return toolError(
-        `${resolveError.message}\n\n` +
+        `${reason}\n\n` +
           `Searched in ${sharedMailbox}. List its folders first to get exact names/IDs:\n` +
           '- `access-shared-mailbox` with `listFolders: true`, or\n' +
           `- \`folders\` tool with \`action: list\`, \`sharedMailbox: "${sharedMailbox}"\``

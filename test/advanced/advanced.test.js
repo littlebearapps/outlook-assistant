@@ -347,6 +347,45 @@ describe('handleAccessSharedMailbox', () => {
     expect(result.content[0].text).toContain('Authentication required');
   });
 
+  // #408: a 404 while resolving a folder the caller named is a folder
+  // problem, not a missing mailbox.
+  const notFound404 = () =>
+    Object.assign(
+      new Error(
+        'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+      ),
+      { status: 404, graphCode: 'ErrorItemNotFound' }
+    );
+
+  it.each([
+    ['a stale folderId', { folderId: 'AAMkStaleFolderId' }],
+    ['a well-known folder the mailbox lacks', { folder: 'archive' }],
+  ])('a 404 for %s gives the folder hint', async (_label, folderArgs) => {
+    callGraphAPI.mockRejectedValueOnce(notFound404());
+
+    const result = await handleAccessSharedMailbox({
+      sharedMailbox: 'shared@company.com',
+      ...folderArgs,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('(404 ErrorItemNotFound)');
+    expect(text).toContain('listFolders: true');
+    expect(text).not.toContain('verify the email address');
+    expect(text).not.toContain('secret body text');
+  });
+
+  it('a 404 with no folder named still says the mailbox was not found', async () => {
+    callGraphAPI.mockRejectedValue(notFound404());
+
+    const result = await handleAccessSharedMailbox({
+      sharedMailbox: 'shared@company.com',
+    });
+
+    expect(result.content[0].text).toContain('verify the email address');
+  });
+
   it('should handle generic API error', async () => {
     callGraphAPI.mockRejectedValue(
       Object.assign(

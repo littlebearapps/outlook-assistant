@@ -544,6 +544,21 @@ describe('handleUpdateRule', () => {
     expect(patchCall[3].exceptions.senderContains).toEqual(['noreply']);
   });
 
+  it('a dry run that replaces conditions or actions does not say to use dryRun (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+    const preview = await handleUpdateRule({
+      ruleName: 'Move newsletters',
+      containsSubject: 'invoice',
+      markAsRead: true,
+      dryRun: true,
+    });
+    expect(preview.content[0].text).toContain(
+      'Conditions replaced (not merged).'
+    );
+    expect(preview.content[0].text).toContain('Actions replaced (not merged).');
+    expect(preview.content[0].text).not.toMatch(/Use dryRun=true/);
+  });
+
   it('should support dryRun preview', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
 
@@ -712,12 +727,33 @@ describe('handleDeleteRule', () => {
     expect(result.content[0].text).toContain('Move newsletters');
   });
 
-  it('should delete a rule by ID', async () => {
+  it('should delete a rule by ID, naming it (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
     callGraphAPI.mockResolvedValueOnce({});
 
     const result = await handleDeleteRule({ ruleId: 'rule-1' });
 
-    expect(result.content[0].text).toContain('Successfully deleted');
+    expect(result.content[0].text).toBe(
+      'Successfully deleted rule "Move newsletters".'
+    );
+    expect(callGraphAPI).toHaveBeenLastCalledWith(
+      mockAccessToken,
+      'DELETE',
+      'me/mailFolders/inbox/messageRules/rule-1'
+    );
+  });
+
+  it('should refuse an unknown rule ID without deleting (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+
+    const result = await handleDeleteRule({ ruleId: 'AQAAnope=' });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Rule with ID "AQAAnope=" not found.'
+    );
+    expect(result.content[0].text).toContain('Next step:');
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
   });
 
   it('should require ruleName or ruleId', async () => {

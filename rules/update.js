@@ -87,9 +87,9 @@ async function handleUpdateRule(args) {
     const { conditions, warnings: condWarnings } = buildConditions(args);
     if (Object.keys(conditions).length > 0) {
       patch.conditions = conditions;
-      allWarnings.push(
-        'Conditions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      // Shown only in the dry-run preview, so it no longer says to use one
+      // (#376); a real update leaves these notes out.
+      allWarnings.push('Conditions replaced (not merged).');
     }
     allWarnings.push(...condWarnings);
 
@@ -100,9 +100,7 @@ async function handleUpdateRule(args) {
     );
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
-      allWarnings.push(
-        'Actions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      allWarnings.push('Actions replaced (not merged).');
     }
     allWarnings.push(...actWarnings);
 

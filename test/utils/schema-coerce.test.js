@@ -148,6 +148,21 @@ describe('schema-coerce', () => {
         expect(coerceValue('', { type: 'string' }, 'to')).toBe('');
       });
 
+      test('the array hint uses the values given, not email addresses (#376)', () => {
+        expect(() =>
+          coerceValue(
+            ['invoice', 'receipt'],
+            { type: 'string' },
+            'containsSubject'
+          )
+        ).toThrow(
+          'containsSubject: expected comma-separated string, got array — pass "invoice,receipt" instead of ["invoice","receipt"]'
+        );
+        expect(() =>
+          coerceValue([1, { a: 2 }], { type: 'string' }, 'containsSubject')
+        ).toThrow(/pass a comma-separated string instead of an array/);
+      });
+
       test('rejects array passed to string-typed param with helpful hint', () => {
         expect(() =>
           coerceValue(['a@example.com'], { type: 'string' }, 'to')

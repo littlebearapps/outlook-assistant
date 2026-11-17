@@ -281,7 +281,23 @@ describe('manage-rules rate limit', () => {
     expect(missing.isError).toBe(true);
     expect(missing.content[0].text).toMatch(/ruleName or ruleId/);
 
-    callGraphAPI.mockResolvedValueOnce({});
+    callGraphAPI
+      .mockResolvedValueOnce({ value: mockRules })
+      .mockResolvedValueOnce({});
+    const deleted = await handleDeleteRule({ ruleId: 'rule-1' });
+    expect(deleted.isError).toBeUndefined();
+    expect(writeCalls()).toHaveLength(1);
+  });
+
+  it('a delete of an unknown rule ID does not use up a slot (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+    const unknown = await handleDeleteRule({ ruleId: 'rule-9' });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content[0].text).toMatch(/not found/);
+
+    callGraphAPI
+      .mockResolvedValueOnce({ value: mockRules })
+      .mockResolvedValueOnce({});
     const deleted = await handleDeleteRule({ ruleId: 'rule-1' });
     expect(deleted.isError).toBeUndefined();
     expect(writeCalls()).toHaveLength(1);
@@ -302,7 +318,9 @@ describe('manage-rules rate limit', () => {
   });
 
   it('counts delete against the limit', async () => {
-    callGraphAPI.mockResolvedValueOnce({});
+    callGraphAPI
+      .mockResolvedValueOnce({ value: mockRules })
+      .mockResolvedValueOnce({});
     const first = await handleDeleteRule({ ruleId: 'rule-1' });
     expect(first.isError).toBeUndefined();
 

@@ -114,8 +114,13 @@ function coerceValue(value, schema, path) {
     // separated string for `to`/`cc`/etc. now surface a friendly
     // MCP-layer error before the call ever leaves the process.
     if (Array.isArray(value)) {
+      // Echo the caller's own values (#376): an email-address example read
+      // oddly for subject keywords and other non-address lists.
+      const hint = value.every((v) => typeof v === 'string')
+        ? `"${value.join(',')}" instead of ${JSON.stringify(value)}`
+        : 'a comma-separated string instead of an array';
       throw new CoercionError(
-        `${path}: expected comma-separated string, got array — pass "a@example.com,b@example.com" instead of ["a@example.com","b@example.com"]`
+        `${path}: expected comma-separated string, got array — pass ${hint}`
       );
     }
     // F-24 part 2 (#168): some MCP clients JSON-stringify array literals

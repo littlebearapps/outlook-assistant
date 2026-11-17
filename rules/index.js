@@ -30,19 +30,22 @@ async function handleDeleteRule(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    let resolvedId = ruleId;
-    let displayName = ruleId;
-
-    // Resolve name to ID if needed
-    if (!resolvedId && ruleName) {
-      const rules = await getInboxRules(accessToken);
-      const rule = rules.find((r) => r.displayName === ruleName);
-      if (!rule) {
-        return toolError(`Rule with name "${ruleName}" not found.`);
-      }
-      resolvedId = rule.id;
-      displayName = ruleName;
+    // Find the rule by ID or name, so the reply names it (#376) and an
+    // unknown rule uses up no slot (#279).
+    const rules = await getInboxRules(accessToken);
+    const rule = ruleId
+      ? rules.find((r) => r.id === ruleId)
+      : rules.find((r) => r.displayName === ruleName);
+    if (!rule) {
+      return ruleId
+        ? toolError(`Rule with ID "${ruleId}" not found.`, {
+            nextStep:
+              'Run `manage-rules` action=list to see the rules and their IDs.',
+          })
+        : toolError(`Rule with name "${ruleName}" not found.`);
     }
+    const resolvedId = rule.id;
+    const displayName = rule.displayName || ruleName || ruleId;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
     // use up a slot (#279)

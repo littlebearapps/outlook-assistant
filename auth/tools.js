@@ -27,7 +27,8 @@ const {
   RATE_LIMITED_TOOLS,
   getRecipientAllowlist,
 } = require('../utils/safety');
-const { log } = require('../utils/logger');
+const { log, redact } = require('../utils/logger');
+const { classifyFailure, failureLabel } = require('../utils/graph-failure');
 
 // Path for persisting device code state across MCP server restarts
 const DEVICE_CODE_STATE_PATH = path.join(
@@ -168,7 +169,8 @@ function grantedScopesOf(tokens) {
 
 /**
  * Human-readable shared-mailbox status for `auth about`.
- * @param {string[]|null} granted - Granted scopes, or null when signed out
+ * @param {string[]|null|undefined} granted - Granted scopes, null when
+ *   signed out, undefined when the token store couldn't be read
  * @returns {string}
  */
 function describeSharedMailboxStatus(granted) {
@@ -180,6 +182,9 @@ function describeSharedMailboxStatus(granted) {
     (scope) =>
       `${scope} ${lowerGranted.includes(scope.toLowerCase()) ? 'granted' : 'not granted'}`
   );
+  if (granted === undefined) {
+    return `Enabled (${config.SHARED_MAILBOX_MODE}): grants unknown (the stored token couldn't be read)`;
+  }
   let status = `Enabled (${config.SHARED_MAILBOX_MODE}): ${parts.join(', ')}`;
   if (!granted) {
     status += ' (not signed in)';
@@ -188,6 +193,43 @@ function describeSharedMailboxStatus(granted) {
       ' (re-authenticate with `auth action=authenticate force=true`; personal accounts cannot be granted these)';
   }
   return status;
+}
+
+const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
+
+/**
+ * Mailbox row for `auth about` when the token or `GET /me` failed (#411).
+ * Only a missing token or a 401 means signed out; any other failure (an
+ * outage, throttling, a 403) names its status and code, never the response
+ * body, so a Graph outage doesn't send the caller to sign in again.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function describeMailboxFailure(error) {
+  if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
+  const kind = classifyFailure(error);
+  if (kind === 'auth') return NOT_SIGNED_IN;
+  log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
+  const lead = `Couldn't read the mailbox (${failureLabel(error)}).`;
+  if (kind === 'forbidden') {
+    return `${lead} Microsoft Graph refused the request: a permission or policy decision, not a sign-out.`;
+  }
+  return `${lead} Still signed in, so don't re-authenticate: retry in a minute.`;
+}
+
+/**
+ * Granted-scopes line for `auth about`.
+ * @param {string[]|null|undefined} granted - undefined: token store unreadable
+ * @returns {string}
+ */
+function describeGrantedScopes(granted) {
+  if (granted === undefined) {
+    return "unknown (the stored token couldn't be read)";
+  }
+  if (!granted) return 'not signed in';
+  return (
+    granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded'
+  );
 }
 
 /**
@@ -218,17 +260,19 @@ async function handleAbout() {
   // agents can confirm which mailbox is connected. Uses a single
   // GET /me round-trip when a valid token is available; degrades
   // gracefully when not authenticated.
-  let identity = 'Not authenticated (run `auth action=authenticate`)';
+  let identity;
   // Granted scopes come from the stored token file (scope names only — the
-  // tokens themselves are never surfaced).
+  // tokens themselves are never surfaced). undefined: the store couldn't be
+  // read, which is not the same as signed out (#411).
   let granted = null;
   try {
     const { tokenStorage } = require('./index');
     if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
       granted = grantedScopesOf(await tokenStorage.getTokens());
     }
-  } catch (_e) {
-    // Leave granted as unknown
+  } catch (error) {
+    log.debug(`Reading the token store failed: ${redact(error?.message)}`);
+    granted = undefined;
   }
   try {
     const { ensureAuthenticated } = require('./index');
@@ -239,8 +283,8 @@ async function handleAbout() {
     });
     const upn = me.mail || me.userPrincipalName;
     identity = me.displayName ? `${me.displayName} <${upn}>` : upn;
-  } catch (_e) {
-    // Leave default identity message in place
+  } catch (error) {
+    identity = describeMailboxFailure(error);
   }
 
   const lines = [
@@ -262,7 +306,7 @@ async function handleAbout() {
     `| Shared mailboxes | ${describeSharedMailboxStatus(granted)} |`,
     ``,
     `**Configured scopes**: ${scopes.join(', ')}`,
-    `**Granted scopes**: ${granted ? granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded' : 'not signed in'}`,
+    `**Granted scopes**: ${describeGrantedScopes(granted)}`,
   ];
 
   // F-1 / F-48: warn when no safety belts are wired up. AI-assisted

@@ -334,6 +334,35 @@ async function handleDeleteCategory(args) {
 }
 
 /**
+ * Which applied names aren't master categories (#376). Outlook still stores
+ * them on the message but shows them without a colour. One GET of the
+ * mailbox's master list; if it can't be read, nothing is reported.
+ * @param {string} accessToken
+ * @param {string} prefix - `me` or `users/{mailbox}`
+ * @param {string[]} names - Category names that were applied
+ * @returns {Promise<string[]>}
+ */
+async function findNonMasterCategories(accessToken, prefix, names) {
+  if (names.length === 0) return [];
+  let master;
+  try {
+    const response = await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/outlook/masterCategories`
+    );
+    master = response?.value;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(master)) return [];
+  const known = new Set(
+    master.map((c) => String(c.displayName || '').toLowerCase())
+  );
+  return [...new Set(names)].filter((n) => !known.has(n.toLowerCase()));
+}
+
+/**
  * Apply category to message(s) handler
  */
 async function handleApplyCategory(args) {
@@ -406,6 +435,11 @@ async function handleApplyCategory(args) {
       }
     }
 
+    const notInMasterList =
+      results.length > 0 && applyAction !== 'remove'
+        ? await findNonMasterCategories(accessToken, prefix, categories)
+        : [];
+
     const output = [];
 
     if (results.length > 0) {
@@ -420,6 +454,14 @@ async function handleApplyCategory(args) {
           );
         });
       }
+    }
+
+    if (notInMasterList.length > 0) {
+      const names = notInMasterList.map((n) => `"${n}"`).join(', ');
+      const verb = notInMasterList.length === 1 ? "isn't" : "aren't";
+      output.push(
+        `\n**Note**: ${names} ${verb} in the master category list, so Outlook shows ${notInMasterList.length === 1 ? 'it' : 'them'} without a colour. To give ${notInMasterList.length === 1 ? 'it' : 'them'} a colour, create ${notInMasterList.length === 1 ? 'it' : 'them'} with \`manage-category\` action=create.`
+      );
     }
 
     if (errors.length > 0) {
@@ -442,6 +484,7 @@ async function handleApplyCategory(args) {
         action: applyAction,
         results,
         errors,
+        ...(notInMasterList.length > 0 && { notInMasterList }),
       },
     };
   } catch (error) {

@@ -419,6 +419,93 @@ describe('handleApplyCategory', () => {
     );
   });
 
+  describe('names missing from the master list (#376)', () => {
+    const masterGet = (call) =>
+      call[1] === 'GET' && call[2].endsWith('/outlook/masterCategories');
+
+    it('notes them after applying, with one extra GET and the same PATCH', async () => {
+      callGraphAPI.mockImplementation(async (_t, method, path) => {
+        if (method === 'GET' && path === 'me/outlook/masterCategories') {
+          return { value: [{ displayName: 'important', color: 'preset0' }] };
+        }
+        return {};
+      });
+
+      const result = await handleApplyCategory({
+        messageIds: ['msg-1', 'msg-2'],
+        categories: ['Important', 'Typo'],
+      });
+
+      const text = result.content[0].text;
+      expect(text).toContain('applied to 2 message');
+      expect(text).toMatch(/"Typo" isn't in the master category list/);
+      expect(text).toMatch(/without a colour/);
+      expect(text).toContain('`manage-category` action=create');
+      expect(text).not.toMatch(/"Important" isn't/);
+      expect(result._meta.notInMasterList).toEqual(['Typo']);
+      expect(callGraphAPI.mock.calls.filter(masterGet)).toHaveLength(1);
+      const patches = callGraphAPI.mock.calls.filter((c) => c[1] === 'PATCH');
+      expect(patches.map((c) => c[3])).toEqual([
+        { categories: ['Important', 'Typo'] },
+        { categories: ['Important', 'Typo'] },
+      ]);
+    });
+
+    it('says nothing when every name is a master category', async () => {
+      callGraphAPI.mockImplementation(async (_t, method, path) =>
+        method === 'GET' && path === 'me/outlook/masterCategories'
+          ? { value: [{ displayName: 'Important' }] }
+          : {}
+      );
+      const result = await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['Important'],
+      });
+      expect(result.content[0].text).not.toMatch(/master category list/);
+      expect(result._meta.notInMasterList).toBeUndefined();
+    });
+
+    it("checks the shared mailbox's own list", async () => {
+      callGraphAPI.mockResolvedValue({ value: [] });
+      const result = await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['Team'],
+        sharedMailbox: 'shared@company.com',
+      });
+      expect(callGraphAPI).toHaveBeenCalledWith(
+        mockAccessToken,
+        'GET',
+        'users/shared@company.com/outlook/masterCategories'
+      );
+      expect(result.content[0].text).toMatch(/"Team" isn't in the master/);
+    });
+
+    it("skips the check for remove, and when the list can't be read", async () => {
+      callGraphAPI
+        .mockResolvedValueOnce({ categories: ['X'] })
+        .mockResolvedValueOnce({});
+      await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['X'],
+        action: 'remove',
+      });
+      expect(callGraphAPI.mock.calls.filter(masterGet)).toHaveLength(0);
+
+      callGraphAPI.mockReset();
+      callGraphAPI.mockImplementation(async (_t, method) => {
+        if (method === 'GET') throw new Error('403 Forbidden');
+        return {};
+      });
+      const result = await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['Typo'],
+      });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain('applied to 1 message');
+      expect(result.content[0].text).not.toMatch(/master category list/);
+    });
+  });
+
   it('should require message IDs', async () => {
     const result = await handleApplyCategory({ categories: ['Test'] });
 

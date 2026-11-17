@@ -2448,3 +2448,92 @@ describe('a refused windowed scan that stopped at its limit: no date advice (#36
     expect(note).not.toContain('receivedBefore');
   });
 });
+
+describe('a display name with a dot is a name, not a domain (#413 ninth pass, N1)', () => {
+  const WINDOW_NONE = 'no message in that window matches';
+  // 120 messages; three in the window are to and from dotted display names.
+  const NAMED = {
+    80: ['J. Smith', 'jsmith@corp.com'],
+    90: ['Acme Co.', 'hello@acme-mail.net'],
+    100: ['M.J. Watson', 'mj@w.org'],
+  };
+  const DOTTED = Array.from({ length: 120 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      ...(NAMED[i]
+        ? {
+            toName: NAMED[i][0],
+            to: NAMED[i][1],
+            fromName: NAMED[i][0],
+            from: NAMED[i][1],
+          }
+        : { to: 'other@corp.com' }),
+    })
+  );
+  const cases = [
+    ['J. Smith', 'd80'],
+    ['j. smith', 'd80'],
+    ['Acme Co.', 'd90'],
+    ['M.J. Watson', 'd100'],
+  ];
+
+  test.each(cases)(
+    'to %s, all folders + window: found, never "no message in that window matches"',
+    async (to, id) => {
+      const { result, ids, text } = await run(
+        { to, receivedAfter: day(50), count: 5 },
+        {},
+        DOTTED
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(ids).toEqual([id]);
+      expect(text).not.toContain(WINDOW_NONE);
+    }
+  );
+
+  test.each(cases)('to %s in one folder + window: found', async (to, id) => {
+    const { ids } = await run(
+      { to, searchAllFolders: false, receivedAfter: day(50), count: 5 },
+      {},
+      DOTTED
+    );
+
+    expect(ids).toEqual([id]);
+  });
+
+  test.each(cases)('from %s + window: found', async (from, id) => {
+    const { result, ids, text } = await run(
+      { from, receivedAfter: day(50), count: 5 },
+      {},
+      DOTTED
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual([id]);
+    expect(text).not.toContain(WINDOW_NONE);
+  });
+
+  test('from + to, both dotted names, the to scan narrowing by from: found', async () => {
+    const { ids, text } = await run(
+      { to: 'J. Smith', from: 'J. Smith', receivedAfter: day(50), count: 5 },
+      {},
+      DOTTED
+    );
+
+    expect(ids).toEqual(['d80']);
+    expect(text).not.toContain(WINDOW_NONE);
+  });
+
+  test('a dotted name nobody has: the complete scan still settles the window', async () => {
+    const { result, text } = await run(
+      { to: 'Q. Nobody', receivedAfter: day(50), count: 5 },
+      {},
+      DOTTED
+    );
+
+    expect(result._meta.returned).toBe(0);
+    expect(text).toContain(WINDOW_NONE);
+  });
+});

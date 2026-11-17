@@ -1567,17 +1567,26 @@ function orderUnsortedPage(response) {
   return response;
 }
 
+/** Hostname labels (letters, digits, hyphens) joined by at least one dot. */
+const HOSTNAME_SHAPE = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+/** One label after a leading `@` (`@examplecorp`), a domain as before. */
+const AT_LABEL_SHAPE = /^@[A-Za-z0-9-]+$/;
+/** One `@` with something on each side and no whitespace. */
+const ADDRESS_SHAPE = /^[^\s@]+@[^\s@]+$/;
+
 /**
  * Detect if a value is a domain-only filter (e.g. "@souliv.com.au" or "souliv.com.au")
  * vs a full email address (e.g. "user@souliv.com.au") vs a display name (e.g. "Billie")
+ * A domain must be hostname-shaped, so a display name with a dot ("J. Smith",
+ * "Acme Co.") is a name: as a domain it was matched against the address only
+ * and its mail was missed (#413 ninth pass, N1).
  * @param {string} val - The from/to filter value
  * @returns {'domain'|'email'|'name'} - The type of filter
  */
 function classifyEmailFilter(val) {
-  if (val.startsWith('@')) return 'domain';
-  // Has dots but no @ — likely a domain like "souliv.com.au"
-  if (!val.includes('@') && val.includes('.')) return 'domain';
-  if (val.includes('@')) return 'email';
+  const host = val.startsWith('@') ? val.slice(1) : val;
+  if (HOSTNAME_SHAPE.test(host) || AT_LABEL_SHAPE.test(val)) return 'domain';
+  if (ADDRESS_SHAPE.test(val)) return 'email';
   return 'name';
 }
 
@@ -1597,7 +1606,8 @@ function buildFromFilter(val) {
   } else if (type === 'email') {
     return `from/emailAddress/address eq '${escapeODataString(val)}'`;
   }
-  // No `@` and no `.`: a display name, or a bare domain label such as
+  // Not an address or a hostname: a display name (dots and spaces
+  // included, "J. Smith"), or a bare domain label such as
   // `examplecorp`. Match either field; a label never appears in the display
   // name, so a name-only match missed that sender's mail entirely. The `or`
   // is parenthesised because callers AND this onto other conditions. (#328)
@@ -1623,7 +1633,8 @@ function buildToFilter(val) {
       val
     )}')`;
   }
-  // No `@` and no `.`: a display name, or a bare domain label such as
+  // Not an address or a hostname: a display name (dots and spaces
+  // included, "J. Smith"), or a bare domain label such as
   // `examplecorp`. Match either field of the same recipient, as
   // buildFromFilter does for the sender (#328) and filterToClientSide does
   // locally; the `or` sits inside the lambda, so it needs no parentheses. (#332)
@@ -1634,27 +1645,31 @@ function buildToFilter(val) {
 /**
  * Client-side filter for toRecipients — used when the OData toRecipients/any()
  * lambda expression fails on personal accounts (InefficientFilter).
- * Mirrors buildToFilter branch for branch, as filterFromClientSide mirrors
- * buildFromFilter: a domain (leading `@` dropped) is a substring of the
- * address, an address is matched whole, and a name a substring of either
- * field of the same recipient. Like Graph's filter, it reads toRecipients
- * only. Never narrower than Graph, so a scan that matched nothing proves
- * nothing would (a `@domain` once missed subdomain addresses; wave N review).
+ * On a personal account this match alone decides `to`, so it is never
+ * narrower than buildToFilter or than v3.14.2: the value as typed is a
+ * substring of the address or the display name of one recipient (v3.14.2's
+ * rule, which also covers Graph's `eq` on an address), and a domain with its
+ * leading `@` dropped is a substring of the address (Graph's filter, so
+ * `@example.com` finds alice@mail.example.com). A domain-shaped display name
+ * ("Booking.com") still matches by name (#413 ninth pass, N1). Like Graph's
+ * filter, it reads toRecipients only. A scan that matched nothing therefore
+ * proves nothing would.
  * @param {Array} messages - Array of message objects with toRecipients
  * @param {string} toValue - The to filter value (email, domain, or name)
  * @returns {Array} - Filtered messages where at least one recipient matches
  */
 function filterToClientSide(messages, toValue) {
-  const type = classifyEmailFilter(toValue);
-  const needle = (
-    type === 'domain' && toValue.startsWith('@') ? toValue.slice(1) : toValue
-  ).toLowerCase();
+  const typed = toValue.toLowerCase();
+  const domain =
+    classifyEmailFilter(toValue) === 'domain' && typed.startsWith('@')
+      ? typed.slice(1)
+      : typed;
   const matches = (r) => {
     const addr = (r.emailAddress?.address || '').toLowerCase();
     const name = (r.emailAddress?.name || '').toLowerCase();
-    if (type === 'domain') return addr.includes(needle);
-    if (type === 'email') return addr === needle;
-    return name.includes(needle) || addr.includes(needle);
+    return (
+      addr.includes(typed) || name.includes(typed) || addr.includes(domain)
+    );
   };
   return messages.filter((m) => (m.toRecipients || []).some(matches));
 }
@@ -2386,10 +2401,11 @@ async function runClientSideFallback(
     if (cutShort) scanState.scanCutShort = true;
     scanState.scanWindowRead = windowRead;
     // Whether that settles it: only when every filter is matched locally at
-    // least as broadly as Graph would match it. `to` and `from` mirror
-    // buildToFilter/buildFromFilter branch for branch (a domain without its
-    // `@` as a substring of the address, an address whole, a name in either
-    // field; `to` reads toRecipients only, as Graph's filter does).
+    // least as broadly as Graph would match it. `from` mirrors
+    // buildFromFilter branch for branch (a domain without its `@` as a
+    // substring of the address, an address whole, a name in either field);
+    // `to` is broader than buildToFilter (the value a substring of either
+    // field, plus the domain branch; toRecipients only, as Graph's filter).
     // `subject` is the same substring test (the local one trims, so it is
     // never narrower); `hasAttachments`, `unreadOnly` and the dates are the
     // same fields and bounds. `query` is not: `$search` reads the whole body, the local

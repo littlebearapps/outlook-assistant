@@ -93,6 +93,29 @@ describe('classifyEmailFilter', () => {
   test('should classify plain name', () => {
     expect(classifyEmailFilter('John')).toBe('name');
   });
+
+  // A domain is hostname-shaped; anything else with a dot is a name (N1).
+  test.each([
+    ['example.com', 'domain'],
+    ['@example.com', 'domain'],
+    ['mail.example-corp.com.au', 'domain'],
+    ['@examplecorp', 'domain'], // a leading @ says domain, as before
+    ['Booking.com', 'domain'],
+    ['bob@x.com', 'email'],
+    ['BOB@X.COM', 'email'],
+    ['J. Smith', 'name'],
+    ['M.J. Watson', 'name'],
+    ['Acme Co.', 'name'],
+    ['Acme Co', 'name'],
+    ['Hotel Sol via Booking.com', 'name'],
+    ['example.com.', 'name'],
+    ['José.García', 'name'],
+    ['münchen.de', 'name'],
+    ['Bob <bob@x.com>', 'name'],
+    ['examplecorp', 'name'],
+  ])('%s is a %s', (value, type) => {
+    expect(classifyEmailFilter(value)).toBe(type);
+  });
 });
 
 // ──────────────────────────────────────────────────
@@ -130,9 +153,12 @@ describe('buildFromFilter', () => {
     );
   });
 
-  test('should escape single quotes in a domain', () => {
+  // A quote is not hostname-shaped, so the value is a name (N1).
+  test('should escape single quotes in a dotted value', () => {
     const filter = buildFromFilter("d'angelo.com");
-    expect(filter).toBe("contains(from/emailAddress/address, 'd''angelo.com')");
+    expect(filter).toBe(
+      "(contains(from/emailAddress/name, 'd''angelo.com') or contains(from/emailAddress/address, 'd''angelo.com'))"
+    );
   });
 
   test('should neutralise an OData injection attempt', () => {
@@ -188,10 +214,11 @@ describe('buildToFilter', () => {
     );
   });
 
-  test('should escape single quotes in a domain', () => {
+  // A quote is not hostname-shaped, so the value is a name (N1).
+  test('should escape single quotes in a dotted value', () => {
     const filter = buildToFilter("d'angelo.com");
     expect(filter).toBe(
-      "toRecipients/any(r: contains(r/emailAddress/address, 'd''angelo.com'))"
+      "toRecipients/any(r: contains(r/emailAddress/name, 'd''angelo.com') or contains(r/emailAddress/address, 'd''angelo.com'))"
     );
   });
 
@@ -280,7 +307,9 @@ describe('filterToClientSide', () => {
     ).toEqual(['1', '3']);
   });
 
-  test('a domain is matched against the address only, as Graph does', () => {
+  // On a personal account the local match alone decides `to`, so it is never
+  // narrower than v3.14.2's (a substring of the address or the name) (N1).
+  test('a domain also matches a display name containing it, as v3.14.2 did', () => {
     const named = [
       mockEmail({
         id: 'n',
@@ -289,13 +318,13 @@ describe('filterToClientSide', () => {
         ],
       }),
     ];
-    expect(filterToClientSide(named, 'example.com')).toHaveLength(0);
+    expect(filterToClientSide(named, 'example.com')).toHaveLength(1);
   });
 
-  test('an address is matched whole, as Graph eq does', () => {
-    expect(filterToClientSide(messages, 'blake@bristax.com.au')).toHaveLength(
-      0
-    );
+  test('an address is a substring of the address or name, as v3.14.2 did', () => {
+    expect(
+      filterToClientSide(messages, 'blake@bristax.com.au').map((m) => m.id)
+    ).toEqual(['1']);
   });
 
   test('a name matches the display name or the address', () => {
@@ -1345,6 +1374,113 @@ describe('filterFromClientSide', () => {
     expect(filterFromClientSide(messages, 'nobody@nowhere.invalid')).toEqual(
       []
     );
+  });
+});
+
+// ──────────────────────────────────────────────────
+// Local `to` / `from` matching by value class (#413 ninth pass, N1)
+// ──────────────────────────────────────────────────
+describe('local to/from matching: every value class, never narrower than v3.14.2', () => {
+  // One person per message, as both the sender and the only recipient.
+  const PEOPLE = [
+    ['bob', 'Bob Jones', 'bob@x.com'],
+    ['bbob', 'Bobby B', 'bbob@x.com'],
+    ['sub', 'Alice', 'alice@mail.example.com'],
+    ['team', 'Team example.com', 'x@y.org'],
+    ['initial', 'J. Smith', 'jsmith@corp.com'],
+    ['initials', 'M.J. Watson', 'mj@w.org'],
+    ['co', 'Acme Co.', 'hello@acme-mail.net'],
+    ['via', 'Hotel Sol via Booking.com', 'noreply@guest.example.net'],
+    ['uni', 'José García', 'jose@uni.es'],
+  ];
+  const rows = PEOPLE.map(([id, name, address]) =>
+    mockEmail({
+      id,
+      from: { emailAddress: { name, address } },
+      toRecipients: [{ emailAddress: { name, address } }],
+    })
+  );
+  const ids = (list) => list.map((m) => m.id);
+
+  // v3.14.2's matchers, verbatim in effect: `to` a substring of either field;
+  // `from` by the old classification (any dot without @ was a domain).
+  const v3142Class = (v) => {
+    if (v.startsWith('@') || (!v.includes('@') && v.includes('.'))) {
+      return 'domain';
+    }
+    return v.includes('@') ? 'email' : 'name';
+  };
+  const v3142To = (list, v) =>
+    list.filter((m) =>
+      m.toRecipients.some((r) =>
+        `${r.emailAddress.address}\u0000${r.emailAddress.name}`
+          .toLowerCase()
+          .includes(v.toLowerCase())
+      )
+    );
+  const v3142From = (list, v) => {
+    const t = v3142Class(v);
+    const lower = v.toLowerCase();
+    return list.filter((m) => {
+      const addr = m.from.emailAddress.address.toLowerCase();
+      const name = m.from.emailAddress.name.toLowerCase();
+      if (t === 'domain') {
+        return addr.includes(lower.startsWith('@') ? lower.slice(1) : lower);
+      }
+      if (t === 'email') return addr === lower;
+      return name.includes(lower) || addr.includes(lower);
+    });
+  };
+
+  test.each([
+    // [class, value, to ids, from ids]
+    ['full address', 'bob@x.com', ['bob', 'bbob'], ['bob']],
+    ['mixed-case address', 'BOB@X.COM', ['bob', 'bbob'], ['bob']],
+    ['@domain', '@example.com', ['sub'], ['sub']],
+    ['bare domain', 'example.com', ['sub', 'team'], ['sub']],
+    ['subdomain recipient', 'mail.example.com', ['sub'], ['sub']],
+    ['name with an initial', 'J. Smith', ['initial'], ['initial']],
+    ['dotted initials', 'M.J. Watson', ['initials'], ['initials']],
+    ['"Co."', 'Acme Co.', ['co'], ['co']],
+    ['name with spaces', 'Sol via Booking.com', ['via'], ['via']],
+    ['hostname-shaped name', 'Booking.com', ['via'], []],
+    ['local part', 'jsmith', ['initial'], ['initial']],
+    ['plain name', 'smith', ['initial'], ['initial']],
+    ['unicode name', 'josé garcía', ['uni'], ['uni']],
+  ])('%s (%s)', (_class, value, to, from) => {
+    expect(ids(filterToClientSide(rows, value))).toEqual(to);
+    expect(ids(filterFromClientSide(rows, value))).toEqual(from);
+  });
+
+  test.each(
+    [
+      'bob@x.com',
+      'BOB@X.COM',
+      '@x.com',
+      'x.com',
+      '@example.com',
+      'example.com',
+      'J. Smith',
+      'j. smith',
+      'M.J.',
+      'Acme Co.',
+      'Co.',
+      'Booking.com',
+      'via Booking.com',
+      'jsmith',
+      'Smith',
+      'José',
+      '@examplecorp',
+      'Bob <bob@x.com>',
+      'example.com.',
+    ].map((v) => [v])
+  )('%s finds everything v3.14.2 found', (value) => {
+    const toNow = ids(filterToClientSide(rows, value));
+    const fromNow = ids(filterFromClientSide(rows, value));
+    for (const id of ids(v3142To(rows, value))) expect(toNow).toContain(id);
+    for (const id of ids(v3142From(rows, value))) {
+      expect(fromNow).toContain(id);
+    }
   });
 });
 

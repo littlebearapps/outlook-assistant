@@ -424,12 +424,13 @@ describe('handleApplyCategory', () => {
       call[1] === 'GET' && call[2].endsWith('/outlook/masterCategories');
 
     it('notes them after applying, with one extra GET and the same PATCH', async () => {
-      callGraphAPI.mockImplementation(async (_t, method, path) => {
-        if (method === 'GET' && path === 'me/outlook/masterCategories') {
-          return { value: [{ displayName: 'important', color: 'preset0' }] };
-        }
-        return {};
-      });
+      callGraphAPI.mockImplementation((_t, method, path) =>
+        Promise.resolve(
+          method === 'GET' && path === 'me/outlook/masterCategories'
+            ? { value: [{ displayName: 'important', color: 'preset0' }] }
+            : {}
+        )
+      );
 
       const result = await handleApplyCategory({
         messageIds: ['msg-1', 'msg-2'],
@@ -452,10 +453,12 @@ describe('handleApplyCategory', () => {
     });
 
     it('says nothing when every name is a master category', async () => {
-      callGraphAPI.mockImplementation(async (_t, method, path) =>
-        method === 'GET' && path === 'me/outlook/masterCategories'
-          ? { value: [{ displayName: 'Important' }] }
-          : {}
+      callGraphAPI.mockImplementation((_t, method, path) =>
+        Promise.resolve(
+          method === 'GET' && path === 'me/outlook/masterCategories'
+            ? { value: [{ displayName: 'Important' }] }
+            : {}
+        )
       );
       const result = await handleApplyCategory({
         messageId: 'msg-1',
@@ -492,10 +495,11 @@ describe('handleApplyCategory', () => {
       expect(callGraphAPI.mock.calls.filter(masterGet)).toHaveLength(0);
 
       callGraphAPI.mockReset();
-      callGraphAPI.mockImplementation(async (_t, method) => {
-        if (method === 'GET') throw new Error('403 Forbidden');
-        return {};
-      });
+      callGraphAPI.mockImplementation((_t, method) =>
+        method === 'GET'
+          ? Promise.reject(new Error('403 Forbidden'))
+          : Promise.resolve({})
+      );
       const result = await handleApplyCategory({
         messageId: 'msg-1',
         categories: ['Typo'],

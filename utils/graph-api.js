@@ -224,6 +224,9 @@ const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_CAP_MS = 30000;
 const MAX_RETRY_AFTER_SECONDS = 60;
+// Least wait after a Retry-After of zero, a negative number or a past date:
+// a "retry now" must not send the retries within milliseconds (review).
+const ZERO_RETRY_AFTER_FLOOR_MS = 1000;
 // POST (sendMail, /send, …) must finish well inside an MCP client's ~60 s
 // request timeout: if the client gives up while we sleep and the send later
 // succeeds, the model may send again. So a POST only waits out a short 429.
@@ -321,10 +324,15 @@ async function sendWithRetry(request) {
       if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
         return response; // fail fast rather than block for minutes
       }
-      // A zero, negative or past Retry-After keeps the normal backoff, so a
-      // "retry now" never sends every attempt at once (P10).
-      delayMs =
-        retryAfter > 0 ? Math.ceil(retryAfter * 1000) : backoffDelayMs(retry);
+      // A zero, negative or past Retry-After keeps the normal backoff, at
+      // least 1 s, so a "retry now" never sends every attempt at once (P10).
+      if (retryAfter > 0) {
+        delayMs = Math.ceil(retryAfter * 1000);
+      } else if (retryAfter === 0) {
+        delayMs = Math.max(ZERO_RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
+      } else {
+        delayMs = backoffDelayMs(retry);
+      }
       if (
         method === 'POST' &&
         (delayMs > POST_MAX_RETRY_DELAY_MS ||

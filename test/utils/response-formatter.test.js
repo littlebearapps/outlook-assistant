@@ -707,8 +707,9 @@ describe('stripHtml drops non-content markup (#414)', () => {
   });
 
   it('does not treat look-alike tag names as hidden elements', () => {
+    // <header> and <p> are blocks (N1), so each starts a line.
     expect(stripHtml('<styles>kept</styles><header>Top</header><p>x</p>')).toBe(
-      'keptTopx'
+      'kept\nTop\nx'
     );
   });
 
@@ -733,12 +734,14 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ).toBe('Hello\n\nStill here');
     // No ">" at all: only the "<!--" goes.
     expect(stripHtml('<p>Hello</p><!-- never closed')).toBe(
-      'Hello\n\n never closed'
+      'Hello\n\nnever closed'
     );
   });
 
   it('an unclosed hidden element drops only its opening tag', () => {
-    expect(stripHtml('<p>Hi</p><style>.a{}<p>Body</p>')).toBe('Hi\n\n.a{}Body');
+    expect(stripHtml('<p>Hi</p><style>.a{}<p>Body</p>')).toBe(
+      'Hi\n\n.a{}\nBody'
+    );
     expect(stripHtml('<head><title>T</title><p>Body without head end')).toBe(
       'Body without head end'
     );
@@ -845,8 +848,9 @@ describe('stripHtml drops non-content markup (#414)', () => {
   });
 
   it('leaves text after a lone "<" or "<!" in place', () => {
-    // removeTags drops the lone "<" itself, as before.
-    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a  b and c ! d');
+    // removeTags drops the lone "<" itself, as before; the spaces either
+    // side of it collapse to one (N1).
+    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a b and c ! d');
   });
 
   /** Milliseconds one run of `fn` takes. */
@@ -907,6 +911,171 @@ describe('stripHtml drops non-content markup (#414)', () => {
       (n) => `<!-- -->${' '.repeat(n * 3)}x`.repeat(2),
     ],
   ])('pathological input (%s) stays linear', (_label, make) => {
+    expectLinear(make, 20000);
+  });
+
+  // Fourth live pass N1: text joined at opening block tags and at block
+  // elements outside the old separator list. The crafted body from the live
+  // test (F3-414-read-email.txt), with its CRLF table.
+  const CRAFTED =
+    '<html><head><title>ZZTITLE hidden</title><style>.zzcss{color:red}</style></head><body><table><tr><td>Item</td><td>Qty</td><th>Price</th></tr><tr><td>Banh mi</td><td>2</td><td>$12.50</td></tr><tr><td>Total</td><!-- hidden comment --><td>$25.00</td></tr></table><table>\r\n<tr>\r\n<td>CRLF1</td>\r\n<td>CRLF2</td>\r\n</tr>\r\n<tr><td>CRLF3</td><TD>UPPER</TD ><td >Spaced</td ></tr>\r\n</table><div>Cell</div><style>.x{a:b}</style><div>AfterStyle</div><ul><li>One</li><li>Two</li></ul><ol><li>Three</li></ol>Para after list<div><div><div>Deep</div></div></div>NextDeep<h1>Heading</h1>Body after heading<h2>Sub</h2>More<blockquote>Quoted</blockquote>AfterQuote<p>Para1</p><p>Para2</p>Line<br>Break<br/>Again<center>Centered</center>AfterCenter<section>Sect</section>AfterSect<footer>Foot</footer>AfterFoot<dl><dt>Term</dt><dd>Def</dd></dl>AfterDl<hr>AfterHr<span>Inline</span><span>Join</span> <a href="https://example.invalid">Link</a><td>LooseCell</td>LooseAfter<div>Pad​​͏­­ end</div><div>Emoji \u{1F469}‍\u{1F469}‍\u{1F467} ok</div><table><tr><td>A</td><td></td><td></td><td>B</td></tr></table><div>&nbsp;</div><div>&nbsp;</div><div>AfterNbsp</div><!--[if mso]><table><tr><td>MSOONLY</td></tr></table><![endif]--><div>Visible end</div></body></html>';
+
+  it('separates every block and cell boundary in the crafted live-test body (N1)', () => {
+    expect(stripHtml(CRAFTED)).toBe(
+      [
+        'Item Qty Price',
+        'Banh mi 2 $12.50',
+        'Total $25.00',
+        '',
+        'CRLF1 CRLF2',
+        'CRLF3 UPPER Spaced',
+        '',
+        'Cell',
+        'AfterStyle',
+        'One',
+        'Two',
+        '',
+        'Three',
+        '',
+        'Para after list',
+        'Deep',
+        'NextDeep',
+        'Heading',
+        'Body after heading',
+        'Sub',
+        'More',
+        'Quoted',
+        'AfterQuote',
+        'Para1',
+        '',
+        'Para2',
+        '',
+        'Line',
+        'Break',
+        'Again',
+        'Centered',
+        'AfterCenter',
+        'Sect',
+        'AfterSect',
+        'Foot',
+        'AfterFoot',
+        'Term',
+        'Def',
+        '',
+        'AfterDl',
+        'AfterHrInlineJoin Link LooseCell LooseAfter',
+        'Pad end',
+        'Emoji \u{1F469}‍\u{1F469}‍\u{1F467} ok',
+        'A B',
+        '',
+        'AfterNbsp',
+        'Visible end',
+      ].join('\n')
+    );
+  });
+
+  it.each([
+    'address',
+    'article',
+    'aside',
+    'blockquote',
+    'center',
+    'dd',
+    'div',
+    'dt',
+    'fieldset',
+    'figure',
+    'footer',
+    'form',
+    'h1',
+    'h6',
+    'header',
+    'li',
+    'main',
+    'nav',
+    'pre',
+    'section',
+    'tr',
+  ])('<%s> breaks the line where it opens and where it closes (N1)', (tag) => {
+    expect(stripHtml(`Before<${tag} class="x">Inside</${tag}>After`)).toBe(
+      'Before\nInside\nAfter'
+    );
+  });
+
+  it('<hr> and <br> break the line; opening <p>, <table>, <ul>, <ol> and <dl> do too (N1)', () => {
+    expect(stripHtml('One<hr>Two<hr/>Three')).toBe('One\nTwo\nThree');
+    expect(stripHtml('Line<br>Break')).toBe('Line\nBreak');
+    expect(stripHtml('Intro<p>Para</p>')).toBe('Intro\nPara');
+    expect(stripHtml('Intro<table><tr><td>Cell</td></tr></table>')).toBe(
+      'Intro\nCell'
+    );
+    expect(stripHtml('Intro<ul><li>One</li></ul>')).toBe('Intro\nOne');
+    expect(stripHtml('Intro<dl><dt>Term</dt></dl>')).toBe('Intro\nTerm');
+  });
+
+  it('inline elements join as a browser shows them (N1)', () => {
+    expect(
+      stripHtml(
+        '<p>Say<span>Hi</span><a href="x">There</a><b>Bold</b><i>It</i><strong>S</strong><em>E</em><font>F</font></p>'
+      )
+    ).toBe('SayHiThereBoldItSEF');
+  });
+
+  it('a <br> between blocks leaves one blank line; a <br> ending a block adds none (N1)', () => {
+    expect(stripHtml('<div>One</div><br><div>Two</div>')).toBe('One\n\nTwo');
+    expect(stripHtml('<div>One<br></div><div>Two</div>')).toBe('One\nTwo');
+    expect(stripHtml('One<br><br>Two')).toBe('One\n\nTwo');
+    // A source line break after <br> is not a second break.
+    expect(stripHtml('One<br>\r\nTwo')).toBe('One\nTwo');
+  });
+
+  it('an &nbsp; spacer block keeps the paragraphs apart, as it does on screen (N1)', () => {
+    expect(stripHtml('<div>Para1</div><div>&nbsp;</div><div>Para2</div>')).toBe(
+      'Para1\n\nPara2'
+    );
+  });
+
+  it('collapses space runs, empty cells and &nbsp; indentation (N1)', () => {
+    expect(stripHtml('<td>A</td><td></td><td> </td><td>B</td>')).toBe('A B');
+    expect(
+      stripHtml(
+        '<div>&nbsp;&nbsp; Indented&nbsp;</div><div>  Next   line  </div>'
+      )
+    ).toBe('Indented\nNext line');
+    expect(stripHtml('<p>a\t\t b</p>')).toBe('a b');
+    // Source line breaks with no tag at them stay, without their indentation.
+    expect(stripHtml('<p>first line\r\n    second line</p>')).toBe(
+      'first line\nsecond line'
+    );
+  });
+
+  it('cells of one row stay on one line, however the source wraps them (N1)', () => {
+    expect(
+      stripHtml(
+        '<tr>\n  <td>A</td>\n  <td>B</td>\n</tr>\n<tr>\n  <td>C</td>\n</tr>'
+      )
+    ).toBe('A B\nC');
+  });
+
+  it('keeps the whitespace inside <pre> (N1)', () => {
+    expect(
+      stripHtml('<p>Code:</p><pre>\nif (x) {\n    run();\n}</pre><p>After</p>')
+    ).toBe('Code:\n\nif (x) {\n    run();\n}\nAfter');
+  });
+
+  it('control characters in the source cannot pose as layout marks (N1)', () => {
+    expect(stripHtml('a\u0001b\u0002c\u0003d\u0004e\u0005f\u0006g')).toBe(
+      'abcdefg'
+    );
+  });
+
+  it.each([
+    ['opening and closing blocks', (n) => '<div><p>x</p></div>'.repeat(n)],
+    ['nbsp spacer blocks', (n) => '<div>&nbsp;</div>'.repeat(n)],
+    ['one long block-and-space run', (n) => `a${'<div> \n'.repeat(n)}b`],
+    ['unclosed pre tags', (n) => '<pre> x \n'.repeat(n)],
+    ['tags with long attributes', (n) => `<div ${'a'.repeat(n)}`.repeat(4)],
+  ])('layout input (%s) stays linear (N1)', (_label, make) => {
     expectLinear(make, 20000);
   });
 });

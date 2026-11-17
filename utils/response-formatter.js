@@ -552,7 +552,9 @@ function truncateText(text, maxLength) {
 }
 
 const HTML_ENTITIES = {
-  nbsp: ' ',
+  // A no-break space, so `layoutText` can tell an `&nbsp;` line from an
+  // empty one; it shows as a plain space.
+  nbsp: '\u00A0',
   amp: '&',
   lt: '<',
   gt: '>',
@@ -735,58 +737,214 @@ function decodeEntity(entity, name, hex, dec) {
 /**
  * Strips HTML tags (simple implementation), in linear time.
  * Comments, CSS, scripts and the head go first, content and all
- * (`removeHiddenMarkup`, #414); then the remaining tags.
- * Entities are decoded after tag removal, in a single pass, so `&amp;lt;`
- * becomes `&lt;`, not `<`, and `&amp;#8203;` stays the text `&#8203;`. Then
- * invisible preheader padding is removed and blank runs tidied
- * (`cleanBodyText`, #370) and, as HTML whitespace at the ends means nothing,
- * the result is trimmed.
+ * (`removeHiddenMarkup`, #414). Layout tags then leave a mark
+ * (`markLayout`) and every tag goes (`removeTags`). Entities are decoded
+ * after tag removal, in a single pass, so `&amp;lt;` becomes `&lt;`, not
+ * `<`, and `&amp;#8203;` stays the text `&#8203;`. Invisible preheader
+ * padding goes (`stripZeroWidth`, #370), the marks and whitespace become
+ * the text's line breaks and spaces (`layoutText`), blank runs are tidied
+ * (`cleanBodyText`) and, as HTML whitespace at the ends means nothing, the
+ * result is trimmed.
  */
 function stripHtml(html) {
   if (!html) return '';
+  const marked = markLayout(
+    removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''))
+  );
   return cleanBodyText(
-    trimLineEnds(
-      removeTags(
-        removeHiddenMarkup(html)
-          .replace(/<br\s*\/?>/gi, '\n')
-          .replace(/<\/p>/gi, '\n\n')
-          .replace(CELL_END_RE, ' ')
-          .replace(BLOCK_END_RE, '\n')
-      ).replace(HTML_ENTITY_RE, decodeEntity)
+    layoutText(
+      stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity))
     )
   ).trim();
 }
 
 /**
- * Closing tags that end a table cell (a space) or a block (a line break), so
- * text in neighbouring cells and blocks doesn't join: "Total</td><td>$12.50"
- * reads "Total $12.50", with or without a removed comment or style block
- * between them (#414, live F3).
+ * Marks `stripHtml` puts where layout tags stood (#414): control characters
+ * no email text uses, removed from the input first so the source can't
+ * fake one.
  */
-const CELL_END_RE = /<\/t[dh]\s*>/gi;
-// Not when the source already breaks the line there (the usual
-// `</tr>\n<tr>`): that would put a blank line between every row. The
-// lookahead reads only the spaces after one tag, so this stays linear.
-const BLOCK_END_RE =
-  /<\/(?:tr|li|div|h[1-6]|table|ul|ol|blockquote)\s*>(?![ \t]*\r?\n)/gi;
+const MARK = {
+  BR: '\u0001', // a line break, always
+  BLOCK: '\u0002', // ends a line that has text in it
+  PARA: '\u0003', // as BLOCK, then a blank line
+  CELL: '\u0004', // a space between table cells
+  PRE_OPEN: '\u0005',
+  PRE_CLOSE: '\u0006',
+};
+// The marks are control characters on purpose.
+// eslint-disable-next-line no-control-regex
+const LAYOUT_MARK_RE = /[\u0001-\u0006]/g;
 
 /**
- * Removes spaces and tabs at the end of each line (a cell separator before
- * a row's end, or source indentation), in one linear pass.
- * @param {string} text
+ * Block-level elements: a line break where each one opens and closes, as a
+ * browser starts a new line there (#414, fourth live pass N1). Any element
+ * not listed (span, a, b, i, strong, em, font, img, …) is inline, and the
+ * text on either side joins, as it does on screen.
+ */
+const BLOCK_TAGS = new Set([
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'caption',
+  'center',
+  'dd',
+  'details',
+  'dialog',
+  'dir',
+  'div',
+  'dt',
+  'fieldset',
+  'figcaption',
+  'figure',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hgroup',
+  'hr',
+  'legend',
+  'li',
+  'main',
+  'menu',
+  'nav',
+  'section',
+  'summary',
+  'tbody',
+  'tfoot',
+  'thead',
+  'tr',
+]);
+/** Blocks that end with a blank line after them (they open with a line break). */
+const PARA_TAGS = new Set(['p', 'table', 'ul', 'ol', 'dl']);
+
+/**
+ * Every tag with a name, opening or closing: `<…>` with no `<` inside, as
+ * `removeTags` reads it. Each attempt starts at a `<` and stops at the next
+ * `<` or `>`, so this stays linear.
+ */
+const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])[^<>]*>/g;
+
+/** The mark for one tag, or the tag itself (for `removeTags`) if it has none. */
+function layoutMark(tag, slash, rawName) {
+  const name = rawName.toLowerCase();
+  if (name === 'br') return MARK.BR;
+  if (name === 'td' || name === 'th') return MARK.CELL;
+  if (name === 'pre') return slash ? MARK.PRE_CLOSE : MARK.PRE_OPEN;
+  if (PARA_TAGS.has(name)) return slash ? MARK.PARA : MARK.BLOCK;
+  if (BLOCK_TAGS.has(name)) return MARK.BLOCK;
+  return tag;
+}
+
+/** Puts a mark (`MARK`) in place of each layout tag. */
+function markLayout(html) {
+  return html.replace(TAG_RE, layoutMark);
+}
+
+/** Spaces a browser collapses, and the no-break and padding spaces. */
+const LAYOUT_SPACE = new Set([' ', '\t', ' ', ' ', ' ', '　']);
+for (let cp = 0x2000; cp <= 0x200a; cp++) {
+  LAYOUT_SPACE.add(String.fromCharCode(cp));
+}
+
+/** Whether `ch` is one of the `MARK` characters. */
+function isMark(ch) {
+  return ch >= '\u0001' && ch <= '\u0006';
+}
+
+/**
+ * Turns marks and whitespace into the text's line breaks and spaces, as a
+ * browser lays them out (#414, N1), in one linear pass. Each run of marks
+ * and whitespace between two pieces of text becomes:
+ * - line breaks, if a mark or the source breaks the line there: a `<br>`
+ *   always adds one; a block boundary ends a line only if it has text (so
+ *   nested blocks add one, not one each), and `</p>`, `</table>` and lists
+ *   leave a blank line. A line holding only `&nbsp;` counts as text, so an
+ *   `&nbsp;` spacer block keeps paragraphs apart. A run with a mark in it
+ *   ignores the source's own line breaks (`</tr>\r\n<tr>`, cells on
+ *   separate source lines); a run without one keeps them;
+ * - else one space, if it had any space or cell boundary (empty cells,
+ *   `&nbsp;` and indentation collapse);
+ * - else nothing.
+ * Lines therefore carry no leading or trailing spaces. Inside `<pre>`, the
+ * source's spaces and line breaks are kept as they are.
+ * @param {string} text - Tag-free text with marks
  * @returns {string}
  */
-function trimLineEnds(text) {
-  const lines = text.split('\n');
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
-    let end = line.length;
-    // A CRLF line: the CR goes too (cleanBodyText makes every break '\n').
-    if (line[end - 1] === '\r') end--;
-    while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
-    if (end < line.length) lines[n] = line.slice(0, end);
+function layoutText(text) {
+  const source = text.replace(/\r\n?/g, '\n');
+  const n = source.length;
+  let out = '';
+  let pre = 0;
+  // Whether the output's current line has something on it.
+  let lineOpen = false;
+  const inRun = (ch) =>
+    isMark(ch) || (pre === 0 && (ch === '\n' || LAYOUT_SPACE.has(ch)));
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j < n && !inRun(source[j])) j++;
+    if (j > i) {
+      out += source.slice(i, j);
+      lineOpen = source[j - 1] !== '\n';
+    }
+    if (j >= n) break;
+
+    let breaks = 0;
+    let sourceBreaks = 0;
+    let marked = false;
+    let spaced = false;
+    let open = lineOpen;
+    let openedPre = false;
+    let k = j;
+    for (; k < n && inRun(source[k]); k++) {
+      const ch = source[k];
+      if (ch === '\n') {
+        sourceBreaks++;
+      } else if (!isMark(ch)) {
+        spaced = true;
+        // &nbsp; and the like are visible text to a line, unlike spaces.
+        if (ch !== ' ' && ch !== '\t') open = true;
+      } else {
+        marked = true;
+        if (ch === MARK.BR) {
+          breaks++;
+          open = false;
+        } else if (ch === MARK.CELL) {
+          spaced = true;
+        } else {
+          if (open) {
+            breaks++;
+            open = false;
+          }
+          if (ch === MARK.PARA) breaks = Math.max(breaks, 2);
+          if (ch === MARK.PRE_OPEN) {
+            pre++;
+            openedPre = true;
+          } else if (ch === MARK.PRE_CLOSE && pre > 0) {
+            pre--;
+          }
+        }
+      }
+    }
+    if (!marked) breaks = sourceBreaks;
+    if (breaks > 0) {
+      out += breaks > 1 ? '\n\n' : '\n';
+      lineOpen = false;
+    } else if (spaced) {
+      out += ' ';
+      lineOpen = true;
+    }
+    // A browser drops the line break straight after <pre>.
+    if (openedPre && pre > 0 && source[k] === '\n') k++;
+    i = k;
   }
-  return lines.join('\n');
+  return out;
 }
 
 // Invisible characters mailers use as padding (F-16, #370): soft hyphen,

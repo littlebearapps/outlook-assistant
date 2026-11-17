@@ -76,6 +76,22 @@ describe('handleAccessSharedMailbox', () => {
     expect(result._meta.count).toBe(2);
   });
 
+  // #367 follow-up: the `list` preset now fetches hasAttachments; the table
+  // shows it as the 📎 marker after the subject.
+  it('marks messages with attachments in the table', async () => {
+    callGraphAPI.mockResolvedValue({ value: mockMessages });
+
+    const result = await handleAccessSharedMailbox({
+      sharedMailbox: 'shared@company.com',
+    });
+
+    const text = result.content[0].text;
+    const list = callGraphAPI.mock.calls.find((c) => c[4]?.$orderby);
+    expect(list[4].$select.split(',')).toContain('hasAttachments');
+    expect(text).toContain('| 2 | Budget Report Q4 📎 |');
+    expect(text).toContain('| 1 | Team Update |');
+  });
+
   it('should resolve a well-known folder against the shared mailbox endpoint', async () => {
     callGraphAPI
       // resolveFolder → well-known lookup, scoped to the shared mailbox

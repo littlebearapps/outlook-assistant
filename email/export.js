@@ -34,6 +34,7 @@ const {
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { accessError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
+const { readReceivedWindow } = require('../utils/date-filter');
 
 // Export format constants
 const EXPORT_FORMATS = {
@@ -288,6 +289,13 @@ async function handleBatchExportEmails(args) {
   const searchQuery = { ...(args.searchQuery || {}) };
   if (args.query && !searchQuery.subject) {
     searchQuery.subject = args.query;
+  }
+  // An invalid date is refused before anything is created, signed in or
+  // requested, with the same error as search-emails. (#402)
+  const dates = readReceivedWindow(searchQuery, 'searchQuery.');
+  if (dates.error) return dates.error;
+  for (const key of ['receivedAfter', 'receivedBefore']) {
+    if (dates.window[key]) searchQuery[key] = dates.window[key];
   }
   const format = (args.format || EXPORT_FORMATS.MARKDOWN).toLowerCase();
   const includeAttachments = args.includeAttachments === true; // Default false for batch

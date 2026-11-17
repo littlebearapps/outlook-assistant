@@ -75,7 +75,7 @@ params:
   receivedBefore: "2026-02-01"
 ```
 
-Dates use ISO 8601 format (`YYYY-MM-DD` or full `YYYY-MM-DDTHH:MM:SSZ`).
+Dates use ISO 8601 format (`YYYY-MM-DD` or full `YYYY-MM-DDTHH:MM:SSZ`, optionally with an offset such as `+10:00`). An invalid date, or a day that doesn't exist such as `2026-02-30`, is refused with an error rather than ignored, and nothing is searched.
 
 ## Find Unread Emails Only
 

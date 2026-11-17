@@ -27,6 +27,7 @@ const {
   forbiddenError,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
+const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 
 // Upper bound on how many recent messages the client-side fallback scans
 // before giving up. Deliberately DECOUPLED from the requested result count so
@@ -74,16 +75,11 @@ async function handleSearchEmails(args) {
   const subject = args.subject || '';
   const hasAttachments = args.hasAttachments;
   const unreadOnly = args.unreadOnly;
-  const receivedAfter = args.receivedAfter ?? '';
-  const receivedBefore = args.receivedBefore ?? '';
   // Invalid boundaries must not silently turn a narrow search into a broad one.
-  // Reject them before authentication or any mailbox request.
-  try {
-    validDateOrEmpty(receivedAfter, 'receivedAfter');
-    validDateOrEmpty(receivedBefore, 'receivedBefore');
-  } catch (error) {
-    return toolError(error.message);
-  }
+  // Reject them before authentication or any mailbox request. (#400, #402)
+  const dates = readReceivedWindow(args);
+  if (dates.error) return dates.error;
+  const { receivedAfter, receivedBefore } = dates.window;
   const searchAllFolders = args.searchAllFolders || false;
   // `searchExpression` is the accurate name — it's a Microsoft Graph $search
   // expression, not full KQL. `kqlQuery` is retained as a deprecated alias.
@@ -2031,7 +2027,8 @@ function receivedWindowClauses({ receivedAfter, receivedBefore } = {}) {
  * `$orderby=receivedDateTime desc`. Graph allows the sort only when the sorted
  * property leads the filter (otherwise 400 InefficientFilter), so without
  * `receivedAfter` an always-true lower bound stands in. Shared by search-emails
- * (#331) and the export search (#263). An invalid date throws a RangeError.
+ * (#331) and the export search (#263). Callers validate the dates first
+ * (`readReceivedWindow`, #402); an invalid one would throw a RangeError.
  * @param {{receivedAfter?: string, receivedBefore?: string}} window
  * @returns {string[]} - One or two clauses, `receivedDateTime ge …` first
  */
@@ -2045,10 +2042,12 @@ function receivedFirstClauses(window = {}) {
 /**
  * A valid date the window helpers can take, or '' when no boundary was supplied.
  * Never discard an invalid date: that would broaden the requested search.
+ * The handlers refuse one first (`readReceivedWindow`, #402); this is the
+ * same check, kept as a backstop.
  */
 function validDateOrEmpty(value, label) {
   if (value == null || value === '') return '';
-  if (typeof value !== 'string' || Number.isNaN(new Date(value).getTime())) {
+  if (Number.isNaN(parseDateFilter(value))) {
     throw new TypeError(`${label} must be a valid date.`);
   }
   return value;

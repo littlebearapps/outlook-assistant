@@ -228,7 +228,11 @@ async function handleListContacts(args) {
       throw error;
     }
     const contacts = response.value || [];
-    const totalAvailable = response['@odata.count'];
+    // Past the end of the list Graph answers `@odata.count` with `$skip`
+    // itself, not the real total (live F2), so an empty page at an offset
+    // states no total.
+    const pastTheEnd = contacts.length === 0 && skip > 0;
+    const totalAvailable = pastTheEnd ? undefined : response['@odata.count'];
     const hasMore = Boolean(response['@odata.nextLink']);
 
     // A folder ID alone means nothing to the user: name it (#412).
@@ -245,7 +249,9 @@ async function handleListContacts(args) {
         `**Showing**: ${contacts.length} of ${totalAvailable}${skip > 0 ? ` (offset ${skip})` : ''}`
       );
     } else {
-      output.push(`**Showing**: ${contacts.length}`);
+      output.push(
+        `**Showing**: ${contacts.length}${skip > 0 ? ` (offset ${skip})` : ''}`
+      );
     }
     // F-22: surface pagination cue when more results exist so callers
     // know to ask for the next page instead of assuming "Total: 50"
@@ -259,7 +265,7 @@ async function handleListContacts(args) {
       );
     }
     if (contacts.length === 0) {
-      output.push(emptyListNote({ folder, folderLabel, skip, totalAvailable }));
+      output.push(emptyListNote({ folder, folderLabel, skip }));
     }
     output.push('');
 
@@ -312,13 +318,12 @@ async function contactFolderDisplayName(accessToken, folderId) {
 
 /**
  * What an empty contact page means, in words (#412): a page past the end,
- * or a folder (named where known) with no contacts.
+ * or a folder (named where known) with no contacts. No total for a page
+ * past the end: Graph's count there is the offset, not the total.
  */
-function emptyListNote({ folder, folderLabel, skip, totalAvailable }) {
+function emptyListNote({ folder, folderLabel, skip }) {
   if (skip > 0) {
-    return typeof totalAvailable === 'number'
-      ? `No contacts at offset ${skip}: there are ${totalAvailable} in total.`
-      : `No contacts at offset ${skip}.`;
+    return `No contacts at offset ${skip} (past the end of the list).`;
   }
   if (folderLabel) return `No contacts in the folder "${folderLabel}".`;
   if (folder) return `No contacts in the folder with ID \`${folder}\`.`;

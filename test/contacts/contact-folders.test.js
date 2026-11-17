@@ -552,8 +552,51 @@ describe('manage-contact list wording (#412)', () => {
 
     const text = textOf(await run({ action: 'list', skip: 10 }));
 
-    expect(text).toMatch(/No contacts at offset 10: there are 3 in total\./);
+    expect(text).toMatch(
+      /No contacts at offset 10 \(past the end of the list\)\./
+    );
     expect(text).not.toMatch(/No contacts in/);
+  });
+
+  // #412 (live F2): past the end Graph returns `@odata.count` equal to
+  // `$skip`, so a folder of 123 read at skip 500 said "0 of 500" and
+  // "there are 500 in total". The count is not trusted there.
+  it.each([
+    [500, 500],
+    [5, 5],
+    [200, 200],
+  ])(
+    'skip %i past the end (Graph says count %i): no total is stated',
+    async (skip, graphCount) => {
+      graph.callGraphAPI.mockResolvedValue({
+        value: [],
+        '@odata.count': graphCount,
+      });
+
+      const result = await run({ action: 'list', count: 3, skip });
+      const text = textOf(result);
+
+      expect(text).toContain(`**Showing**: 0 (offset ${skip})`);
+      expect(text).toContain(
+        `No contacts at offset ${skip} (past the end of the list).`
+      );
+      expect(text).not.toMatch(/ of \d+/);
+      expect(text).not.toMatch(/in total/);
+      expect(text).not.toMatch(/More available/);
+      expect(result._meta.totalAvailable).toBeUndefined();
+    }
+  );
+
+  it('a page inside the list still shows the total (control)', async () => {
+    graph.callGraphAPI.mockResolvedValue({
+      value: [{ id: 'c1', displayName: 'Ann' }],
+      '@odata.count': 123,
+    });
+
+    const result = await run({ action: 'list', count: 3, skip: 122 });
+
+    expect(textOf(result)).toContain('**Showing**: 1 of 123 (offset 122)');
+    expect(result._meta.totalAvailable).toBe(123);
   });
 
   it.each([

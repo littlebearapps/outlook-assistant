@@ -1092,7 +1092,8 @@ async function runSearchLadder(
         );
         const { secondaryApplied } = narrowedPage;
         let { matched } = narrowedPage;
-        let examined = response.value.length;
+        const firstRead = response.value.length;
+        let examined = firstRead;
         let bothEnds = false;
         // The sorted page is the newest matches, and the other terms are
         // matched locally, so it can miss a match that sits in old mail.
@@ -1161,8 +1162,11 @@ async function runSearchLadder(
             // Whatever lies between the two pages was not read.
             response.hasMore = true;
             response._partialNarrowing = { examined, bothEnds: true };
-          } else if (examined > response.value.length) {
-            // A second page was read, but not provably the oldest.
+          } else if (examined > firstRead) {
+            // A second page was read, but not provably the oldest. Not when
+            // only the first read was narrowed: a read a failed page cut
+            // short (#413) carries no `hasMore`, so its only note is the
+            // failure's, not "more were available" (eighth live pass, R2).
             response.hasMore = true;
             response._partialNarrowing = { examined };
           }

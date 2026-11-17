@@ -1801,3 +1801,92 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     }
   );
 });
+
+describe('a read a failure cut short reads as the failure only (#413 eighth pass)', () => {
+  const failPageWhen = (test, k, error, size) => ({
+    failPage: (_i, params, endpoint) =>
+      test(params, endpoint) ? { page: k, error, size } : null,
+  });
+  const isFrom = (p) => /from\/emailAddress/.test(p.$filter || '');
+  const isSubject = (p) => /contains\(subject/.test(p.$filter || '');
+  // 600 messages: Bob on even days, "Invoice" on even days, and to
+  // me@live.com only every twentieth day, so a page of Bob's or of the
+  // invoices has only some rows (5 of 50) that also match `to`.
+  const SPARSE = Array.from({ length: 600 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: i % 2 === 0 ? `Invoice ${i}` : `Note ${i}`,
+      from: i % 2 === 0 ? 'bob@corp.com' : 'alice@example.com',
+      fromName: i % 2 === 0 ? 'Bob' : 'Alice',
+      to: i % 20 === 0 ? 'me@live.com' : 'other@corp.com',
+    })
+  );
+  const failureNoteOnly = (text) => {
+    expect(text).toContain('A request to Microsoft Graph failed');
+    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('Raise `count`');
+    expect(text).not.toContain('between the two');
+    expect(text).not.toContain('More emails available');
+  };
+
+  test.each([
+    ['500', graphError(500, 'InternalServerError'), 'Run the search again.'],
+    ['400', graphError(400, 'BadRequest'), 'refused a later page'],
+  ])(
+    'from + to, the from read cut short by a %s, some rows matching: only the failure note',
+    async (_n, error, advice) => {
+      const { result, text, meta, ids } = await run(
+        { from: 'bob', to: 'me@live.com', count: 100 },
+        failPageWhen((p) => isFrom(p) && Boolean(p.$orderby), 1, error),
+        SPARSE
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(ids).toEqual(['d580', 'd560', 'd540', 'd520', 'd500']);
+      expect(result._meta.hasMore).toBe(false);
+      expect(meta.incomplete).toBe(true);
+      expect(meta.narrowedCandidates).toBeUndefined();
+      expect(text.match(/Partial coverage/g)).toHaveLength(1);
+      expect(text).toContain(advice);
+      failureNoteOnly(text);
+    }
+  );
+
+  test('to + subject, the subject read cut short, some rows matching: no "more were available" note', async () => {
+    const { result, text, meta, ids } = await run(
+      { to: 'me@live.com', subject: 'invoice', count: 100 },
+      failPageWhen(
+        (p) => isSubject(p) && Boolean(p.$orderby),
+        1,
+        graphError(500, 'InternalServerError')
+      ),
+      SPARSE
+    );
+
+    expect(result.isError).toBeUndefined();
+    // The scan's 25 matches (the newest 500 messages) and the subject
+    // page's 5, merged.
+    expect(ids).toHaveLength(25);
+    expect(ids[0]).toBe('d580');
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.incomplete).toBe(true);
+    expect(meta.narrowedCandidates).toBeUndefined();
+    failureNoteOnly(text);
+    // The failure and the scan's own limit (it really stopped at 500).
+    expect(text.match(/Partial coverage/g)).toHaveLength(2);
+    expect(text).toContain('hitting the 500 scan limit');
+  });
+
+  test('control: a second page read without a failure still says what was not read', async () => {
+    const { result, text } = await run(
+      { from: 'bob', to: 'me@live.com', count: 10 },
+      {},
+      SPARSE
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).toContain('between the two');
+  });
+});

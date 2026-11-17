@@ -84,6 +84,17 @@ describe('handleListRules', () => {
     expect(result.content[0].text).toContain('(Disabled)');
   });
 
+  it('says "Found 1 inbox rule" for one (#376)', async () => {
+    callGraphAPI.mockResolvedValue({ value: [mockRules[0]] });
+    expect((await handleListRules({})).content[0].text).toContain(
+      'Found 1 inbox rule (sorted'
+    );
+    callGraphAPI.mockResolvedValue({ value: [mockRules[0]] });
+    expect(
+      (await handleListRules({ includeDetails: true })).content[0].text
+    ).toContain('Found 1 inbox rule (sorted');
+  });
+
   it('should list rules with details', async () => {
     callGraphAPI.mockResolvedValue({ value: mockRules });
 

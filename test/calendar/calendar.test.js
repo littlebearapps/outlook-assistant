@@ -60,6 +60,14 @@ describe('handleListEvents', () => {
     expect(result.content[0].text).toContain('Sprint Planning');
   });
 
+  it('says "Found 1 event" for one (#376)', async () => {
+    callGraphAPI.mockResolvedValue({ value: [mockEvents[0]] });
+
+    const result = await handleListEvents({});
+
+    expect(result.content[0].text).toContain('Found 1 event:');
+  });
+
   it('should handle empty events', async () => {
     callGraphAPI.mockResolvedValue({ value: [] });
 

@@ -7,7 +7,16 @@ const {
   stripHtml,
   VERBOSITY,
   DEFAULT_LIMITS,
+  countOf,
 } = require('../../utils/response-formatter');
+
+describe('countOf (#376)', () => {
+  test('singular for one, plural otherwise', () => {
+    expect(countOf(1, 'event')).toBe('1 event');
+    expect(countOf(0, 'event')).toBe('0 events');
+    expect(countOf(2, 'inbox rule')).toBe('2 inbox rules');
+  });
+});
 
 describe('stripHtml (CodeQL js/double-escaping, js/incomplete-multi-character-sanitization)', () => {
   test('decodes each entity exactly once', () => {

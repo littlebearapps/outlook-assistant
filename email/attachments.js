@@ -17,6 +17,7 @@ const {
 } = require('../utils/safe-write');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { log } = require('../utils/logger');
+const { countOf } = require('../utils/response-formatter');
 
 const MAX_FILENAME_LENGTH = 200;
 
@@ -103,7 +104,7 @@ async function handleListAttachments(args) {
       content: [
         {
           type: 'text',
-          text: `Found ${response.value.length} attachment(s):\n\n${attachmentList}`,
+          text: `Found ${countOf(response.value.length, 'attachment')}:\n\n${attachmentList}`,
         },
       ],
     };

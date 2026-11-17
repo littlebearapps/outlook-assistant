@@ -555,7 +555,7 @@ describe('handleListAttachments', () => {
 
     const result = await handleListAttachments({ messageId: 'msg-1' });
 
-    expect(result.content[0].text).toContain('2 attachment(s)');
+    expect(result.content[0].text).toContain('Found 2 attachments:');
     expect(result.content[0].text).toContain('report.pdf');
     expect(result.content[0].text).toContain('[inline]');
   });

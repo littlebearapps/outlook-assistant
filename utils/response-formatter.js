@@ -733,8 +733,20 @@ function escapeCSV(value) {
   return str;
 }
 
+/**
+ * "1 event", "2 events": a count with its noun, pluralised with an "s"
+ * (#376: "Found 1 events").
+ * @param {number} count
+ * @param {string} noun - Singular form
+ * @returns {string}
+ */
+function countOf(count, noun) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
 module.exports = {
   VERBOSITY,
+  countOf,
   DEFAULT_LIMITS,
   truncateWithMeta,
   formatEmailMinimal,

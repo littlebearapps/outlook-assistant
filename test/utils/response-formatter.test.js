@@ -1098,3 +1098,78 @@ describe('stripHtml drops non-content markup (#414)', () => {
     expectLinear(make, 20000);
   });
 });
+
+describe('stripHtml decodes every valid character reference (#414, fifth live pass P2)', () => {
+  test.each([
+    [
+      'decimal astral emoji',
+      '&#127945;<b> North Melbourne v Sydney</b>',
+      '🏉 North Melbourne v Sydney',
+    ],
+    ['hex astral emoji', '&#x1F4C5; Date', '📅 Date'],
+    ['decimal BMP', 'caf&#233;', 'café'],
+    ['hex BMP, upper-case X', '&#X2014;', '—'],
+    [
+      'windows-1252 range (as browsers)',
+      'it&#146;s &#150; &#128;5',
+      'it’s – €5',
+    ],
+  ])('%s', (_n, html, text) => {
+    expect(stripHtml(html)).toBe(text);
+  });
+
+  test.each([
+    ['rsquo', '’'],
+    ['lsquo', '‘'],
+    ['rdquo', '”'],
+    ['ldquo', '“'],
+    ['mdash', '—'],
+    ['ndash', '–'],
+    ['hellip', '…'],
+    ['copy', '©'],
+    ['reg', '®'],
+    ['trade', '™'],
+    ['euro', '€'],
+    ['pound', '£'],
+    ['bull', '•'],
+    ['middot', '·'],
+    ['laquo', '«'],
+    ['raquo', '»'],
+    ['times', '×'],
+    ['deg', '°'],
+    ['eacute', 'é'],
+    ['Eacute', 'É'],
+  ])('named &%s;', (name, ch) => {
+    expect(stripHtml(`a&${name};b`)).toBe(`a${ch}b`);
+  });
+
+  test.each([
+    ['out of range', '&#1114112;'],
+    ['a surrogate', '&#xD83C;'],
+    ['NUL', '&#0;'],
+    ['a control character', '&#1;'],
+    ['an unknown name', '&notanentity;'],
+    ['a name in the wrong case', '&COPY;'],
+  ])('%s stays as text', (_n, entity) => {
+    expect(stripHtml(`a ${entity} b`)).toBe(`a ${entity} b`);
+  });
+
+  test('decoded after tag removal: an escaped reference stays text', () => {
+    expect(stripHtml('<p>&amp;#60;b&amp;#62; &amp;rsquo;</p>')).toBe(
+      '&#60;b&#62; &rsquo;'
+    );
+  });
+
+  test('a decoded < never becomes markup', () => {
+    expect(stripHtml('&#60;script&#62;x&#60;/script&#62;')).toBe(
+      '<script>x</script>'
+    );
+  });
+
+  test('many references stay linear', () => {
+    const html = '&#127945;&rsquo;&#x1;&bogus;'.repeat(20000);
+    const started = Date.now();
+    stripHtml(html);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});

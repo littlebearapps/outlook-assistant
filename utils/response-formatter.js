@@ -566,9 +566,158 @@ const HTML_ENTITIES = {
   lrm: '\u200E',
   rlm: '\u200F',
   shy: '\u00AD',
+  // The named references mail commonly uses (#414, fifth live pass P2).
+  // Names are case-sensitive, as in HTML; any other stays as text.
+  ensp: '\u2002',
+  emsp: '\u2003',
+  thinsp: '\u2009',
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  sbquo: '\u201A',
+  rdquo: '\u201D',
+  ldquo: '\u201C',
+  bdquo: '\u201E',
+  lsaquo: '\u2039',
+  rsaquo: '\u203A',
+  laquo: '\u00AB',
+  raquo: '\u00BB',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  minus: '\u2212',
+  hellip: '\u2026',
+  bull: '\u2022',
+  middot: '\u00B7',
+  dagger: '\u2020',
+  Dagger: '\u2021',
+  permil: '\u2030',
+  prime: '\u2032',
+  Prime: '\u2033',
+  copy: '\u00A9',
+  reg: '\u00AE',
+  trade: '\u2122',
+  euro: '\u20AC',
+  pound: '\u00A3',
+  yen: '\u00A5',
+  cent: '\u00A2',
+  curren: '\u00A4',
+  sect: '\u00A7',
+  para: '\u00B6',
+  deg: '\u00B0',
+  plusmn: '\u00B1',
+  times: '\u00D7',
+  divide: '\u00F7',
+  frac12: '\u00BD',
+  frac14: '\u00BC',
+  frac34: '\u00BE',
+  sup1: '\u00B9',
+  sup2: '\u00B2',
+  sup3: '\u00B3',
+  micro: '\u00B5',
+  ordf: '\u00AA',
+  ordm: '\u00BA',
+  iexcl: '\u00A1',
+  iquest: '\u00BF',
+  uml: '\u00A8',
+  acute: '\u00B4',
+  cedil: '\u00B8',
+  macr: '\u00AF',
+  not: '\u00AC',
+  brvbar: '\u00A6',
+  larr: '\u2190',
+  uarr: '\u2191',
+  rarr: '\u2192',
+  darr: '\u2193',
+  harr: '\u2194',
+  hearts: '\u2665',
+  spades: '\u2660',
+  clubs: '\u2663',
+  diams: '\u2666',
+  szlig: '\u00DF',
+  ETH: '\u00D0',
+  eth: '\u00F0',
+  THORN: '\u00DE',
+  thorn: '\u00FE',
+  oelig: '\u0153',
+  OElig: '\u0152',
+  scaron: '\u0161',
+  Scaron: '\u0160',
+  yuml: '\u00FF',
+  Yuml: '\u0178',
+  fnof: '\u0192',
+  circ: '\u02C6',
+  tilde: '\u02DC',
 };
+// Latin-1 letters with an accent, &Agrave; to &yuml;: the base letter and
+// the combining accent, composed.
+const ACCENTS = {
+  grave: ['AEIOUaeiou', '\u0300'],
+  acute: ['AEIOUYaeiouy', '\u0301'],
+  circ: ['AEIOUaeiou', '\u0302'],
+  tilde: ['ANOano', '\u0303'],
+  uml: ['AEIOUaeiou', '\u0308'],
+};
+for (const [accent, [letters, mark]] of Object.entries(ACCENTS)) {
+  for (const letter of letters) {
+    HTML_ENTITIES[letter + accent] = (letter + mark).normalize('NFC');
+  }
+}
+Object.assign(HTML_ENTITIES, {
+  aring: '\u00E5',
+  Aring: '\u00C5',
+  aelig: '\u00E6',
+  AElig: '\u00C6',
+  ccedil: '\u00E7',
+  Ccedil: '\u00C7',
+  oslash: '\u00F8',
+  Oslash: '\u00D8',
+});
+/**
+ * A named reference (a bounded name, looked up in HTML_ENTITIES) or a decimal
+ * or hex numeric one. Each match starts at an `&` and reads a bounded run,
+ * so the replace stays linear.
+ */
 const HTML_ENTITY_RE =
-  /&(?:(nbsp|amp|lt|gt|quot|apos|zwj|zwnj|lrm|rlm|shy)|#(?:[xX]([0-9a-fA-F]{1,6})|(\d{1,7})));/g;
+  /&(?:([a-zA-Z][a-zA-Z0-9]{1,31})|#(?:[xX]([0-9a-fA-F]{1,6})|(\d{1,7})));/g;
+
+/**
+ * What HTML makes of the numeric references &#128; to &#159;: the
+ * windows-1252 characters (&#146; is ’), as every browser shows them. The
+ * five unassigned ones (&#129;, &#141;, &#143;, &#144;, &#157;) are null.
+ */
+const WINDOWS_1252 = [
+  0x20ac,
+  null,
+  0x201a,
+  0x0192,
+  0x201e,
+  0x2026,
+  0x2020,
+  0x2021,
+  0x02c6,
+  0x2030,
+  0x0160,
+  0x2039,
+  0x0152,
+  null,
+  0x017d,
+  null,
+  null,
+  0x2018,
+  0x2019,
+  0x201c,
+  0x201d,
+  0x2022,
+  0x2013,
+  0x2014,
+  0x02dc,
+  0x2122,
+  0x0161,
+  0x203a,
+  0x0153,
+  null,
+  0x017e,
+  0x0178,
+];
 
 /**
  * Removes tags in one linear scan: `<…>` with no `<` inside is dropped
@@ -721,17 +870,24 @@ function removeHiddenMarkup(html) {
 }
 
 /**
- * One entity, decoded: the named ones in HTML_ENTITIES, `&#39;`, and numeric
- * references to invisible padding characters or padding spaces (`&#847;`,
- * `&#x200B;`, `&#8199;`, #370). Any other entity is left as it is.
+ * One entity, decoded (#414, fifth live pass P2): a named one in
+ * HTML_ENTITIES, or any numeric reference to a character text can hold,
+ * astral emoji (`&#127945;`) included, and &#128;–&#159; as windows-1252.
+ * Left as text: unknown names, NUL, the C0 and C1 controls other than tab,
+ * line feed and carriage return (the layout marks are C0 controls, so a
+ * reference can't fake one), surrogates and anything past U+10FFFF.
  */
 function decodeEntity(entity, name, hex, dec) {
-  if (name) return HTML_ENTITIES[name];
-  const cp = hex ? parseInt(hex, 16) : Number(dec);
-  if (cp === 39) return "'";
-  if (cp > 0x10ffff) return entity;
-  const ch = String.fromCodePoint(cp);
-  return INVISIBLE_ONE.test(ch) || PADDING_SPACE.has(cp) ? ch : entity;
+  if (name) {
+    return Object.hasOwn(HTML_ENTITIES, name) ? HTML_ENTITIES[name] : entity;
+  }
+  let cp = hex ? parseInt(hex, 16) : Number(dec);
+  if (cp >= 0x80 && cp <= 0x9f) cp = WINDOWS_1252[cp - 0x80];
+  if (!cp || cp > 0x10ffff) return entity;
+  if (cp >= 0xd800 && cp <= 0xdfff) return entity;
+  const control = cp < 0x20 || cp === 0x7f;
+  if (control && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return entity;
+  return String.fromCodePoint(cp);
 }
 
 /**
@@ -989,11 +1145,6 @@ const INVISIBLE =
 const JOINER = '(?:[\\u200C\\u200D]|\\u034F)';
 // Horizontal spaces, including the no-break and figure spaces padding mixes in.
 const HSPACE = ' \\t\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000';
-// Code points of the padding spaces, decoded from entities with the rest.
-const PADDING_SPACE = new Set([0xa0, 0x202f, 0x205f, 0x3000]);
-for (let cp = 0x2000; cp <= 0x200a; cp++) PADDING_SPACE.add(cp);
-
-const INVISIBLE_ONE = new RegExp(`^${INVISIBLE}$`, 'u');
 // Two or more invisible characters, with any spaces between and after them.
 // The two sets are disjoint and a match can only start on an invisible
 // character, so this stays linear.

@@ -1,3 +1,4 @@
+const { ownError } = require('../../utils/graph-failure');
 const handleListEmails = require('../../email/list');
 const { authRequiredError } = require('../../utils/tool-error');
 const { callGraphAPIPaginated } = require('../../utils/graph-api');
@@ -226,25 +227,36 @@ describe('handleListEmails', () => {
     test('should handle Graph API error', async () => {
       ensureAuthenticated.mockResolvedValue(mockAccessToken);
       resolveFolderPath.mockResolvedValue(WELL_KNOWN_FOLDERS.inbox);
-      callGraphAPIPaginated.mockRejectedValue(new Error('Graph API Error'));
+      callGraphAPIPaginated.mockRejectedValue(
+        Object.assign(
+          new Error(
+            'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+          ),
+          { status: 500, graphCode: 'InternalServerError' }
+        )
+      );
 
       const result = await handleListEmails({});
 
-      expect(result.content[0].text).toBe(
-        'Error listing emails: Graph API Error'
+      // Status and code only, never the Graph body (#408).
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(
+        /^Error listing emails \(500 InternalServerError\)\.\n\nNext step: /
       );
+      expect(result.content[0].text).not.toContain('secret body text');
     });
 
     test('should handle folder resolution error', async () => {
       ensureAuthenticated.mockResolvedValue(mockAccessToken);
       resolveFolderPath.mockRejectedValue(
-        new Error('Folder resolution failed')
+        ownError('Folder "InvalidFolder" not found.')
       );
 
       const result = await handleListEmails({ folder: 'InvalidFolder' });
 
-      expect(result.content[0].text).toBe(
-        'Error listing emails: Folder resolution failed'
+      // The resolver's own text is shown (#408).
+      expect(result.content[0].text).toMatch(
+        /^Error listing emails: Folder "InvalidFolder" not found\./
       );
     });
   });

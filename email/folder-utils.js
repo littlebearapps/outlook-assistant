@@ -3,7 +3,13 @@
  */
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { classifyFailure } = require('../utils/graph-failure');
+const {
+  classifyFailure,
+  localRefusal,
+  isOwnError,
+  shortLabel,
+  ownError,
+} = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
 /**
@@ -98,11 +104,9 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
     log.debug(`Resolved folder "${folderName}" to path: ${path}`);
     return path;
   } catch (error) {
-    // Surface not-found / ambiguity messages verbatim; wrap anything else.
-    if (
-      error.message.includes('not found') ||
-      error.message.includes('ambiguous')
-    ) {
+    // Surface the resolver's own messages (not found, ambiguous) and the
+    // Graph client's refusals verbatim; wrap anything else.
+    if (isOwnError(error) || localRefusal(error)) {
       throw error;
     }
     // A 401 or 403 is not a folder problem, and the `folders` tool would fail
@@ -111,9 +115,11 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
     if (kind === 'auth' || kind === 'forbidden') {
       throw error;
     }
-    throw new Error(
-      `Error resolving folder "${folderName}": ${error.message}. Use the folders tool (action=list) to see available folders.`,
-      { cause: error }
+    // Status and code only: the message can carry a Graph body (#408).
+    const label = shortLabel(error);
+    throw ownError(
+      `Error resolving folder "${folderName}"${label ? ` (${label})` : ''}. Use the folders tool (action=list) to see available folders.`,
+      { cause: error, status: error?.status, graphCode: error?.graphCode }
     );
   }
 }

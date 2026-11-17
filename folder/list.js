@@ -3,8 +3,8 @@
  */
 const { ensureAuthenticated } = require('../auth');
 const { listChildFolders } = require('./resolve');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { graphFailureError, failureReason } = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
 
 /**
@@ -54,11 +54,10 @@ async function handleListFolders(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing folders: ${error.message}`);
+    return graphFailureError(error, 'Error listing folders', {
+      sharedMailbox,
+      refused: 'folder listing',
+    });
   }
 }
 
@@ -123,10 +122,11 @@ async function getAllFoldersHierarchy(
         );
       } catch (error) {
         log.debug(
-          `Error getting child folders for "${folder.displayName}": ${error.message}`
+          `Error getting child folders for "${folder.displayName}": ${redact(error?.message)}`
         );
+        // Status and code only, never the Graph body (#408).
         warnings.push(
-          `Could not list subfolders of "${path}" [id: ${folder.id}]: ${error.message}`
+          `Could not list subfolders of "${path}" [id: ${folder.id}]: ${failureReason(error)}`
         );
         continue;
       }

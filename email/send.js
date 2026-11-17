@@ -10,7 +10,33 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/**
+ * Next steps for the sendMail refusals worth a curated hint (#408). The Graph
+ * body is never shown; a policy block is final, as the server rules say.
+ */
+const SEND_HINTS = {
+  ErrorInvalidRecipients:
+    'Check each recipient address (`get-mail-tips` can validate them), then retry.',
+  ErrorMessageSizeExceeded:
+    'The message is over the size limit: shorten it or remove attachments, then retry.',
+  ErrorQuotaExceeded:
+    'The mailbox is over its storage quota: free space in Outlook, then retry.',
+  ErrorMessageSubmissionBlocked:
+    'Microsoft blocked this account from sending (an outbound-spam or policy block). Report it to the user; do not retry through another tool.',
+  ErrorSendAsDenied:
+    'The account may not send as that address. Report it to the user; do not retry through another tool.',
+};
+
+/** A send may have gone through before a timeout or a server error. */
+const SEND_RETRY_NEXT_STEP =
+  'A timeout or server error can come after the message was sent: check Sent Items (`search-emails` with folder=sent) before retrying.';
+
+/** A 400 on sendMail: the message as sent was refused. */
+const SEND_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the message as sent: check the recipients and content. A policy (DLP) block is final: report it, and do not route around it.';
 
 /**
  * Mail-tip issues that stop a send until the caller passes
@@ -231,11 +257,16 @@ async function handleSendEmail(args) {
       _meta: { mailTips: mailTips.meta },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error sending email: ${error.message}`);
+    return graphFailureError(error, 'Error sending email', {
+      refused: 'send',
+      byCode: SEND_HINTS,
+      byStatus: {
+        400: SEND_REFUSED_NEXT_STEP,
+        404: SEND_REFUSED_NEXT_STEP,
+        413: SEND_HINTS.ErrorMessageSizeExceeded,
+      },
+      uncertainNextStep: SEND_RETRY_NEXT_STEP,
+    });
   }
 }
 

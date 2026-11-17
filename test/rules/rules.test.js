@@ -1,3 +1,4 @@
+const { ownError } = require('../../utils/graph-failure');
 const { handleListRules } = require('../../rules/list');
 const handleCreateRule = require('../../rules/create');
 const handleUpdateRule = require('../../rules/update');
@@ -166,11 +167,21 @@ describe('handleListRules', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 503: {"error":{"code":"ServiceUnavailable","message":"secret body text"}}'
+        ),
+        { status: 503, graphCode: 'ServiceUnavailable' }
+      )
+    );
 
     const result = await handleListRules({});
 
-    expect(result.content[0].text).toBe('Error listing rules: API Error');
+    expect(result.content[0].text).toMatch(
+      /^Error listing rules \(503 ServiceUnavailable\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -384,7 +395,7 @@ describe('handleCreateRule', () => {
   it('should handle target folder not found', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: [] });
     resolveFolder.mockRejectedValue(
-      new Error('Folder "NonExistent" not found.')
+      ownError('Folder "NonExistent" not found.')
     );
 
     const result = await handleCreateRule({
@@ -416,7 +427,7 @@ describe('handleCreateRule', () => {
 
   it('should not create a rule when the only folder is ambiguous', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "Delete" is ambiguous — 2 folders match:')
+      ownError('Folder "Delete" is ambiguous — 2 folders match:')
     );
 
     const result = await handleCreateRule({
@@ -449,7 +460,14 @@ describe('handleCreateRule', () => {
 
   it('should handle API error on create', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: [] });
-    callGraphAPI.mockRejectedValueOnce(new Error('Create failed'));
+    callGraphAPI.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidArgument","message":"secret body text"}}'
+        ),
+        { status: 400, graphCode: 'ErrorInvalidArgument' }
+      )
+    );
 
     const result = await handleCreateRule({
       name: 'Test',
@@ -457,7 +475,13 @@ describe('handleCreateRule', () => {
       markAsRead: true,
     });
 
-    expect(result.content[0].text).toBe('Error creating rule: Create failed');
+    // A 400 body is not echoed; the next step says what to check (#408).
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Error creating rule (400 ErrorInvalidArgument).'
+    );
+    expect(result.content[0].text).toContain('dryRun: true');
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -638,14 +662,24 @@ describe('handleUpdateRule', () => {
 
   it('should handle API error', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
-    callGraphAPI.mockRejectedValueOnce(new Error('Update failed'));
+    callGraphAPI.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateRule({
       ruleName: 'Move newsletters',
       isEnabled: false,
     });
 
-    expect(result.content[0].text).toBe('Error updating rule: Update failed');
+    expect(result.content[0].text).toMatch(
+      /^Error updating rule \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   it('should reject invalid sequence', async () => {
@@ -714,16 +748,25 @@ describe('handleEditRuleSequence', () => {
 
   it('should handle API error', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
-    callGraphAPI.mockRejectedValueOnce(new Error('Update failed'));
+    callGraphAPI.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+        ),
+        { status: 404, graphCode: 'ErrorItemNotFound' }
+      )
+    );
 
     const result = await handleEditRuleSequence({
       ruleName: 'Move newsletters',
       sequence: 5,
     });
 
-    expect(result.content[0].text).toBe(
-      'Error updating rule sequence: Update failed'
+    expect(result.content[0].text).toContain(
+      'Error updating rule sequence (404 ErrorItemNotFound).'
     );
+    expect(result.content[0].text).toContain('action=list');
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -856,10 +899,20 @@ describe('handleDeleteRule', () => {
 
   it('should handle API error', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
-    callGraphAPI.mockRejectedValueOnce(new Error('Delete failed'));
+    callGraphAPI.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleDeleteRule({ ruleName: 'Move newsletters' });
 
-    expect(result.content[0].text).toBe('Error deleting rule: Delete failed');
+    expect(result.content[0].text).toMatch(
+      /^Error deleting rule \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });

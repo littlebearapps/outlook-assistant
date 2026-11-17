@@ -7,8 +7,11 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
 
 /**
  * Important headers to highlight (in order of relevance)
@@ -156,6 +159,18 @@ function formatHeaders(headers, options = {}) {
  * @param {boolean} [args.raw] - Return raw JSON instead of formatted (default: false)
  * @returns {object} - MCP response with headers
  */
+/** Any other failure, by status and code only (#408). */
+function headersFailedError(error, args) {
+  return graphFailureError(error, 'Failed to get email headers', {
+    sharedMailbox: args.sharedMailbox || args.email || null,
+    refused: 'header read',
+    byStatus: {
+      400: FRESH_MESSAGE_ID_NEXT_STEP,
+      404: FRESH_MESSAGE_ID_NEXT_STEP,
+    },
+  });
+}
+
 async function handleGetEmailHeaders(args) {
   const emailId = args.id;
   const groupByType = args.groupByType || false;
@@ -284,22 +299,21 @@ async function handleGetEmailHeaders(args) {
         },
       };
     } catch (error) {
-      log.debug(`Error getting email headers: ${error.message}`);
-
-      if (error.message.includes("doesn't belong to the targeted mailbox")) {
+      if (
+        String(error?.message).includes(
+          "doesn't belong to the targeted mailbox"
+        )
+      ) {
         return toolError(
-          `The email ID seems invalid or doesn't belong to your mailbox.`
+          `The email ID seems invalid or doesn't belong to your mailbox.`,
+          { nextStep: FRESH_MESSAGE_ID_NEXT_STEP }
         );
       }
 
-      return toolError(`Failed to get email headers: ${error.message}`);
+      return headersFailedError(error, args);
     }
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error accessing email: ${error.message}`);
+    return headersFailedError(error, args);
   }
 }
 

@@ -297,8 +297,9 @@ describe('handleUpdateEvent', () => {
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][1]).toBe('GET');
-    expect(result.content[0].text).toMatch(/^Error updating event: /);
-    expect(result.content[0].text).toMatch(/status 404/);
+    expect(result.content[0].text).toMatch(/^Error updating event \(404\)\./);
+    expect(result.content[0].text).toContain('list-events');
+    expect(result.content[0].text).not.toContain('not found');
   });
 
   test('updates body as HTML content', async () => {
@@ -358,15 +359,23 @@ describe('handleUpdateEvent', () => {
 
   test('surfaces Graph API errors to the caller', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockRejectedValue(new Error('Graph API exploded'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
       subject: 'New',
     });
-    expect(result.content[0].text).toBe(
-      'Error updating event: Graph API exploded'
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   test('reports which fields were changed in the success output', async () => {

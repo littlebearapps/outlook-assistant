@@ -107,7 +107,14 @@ describe('target=message includeAttachments (#365)', () => {
   });
 
   test('says so when the attachments could not be read', async () => {
-    mockGraph({ attachmentsError: new Error('Graph 400: bad request') });
+    mockGraph({
+      attachmentsError: Object.assign(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidRequest","message":"secret body text"}}'
+        ),
+        { status: 400, graphCode: 'ErrorInvalidRequest' }
+      ),
+    });
     const result = await handleExportEmail({
       id: MESSAGE.id,
       format: 'json',
@@ -118,8 +125,10 @@ describe('target=message includeAttachments (#365)', () => {
     expect(result.isError).toBeUndefined();
     expect(result._meta.attachmentsSaved).toBe(0);
     // ...but the caller is told the attachments are missing.
-    expect(result._meta.attachmentsError).toMatch(/400/);
+    expect(result._meta.attachmentsError).toBe('400 ErrorInvalidRequest');
     expect(result.content[0].text).toMatch(/attachments were not saved/i);
+    // Status and code only, never the Graph body (#408).
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   test('lists attachments that are not files as skipped', async () => {
@@ -163,7 +172,14 @@ describe('target=messages includeAttachments (#365)', () => {
     expect(ok._meta.attachmentsSaved).toBe(1);
     expect(fs.readdirSync(outDir).some((f) => f.endsWith('.pdf'))).toBe(true);
 
-    mockGraph({ attachmentsError: new Error('Graph 400: bad request') });
+    mockGraph({
+      attachmentsError: Object.assign(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidRequest","message":"secret body text"}}'
+        ),
+        { status: 400, graphCode: 'ErrorInvalidRequest' }
+      ),
+    });
     const bad = await handleBatchExportEmails({
       emailIds: [MESSAGE.id],
       format: 'json',
@@ -172,8 +188,9 @@ describe('target=messages includeAttachments (#365)', () => {
     });
     expect(bad._meta.successful).toBe(1);
     expect(bad._meta.attachmentErrors).toEqual([
-      { emailId: MESSAGE.id, error: expect.stringMatching(/400/) },
+      { emailId: MESSAGE.id, error: '400 ErrorInvalidRequest' },
     ]);
     expect(bad.content[0].text).toMatch(/attachments were not saved/i);
+    expect(bad.content[0].text).not.toContain('secret body text');
   });
 });

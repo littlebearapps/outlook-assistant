@@ -30,8 +30,12 @@ const {
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { accessError } = require('../utils/graph-failure');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 on a conversation read: the ID is likely stale or malformed. */
+const CONVERSATION_ID_NEXT_STEP =
+  'Take a current conversation ID from the conversation listing or `read-email`, then retry.';
 // Note: buildFromFilter/buildToFilter from search.js use OData $filter which causes
 // InefficientFilter on personal accounts with $orderby. Client-side filtering used instead.
 
@@ -240,12 +244,10 @@ async function handleListConversations(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    const denied = accessError(error, sharedMailbox, 'listing');
-    if (denied) return denied;
-    return toolError(`Error listing conversations: ${error.message}`);
+    return graphFailureError(error, 'Error listing conversations', {
+      sharedMailbox,
+      refused: 'listing',
+    });
   }
 }
 
@@ -422,10 +424,11 @@ async function handleGetConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting conversation: ${error.message}`);
+    return graphFailureError(error, 'Error getting conversation', {
+      sharedMailbox,
+      refused: 'read',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 
@@ -767,10 +770,16 @@ async function handleExportConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return toolError(error.message, { nextStep: error.nextStep });
     }
-    return toolError(`Error exporting conversation: ${error.message}`);
+    // Graph failures by status and code; a file-write failure by its errno
+    // code, without the local path (#408).
+    return graphFailureError(error, 'Error exporting conversation', {
+      sharedMailbox,
+      refused: 'export',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 

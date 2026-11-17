@@ -5,7 +5,13 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError, isOwnError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
+const FOLDER_ID_NEXT_STEP =
+  'Use `folders` action=list to find the folder (its full path or ID), then retry.';
+const FOLDER_ID_STEPS = { 400: FOLDER_ID_NEXT_STEP, 404: FOLDER_ID_NEXT_STEP };
 const { log } = require('../utils/logger');
 
 /**
@@ -50,11 +56,11 @@ async function handleCreateFolder(args) {
       ...(result.folderId && { _meta: { folderId: result.folderId } }),
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error creating folder: ${error.message}`);
+    return graphFailureError(error, 'Error creating folder', {
+      sharedMailbox,
+      refused: 'folder creation',
+      byStatus: FOLDER_ID_STEPS,
+    });
   }
 }
 
@@ -77,6 +83,8 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
       try {
         parent = await resolveFolder(accessToken, parentSpec);
       } catch (resolveError) {
+        // A Graph failure goes to the handler, reported by status (#408).
+        if (!isOwnError(resolveError)) throw resolveError;
         return {
           success: false,
           message: `Parent folder could not be resolved: ${resolveError.message}`,

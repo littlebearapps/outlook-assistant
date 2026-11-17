@@ -5,8 +5,27 @@ const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+
+/** Any failure other than a foreign-mailbox ID, by status and code (#408). */
+function markFailedError(error, args, isRead) {
+  return graphFailureError(
+    error,
+    `Failed to mark email as ${isRead ? 'read' : 'unread'}`,
+    {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'update',
+      byStatus: {
+        400: FRESH_MESSAGE_ID_NEXT_STEP,
+        404: FRESH_MESSAGE_ID_NEXT_STEP,
+      },
+    }
+  );
+}
 
 /**
  * Mark email as read handler
@@ -60,29 +79,21 @@ async function handleMarkAsRead(args) {
         ],
       };
     } catch (error) {
-      log.debug(
-        `Error marking email as ${isRead ? 'read' : 'unread'}: ${error.message}`
-      );
-
-      // Improved error handling with more specific messages
-      if (error.message.includes("doesn't belong to the targeted mailbox")) {
+      if (
+        String(error?.message).includes(
+          "doesn't belong to the targeted mailbox"
+        )
+      ) {
         return toolError(
-          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`
-        );
-      } else if (error.message.includes('UNAUTHORIZED')) {
-        return authRequiredError();
-      } else {
-        return toolError(
-          `Failed to mark email as ${isRead ? 'read' : 'unread'}: ${error.message}`
+          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`,
+          { nextStep: FRESH_MESSAGE_ID_NEXT_STEP }
         );
       }
+      // 401/403 by status (#408), never by matching text in the message.
+      return markFailedError(error, args, isRead);
     }
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error accessing email: ${error.message}`);
+    return markFailedError(error, args, isRead);
   }
 }
 

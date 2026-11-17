@@ -16,8 +16,7 @@ const {
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { accessError } = require('../utils/graph-failure');
+const { graphFailureError } = require('../utils/graph-failure');
 
 /** The documented maximum of `count`. */
 const MAX_COUNT = 50;
@@ -131,15 +130,13 @@ async function handleListEmails(args) {
       _meta: meta,
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
     // A 401 or 403 from Graph, on the listing or while resolving the folder,
-    // gets the same error and next step as in a search. (#341)
-    const denied = accessError(error, sharedMailbox, 'listing');
-    if (denied) return denied;
-
-    return toolError(`Error listing emails: ${error.message}`);
+    // gets the same error and next step as in a search (#341); anything else
+    // by status and code only (#408).
+    return graphFailureError(error, 'Error listing emails', {
+      sharedMailbox,
+      refused: 'listing',
+    });
   }
 }
 

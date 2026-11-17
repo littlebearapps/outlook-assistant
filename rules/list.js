@@ -3,7 +3,7 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
 
@@ -29,11 +29,9 @@ async function handleListRules(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing rules: ${error.message}`);
+    return graphFailureError(error, 'Error listing rules', {
+      refused: 'rule listing',
+    });
   }
 }
 

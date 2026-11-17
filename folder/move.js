@@ -5,8 +5,13 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  isOwnError,
+  failureReason,
+} = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
 
 /**
  * Move emails handler
@@ -69,11 +74,10 @@ async function handleMoveEmails(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error moving emails: ${error.message}`);
+    return graphFailureError(error, 'Error moving emails', {
+      sharedMailbox,
+      refused: 'move',
+    });
   }
 }
 
@@ -99,6 +103,8 @@ async function moveEmailsToFolder(
     try {
       target = await resolveFolder(accessToken, targetSpec);
     } catch (resolveError) {
+      // A Graph failure goes to the handler, reported by status (#408).
+      if (!isOwnError(resolveError)) throw resolveError;
       return { success: false, message: resolveError.message };
     }
     const targetFolderId = target.id;
@@ -128,10 +134,11 @@ async function moveEmailsToFolder(
           newId: moved?.id || emailId,
         });
       } catch (error) {
-        log.debug(`Error moving email ${emailId}: ${error.message}`);
+        log.debug(`Error moving email ${emailId}: ${redact(error?.message)}`);
+        // Status and code only, never the Graph body (#408).
         results.failed.push({
           id: emailId,
-          error: error.message,
+          error: failureReason(error),
         });
       }
     }

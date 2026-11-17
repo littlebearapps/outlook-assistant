@@ -17,7 +17,16 @@ const {
   accessError,
   failureDetails,
   failureLabel,
+  graphFailureError,
 } = require('../utils/graph-failure');
+
+/** A 400 or 404 on a contact: the ID is stale or malformed (#408). */
+const CONTACT_ID_NEXT_STEP =
+  'Take a current contact ID from manage-contact action=list or action=search, then retry.';
+const CONTACT_ID_STEPS = {
+  400: CONTACT_ID_NEXT_STEP,
+  404: CONTACT_ID_NEXT_STEP,
+};
 const {
   LIST_FOLDERS_HINT,
   folderIdProblem,
@@ -383,10 +392,9 @@ async function handleSearchContacts(args) {
       _meta: { query, count: contacts.length },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error searching contacts: ${error.message}`);
+    return graphFailureError(error, 'Error searching contacts', {
+      refused: 'contact search',
+    });
   }
 }
 
@@ -423,10 +431,10 @@ async function handleGetContact(args) {
       _meta: { contactId: contact.id },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting contact: ${error.message}`);
+    return graphFailureError(error, 'Error getting contact', {
+      refused: 'contact read',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -514,10 +522,9 @@ async function handleCreateContact(args) {
       _meta: { contactId: contact.id },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error creating contact: ${error.message}`);
+    return graphFailureError(error, 'Error creating contact', {
+      refused: 'contact creation',
+    });
   }
 }
 
@@ -614,10 +621,10 @@ async function handleUpdateContact(args) {
       _meta: { contactId: contact.id, updatedFields },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error updating contact: ${error.message}`);
+    return graphFailureError(error, 'Error updating contact', {
+      refused: 'contact update',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -677,10 +684,10 @@ async function handleDeleteContact(args) {
       _meta: { contactId, deleted: true },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting contact: ${error.message}`);
+    return graphFailureError(error, 'Error deleting contact', {
+      refused: 'contact deletion',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -759,10 +766,9 @@ async function handleSearchPeople(args) {
       _meta: { query, count: people.length },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error searching people: ${error.message}`);
+    return graphFailureError(error, 'Error searching people', {
+      refused: 'people search',
+    });
   }
 }
 

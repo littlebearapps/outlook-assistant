@@ -14,7 +14,8 @@ const {
 const { getEmailFields } = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { failureDetails, graphFailureError } = require('../utils/graph-failure');
 
 /**
  * Extract the mailbox segment (`me` or `users/{address}`) from a delta/
@@ -430,21 +431,22 @@ async function handleListEmailsDelta(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    // Handle expired delta token
-    if (
-      error.message.includes('410') ||
-      error.message.includes('resyncRequired')
-    ) {
+    // Expired delta token, by the Graph status or code, never by text that
+    // happens to contain "410" (#341, #408). The body is never shown.
+    const { status, code } = failureDetails(error);
+    if (status === 410 || /^(resyncRequired|SyncStateNotFound)$/i.test(code)) {
       return toolError(
-        `## Delta Token Expired\n\nThe provided delta token has expired. Please start a new initial sync by calling without a deltaToken.\n\n**Error:** ${error.message}`
+        `## Delta Token Expired\n\nThe provided delta token has expired (${status || code}).`,
+        {
+          nextStep: 'Start a new initial sync by calling without a deltaToken.',
+        }
       );
     }
 
-    return toolError(`Delta sync failed: ${error.message}`);
+    return graphFailureError(error, 'Delta sync failed', {
+      sharedMailbox,
+      refused: 'sync',
+    });
   }
 }
 

@@ -6,7 +6,8 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
 
 /**
  * All available mail tip types from Microsoft Graph API
@@ -287,10 +288,9 @@ async function handleGetMailTips(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting mail tips: ${error.message}`);
+    return graphFailureError(error, 'Error getting mail tips', {
+      refused: 'mail tips request',
+    });
   }
 }
 

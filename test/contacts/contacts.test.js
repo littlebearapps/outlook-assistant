@@ -177,13 +177,21 @@ describe('handleSearchContacts', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Search failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSearchContacts({ query: 'test' });
 
-    expect(result.content[0].text).toBe(
-      'Error searching contacts: Search failed'
+    expect(result.content[0].text).toMatch(
+      /^Error searching contacts \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -213,11 +221,21 @@ describe('handleGetContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Not found'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetContact({ id: 'bad-id' });
 
-    expect(result.content[0].text).toBe('Error getting contact: Not found');
+    expect(result.content[0].text).toMatch(
+      /^Error getting contact \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -302,13 +320,21 @@ describe('handleCreateContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Create failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleCreateContact({ displayName: 'Test' });
 
-    expect(result.content[0].text).toBe(
-      'Error creating contact: Create failed'
+    expect(result.content[0].text).toMatch(
+      /^Error creating contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -351,16 +377,24 @@ describe('handleUpdateContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Update failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateContact({
       id: 'contact-1',
       displayName: 'Test',
     });
 
-    expect(result.content[0].text).toBe(
-      'Error updating contact: Update failed'
+    expect(result.content[0].text).toMatch(
+      /^Error updating contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   describe('every offered field is applied (#366)', () => {
@@ -452,13 +486,21 @@ describe('handleDeleteContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Delete failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleDeleteContact({ id: 'contact-1' });
 
-    expect(result.content[0].text).toBe(
-      'Error deleting contact: Delete failed'
+    expect(result.content[0].text).toMatch(
+      /^Error deleting contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -506,13 +548,21 @@ describe('handleSearchPeople', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('People search failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSearchPeople({ query: 'test' });
 
-    expect(result.content[0].text).toBe(
-      'Error searching people: People search failed'
+    expect(result.content[0].text).toMatch(
+      /^Error searching people \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   describe('$search phrase escaping (#251)', () => {

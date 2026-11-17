@@ -315,6 +315,57 @@ describe('TokenStorage', () => {
       );
     });
 
+    it('does not quote the raw token response when it cannot be parsed (#408)', async () => {
+      const exchangePromise = tokenStorage.exchangeCodeForTokens(mockAuthCode);
+      const mockRes = {
+        statusCode: 200,
+        on: (event, cb) => {
+          if (event === 'data') {
+            cb(Buffer.from('{"access_token":"secret body text"'));
+          }
+          if (event === 'end') cb();
+        },
+      };
+      mockHttpsRequest.callback(mockRes);
+
+      await expect(exchangePromise).rejects.toThrow(
+        'Error processing token response (SyntaxError).'
+      );
+      await expect(exchangePromise).rejects.not.toThrow('secret body text');
+    });
+
+    it('debug-logs only the status and field names of an unparseable response (#408)', async () => {
+      process.env.OUTLOOK_DEBUG = 'true';
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      try {
+        const exchangePromise =
+          tokenStorage.exchangeCodeForTokens(mockAuthCode);
+        const mockRes = {
+          statusCode: 200,
+          on: (event, cb) => {
+            if (event === 'data') {
+              cb(Buffer.from('{"access_token":"eyJsecret.body.text'));
+            }
+            if (event === 'end') cb();
+          },
+        };
+        mockHttpsRequest.callback(mockRes);
+        await expect(exchangePromise).rejects.toThrow();
+
+        const logged = errorSpy.mock.calls
+          .map((c) => c.map(String).join(' '))
+          .join('\n');
+        expect(logged).toContain('200');
+        expect(logged).toContain('access_token');
+        expect(logged).not.toContain('eyJsecret');
+      } finally {
+        delete process.env.OUTLOOK_DEBUG;
+        errorSpy.mockRestore();
+      }
+    });
+
     it('should reject on token exchange API error', async () => {
       const errorResponse = {
         error: 'invalid_grant',

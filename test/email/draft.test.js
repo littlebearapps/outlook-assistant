@@ -139,15 +139,27 @@ describe('action=create', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Bad Request'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidRequest","message":"secret body text"}}'
+        ),
+        { status: 400, graphCode: 'ErrorInvalidRequest' }
+      )
+    );
 
     const result = await handleDraft({
       action: 'create',
       subject: 'Test',
     });
 
-    expect(result.content[0].text).toContain('Error creating draft');
-    expect(result.content[0].text).toContain('Bad Request');
+    // Status and code only, never the Graph body (#408).
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Error creating draft (400 ErrorInvalidRequest).'
+    );
+    expect(result.content[0].text).toContain('Next step:');
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -376,16 +388,45 @@ describe('draft guard: update/send/delete only act on drafts', () => {
     }
   );
 
-  it('passes other lookup errors through unchanged', async () => {
+  it.each([
+    [503, true],
+    [404, false],
+    [429, false],
+  ])(
+    'draft send %i: "check Sent Items" only when it may have gone out (#408)',
+    async (status, sentItems) => {
+      callGraphAPI
+        .mockResolvedValueOnce({
+          id: 'draft-123',
+          isDraft: true,
+          toRecipients: [],
+        })
+        .mockRejectedValueOnce(
+          Object.assign(
+            new Error(`API call failed with status ${status}: {}`),
+            {
+              status,
+            }
+          )
+        );
+
+      const result = await handleDraft({ action: 'send', id: 'draft-123' });
+
+      expect(result.isError).toBe(true);
+      if (sentItems) expect(result.content[0].text).toContain('Sent Items');
+      else expect(result.content[0].text).not.toContain('Sent Items');
+    }
+  );
+
+  it('reports other lookup errors by status, without the body', async () => {
     callGraphAPI.mockRejectedValueOnce(
       new Error('API call failed with status 500: boom')
     );
 
     const result = await handleDraft({ action: 'delete', id: 'draft-123' });
 
-    expect(result.content[0].text).toContain(
-      'Error deleting draft: API call failed with status 500: boom'
-    );
+    expect(result.content[0].text).toContain('Error deleting draft (500).');
+    expect(result.content[0].text).not.toContain('boom');
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
   });
 

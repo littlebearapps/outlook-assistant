@@ -100,14 +100,91 @@ describe('handleSendEmail', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Send failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 503: {"error":{"code":"ServiceUnavailable","message":"secret body text"}}'
+        ),
+        { status: 503, graphCode: 'ServiceUnavailable' }
+      )
+    );
 
     const result = await handleSendEmail({
       to: 'a@b.com',
       subject: 'Test',
       body: 'Test',
     });
-    expect(result.content[0].text).toBe('Error sending email: Send failed');
+    const text = result.content[0].text;
+    expect(text).toMatch(/^Error sending email \(503 ServiceUnavailable\)\./);
+    // A send may have gone through: check Sent Items before a retry (#408).
+    expect(text).toContain('Sent Items');
+    expect(text).not.toContain('secret body text');
+  });
+
+  // #408: "check Sent Items" only where the mail may have gone out.
+  it.each([
+    [502, 'BadGateway', /check Sent Items/],
+    [408, 'RequestTimeout', /check Sent Items/],
+    [429, 'TooManyRequests', /wait a minute/],
+    [404, 'ErrorItemNotFound', /check the recipients/],
+    [413, 'RequestEntityTooLarge', /size limit/],
+    [400, 'ErrorSomethingElse', /policy \(DLP\) block is final/],
+  ])('send %i: the next step fits the failure', async (status, code, step) => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}: {}`), {
+        status,
+        graphCode: code,
+      })
+    );
+
+    const result = await handleSendEmail({
+      to: 'a@b.com',
+      subject: 'Test',
+      body: 'Test',
+    });
+
+    expect(result.content[0].text).toMatch(step);
+    if (status !== 502 && status !== 408) {
+      expect(result.content[0].text).not.toContain('Sent Items');
+    }
+  });
+
+  it('send: a network error says to check Sent Items', async () => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('Network error during API call: reset'), {
+        code: 'ETIMEDOUT',
+      })
+    );
+
+    const result = await handleSendEmail({
+      to: 'a@b.com',
+      subject: 'Test',
+      body: 'Test',
+    });
+
+    expect(result.content[0].text).toMatch(/check Sent Items/);
+  });
+
+  it('gives a curated next step for a known sendMail refusal, without the body', async () => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidRecipients","message":"secret body text"}}'
+        ),
+        { status: 400, graphCode: 'ErrorInvalidRecipients' }
+      )
+    );
+
+    const result = await handleSendEmail({
+      to: 'a@b.com',
+      subject: 'Test',
+      body: 'Test',
+    });
+    const text = result.content[0].text;
+    expect(result.isError).toBe(true);
+    expect(text).toContain('(400 ErrorInvalidRecipients)');
+    expect(text).toContain('Next step: Check each recipient address');
+    expect(text).not.toContain('secret body text');
   });
 });
 
@@ -580,12 +657,22 @@ describe('handleListAttachments', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('List failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+        ),
+        { status: 404, graphCode: 'ErrorItemNotFound' }
+      )
+    );
 
     const result = await handleListAttachments({ messageId: 'msg-1' });
-    expect(result.content[0].text).toBe(
-      'Error listing attachments: List failed'
+    const text = result.content[0].text;
+    expect(text).toMatch(
+      /^Error listing attachments \(404 ErrorItemNotFound\)\./
     );
+    expect(text).toContain('Next step: Take current IDs');
+    expect(text).not.toContain('secret body text');
   });
 });
 
@@ -822,14 +909,40 @@ describe('handleListEmailsDelta', () => {
 
   it('should handle expired delta token', async () => {
     callGraphAPI.mockRejectedValue(
-      new Error('410 resyncRequired: delta token expired')
+      Object.assign(
+        new Error(
+          'API call failed with status 410: {"error":{"code":"SyncStateNotFound","message":"secret body text"}}'
+        ),
+        { status: 410, graphCode: 'SyncStateNotFound' }
+      )
     );
 
     const result = await handleListEmailsDelta({
       deltaToken: 'expired-token',
     });
 
+    expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('Delta Token Expired');
+    expect(result.content[0].text).toContain(
+      'Next step: Start a new initial sync'
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
+  });
+
+  it('reads an expired token from the status, not from "410" in other text', async () => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"message":"410 rows"}}'
+        ),
+        { status: 500 }
+      )
+    );
+
+    const result = await handleListEmailsDelta({ deltaToken: 'some-token' });
+
+    expect(result.content[0].text).not.toContain('Delta Token Expired');
+    expect(result.content[0].text).toMatch(/^Delta sync failed \(500\)\./);
   });
 
   it('should handle auth error', async () => {
@@ -840,10 +953,20 @@ describe('handleListEmailsDelta', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Server error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleListEmailsDelta({});
-    expect(result.content[0].text).toBe('Delta sync failed: Server error');
+    expect(result.content[0].text).toMatch(
+      /^Delta sync failed \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   // #254: `$top` on messages/delta caps the whole sync, not the page; the
@@ -1063,14 +1186,22 @@ describe('handleSearchByMessageId', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Search failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSearchByMessageId({
       messageId: '<msg@example.com>',
     });
-    expect(result.content[0].text).toBe(
-      'Error searching by Message-ID: Search failed'
+    expect(result.content[0].text).toMatch(
+      /^Error searching by Message-ID \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 

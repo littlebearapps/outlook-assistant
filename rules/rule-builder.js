@@ -5,6 +5,16 @@
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { checkRecipientAllowlist } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
+const {
+  failureDetails,
+  isOwnError,
+  ownError,
+  shortLabel,
+} = require('../utils/graph-failure');
+
+/** A forward/redirect the allowlist refuses: final, never routed around. */
+const ALLOWLIST_NEXT_STEP =
+  'Use only allowed recipients, or ask the user to add these to OUTLOOK_ALLOWED_RECIPIENTS.';
 
 const VALID_IMPORTANCE = ['low', 'normal', 'high'];
 const VALID_SENSITIVITY = ['normal', 'personal', 'private', 'confidential'];
@@ -124,24 +134,29 @@ async function resolveRuleFolder(accessToken, folder, label) {
     const resolved = await resolveFolder(accessToken, spec);
     return { folderId: resolved.id };
   } catch (error) {
-    const message = error.message || '';
-    if (message.includes('ambiguous')) {
+    const own = isOwnError(error);
+    const message = own ? error.message : '';
+    if (own && message.includes('ambiguous')) {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
       };
     }
+    const { status } = failureDetails(error);
     if (
-      message.includes('not found') ||
-      message.startsWith('Invalid folder path') ||
-      /status (400|404):/.test(message)
+      (own &&
+        (message.includes('not found') ||
+          message.startsWith('Invalid folder path'))) ||
+      (!own && (status === 400 || status === 404))
     ) {
-      // The resolver's reason follows (an empty path segment, Graph's 400 text);
-      // its own not-found message already carries the action=list guidance.
+      // The resolver's own reason follows (an empty path segment); a Graph
+      // 400/404 by status and code only, never its body (#408). The
+      // resolver's not-found message already carries the action=list guidance.
+      const reason = own ? message : `(${shortLabel(error)})`;
       const hint = message.includes('action=list')
         ? ''
         : ' Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.';
       return {
-        warning: `${label} "${folder}" not found. ${message}${hint}`,
+        warning: `${label} "${folder}" not found. ${reason}${hint}`,
       };
     }
     throw error;
@@ -205,8 +220,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.forwardTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`
+        throw ownError(
+          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.forwardTo = recipients;
@@ -219,8 +235,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.redirectTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`
+        throw ownError(
+          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.redirectTo = recipients;

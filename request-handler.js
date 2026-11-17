@@ -23,6 +23,7 @@ const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
 const { toolError } = require('./utils/tool-error');
+const { isGraphFailure, failureLabel } = require('./utils/graph-failure');
 const { log, withCallContext, formatNoteValue } = require('./utils/logger');
 
 /**
@@ -208,10 +209,12 @@ async function runToolCall(tool, name, args) {
     return { result: await runTool(tool, args) };
   } catch (error) {
     log.debug('Error in tools/call:', error);
-    return {
-      result: toolErrorResult(`Error processing tool call: ${error.message}`),
-      error,
-    };
+    // A Graph failure that escaped its handler: status and code only, never
+    // the response body (#408). Other thrown messages are our own text.
+    const text = isGraphFailure(error)
+      ? `Error processing tool call (${failureLabel(error)}).`
+      : `Error processing tool call: ${error.message}`;
+    return { result: toolErrorResult(text), error };
   }
 }
 

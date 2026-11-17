@@ -8,7 +8,12 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { checkRateLimit, peekRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 404 on a rule: it was deleted or renamed since it was looked up. */
+const RULE_GONE_NEXT_STEP =
+  'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
 const { pickStoredSequence, describeSequence } = require('./sequence');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -93,10 +98,10 @@ async function handleDeleteRule(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting rule: ${error.message}`);
+    return graphFailureError(error, 'Error deleting rule', {
+      refused: 'rule deletion',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 
@@ -194,11 +199,10 @@ async function handleEditRuleSequence(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error updating rule sequence: ${error.message}`);
+    return graphFailureError(error, 'Error updating rule sequence', {
+      refused: 'rule update',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 

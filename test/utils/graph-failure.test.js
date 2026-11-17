@@ -319,7 +319,8 @@ describe('the wait a long 429 asks for (#419, N3)', () => {
   test.each([
     [61, 'asked to wait 61 seconds: wait at least'],
     [89, 'asked to wait 89 seconds: wait at least'],
-    [90, 'asked to wait 90 seconds (about 2 minutes): wait at least'],
+    [90, 'asked to wait 90 seconds: wait at least'],
+    [119, 'asked to wait 119 seconds: wait at least'],
     [120, 'asked to wait 120 seconds (about 2 minutes): wait at least'],
     [150, 'asked to wait 150 seconds (about 3 minutes): wait at least'],
     [600, 'asked to wait 600 seconds (about 10 minutes): wait at least'],
@@ -338,5 +339,42 @@ describe('the wait a long 429 asks for (#419, N3)', () => {
     }).content[0].text;
     expect(text).toContain('asked to wait 120 seconds');
     expect(text).not.toContain('wait a minute');
+  });
+});
+
+describe('batchNextStep with a long 429 and other failures (review)', () => {
+  const { batchNextStep } = require('../../utils/graph-failure');
+  const fail = (status, code, extra = {}) =>
+    Object.assign(new Error(`API call failed with status ${status}: {}`), {
+      status,
+      graphCode: code,
+      ...extra,
+    });
+
+  test('the wait replaces the generic "wait a minute" step', () => {
+    const step = batchNextStep([
+      fail(429, 'TooManyRequests', { retryAfter: 120 }),
+      fail(500, 'InternalServerError'),
+      fail(503, 'ServiceUnavailable'),
+    ]);
+    expect(step).toBe(
+      'Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way.'
+    );
+  });
+
+  test('other steps stay beside the wait', () => {
+    const step = batchNextStep([
+      fail(429, 'TooManyRequests', { retryAfter: 120 }),
+      fail(404, 'ErrorItemNotFound'),
+    ]);
+    expect(step).toContain('asked to wait 120 seconds');
+    expect(step).toContain('It may have been moved or deleted');
+    expect(step).not.toContain('wait a minute');
+  });
+
+  test('without a long 429 the retry step stays (control)', () => {
+    expect(batchNextStep([fail(500, 'InternalServerError')])).toContain(
+      'wait a minute'
+    );
   });
 });

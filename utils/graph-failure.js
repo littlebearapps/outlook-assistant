@@ -187,14 +187,15 @@ function isOwnError(error) {
 const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
 
 /**
- * A Retry-After in words (#419, N3): "61 seconds", "120 seconds (about 2
- * minutes)", "3600 seconds (about an hour)". Under 90 seconds, seconds only;
- * then the nearest minute, or from an hour the nearest hour.
+ * A Retry-After in words (#419, N3): "61 seconds", "90 seconds", "120
+ * seconds (about 2 minutes)", "3600 seconds (about an hour)". Under two
+ * minutes, seconds only (no "about 2 minutes" for 90 seconds); then the
+ * nearest minute, or from an hour the nearest hour.
  * @param {number} seconds - Graph's Retry-After
  * @returns {string}
  */
 function throttleWait(seconds) {
-  if (seconds < 90) return `${seconds} seconds`;
+  if (seconds < 120) return `${seconds} seconds`;
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${seconds} seconds (about ${minutes} minutes)`;
   const hours = Math.round(seconds / 3600);
@@ -408,8 +409,8 @@ function failureParts(
 /**
  * One next step for the failed items of a batch (#420): each failure's step
  * as `graphFailureError` gives it, each step once, in order. Long throttles
- * share one step, with the longest wait Graph asked for. Null when no
- * failure has a step.
+ * share one step, with the longest wait Graph asked for, which replaces the
+ * generic retry step. Null when no failure has a step.
  * @param {unknown[]} errors - The failed items' errors
  * @param {object} [options] - As for `graphFailureError`
  * @returns {string|null}
@@ -424,7 +425,9 @@ function batchNextStep(errors, options = {}) {
       ? longThrottleNextStep(longest)
       : nextStep;
   });
-  const unique = [...new Set(steps.filter(Boolean))];
+  let unique = [...new Set(steps.filter(Boolean))];
+  // With a wait to give, "wait a minute" would contradict it (review).
+  if (longest > 0) unique = unique.filter((step) => step !== RETRY_NEXT_STEP);
   return unique.length > 0 ? unique.join(' ') : null;
 }
 

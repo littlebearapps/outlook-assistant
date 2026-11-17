@@ -1182,9 +1182,26 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
         '<p>This is a long\r\nhard-wrapped paragraph\n   of text.</p>\n<p>Next\nparagraph</p>'
       )
     ).toBe('This is a long hard-wrapped paragraph of text.\n\nNext paragraph');
-    // Text with no tags at all, as some mailers send it.
+  });
+
+  // Wave K review: alerts and cron mail sent as text/html with no markup
+  // lost every line break. A body with no tags reads as plain text.
+  test('a body with no tags keeps its line breaks, as plain text', () => {
     expect(stripHtml('line one\nline two\n\nline three')).toBe(
-      'line one line two line three'
+      'line one\nline two\n\nline three'
+    );
+    expect(
+      stripHtml('CRON: backup\r\nstatus: OK &amp; done\r\n\r\n\r\n\r\nexit 0')
+    ).toBe('CRON: backup\nstatus: OK & done\n\nexit 0');
+    // A comment or a <style> block removed first still leaves no tags.
+    expect(stripHtml('<!-- x -->a\nb')).toBe('a\nb');
+    // "<" that opens no tag is text.
+    expect(stripHtml('if a < b\nthen c')).toBe('if a b\nthen c');
+  });
+
+  test('one tag is enough for the browser rules', () => {
+    expect(stripHtml('line one\nline two<br>line three')).toBe(
+      'line one line two\nline three'
     );
   });
 

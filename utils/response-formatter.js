@@ -904,19 +904,25 @@ function decodeEntity(entity, name, hex, dec) {
  */
 function stripHtml(html) {
   if (!html) return '';
-  const marked = markLayout(
-    removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''))
-  );
+  const visible = removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''));
+  // A body with no tags at all (alerts, cron mail sent as text/html) has
+  // nothing to lay out by: its line breaks are kept, as plain text (review).
+  const plain = !ANY_TAG_RE.test(visible);
+  const marked = markLayout(visible);
   // Line breaks inside <pre> stay as MARK.PRE_NEWLINE through
   // cleanBodyText, so its blank-line tidy can't squeeze them.
   return cleanBodyText(
     layoutText(
-      stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity))
+      stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity)),
+      { keepLineBreaks: plain }
     )
   )
     .replace(PRE_NEWLINE_RE, '\n')
     .trim();
 }
+
+/** Any opening or closing tag, as `removeTags` would remove it. */
+const ANY_TAG_RE = /<\/?[a-zA-Z][^<>]*>/;
 
 /**
  * Marks `stripHtml` puts where layout tags stood (#414): control characters
@@ -1105,10 +1111,13 @@ function bullet(item) {
  * and show as single lines, and `&nbsp;` collapses like a space, so
  * `&nbsp;` indentation and alignment are not kept. Both read well enough
  * as plain text.
+ * With `keepLineBreaks` (a body with no tags), a run's source line breaks
+ * stay line breaks (two or more make one blank line), as in plain text.
  * @param {string} text - Tag-free text with marks
+ * @param {{keepLineBreaks?: boolean}} [options]
  * @returns {string}
  */
-function layoutText(text) {
+function layoutText(text, { keepLineBreaks = false } = {}) {
   const source = text.replace(/\r\n?/g, '\n');
   const n = source.length;
   let out = '';
@@ -1135,6 +1144,7 @@ function layoutText(text) {
     if (j >= n) break;
 
     let breaks = 0;
+    let sourceBreaks = 0;
     let spaced = false;
     let open = lineOpen;
     let openedPre = false;
@@ -1144,6 +1154,7 @@ function layoutText(text) {
       if (!isMark(ch)) {
         // A source line break is a space on screen (P11).
         spaced = true;
+        if (ch === '\n') sourceBreaks++;
         // &nbsp; and the like are visible text to a line, unlike spaces.
         if (ch !== ' ' && ch !== '\t' && ch !== '\n') open = true;
       } else if (ch === MARK.BR) {
@@ -1172,6 +1183,7 @@ function layoutText(text) {
         }
       }
     }
+    if (keepLineBreaks) breaks = Math.max(breaks, sourceBreaks);
     if (breaks > 0) {
       out += breaks > 1 ? '\n\n' : '\n';
       lineOpen = false;

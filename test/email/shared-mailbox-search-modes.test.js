@@ -244,6 +244,7 @@ describe('search-emails list-mode fallthrough — shared-mailbox routing', () =>
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'Inbox/Vendors',
       mailbox: MAILBOX,
+      params: { path: 'folder' },
     });
     expect(callGraphAPIPaginated.mock.calls[0][2]).toBe(
       `users/${MAILBOX}/mailFolders/sub-id/messages`

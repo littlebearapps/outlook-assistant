@@ -14,7 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
-  RULE_FOLDER_NEXT_STEP,
+  ruleFolderNextStep,
   hasAnyCondition,
   hasAnyAction,
 } = require('./rule-builder');
@@ -79,6 +79,7 @@ async function handleCreateRule(args) {
       actions,
       warnings: actWarnings,
       folderErrors,
+      failedFolderParams,
     } = await buildActions(args, accessToken);
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
 
@@ -88,7 +89,7 @@ async function handleCreateRule(args) {
     const folderNotFound = actWarnings.some((w) => w.includes('not found'));
     if (folderNotFound && Object.keys(actions).length === 0) {
       return toolError(folderErrors.join('\n'), {
-        nextStep: RULE_FOLDER_NEXT_STEP,
+        nextStep: ruleFolderNextStep(failedFolderParams),
       });
     }
 

@@ -428,7 +428,35 @@ describe('handleCreateRule', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(
-      'Target folder "Nope" not found.\n\nNext step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.'
+      'Target folder "Nope" not found.\n\nNext step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder`.'
+    );
+  });
+
+  it('the folder step names only the folder parameters that failed (N4)', async () => {
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Nope" not found.', { nextStep: 'List folders.' })
+    );
+
+    callGraphAPI.mockResolvedValueOnce({ value: [] });
+    const copyOnly = await handleCreateRule({
+      name: 'Copy Rule',
+      fromAddresses: 'user@example.com',
+      copyToFolder: 'Nope',
+    });
+    expect(copyOnly.content[0].text).toContain(
+      'Next step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `copyToFolder`.'
+    );
+    expect(copyOnly.content[0].text).not.toContain('moveToFolder');
+
+    callGraphAPI.mockResolvedValueOnce({ value: [] });
+    const both = await handleCreateRule({
+      name: 'Both Rule',
+      fromAddresses: 'user@example.com',
+      moveToFolder: 'Nope',
+      copyToFolder: 'Gone',
+    });
+    expect(both.content[0].text).toContain(
+      'Next step: Nothing was saved. Run `folders` action=list to find the folders, then retry with their paths (e.g. "Parent/Child") or IDs in `moveToFolder` and `copyToFolder`.'
     );
   });
 
@@ -554,6 +582,9 @@ describe('handleUpdateRule', () => {
     expect(result.content[0].text).toContain(
       '\n\nNext step: Nothing was saved.'
     );
+    // Only the parameter passed (N4).
+    expect(result.content[0].text).toContain('or ID in `moveToFolder`.');
+    expect(result.content[0].text).not.toContain('copyToFolder');
     expect(callGraphAPI.mock.calls.some((c) => c[1] === 'PATCH')).toBe(false);
   });
 

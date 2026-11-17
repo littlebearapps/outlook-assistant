@@ -14,7 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
-  RULE_FOLDER_NEXT_STEP,
+  ruleFolderNextStep,
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -110,6 +110,7 @@ async function handleUpdateRule(args) {
       actions,
       warnings: actWarnings,
       folderErrors,
+      failedFolderParams,
     } = await buildActions(args, accessToken);
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
@@ -121,7 +122,7 @@ async function handleUpdateRule(args) {
     const folderNotFound = actWarnings.some((w) => w.includes('not found'));
     if (folderNotFound && Object.keys(actions).length === 0) {
       return toolError(folderErrors.join('\n'), {
-        nextStep: RULE_FOLDER_NEXT_STEP,
+        nextStep: ruleFolderNextStep(failedFolderParams),
       });
     }
 

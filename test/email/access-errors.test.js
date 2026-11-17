@@ -166,6 +166,56 @@ test('resolveFolderPath: a long 429 says how long to wait (#419, N3)', async () 
   });
 });
 
+describe('folder-not-found steps name the folder parameter (#416, N4)', () => {
+  test('resolveFolderPath names `folder` by default', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+      nextStep: expect.stringContaining('or its ID in `folder`.'),
+    });
+  });
+
+  test('search-emails (not delta mode) names `folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    const result = await searchEmails({ folder: 'Projects', subject: 'x' });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('or its ID in `folder`.');
+  });
+
+  test('search-emails groupByConversation names `folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    const result = await searchEmails({
+      folder: 'Projects',
+      groupByConversation: true,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('or its ID in `folder`.');
+  });
+
+  test('a batch export search names `searchQuery.folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-n4-'));
+    try {
+      const result = await handleBatchExportEmails({
+        target: 'messages',
+        searchQuery: { folder: 'Projects', subject: 'x' },
+        outputDir,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(
+        'or its ID in `searchQuery.folder`.'
+      );
+    } finally {
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('search-emails: a plain listing', () => {
   test('401: sign in', async () => {
     failEverything(unauthorised);

@@ -177,14 +177,16 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
  * Async because folder resolution requires API calls.
  * @param {object} args - Tool arguments
  * @param {string} accessToken - Graph API access token
- * @returns {Promise<{ actions: object, warnings: string[] }>}
+ * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[] }>}
  */
 async function buildActions(args, accessToken) {
   const actions = {};
   const warnings = [];
-  // Folders that didn't resolve, without their next steps: a create/update
-  // left with no action shows these and RULE_FOLDER_NEXT_STEP (#416).
+  // Folders that didn't resolve, without their next steps, and their
+  // parameters: a create/update left with no action shows these and
+  // ruleFolderNextStep (#416).
   const folderErrors = [];
+  const failedFolderParams = [];
 
   // Folder-based actions (ID, alias, nested path or name → ID)
   const folderActions = [
@@ -203,6 +205,7 @@ async function buildActions(args, accessToken) {
         actions[param] = folderId;
       } else {
         folderErrors.push(warning);
+        failedFolderParams.push(param);
         warnings.push(`${warning} ${nextStep}`);
       }
     }
@@ -266,7 +269,7 @@ async function buildActions(args, accessToken) {
     actions.assignCategories = parseCommaSeparated(args.assignCategories);
   }
 
-  return { actions, warnings, folderErrors };
+  return { actions, warnings, folderErrors, failedFolderParams };
 }
 
 /** Rule actions that send matching mail to other people. */
@@ -387,11 +390,22 @@ function hasAnyAction(args) {
  * A create/update whose folder action couldn't resolve, leaving no action:
  * refused before any write (#416).
  */
-const RULE_FOLDER_NEXT_STEP =
-  'Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.';
+/**
+ * The next step when a rule's folder action didn't resolve and nothing was
+ * saved (#416), naming only the folder parameters that failed (N4).
+ * @param {string[]} params - e.g. ['moveToFolder']
+ * @returns {string}
+ */
+function ruleFolderNextStep(params) {
+  const both = params.length > 1;
+  const names = params.map((p) => `\`${p}\``).join(' and ');
+  return both
+    ? `Nothing was saved. Run \`folders\` action=list to find the folders, then retry with their paths (e.g. "Parent/Child") or IDs in ${names}.`
+    : `Nothing was saved. Run \`folders\` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in ${names}.`;
+}
 
 module.exports = {
-  RULE_FOLDER_NEXT_STEP,
+  ruleFolderNextStep,
   VALID_IMPORTANCE,
   VALID_SENSITIVITY,
   parseCommaSeparated,

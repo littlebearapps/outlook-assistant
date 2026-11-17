@@ -63,7 +63,7 @@ jest.mock('../../utils/graph-api', () => {
 
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
-const { RULE_FOLDER_NEXT_STEP } = require('../../rules/rule-builder');
+const { ruleFolderNextStep } = require('../../rules/rule-builder');
 const { tokenStorage } = require('../../auth');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -265,7 +265,11 @@ const MUST_SHOW = new Set([
 ]);
 
 /** Steps a handler deliberately shows in place of the resolver's own. */
-const REPLACEMENT_STEPS = [RULE_FOLDER_NEXT_STEP];
+const REPLACEMENT_STEPS = [
+  ruleFolderNextStep(['moveToFolder']),
+  ruleFolderNextStep(['copyToFolder']),
+  ruleFolderNextStep(['moveToFolder', 'copyToFolder']),
+];
 
 const NOT_A_DRAFT_STEP = 'Next step: To send a new message, use `send-email`.';
 

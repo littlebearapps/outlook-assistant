@@ -71,9 +71,16 @@ function scope(endpoint, prefix) {
  * @param {string} accessToken - Access token
  * @param {string} folderName - Folder name to resolve
  * @param {string|null} [mailbox] - Shared mailbox email, or null for the signed-in user
+ * @param {string} [param] - The caller's folder parameter, which a
+ *   folder-not-found next step names (#416, N4)
  * @returns {Promise<string>} - Resolved endpoint path
  */
-async function resolveFolderPath(accessToken, folderName, mailbox = null) {
+async function resolveFolderPath(
+  accessToken,
+  folderName,
+  mailbox = null,
+  param = 'folder'
+) {
   const prefix = buildMailboxPrefix(mailbox);
 
   // Default to inbox if no folder specified
@@ -101,6 +108,7 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
     const resolved = await resolveFolder(accessToken, {
       name: folderName,
       mailbox,
+      params: { path: param },
     });
     const path = `${prefix}/mailFolders/${resolved.id}/messages`;
     log.debug(`Resolved folder "${folderName}" to path: ${path}`);

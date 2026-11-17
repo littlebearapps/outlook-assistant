@@ -673,7 +673,12 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 
   // resolveFolderPath handles well-known names, custom/localized names, nested
   // paths, and raw IDs, scoped to the signed-in user or the shared mailbox.
-  const endpoint = await resolveFolderPath(accessToken, folder, mailbox);
+  const endpoint = await resolveFolderPath(
+    accessToken,
+    folder,
+    mailbox,
+    'searchQuery.folder'
+  );
   const response = await callGraphAPI(
     accessToken,
     'GET',

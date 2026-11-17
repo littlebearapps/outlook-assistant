@@ -71,14 +71,18 @@ describe('stripZeroWidth (F-16)', () => {
     expect(stripZeroWidth(`a\u2060b`)).toBe('ab');
   });
 
-  it('removes HTML decimal entity equivalents', () => {
+  it('removes HTML decimal entity equivalents (HTML bodies)', () => {
     const dirty = 'a&#8203;&#8204;&#8205;&#8206;&#8207;&#8288;&#65279;b';
-    expect(stripZeroWidth(dirty)).toBe('ab');
+    expect(stripHtml(dirty)).toBe('ab');
   });
 
-  it('removes HTML named entity equivalents', () => {
+  it('removes HTML named entity equivalents (HTML bodies)', () => {
     const dirty = 'a&zwj;&zwnj;&lrm;&rlm;b';
-    expect(stripZeroWidth(dirty)).toBe('ab');
+    expect(stripHtml(dirty)).toBe('ab');
+  });
+
+  it('leaves entity text alone: plain text is not HTML', () => {
+    expect(stripZeroWidth('a&#8203;&shy;&#160;b')).toBe('a&#8203;&shy;&#160;b');
   });
 
   it('returns input unchanged when no zero-widths present', () => {
@@ -236,6 +240,92 @@ describe('invisible preheader padding (#370)', () => {
     expect(stripZeroWidth(padding)).toBe('a b');
     expect(stripZeroWidth(mixed)).toBe('a b');
     expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+
+// #370 review follow-ups.
+describe('body cleanup edge cases (#370 review)', () => {
+  const email = (contentType, content, extra = {}) => ({
+    id: 'AAMk-news-2',
+    subject: 'Newsletter',
+    from: { emailAddress: { address: 'news@example.com', name: 'News' } },
+    receivedDateTime: '2026-11-02T12:00:00Z',
+    body: { contentType, content },
+    ...extra,
+  });
+  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
+
+  it('decodes entities once: an escaped entity stays as text', () => {
+    expect(stripHtml('<p>Type &amp;#8203; or &amp;shy; to pad</p>')).toBe(
+      'Type &#8203; or &shy; to pad'
+    );
+  });
+
+  it('does not decode entities in a plain-text body', () => {
+    const text = 'Use &#160; and &shy; and &#8203; in HTML.';
+    expect(bodyOf(formatEmailContent(email('text', text)))).toBe(text);
+  });
+
+  it('keeps the indent of an indented first line in a plain-text body', () => {
+    const text = '\n\n    indented first line\n  second\n\n';
+    expect(bodyOf(formatEmailContent(email('text', text)))).toBe(
+      '    indented first line\n  second'
+    );
+  });
+
+  it.each([
+    ['an HTML body', email('html', `<p>\u034F \u200C \u034F </p>`)],
+    ['a plain-text body', email('text', '\u034F\u00AD\u200B')],
+    ['an empty body', email('text', '')],
+    [
+      'no body, padding-only bodyPreview',
+      { ...email('text', ''), body: undefined, bodyPreview: '\u034F \u200C ' },
+    ],
+  ])('shows "No content" for %s that is all padding', (_label, msg) => {
+    expect(bodyOf(formatEmailContent(msg))).toBe('No content');
+  });
+
+  it('keeps the minimal-verbosity placeholder for a padding-only preview', () => {
+    const result = formatEmailContent(
+      email('text', 'x', { bodyPreview: '\u034F \u200C \u034F' }),
+      VERBOSITY.MINIMAL
+    );
+    expect(bodyOf(result)).toBe('_(Body omitted at minimal verbosity)_');
+  });
+
+  it.each([
+    ['Malayalam chillu (virama + ZWJ) before a space', 'അവന്\u200D വന്നു'],
+    ['Malayalam chillu at the end', 'അവന്\u200D'],
+    ['Devanagari ZWNJ after virama before a space', 'क्\u200C ष'],
+  ])('keeps a joiner that follows a virama: %s', (_label, text) => {
+    expect(stripZeroWidth(text)).toBe(text);
+    expect(bodyOf(formatEmailContent(email('text', text)))).toBe(text);
+  });
+
+  it('still removes padding runs after a combining mark', () => {
+    expect(stripZeroWidth('e\u0301\u200C \u034F\u200C next')).toBe(
+      'e\u0301 next'
+    );
+    expect(stripZeroWidth('word \u200C next')).toBe('word  next');
+  });
+
+  it('cleans the bodyPreview in a full-verbosity list', () => {
+    const msg = email('html', '<p>x</p>', {
+      bodyPreview: `Preview\u034F \u200C \u034F \u200C text`,
+    });
+    const result = formatEmailList([msg], 'inbox', VERBOSITY.FULL);
+    expect(result).toContain('> Preview text');
+    expect(result).not.toMatch(/[\u200B-\u200F]|\u034F/);
+  });
+
+  it('tidies blank lines in linear time', () => {
+    const text = `${'          x\n'.repeat(100000)}`;
+    const started = Date.now();
+    const body = bodyOf(
+      formatEmailContent(email('text', text), VERBOSITY.FULL)
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(body.startsWith('          x\n')).toBe(true);
   });
 });
 

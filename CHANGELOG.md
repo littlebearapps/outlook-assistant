@@ -20,7 +20,11 @@ the `read-email` body budget (#370), and search output is tidier (#367,
 #400). Thanks! Read the upgrade notes if you pass dates in a non-ISO format
 or match on the text of tool errors.
 
-<!-- LIVE-TEST CAVEAT: filled in after the live test -->
+Everything was tested live on a personal Outlook.com account, side by side
+with v3.14.2. The parts that apply only to Microsoft 365 work or school
+accounts (shared-mailbox success paths and their error wording, mail tips
+returned with no warnings, server-side `to` filters) are unit-tested but
+haven't been tested on a Microsoft 365 tenant yet (#334).
 
 ### Upgrade notes
 

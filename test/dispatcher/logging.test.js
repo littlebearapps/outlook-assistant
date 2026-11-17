@@ -141,6 +141,34 @@ describe('default level: one line per tool call', () => {
     expect(lines.join('\n')).not.toMatch(/jane|cannot read|at .*\.js/);
   });
 
+  test('an escaped ownError is a normal tool error with its next step (F5)', async () => {
+    const { ownError } = require('../../utils/graph-failure');
+    const handler = createRequestHandler([
+      {
+        name: 'refuses',
+        handler: () =>
+          Promise.reject(
+            ownError('Shared-mailbox support is turned off.', {
+              nextStep: 'Ask the user to enable it.',
+            })
+          ),
+      },
+    ]);
+    const result = await call(handler, 'refuses', {});
+    expect(result).toEqual({
+      content: [
+        {
+          type: 'text',
+          text: 'Shared-mailbox support is turned off.\n\nNext step: Ask the user to enable it.',
+        },
+      ],
+      isError: true,
+    });
+    expect(stderrLines()).toEqual([
+      expect.stringMatching(/^tool=refuses outcome=isError ms=\d+$/),
+    ]);
+  });
+
   test('appends notes collected during the call', async () => {
     const handler = createRequestHandler(fakeTools());
     await call(handler, 'graphy', {});

@@ -263,6 +263,17 @@ describe('shared-mailbox refusals are shown, not swallowed (#338, #408)', () => 
 
   test('covers the mailbox-taking tools', () => {
     expect(MAILBOX_ACTIONS.length).toBeGreaterThanOrEqual(15);
+    // The five the v3.14.3 live test (F5) saw without a next step.
+    const names = new Set(MAILBOX_ACTIONS.map(([, tool]) => tool.name));
+    for (const name of [
+      'read-email',
+      'attachments',
+      'update-email',
+      'export',
+      'access-shared-mailbox',
+    ]) {
+      expect(names).toContain(name);
+    }
   });
 
   test.each(MAILBOX_ACTIONS)(
@@ -287,6 +298,15 @@ describe('shared-mailbox refusals are shown, not swallowed (#338, #408)', () => 
         label,
         text: expect.stringContaining('Shared-mailbox support is turned off'),
       });
+      // Every tool gives the same next step, not the generic thrown path
+      // (v3.14.3 live test F5).
+      expect({ label, text }).toEqual({
+        label,
+        text: expect.stringContaining(
+          'Next step: Ask the user to enable it as described; do not retry the call'
+        ),
+      });
+      expect(text).not.toContain('Error processing tool call');
       expect(text).not.toContain('wait a minute');
       expect(graphFns().some((fn) => fn.mock.calls.length > 0)).toBe(false);
     }
@@ -314,6 +334,11 @@ describe('shared-mailbox refusals are shown, not swallowed (#338, #408)', () => 
         label,
         text: expect.stringContaining('Invalid mailbox "not-an-address"'),
       });
+      expect({ label, text }).toEqual({
+        label,
+        text: expect.stringContaining('Next step:'),
+      });
+      expect(text).not.toContain('Error processing tool call');
       expect(text).not.toContain('wait a minute');
     }
   );

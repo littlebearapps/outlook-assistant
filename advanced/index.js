@@ -93,7 +93,8 @@ async function handleAccessSharedMailbox(args) {
   try {
     mailboxPrefix = buildMailboxPrefix(sharedMailbox);
   } catch (error) {
-    return toolError(error.message);
+    // An ownError: our own text, with the same next step as every tool.
+    return toolError(error.message, { nextStep: error.nextStep });
   }
   if (mailboxPrefix === 'me') {
     return toolError(

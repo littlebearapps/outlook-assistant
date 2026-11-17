@@ -23,7 +23,11 @@ const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
 const { toolError } = require('./utils/tool-error');
-const { isGraphFailure, failureLabel } = require('./utils/graph-failure');
+const {
+  isGraphFailure,
+  isOwnError,
+  failureLabel,
+} = require('./utils/graph-failure');
 const { log, withCallContext, formatNoteValue } = require('./utils/logger');
 
 /**
@@ -209,6 +213,14 @@ async function runToolCall(tool, name, args) {
     return { result: await runTool(tool, args) };
   } catch (error) {
     log.debug('Error in tools/call:', error);
+    // Our own refusal (`ownError`, e.g. the #338 shared-mailbox opt-in or an
+    // invalid mailbox) is an answer, not a crash: show it with its next step,
+    // the same from every tool, and log it as an error result.
+    if (isOwnError(error)) {
+      return {
+        result: toolError(error.message, { nextStep: error.nextStep }),
+      };
+    }
     // A Graph failure that escaped its handler: status and code only, never
     // the response body (#408). Other thrown messages are our own text.
     const text = isGraphFailure(error)

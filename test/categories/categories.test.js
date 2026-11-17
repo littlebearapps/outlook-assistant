@@ -483,6 +483,20 @@ describe('handleApplyCategory', () => {
       expect(result.content[0].text).toMatch(/"Team" isn't in the master/);
     });
 
+    it('with a shared mailbox, names that list and gives no create advice (#376 review)', async () => {
+      callGraphAPI.mockResolvedValue({ value: [] });
+      const result = await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['Team'],
+        sharedMailbox: 'shared@company.com',
+      });
+      const text = result.content[0].text;
+      expect(text).toContain(
+        '"Team" isn\'t in the master category list of shared@company.com, so Outlook shows it without a colour.'
+      );
+      expect(text).not.toContain('manage-category');
+    });
+
     it("skips the check for remove, and when the list can't be read", async () => {
       callGraphAPI
         .mockResolvedValueOnce({ categories: ['X'] })

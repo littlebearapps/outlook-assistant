@@ -458,9 +458,19 @@ async function handleApplyCategory(args) {
 
     if (notInMasterList.length > 0) {
       const names = notInMasterList.map((n) => `"${n}"`).join(', ');
-      const verb = notInMasterList.length === 1 ? "isn't" : "aren't";
+      const one = notInMasterList.length === 1;
+      const verb = one ? "isn't" : "aren't";
+      const it = one ? 'it' : 'them';
+      // manage-category edits only the signed-in user's list, so the create
+      // advice would be wrong for a shared mailbox (#376 review).
+      const list = mailbox
+        ? `the master category list of ${mailbox}`
+        : 'the master category list';
+      const advice = mailbox
+        ? ''
+        : ` To give ${it} a colour, create ${it} with \`manage-category\` action=create.`;
       output.push(
-        `\n**Note**: ${names} ${verb} in the master category list, so Outlook shows ${notInMasterList.length === 1 ? 'it' : 'them'} without a colour. To give ${notInMasterList.length === 1 ? 'it' : 'them'} a colour, create ${notInMasterList.length === 1 ? 'it' : 'them'} with \`manage-category\` action=create.`
+        `\n**Note**: ${names} ${verb} in ${list}, so Outlook shows ${it} without a colour.${advice}`
       );
     }
 

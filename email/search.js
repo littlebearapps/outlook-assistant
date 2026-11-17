@@ -148,6 +148,15 @@ function isOutage(tally, error, shape) {
 }
 
 /**
+ * A later page Graph refused with a 4xx (not a 408 or 429, which may pass):
+ * the first page passed with the same parameters, so a rerun won't help.
+ */
+function isRefusedPage(error) {
+  const { status } = failureDetails(error);
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/**
  * `callGraphAPIPaginated`, counted in the current search's tally. Every
  * request the ladder makes goes through here. On an outage (isOutage) the
  * whole ladder stops: every later step would fail the same way, each after
@@ -156,9 +165,11 @@ function isOutage(tally, error, shape) {
  * A read of several pages whose later page fails (a `to` scan reads 50 at a
  * time) is not thrown away (#413 R1): each page that answered counts as a
  * success, so the failure is neither "no request succeeded" nor the start of
- * an outage, and the rows read come back with `hasMore` and `_pageFailure`
- * (the error). The tally keeps it as `pageFailure`, so the result is marked
- * incomplete. A 401 or 403 there still stops the search.
+ * an outage, and the rows read come back with `_pageFailure` (the error).
+ * They carry no `hasMore`: what is unread is the failure's, not something a
+ * higher `count` or the other end of the range would reach, so the only note
+ * is the failure's. The tally keeps it as `pageFailure`, so the result is
+ * marked incomplete. A 401 or 403 there still stops the search.
  */
 async function graphPage(...args) {
   const tally = graphTally.getStore();
@@ -182,7 +193,7 @@ async function graphPage(...args) {
     }
     if (read && kind !== 'auth' && kind !== 'forbidden') {
       if (tally) tally.pageFailure = error;
-      return { value: read.value || [], hasMore: true, _pageFailure: error };
+      return { value: read.value || [], _pageFailure: error };
     }
     throw error;
   }
@@ -330,8 +341,13 @@ async function handleSearchEmails(args) {
     // were kept, but the search did not read everything it meant to.
     const info = response?._searchInfo;
     if (tally.pageFailure && info && info.kqlRejected === undefined) {
-      if (!info.incomplete) info.failure = failureLabel(tally.pageFailure);
+      const label = failureLabel(tally.pageFailure);
+      if (!info.incomplete) info.failure = label;
       info.incomplete = true;
+      // A 4xx on a later page won't pass on a rerun: the advice changes.
+      if (info.failure === label && isRefusedPage(tally.pageFailure)) {
+        info.pageRefused = true;
+      }
     }
 
     // A long 429 cut the search short: the note says how long to wait (N3).
@@ -1792,7 +1808,8 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   let rows = first.value || [];
   let scanned = rows.length;
   let pages = 1;
-  let failed = false;
+  // A first read that a failed page cut short (#413 R1).
+  let failed = Boolean(first._pageFailure);
   const kept = narrow(rows);
   let nextLink = first['@odata.nextLink'];
   let more = Boolean(first.hasMore || nextLink);
@@ -1829,6 +1846,7 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     kept.push(...narrow(rows));
     nextLink = next?.['@odata.nextLink'];
     more = Boolean(next?.hasMore || nextLink);
+    if (next?._pageFailure) failed = true;
   }
   // `$search` is newest first: rows past the window's start can't match.
   const crossed = pastWindow(rows);
@@ -2559,6 +2577,9 @@ function incompleteLead(searchInfo) {
  * @returns {string} - A sentence without its full stop
  */
 function rerunAdvice(searchInfo) {
+  if (searchInfo.pageRefused) {
+    return "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
+  }
   return searchInfo.retryAfter
     ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
     : 'Run the search again';

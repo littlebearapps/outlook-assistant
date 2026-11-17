@@ -14,6 +14,8 @@
  * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
  * page `k` (k ≥ 1) of a multi-page read: the error is thrown carrying the
  * pages already read (`partial`), as `callGraphAPIPaginated` does (#413 R1).
+ * `size` sets those pages' length (Graph may return a short page with a
+ * nextLink, which the client follows within the same call).
  * With `opts.select`, rows come back with only the fields named in `$select`
  * (next pages keep the first request's), as Graph returns them.
  */
@@ -159,8 +161,9 @@ function makeGraph(mailbox, opts = {}) {
     const top = endpoint.startsWith('http')
       ? pages.get(endpoint)?.top || 10
       : Number(params.$top) || 10;
-    if (spec && spec.page >= 1 && spec.page * top < out.value.length) {
-      const read = out.value.slice(0, spec.page * top);
+    const size = spec?.size || top;
+    if (spec && spec.page >= 1 && spec.page * size < out.value.length) {
+      const read = out.value.slice(0, spec.page * size);
       throw Object.assign(new Error(spec.error.message), spec.error, {
         partial: { value: read, pages: spec.page },
       });

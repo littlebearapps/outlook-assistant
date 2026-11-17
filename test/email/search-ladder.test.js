@@ -1525,9 +1525,9 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
 // under the partial-coverage wording.
 describe('a later page that fails keeps the pages already read (#413 R1)', () => {
   /** Fail page `k` of every multi-page read matching `test`. */
-  const failPageWhen = (test, k, error) => ({
+  const failPageWhen = (test, k, error, size) => ({
     failPage: (_i, params, endpoint) =>
-      test(params, endpoint) ? { page: k, error } : null,
+      test(params, endpoint) ? { page: k, error, size } : null,
   });
   const isSubject = (p) => /contains\(subject/.test(p.$filter || '');
   const throttled = () =>
@@ -1642,6 +1642,128 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(text).toContain(
       '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.'
     );
+  });
+
+  test.each([
+    [
+      '401',
+      graphError(401, 'InvalidAuthenticationToken'),
+      'Authentication required.',
+    ],
+    [
+      '403',
+      graphError(403, 'ErrorAccessDenied'),
+      'Microsoft Graph refused this search (403 ErrorAccessDenied)',
+    ],
+  ])(
+    'a %s on a later page is an access error, not a partial result',
+    async (_n, error, wording) => {
+      const { result, text } = await run(
+        { to: 'me@live.com', count: 5 },
+        failPageWhen(isScan, 1, error)
+      );
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain(wording);
+      expect(text).not.toContain('Partial coverage');
+    }
+  );
+
+  const REFUSED_PAGE =
+    "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
+
+  test('a 400 on a later page: narrowing advice, not "run it again" (with matches)', async () => {
+    const { result, text, meta } = await run(
+      { to: 'me@live.com', count: 5 },
+      failPageWhen(isScan, 1, graphError(400, 'BadRequest'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+    expect(meta.incomplete).toBe(true);
+    expect(text).toContain(
+      `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest) after 50 messages had been scanned locally, so these results may be incomplete. ${REFUSED_PAGE}.`
+    );
+    expect(text).not.toContain('Run the search again');
+  });
+
+  test('a 400 on a later page: narrowing advice, not "run it again" (no match)', async () => {
+    const { result, text } = await run(
+      { to: 'nobody-at-all', count: 5 },
+      failPageWhen(isScan, 1, graphError(400, 'BadRequest'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toMatch(/^Search incomplete: .*\(400 BadRequest\)/);
+    expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
+      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      `- ${REFUSED_PAGE}`,
+    ]);
+  });
+
+  const onePartialNote = (text) => {
+    expect(text.match(/Partial coverage/g)).toHaveLength(1);
+    expect(text).toContain('A request to Microsoft Graph failed');
+    expect(text).not.toContain('Raise `count`');
+    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('between the two');
+  };
+
+  test('a $search read whose first call stops part-way (count over 50): only the failure note', async () => {
+    const { result, text, meta } = await run(
+      { query: 'invoice', count: 100 },
+      failPageWhen((p) => Boolean(p.$search), 1, graphError(500, 'X'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(50);
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.incomplete).toBe(true);
+    onePartialNote(text);
+  });
+
+  test('a $search follow-up page cut short with no match in the window: not "beyond paging"', async () => {
+    const { result, text, meta } = await run(
+      { query: 'invoice', receivedBefore: day(100), count: 50 },
+      failPageWhen(isNextPage, 1, graphError(500, 'X'), 20)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    expect(meta.searchWindowUnreached).toBeUndefined();
+    expect(text).not.toContain('beyond what `$search` paging can reach');
+    expect(text).toContain('A request to Microsoft Graph failed (500 X)');
+  });
+
+  test('a $search follow-up page cut short with matches in the window: only the failure note', async () => {
+    const { result, text, meta } = await run(
+      { query: 'invoice', receivedBefore: day(2900), count: 50 },
+      failPageWhen(isNextPage, 1, graphError(500, 'X'), 20)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBeGreaterThan(0);
+    expect(meta.incomplete).toBe(true);
+    expect(meta.searchWindowUnreached).toBeUndefined();
+    onePartialNote(text);
+  });
+
+  test('a single-term from + to page cut short: no "other end" read, only the failure note', async () => {
+    const isFrom = (p) => /from\/emailAddress/.test(p.$filter || '');
+    const { result, text, meta, calls } = await run(
+      { from: 'bob', to: 'me@live.com', count: 100 },
+      failPageWhen(
+        (p) => isFrom(p) && Boolean(p.$orderby),
+        1,
+        graphError(500, 'X')
+      )
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(50);
+    expect(meta.incomplete).toBe(true);
+    expect(calls.some((c) => / asc$/.test(c.$orderby || ''))).toBe(false);
+    onePartialNote(text);
   });
 
   test('the scan’s first page failing after the refused lambda: still the #413 error', async () => {

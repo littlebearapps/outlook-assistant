@@ -1063,10 +1063,29 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ).toBe('Code:\n\nif (x) {\n    run();\n}\nAfter');
   });
 
-  it('control characters in the source cannot pose as layout marks (N1)', () => {
-    expect(stripHtml('a\u0001b\u0002c\u0003d\u0004e\u0005f\u0006g')).toBe(
-      'abcdefg'
+  it('a list nested in a list item adds no blank line (review)', () => {
+    expect(
+      stripHtml(
+        '<ul><li>One<ul><li>Sub</li></ul></li><li>Two</li></ul><p>After</p>'
+      )
+    ).toBe('One\nSub\nTwo\n\nAfter');
+    expect(
+      stripHtml(
+        '<ol><li>One<ol><li>Sub<ul><li>Deep</li></ul></li></ol></li><li>Two</li></ol>Next'
+      )
+    ).toBe('One\nSub\nDeep\nTwo\n\nNext');
+  });
+
+  it('keeps the blank lines inside <pre> (review)', () => {
+    expect(stripHtml('<p>Log:</p><pre>a\n\n\n\nb\n   \nc</pre>After')).toBe(
+      'Log:\n\na\n\n\n\nb\n   \nc\nAfter'
     );
+  });
+
+  it('control characters in the source cannot pose as layout marks (N1)', () => {
+    expect(
+      stripHtml('a\u0001b\u0002c\u0003d\u0004e\u0005f\u0006g\u0007h')
+    ).toBe('abcdefgh');
   });
 
   it.each([

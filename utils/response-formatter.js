@@ -751,11 +751,15 @@ function stripHtml(html) {
   const marked = markLayout(
     removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''))
   );
+  // Line breaks inside <pre> stay as MARK.PRE_NEWLINE through
+  // cleanBodyText, so its blank-line tidy can't squeeze them.
   return cleanBodyText(
     layoutText(
       stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity))
     )
-  ).trim();
+  )
+    .replace(PRE_NEWLINE_RE, '\n')
+    .trim();
 }
 
 /**
@@ -770,10 +774,13 @@ const MARK = {
   CELL: '\u0004', // a space between table cells
   PRE_OPEN: '\u0005',
   PRE_CLOSE: '\u0006',
+  PRE_NEWLINE: '\u0007', // a line break inside <pre>, restored last
 };
 // The marks are control characters on purpose.
 // eslint-disable-next-line no-control-regex
-const LAYOUT_MARK_RE = /[\u0001-\u0006]/g;
+const LAYOUT_MARK_RE = /[\u0001-\u0007]/g;
+// eslint-disable-next-line no-control-regex
+const PRE_NEWLINE_RE = /\u0007/g;
 
 /**
  * Block-level elements: a line break where each one opens and closes, as a
@@ -841,9 +848,25 @@ function layoutMark(tag, slash, rawName) {
   return tag;
 }
 
-/** Puts a mark (`MARK`) in place of each layout tag. */
+/**
+ * Puts a mark (`MARK`) in place of each layout tag. A list nested in
+ * another list (inside its `<li>`) closes with a line break, not a blank
+ * line, as browsers give nested lists no margin (review).
+ */
 function markLayout(html) {
-  return html.replace(TAG_RE, layoutMark);
+  let lists = 0;
+  return html.replace(TAG_RE, (tag, slash, rawName) => {
+    const name = rawName.toLowerCase();
+    if (name === 'ul' || name === 'ol') {
+      if (!slash) {
+        lists++;
+        return MARK.BLOCK;
+      }
+      lists = Math.max(0, lists - 1);
+      return lists > 0 ? MARK.BLOCK : MARK.PARA;
+    }
+    return layoutMark(tag, slash, rawName);
+  });
 }
 
 /** Spaces a browser collapses, and the no-break and padding spaces. */
@@ -872,7 +895,13 @@ function isMark(ch) {
  *   `&nbsp;` and indentation collapse);
  * - else nothing.
  * Lines therefore carry no leading or trailing spaces. Inside `<pre>`, the
- * source's spaces and line breaks are kept as they are.
+ * source's spaces and line breaks are kept as they are, blank lines too.
+ *
+ * Deliberately simpler than a browser (review): every `</p>` leaves a blank
+ * line, though Outlook's `<p class=MsoNormal>` paragraphs have no margin
+ * and show as single lines, and `&nbsp;` collapses like a space, so
+ * `&nbsp;` indentation and alignment are not kept. Both read well enough
+ * as plain text.
  * @param {string} text - Tag-free text with marks
  * @returns {string}
  */
@@ -890,7 +919,8 @@ function layoutText(text) {
     let j = i;
     while (j < n && !inRun(source[j])) j++;
     if (j > i) {
-      out += source.slice(i, j);
+      const chunk = source.slice(i, j);
+      out += pre > 0 ? chunk.replace(/\n/g, MARK.PRE_NEWLINE) : chunk;
       lineOpen = source[j - 1] !== '\n';
     }
     if (j >= n) break;

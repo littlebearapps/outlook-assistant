@@ -879,3 +879,32 @@ describe('the other end of a narrowed single-term search is the oldest (#377)', 
     expect(isOld(ids)).toBe(true);
   });
 });
+
+describe('a refused recipient filter is sent once (#376)', () => {
+  const lambdaRequests = (calls) =>
+    calls.filter((c) => /toRecipients\/any/.test(c.$filter || ''));
+
+  test.each([
+    [{ to: 'me@live.com' }],
+    [{ to: 'me@live.com', unreadOnly: true }],
+    [{ to: 'me@live.com', receivedAfter: day(2900) }],
+  ])('%j: one 400, then the local scan', async (args) => {
+    const { text, meta, calls } = await run(args);
+
+    expect(lambdaRequests(calls)).toHaveLength(1);
+    expect(meta.strategiesAttempted).toContain('client-side-to');
+    expect(text).not.toContain('No emails found');
+  });
+
+  test('still sent twice when the requests differ (to + subject)', async () => {
+    const { calls } = await run({ subject: 'invoice', to: 'empresio' });
+    // Combined (subject and to) and single-term-to are different requests.
+    expect(lambdaRequests(calls)).toHaveLength(2);
+  });
+
+  test('where Graph accepts the lambda, one request answers', async () => {
+    const { meta, calls } = await run({ to: 'empresio' }, { lambdaOk: true });
+    expect(lambdaRequests(calls)).toHaveLength(1);
+    expect(meta.strategiesAttempted).toEqual(['combined-search']);
+  });
+});

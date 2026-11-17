@@ -1271,14 +1271,15 @@ async function runSearchLadder(
   // would re-read them and advise raising `count`, which can't reach older
   // mail (#368). With a boolean filter it reads a narrower set, so it runs.
   // A windowed scan a failed page stopped, or that Graph cut short, read the
-  // window's newest messages first, so this step would re-read them and
-  // advise raising `count` next to the failure's own next step (S1r).
+  // window's newest messages first: once it read `count` of them this step
+  // would only re-read them (S1r). Below `count` it is the only read of the
+  // rest, so it runs (#413 O2); its advice then leaves out raising `count`
+  // (`buildNoResultsSuggestions`).
   const windowScanCovers =
     scanState.scanWindowRead &&
     !hasBooleanFilters &&
-    ((scanState.truncated && scanState.candidatesScanned >= maxCount) ||
-      scanState.scanStopped ||
-      scanState.scanCutShort);
+    scanState.candidatesScanned >= maxCount &&
+    (scanState.truncated || scanState.scanStopped || scanState.scanCutShort);
   if (
     (hasBooleanFilters || hasDateFilters) &&
     !scanState.scanComplete &&
@@ -2904,9 +2905,16 @@ function buildNoResultsSuggestions(
   // server-side filter returned — a much weaker basis for "none exists" than
   // the bounded client-side scan, so say so rather than implying otherwise.
   if (searchInfo.narrowedCandidates) {
-    // A read stopped at its cap reads no further for a higher `count`. (#368)
+    // A read stopped at its cap reads no further for a higher `count`
+    // (#368). After a scan a failure stopped or Graph cut short, the failure
+    // has its own next step, so no `count` advice beside it (#413 O2).
     const raise =
-      countAtMax || searchInfo.narrowedCapped ? '' : 'raise `count`, or ';
+      countAtMax ||
+      searchInfo.narrowedCapped ||
+      searchInfo.scanStopped ||
+      searchInfo.scanCutShort
+        ? ''
+        : 'raise `count`, or ';
     const examined = `${searchInfo.narrowedCandidates} message${searchInfo.narrowedCandidates === 1 ? '' : 's'}`;
     let narrowedNote;
     if (searchInfo.narrowedBothEnds) {

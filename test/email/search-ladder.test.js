@@ -2785,3 +2785,104 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
     expect(text).not.toContain('Partial coverage');
   });
 });
+
+// #413 tenth pass, O2: S1r skipped the date-only read after any stopped
+// windowed scan. With `count` above the rows the scan read (100 against one
+// 50-row page), that read was the only one of rows 51..count, so mail there
+// was lost. It now runs unless the scan already read `count` rows; the
+// failure note stays, with no advice to raise `count`.
+describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', () => {
+  // 300 messages, one a day; the recipient only on days 200–249, which are
+  // rows 51–100 newest first.
+  const BOX300 = Array.from({ length: 300 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: `Note ${i}`,
+      to: i >= 200 && i <= 249 ? 'target@empresio.com' : 'me@live.com',
+    })
+  );
+  const isDateOnly = (p) =>
+    p.$orderby &&
+    /^receivedDateTime ge \S+$/.test(p.$filter || '') &&
+    p.$top !== undefined &&
+    !String(p.endpoint).startsWith('NEXT');
+  /** Fail page 2 of the scan (request 1, after the refused lambda) only. */
+  const failScanPage2 = (error) => ({
+    failPage: (n, params) =>
+      n === 1 && isScan(params) ? { page: 1, error } : null,
+  });
+  const LEAD_500 =
+    'Search incomplete: a request to Microsoft Graph failed (500 InternalServerError)';
+  const NOTE_500 =
+    '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.';
+
+  test('count 100, a 500 on the scan’s second page: rows 51–100 are still read', async () => {
+    const { result, text, ids, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 100 },
+      failScanPage2(graphError(500, 'InternalServerError')),
+      BOX300
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(calls.filter(isDateOnly)).toHaveLength(2); // the scan, the re-read
+    expect(ids).toHaveLength(50);
+    expect(ids[0]).toBe('d249');
+    expect(ids[49]).toBe('d200');
+    expect(text).toContain(NOTE_500);
+    expect(text).not.toContain('raise `count`');
+  });
+
+  test('count 100 and no match anywhere: the failure and its next step, no "raise `count`"', async () => {
+    const { result, text, calls } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(0), count: 100 },
+      failScanPage2(graphError(500, 'InternalServerError')),
+      BOX300
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(0);
+    expect(calls.filter(isDateOnly)).toHaveLength(2);
+    expect(text).toContain(LEAD_500);
+    expect(text).toContain('- Run the search again');
+    expect(text).not.toContain('raise `count`');
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('count 30, Graph cut the scan short at 20 rows: the re-read runs, without "raise `count`"', async () => {
+    const inner = makeGraph(BOX300);
+    const calls = [];
+    callGraphAPIPaginated.mockImplementation(async (...a) => {
+      const p = a[3] || {};
+      calls.push(p);
+      const out = await inner(...a);
+      if (isScan(p) && Number(p.$top) === 50) {
+        return { value: out.value.slice(0, 20), hasMore: true };
+      }
+      return out;
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'nobody-at-all',
+      receivedAfter: day(0),
+      count: 30,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    // The scan's 50-row read, then the date-only read of 30.
+    expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([50, 30]);
+    expect(text).toContain('where Graph stopped returning pages');
+    expect(text).not.toContain('raise `count`');
+  });
+
+  test('control: count 50, the scan read 50 rows, so nothing is re-read', async () => {
+    const { calls } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(0), count: 50 },
+      failScanPage2(graphError(500, 'InternalServerError')),
+      BOX300
+    );
+
+    expect(calls).toHaveLength(2);
+  });
+});

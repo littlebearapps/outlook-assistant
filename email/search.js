@@ -1269,11 +1269,15 @@ async function runSearchLadder(
   // already covered the newest `count` messages of that window: this step
   // would re-read them and advise raising `count`, which can't reach older
   // mail (#368). With a boolean filter it reads a narrower set, so it runs.
+  // A windowed scan a failed page stopped, or that Graph cut short, read the
+  // window's newest messages first, so this step would re-read them and
+  // advise raising `count` next to the failure's own next step (S1r).
   const windowScanCovers =
-    scanState.truncated &&
     scanState.scanWindowRead &&
     !hasBooleanFilters &&
-    scanState.candidatesScanned >= maxCount;
+    ((scanState.truncated && scanState.candidatesScanned >= maxCount) ||
+      scanState.scanStopped ||
+      scanState.scanCutShort);
   if (
     (hasBooleanFilters || hasDateFilters) &&
     !scanState.scanComplete &&

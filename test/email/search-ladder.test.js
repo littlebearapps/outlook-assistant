@@ -2625,3 +2625,98 @@ describe('the local-scan note credits the result to every filter, not just `to` 
     expect(text).not.toContain('none matched every filter');
   });
 });
+
+describe('a windowed scan that a failure or Graph stopped: no date-only re-read (#413 ninth pass, S1r)', () => {
+  const isDateOnly = (p) =>
+    p.$orderby &&
+    /^receivedDateTime ge \S+$/.test(p.$filter || '') &&
+    Number(p.$top) < 50;
+  const failScanPage = (k, error) => ({
+    failPage: (_i, params) => (isScan(params) ? { page: k, error } : null),
+  });
+  const throttled = () =>
+    Object.assign(graphError(429, 'TooManyRequests'), { retryAfter: 120 });
+  const onlyTheFailure = (result, text, calls) => {
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(0);
+    expect(calls.some(isDateOnly)).toBe(false);
+    expect(result._meta.searchMetadata.strategiesAttempted).not.toContain(
+      'boolean-filters-only'
+    );
+    expect(text).not.toContain('raise `count`');
+    expect(text).not.toContain('applied locally to the');
+    expect(text).toContain('before a failed request stopped the scan');
+  };
+
+  test.each([
+    ['500', graphError(500, 'InternalServerError'), '- Run the search again'],
+    ['400', graphError(400, 'BadRequest'), 'narrow'],
+    ['429', throttled(), 'wait at least that long'],
+  ])(
+    'the live repro (%s on the scan’s second page, count 5): the failure and its next step only',
+    async (_n, error, next) => {
+      const { result, text, calls } = await run(
+        { to: 'nobody-at-all', receivedAfter: day(2000), count: 5 },
+        failScanPage(1, error)
+      );
+
+      onlyTheFailure(result, text, calls);
+      expect(text).toContain(next);
+      // The refused lambda, then the scan: nothing re-read.
+      expect(calls).toHaveLength(2);
+    }
+  );
+
+  test('count 50: the same 50 rows are not read again', async () => {
+    const { result, text, calls } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(2000), count: 50 },
+      failScanPage(1, graphError(500, 'InternalServerError'))
+    );
+
+    onlyTheFailure(result, text, calls);
+    expect(text).not.toContain('set `receivedBefore`');
+  });
+
+  test('a scan Graph cut short (repeated nextLink): no date-only re-read', async () => {
+    const inner = makeGraph(BOX);
+    const calls = [];
+    callGraphAPIPaginated.mockImplementation(async (...a) => {
+      const p = a[3] || {};
+      calls.push(p);
+      const out = await inner(...a);
+      if (isScan(p) && Number(p.$top) === 50) {
+        return { value: out.value.slice(0, 40), hasMore: true };
+      }
+      return out;
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'nobody-at-all',
+      receivedAfter: day(2000),
+      count: 5,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(calls.some(isDateOnly)).toBe(false);
+    expect(text).toContain('where Graph stopped returning pages');
+    expect(text).not.toContain('raise `count`');
+    expect(text).not.toContain('applied locally to the');
+  });
+
+  test('control: with a boolean filter the narrower date-only read still runs', async () => {
+    const { calls } = await run(
+      {
+        to: 'nobody-at-all',
+        unreadOnly: true,
+        receivedAfter: day(2000),
+        count: 5,
+      },
+      failScanPage(1, graphError(500, 'InternalServerError'))
+    );
+
+    expect(calls.some((c) => /isRead eq false/.test(c.$filter || ''))).toBe(
+      true
+    );
+  });
+});

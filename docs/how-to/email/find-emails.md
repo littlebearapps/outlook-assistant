@@ -38,6 +38,12 @@ params:
   from: "Sarah"
 ```
 
+`from` and `to` read the value in one of three ways (v3.14.3):
+
+- **A domain** starts with `@` or is shaped like a hostname (`@company.com`, `company.com`), and matches any address containing it, subdomains included (`someone@mail.company.com`).
+- **An address** (`sarah@company.com`) matches that address exactly (for `to` on a personal account, any recipient address containing it).
+- **Anything else is a name**, matched against the display name or the address, dots and spaces included (`J. Smith`, `Acme Co.`).
+
 ## Search by Subject
 
 > "Find emails about the quarterly report"
@@ -146,7 +152,7 @@ params:
 
 > **Personal accounts**: Free-text `query` searches use Microsoft's `$search` API, which has limited support on personal Outlook.com accounts. Use structured filters (`subject`, `receivedAfter`, `hasAttachments`) for the most reliable results in any folder. These use `$filter` which works consistently across both personal and work accounts.
 >
-> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched.
+> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set an earlier `receivedBefore` or name a `folder`, or raise the setting.
 
 ## Search Across All Folders
 
@@ -238,6 +244,10 @@ Delta sync is useful for inbox monitoring workflows, audit trails, and notificat
 | `searchExpression` | Raw Graph `$search` expression for advanced queries (formerly `kqlQuery`) — see the [KQL Search Reference](../advanced/kql-search-reference.md) for personal-account support | `"subject:\"quarterly report\""` |
 | `outputVerbosity` | Detail level: minimal, standard, full | `"minimal"` |
 | `sharedMailbox` | Search a shared mailbox instead of your own (alias `email`; opt-in, work/school only) | `"support@company.com"` |
+
+## When a Search Is Incomplete
+
+If a request to Microsoft Graph fails part-way, the search keeps what it had already read and marks the result partial: a **Partial coverage** note says how many messages were checked, and an empty result starts `Search incomplete:` instead of claiming nothing matches (v3.14.3). Run the search again, after any wait the note names. If no request succeeded, the result is an error that says nothing was searched, with a `Next step`. See [Troubleshooting](../../troubleshooting.md) for each message.
 
 ## Tips
 

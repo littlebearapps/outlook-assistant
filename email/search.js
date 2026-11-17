@@ -1416,12 +1416,16 @@ async function runSearchLadder(
           truncated: scanState.truncated,
           ...(scanState.scanStopped && { scanStopped: true }),
           ...(scanState.scanComplete && { scanComplete: true }),
+          ...(scanState.scanExact && { scanExact: true }),
+          ...(scanState.scanCutShort && { scanCutShort: true }),
+          ...(scanState.scanWindowRead && { scanWindowRead: true }),
         }),
         // A local narrowing pass that matched nothing looked only at the page
         // the winning filter returned, so say how much that was (#229). Not
-        // after a scan that read everything in scope: that settles it.
+        // after a scan that read everything in scope and matched every
+        // filter exactly: that settles it.
         ...(scanState.narrowedCandidates !== undefined &&
-          !scanState.scanComplete && {
+          !scanState.scanExact && {
             narrowedCandidates: scanState.narrowedCandidates,
             ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
             ...(scanState.narrowedOldestOnly &&
@@ -2224,6 +2228,7 @@ async function fetchRecentCandidates(
       ? { ...params, $filter: receivedFirstClauses(window).join(' and ') }
       : null;
   let response;
+  let windowRead = false;
   if (windowed) {
     try {
       response = await graphPage(
@@ -2233,6 +2238,7 @@ async function fetchRecentCandidates(
         windowed,
         scanLimit
       );
+      windowRead = true;
     } catch (error) {
       // A failure is a failure; only a refusal falls back to the old scan.
       if (classifyFailure(error) !== 'refusal') throw error;
@@ -2252,6 +2258,11 @@ async function fetchRecentCandidates(
     truncated: messages.length >= scanLimit,
     // A later page failed: the pages before it were read (#413 R1).
     stoppedBy: response._pageFailure || null,
+    // Graph had more but the read stopped short of the budget (a repeated
+    // nextLink): the scan did not reach the end either.
+    cutShort: messages.length < scanLimit && hadMore(response),
+    // The date window went to Graph, so every row read is inside it.
+    windowRead,
   };
 }
 
@@ -2315,13 +2326,19 @@ async function runClientSideFallback(
   kind,
   scanState
 ) {
-  const { messages, candidatesScanned, truncated, stoppedBy } =
-    await fetchRecentCandidates(
-      accessToken,
-      endpoint,
-      CLIENT_SCAN_LIMIT,
-      filterTerms
-    );
+  const {
+    messages,
+    candidatesScanned,
+    truncated,
+    stoppedBy,
+    cutShort,
+    windowRead,
+  } = await fetchRecentCandidates(
+    accessToken,
+    endpoint,
+    CLIENT_SCAN_LIMIT,
+    filterTerms
+  );
   // A later page failed: the matches in the pages read are kept, and the
   // search is incomplete, whatever kind of failure stopped it (#413 R1).
   const scanStopped = Boolean(stoppedBy);
@@ -2340,9 +2357,20 @@ async function runClientSideFallback(
     scanState.truncated = truncated;
     scanState.scanStopped = scanStopped;
     // Every message in scope (the date window, or the whole mailbox) was
-    // read and every filter applied to it: nothing a later step reads can
-    // match (eighth live pass, S1).
-    scanState.scanComplete = !truncated && !scanStopped;
+    // read and every filter applied to it: a later step would only re-read
+    // part of it (eighth live pass, S1).
+    scanState.scanComplete = !truncated && !scanStopped && !cutShort;
+    if (cutShort) scanState.scanCutShort = true;
+    scanState.scanWindowRead = windowRead;
+    // Whether that settles it: only when every filter is matched locally at
+    // least as broadly as Graph would match it. `to`: Graph's filter reads
+    // toRecipients only, as an address `eq`/`contains` or a name
+    // `contains`; the local test is a substring of either, so it misses
+    // nothing Graph would match. `from` and `subject` mirror their
+    // filters; `hasAttachments`, `unreadOnly` and the dates are the same
+    // fields. `query` is not: `$search` reads the whole body, the local
+    // matcher only the subject, preview and sender (wave N review).
+    scanState.scanExact = scanState.scanComplete && !searchTerms.query;
     // The scan read its candidates, so this term really was matched
     // locally; a scan that failed is never reported as one (#413).
     scanState.locallyMatched = [...(scanState.locallyMatched || []), kind];
@@ -2673,7 +2701,9 @@ function buildNoResultsSuggestions(
   // (`incompleteLead`) already says a match may exist, so it adds no scope
   // line of its own.
   const partialCoverage = Boolean(
-    searchInfo.truncated || searchInfo.narrowedCandidates
+    searchInfo.truncated ||
+    searchInfo.narrowedCandidates ||
+    searchInfo.scanCutShort
   );
   // A `searchExpression` answered by `$search` alone never reached Deleted
   // Items or Junk Email, so it is not proof of absence either. (#333)
@@ -2681,10 +2711,14 @@ function buildNoResultsSuggestions(
     Boolean(filters.kqlQuery) && !strategies.includes('raw-kql-translated');
   // A local scan read every message in the date window and matched none:
   // absence is proven for the window, not for the mailbox (S1).
+  // Only when every filter was matched exactly (`scanExact`): a `query`
+  // checked locally saw the subject, preview and sender, not the body.
   const dates = searchInfo.filterTerms || {};
   const windowChecked =
-    Boolean(searchInfo.scanComplete) &&
+    Boolean(searchInfo.scanExact) &&
     Boolean(dates.receivedAfter || dates.receivedBefore);
+  const bodyUnchecked =
+    Boolean(searchInfo.scanComplete) && !searchInfo.scanExact;
   if (searchInfo.kqlRejected !== undefined) {
     // Graph refused the expression itself, so no mail was searched at all.
     // Graph's reason may end its own sentence: no second full stop (#417).
@@ -2699,6 +2733,10 @@ function buildNoResultsSuggestions(
     );
   } else if (searchAllFolders && searchInfo.incomplete) {
     // Nothing to add to the lead: all folders were tried.
+  } else if (searchAllFolders && bodyUnchecked) {
+    suggestions.push(
+      'All folders were searched, but `query` was matched locally against the subject, preview and sender only, so a match only in a message body may still exist'
+    );
   } else if (searchAllFolders && windowChecked) {
     suggestions.push(
       'All folders were searched and every message in the date window was checked, so no message in that window matches these filters'
@@ -2734,15 +2772,26 @@ function buildNoResultsSuggestions(
   if (localTerms.length > 0) {
     const fields = localTerms.map((t) => `\`${t}\``).join(', ');
     let note = `${fields} was matched locally after the server-side filter came back empty`;
-    const where = windowChecked ? ' in the date window' : '';
+    // The count is the window's only when the window went to Graph; a
+    // refused one fell back to recent mail, the whole mailbox here.
+    const where =
+      searchInfo.scanWindowRead && (dates.receivedAfter || dates.receivedBefore)
+        ? ' in the date window'
+        : '';
+    const what = bodyUnchecked
+      ? `the subject, preview and sender of all ${searchInfo.candidatesScanned} messages${where}`
+      : `all ${searchInfo.candidatesScanned} messages${where}`;
     if (searchInfo.scanComplete && !searchInfo.candidatesScanned) {
       note += ` — there were no messages${where} to check`;
     } else if (searchInfo.scanComplete) {
       // Every message in scope was read: say so, not "recent messages" (S1).
-      note += ` — all ${searchInfo.candidatesScanned} messages${where} were checked, and none matched`;
+      note += ` — ${what} were checked, and none matched`;
     } else if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
-      if (searchInfo.scanStopped) {
+      if (searchInfo.scanCutShort) {
+        note +=
+          ', where Graph stopped returning pages, so older matches were not seen';
+      } else if (searchInfo.scanStopped) {
         note += ' before a failed request stopped the scan';
       } else if (searchInfo.truncated) {
         note += `, hitting the ${searchInfo.scanLimit} scan limit, so older matches were not seen (${earlierBeforeAdvice(searchInfo.filterTerms)} to reach them)`;
@@ -2917,6 +2966,11 @@ function formatSearchResults(
         scanLimit: response._searchInfo.scanLimit,
         truncated: response._searchInfo.truncated,
       }),
+      // A scan that read everything but matched `query` without the body,
+      // or that Graph stopped short, does not prove absence (wave N review).
+      ...(((response._searchInfo.scanComplete &&
+        !response._searchInfo.scanExact) ||
+        response._searchInfo.scanCutShort) && { partialCoverage: true }),
     };
   }
 

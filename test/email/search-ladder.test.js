@@ -2139,3 +2139,136 @@ describe('a narrowing read stopped by a failed follow-up page reads as the failu
     noMoreNotes(text);
   });
 });
+
+describe('a complete scan settles only the filters it matches exactly (#413 wave N review)', () => {
+  const WINDOW_NONE =
+    'every message in the date window was checked, so no message in that window matches these filters';
+  const BODY_ONLY =
+    'All folders were searched, but `query` was matched locally against the subject, preview and sender only, so a match only in a message body may still exist';
+
+  test.each([
+    ['to (a label)', { to: 'nobody-at-all' }],
+    ['to (a name)', { to: 'Nobody' }],
+    ['to (an address)', { to: 'x@nowhere.example' }],
+    ['to (a domain)', { to: 'nowhere.example' }],
+    ['to + from', { to: 'nobody-at-all', from: 'bob' }],
+    ['to + subject', { to: 'nobody-at-all', subject: 'invoice' }],
+    ['to + hasAttachments', { to: 'nobody-at-all', hasAttachments: true }],
+    ['to + unreadOnly', { to: 'nobody-at-all', unreadOnly: true }],
+  ])(
+    '%s, the whole window scanned: definitive for the window',
+    async (_n, args) => {
+      const { result, text, meta } = await run({
+        ...args,
+        receivedAfter: day(2700),
+        count: 5,
+      });
+
+      expect(result.isError).toBeUndefined();
+      expect(text).toContain(WINDOW_NONE);
+      expect(text).not.toContain('may still exist');
+      expect(meta.narrowedCandidates).toBeUndefined();
+    }
+  );
+
+  // "zebra" fills the bodies (and previews) of the 300 newest messages, so
+  // `$search` never reaches the window; one message in the window has it in
+  // its body only, beyond the preview.
+  const ZEBRA = Array.from({ length: 600 }, (_, i) => {
+    const m = msg({
+      id: `z${i}`,
+      date: day(i),
+      body: i >= 300 || i === 110 ? 'zebra' : 'nothing',
+    });
+    if (i === 110) m.bodyPreview = 'nothing';
+    return m;
+  });
+  const window = { receivedAfter: day(100), receivedBefore: day(130) };
+
+  test('query + window, $search never reached it: not definitive, the narrowing advice stays', async () => {
+    const { result, text, meta } = await run(
+      { query: 'zebra', ...window, count: 5 },
+      {},
+      ZEBRA
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(0);
+    expect(text).not.toContain(WINDOW_NONE);
+    expect(text).not.toContain('no message in this mailbox matches');
+    expect(text).toContain('so a match may still exist');
+    expect(text).toContain(
+      '`query` was matched locally after the server-side filter came back empty — the subject, preview and sender of all 31 messages in the date window were checked, and none matched'
+    );
+    expect(text).toContain('applied locally to the 250 messages');
+    expect(meta.partialCoverage).toBe(true);
+  });
+
+  test('query + window, $search refused: says a body-only match may still exist', async () => {
+    const { result, text, meta } = await run(
+      { query: 'zebra', ...window, count: 5 },
+      failWhen((p) => Boolean(p.$search), graphError(400, 'SearchWithFilter')),
+      ZEBRA
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).not.toContain(WINDOW_NONE);
+    expect(text).toContain(BODY_ONLY);
+    expect(meta.partialCoverage).toBe(true);
+  });
+
+  test('to + query + window: not definitive', async () => {
+    const { result, text } = await run(
+      { to: 'nobody-at-all', query: 'zebra', ...window, count: 5 },
+      {},
+      ZEBRA
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).not.toContain(WINDOW_NONE);
+    expect(text).toContain('may still exist');
+    expect(text).toContain(
+      'the subject, preview and sender of all 31 messages'
+    );
+  });
+
+  test('a windowed scan Graph refused falls back to recent mail: the count is the mailbox, not the window', async () => {
+    const { result, text } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(50), count: 5 },
+      { noSort: true },
+      BOX.slice(0, 120)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — all 120 messages were checked, and none matched'
+    );
+    expect(text).not.toContain('120 messages in the date window');
+  });
+
+  test('a scan Graph stopped paging early (hasMore) is not complete', async () => {
+    const inner = makeGraph(BOX.slice(0, 120));
+    callGraphAPIPaginated.mockImplementation(async (...a) => {
+      const out = await inner(...a);
+      const p = a[3] || {};
+      // The scan's read stops at 100 rows with Graph saying there is more
+      // (a repeated nextLink, utils/graph-api.js).
+      if (p.$orderby && /^receivedDateTime ge \S+$/.test(p.$filter || '')) {
+        return { value: out.value.slice(0, 40), hasMore: true };
+      }
+      return out;
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'nobody-at-all',
+      receivedAfter: day(50),
+      count: 5,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(text).not.toContain(WINDOW_NONE);
+    expect(text).not.toContain('none matched');
+    expect(text).toContain('may still exist');
+  });
+});

@@ -1111,6 +1111,14 @@ describe('stripHtml drops non-content markup (#414)', () => {
       (n) => `<ol style="${'list-style-type:lower-roman;'.repeat(n)}"><li>x`,
     ],
     ['line breaks in list items (I2)', (n) => `<li>${'a<br>'.repeat(n)}`],
+    [
+      'a <pre> in a list item (I2)',
+      (n) => `<li>x<pre>${' a\n'.repeat(n)}</pre>`,
+    ],
+    [
+      'nested lists that close (I2)',
+      (n) => '<ul><li>x<ul><li>y</ul>z'.repeat(n),
+    ],
     ['closed pre blocks (Q1, I1)', (n) => '<pre>a\n</pre>\n<p>b</p>'.repeat(n)],
   ])('layout input (%s) stays linear (N1)', (_label, make) => {
     expectLinear(make, 20000);
@@ -1390,6 +1398,34 @@ describe('stripHtml: list item continuation lines (#414, sixth live pass I2)', (
     );
   });
 
+  test('every line of a <pre> in an item hangs under its text, its own indent kept', () => {
+    expect(
+      stripHtml('<ol><li>Run:<pre>def f():\n    return 1</pre></li></ol>')
+    ).toBe('1. Run:\n   def f():\n       return 1');
+    // Blank lines inside it stay empty, with no trailing spaces.
+    expect(stripHtml('<ul><li>Log<pre>a\n\n  b\n</pre>after</li></ul>')).toBe(
+      '- Log\n  a\n\n    b\n\n  after'
+    );
+    expect(stripHtml('<ul><li>Top<pre>\n\nx</pre></li></ul>')).toBe(
+      '- Top\n\n  x'
+    );
+  });
+
+  test('text after a nested list lines up under its own item', () => {
+    expect(stripHtml('<ul><li>Top<ul><li>A</li></ul>more</li></ul>')).toBe(
+      '- Top\n  - A\n  more'
+    );
+    expect(
+      stripHtml(
+        '<ol><li>One<ul><li>A<ol type="a"><li>x</li></ol>back in A</li></ul>back in One</li><li>Two</li></ol>After'
+      )
+    ).toBe(
+      '1. One\n  - A\n    a. x\n    back in A\n   back in One\n2. Two\n\nAfter'
+    );
+    // A stray closing tag pops nothing.
+    expect(stripHtml('</ul><ul><li>A</li></ul></ul>B')).toBe('- A\n\nB');
+  });
+
   test('the indent ends with the item', () => {
     expect(stripHtml('<ul><li>A<br>B</li></ul>After')).toBe(
       '- A\n  B\n\nAfter'
@@ -1442,6 +1478,17 @@ describe('stripHtml: ordered list styles, start and value (#414, sixth live pass
         '<ul><li>Top<ul style="list-style:none"><li>x<br>y</li></ul></li></ul>'
       )
     ).toBe('- Top\n  x\n  y');
+  });
+
+  test('a nav menu in a list-style: none <ul> shows its links with no bullets', () => {
+    expect(
+      stripHtml(
+        '<table><tr><td><ul style="list-style: none; margin: 0; padding: 0"><li style="display:inline"><a href="https://x.invalid/a">Shop</a></li><li style="display:inline"><a href="https://x.invalid/b">Deals</a></li><li><a href="https://x.invalid/c">Help</a></li></ul></td></tr></table><p>Hello Sam,</p>'
+      )
+    ).toBe('Shop\nDeals\nHelp\n\nHello Sam,');
+    expect(stripHtml('<ul type="none"><li>Home<li>About</ul>')).toBe(
+      'Home\nAbout'
+    );
   });
 
   test("Outlook's lettered sub-list keeps its letters", () => {

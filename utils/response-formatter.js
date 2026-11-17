@@ -955,11 +955,16 @@ const MARK = {
   ITEM_UPPER_ROMAN: '\u001D',
   ITEM_NO_MARKER: '\u001E',
   ITEM_MINUS: '\u001F',
+  // Where a list opens and closes, so a nested list's end restores the
+  // enclosing item's hanging indent (I2): DEL and a C1 control, which no
+  // reference can decode to (decodeEntity).
+  LIST_OPEN: '\u007F',
+  LIST_CLOSE: '\u0080',
 };
 // The marks are control characters on purpose: never tab, line feed or
 // carriage return, and C0 references stay as text (decodeEntity).
 // eslint-disable-next-line no-control-regex
-const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u001F]/g;
+const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u001F\u007F\u0080]/g;
 // eslint-disable-next-line no-control-regex
 const PRE_NEWLINE_RE = /\u0007/g;
 
@@ -1276,10 +1281,13 @@ function markLayout(html) {
         if (list.reversed && !list.hasStart) list.next = counts[opened];
         opened++;
         lists.push(list);
-        return MARK.BLOCK;
+        return MARK.LIST_OPEN + MARK.BLOCK;
       }
-      lists.pop();
-      return MARK.ITEM_END + (lists.length > 0 ? MARK.BLOCK : MARK.PARA);
+      // A closing tag with no list open closes nothing.
+      const close = lists.pop() ? MARK.LIST_CLOSE : '';
+      return (
+        MARK.ITEM_END + close + (lists.length > 0 ? MARK.BLOCK : MARK.PARA)
+      );
     }
     if (name === 'li') {
       return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists, tag);
@@ -1299,7 +1307,9 @@ function isMark(ch) {
   return (
     (ch >= '\u0001' && ch <= '\u0006') ||
     ch === MARK.ITEM ||
-    (ch >= MARK.ITEM_LEVEL && ch <= MARK.ITEM_MINUS)
+    (ch >= MARK.ITEM_LEVEL && ch <= MARK.ITEM_MINUS) ||
+    ch === MARK.LIST_OPEN ||
+    ch === MARK.LIST_CLOSE
   );
 }
 
@@ -1390,7 +1400,8 @@ function bullet(item) {
  * Lines therefore carry no leading or trailing spaces, except a list
  * item's indent: its marker ("- ", "N. ", "a. ", "iv. " or none, two spaces
  * per nesting level) goes before the item's first text, and the item's
- * later lines are indented to line up under that text (I2). Inside `<pre>`,
+ * later lines, a `<pre>`'s and those after a nested list included, are
+ * indented to line up under that text (I2). Inside `<pre>`,
  * the source's spaces and line breaks are kept as they are, blank lines
  * too.
  *
@@ -1417,6 +1428,9 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
   // Inside an item, the indent that lines its later lines up under its
   // text (I2); empty outside one.
   let hang = '';
+  // Each open list's current item hang, so the end of a nested list
+  // restores the enclosing item's.
+  const hangs = [];
   // The line breaks the last text inside <pre> ended with (up to 2).
   let preTail = 0;
   const inRun = (ch) =>
@@ -1431,11 +1445,23 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
         const marker = bullet(item);
         out += marker;
         hang = ' '.repeat(marker.length);
+        if (hangs.length > 0) hangs[hangs.length - 1] = hang;
         item = null;
-      } else if (!lineOpen) {
+      } else if (!lineOpen && !(pre > 0 && chunk[0] === '\n')) {
         out += hang;
       }
-      out += pre > 0 ? chunk.replace(/\n/g, MARK.PRE_NEWLINE) : chunk;
+      if (pre === 0) {
+        out += chunk;
+      } else if (hang) {
+        // Every line of a <pre> in an item hangs too, its own spaces kept;
+        // an empty line stays empty.
+        out += chunk.replace(
+          /\n([^\n])?/g,
+          (_m, next) => MARK.PRE_NEWLINE + (next ? hang + next : '')
+        );
+      } else {
+        out += chunk.replace(/\n/g, MARK.PRE_NEWLINE);
+      }
       lineOpen = source[j - 1] !== '\n';
       preTail = 0;
       while (
@@ -1471,6 +1497,12 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
       } else if (ch === MARK.ITEM_END) {
         item = null;
         hang = '';
+        if (hangs.length > 0) hangs[hangs.length - 1] = '';
+      } else if (ch === MARK.LIST_OPEN) {
+        hangs.push('');
+      } else if (ch === MARK.LIST_CLOSE) {
+        hangs.pop();
+        hang = hangs.length > 0 ? hangs[hangs.length - 1] : '';
       } else if (ch >= MARK.ITEM_LEVEL) {
         addItemMark(item, ch);
       } else {

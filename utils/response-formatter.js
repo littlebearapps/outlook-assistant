@@ -946,11 +946,20 @@ const MARK = {
   // an icon-only item lends it to nothing after it (review).
   ITEM_END: '\u000F',
   ITEM_DIGIT: 0x10, // code point of the mark for digit 0 (to 0x19 for 9)
+  // After ITEM, before its digits (Q2): the number's style, when not
+  // decimal, and its sign. ITEM_NO_MARKER (`list-style-type: none`) takes no
+  // digits.
+  ITEM_LOWER_ALPHA: '\u001A',
+  ITEM_UPPER_ALPHA: '\u001B',
+  ITEM_LOWER_ROMAN: '\u001C',
+  ITEM_UPPER_ROMAN: '\u001D',
+  ITEM_NO_MARKER: '\u001E',
+  ITEM_MINUS: '\u001F',
 };
 // The marks are control characters on purpose: never tab, line feed or
 // carriage return, and C0 references stay as text (decodeEntity).
 // eslint-disable-next-line no-control-regex
-const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u0019]/g;
+const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u001F]/g;
 // eslint-disable-next-line no-control-regex
 const PRE_NEWLINE_RE = /\u0007/g;
 
@@ -1020,49 +1029,260 @@ function layoutMark(tag, slash, rawName) {
   return tag;
 }
 
-/** The `start` of an `<ol>` tag, or 1. */
-function listStart(tag) {
-  const match = /\sstart\s*=\s*["']?(\d{1,9})/i.exec(tag);
-  return match ? Number(match[1]) : 1;
+/**
+ * A tag's attributes, read as HTML reads them (Q2): names lower-cased,
+ * values double-quoted, single-quoted or bare, the first of a repeated name
+ * kept, so `type=` inside another attribute's quoted value is not one. One
+ * forward scan of the tag (linear); a quote with no closing one runs to the
+ * tag's end.
+ * @param {string} tag - One tag as `TAG_RE` matched it, `<…>`
+ * @returns {Map<string, string>}
+ */
+function tagAttributes(tag) {
+  const attrs = new Map();
+  const n = tag.length - 1; // the closing '>'
+  const space = (ch) => /\s/.test(ch);
+  let i = 1;
+  while (i < n && !space(tag[i]) && tag[i] !== '/') i++; // the tag name
+  while (i < n) {
+    while (i < n && (space(tag[i]) || tag[i] === '/')) i++;
+    if (i >= n) break;
+    let j = i + 1; // a name may start with '='
+    while (j < n && !space(tag[j]) && tag[j] !== '/' && tag[j] !== '=') j++;
+    const name = tag.slice(i, j).toLowerCase();
+    let k = j;
+    while (k < n && space(tag[k])) k++;
+    let value = '';
+    if (tag[k] === '=') {
+      k++;
+      while (k < n && space(tag[k])) k++;
+      const quote = tag[k];
+      if (quote === '"' || quote === "'") {
+        let close = tag.indexOf(quote, k + 1);
+        if (close === -1 || close > n) close = n;
+        value = tag.slice(k + 1, close);
+        k = close + 1;
+      } else {
+        const from = k;
+        while (k < n && !space(tag[k])) k++;
+        value = tag.slice(from, k);
+      }
+      j = k;
+    }
+    if (!attrs.has(name)) attrs.set(name, value);
+    i = j;
+  }
+  return attrs;
+}
+
+/**
+ * An integer attribute (`start`, `value`), as HTML parses one: leading
+ * spaces, a sign, then digits. Null when there is none, or more than nine
+ * digits.
+ */
+function integerAttribute(value) {
+  const match = /^\s*([+-]?)(\d{1,9})(?!\d)/.exec(value ?? '');
+  if (!match) return null;
+  return match[1] === '-' ? -Number(match[2]) : Number(match[2]);
+}
+
+/** `<ol type>` values (case-sensitive, as in HTML). */
+const OL_TYPE_STYLES = {
+  1: 'decimal',
+  a: 'lower-alpha',
+  A: 'upper-alpha',
+  i: 'lower-roman',
+  I: 'upper-roman',
+};
+/** `<ul type>` values (any case). */
+const UL_TYPE_STYLES = {
+  disc: 'bullet',
+  circle: 'bullet',
+  square: 'bullet',
+  none: 'none',
+};
+/** The CSS `list-style-type` keywords shown: anything else is the list's default. */
+const CSS_LIST_STYLES = {
+  decimal: 'decimal',
+  'lower-alpha': 'lower-alpha',
+  'lower-latin': 'lower-alpha',
+  'upper-alpha': 'upper-alpha',
+  'upper-latin': 'upper-alpha',
+  'lower-roman': 'lower-roman',
+  'upper-roman': 'upper-roman',
+  none: 'none',
+  disc: 'bullet',
+  circle: 'bullet',
+  square: 'bullet',
+};
+
+/** CSS keywords any property takes, which name no list style. */
+const CSS_WIDE_KEYWORDS = new Set([
+  'inherit',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+]);
+
+/** `table[key]` for a key it has itself, else undefined. */
+function own(table, key) {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+/**
+ * The style a list's items get (Q2): `bullet`, `none`, `decimal`,
+ * `lower-alpha`, `upper-alpha`, `lower-roman` or `upper-roman`. CSS in the
+ * `style` attribute wins over `type`, and the last declaration wins; a
+ * `list-style` shorthand counts when it names a style. An unknown style is
+ * the list's default (decimal for `<ol>`, a bullet for `<ul>`). Deliberately
+ * simpler than CSS: a shorthand naming no style changes nothing.
+ * @param {string} name - `ol` or `ul`
+ * @param {Map<string, string>} attrs
+ * @returns {string}
+ */
+function listStyle(name, attrs) {
+  const fallback = name === 'ol' ? 'decimal' : 'bullet';
+  const type = (attrs.get('type') ?? '').trim();
+  let style =
+    name === 'ol'
+      ? own(OL_TYPE_STYLES, type)
+      : own(UL_TYPE_STYLES, type.toLowerCase());
+  for (const declaration of (attrs.get('style') ?? '').split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon === -1) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration
+      .slice(colon + 1)
+      .toLowerCase()
+      .replace(/!\s*important\s*$/, '')
+      .trim();
+    if (property === 'list-style-type') {
+      // An empty value is invalid CSS, and `inherit` and the like are
+      // left to the list's own default or `type`.
+      if (value && !CSS_WIDE_KEYWORDS.has(value)) {
+        style = own(CSS_LIST_STYLES, value) ?? fallback;
+      }
+    } else if (property === 'list-style') {
+      const words = value.split(/\s+/);
+      const named = words.find((w) => w !== 'none' && own(CSS_LIST_STYLES, w));
+      if (named) style = CSS_LIST_STYLES[named];
+      else if (words.includes('none')) style = 'none';
+    }
+  }
+  return style ?? fallback;
+}
+
+/**
+ * How many items each list owns, by the order the lists open, for
+ * `reversed` (Q2): one pass over the tags, nesting as `markLayout` does.
+ * @param {string} html
+ * @returns {number[]}
+ */
+function countListItems(html) {
+  const counts = [];
+  const open = [];
+  for (const [, slash, rawName] of html.matchAll(TAG_RE)) {
+    const name = rawName.toLowerCase();
+    if (name === 'ul' || name === 'ol') {
+      if (slash) open.pop();
+      else {
+        open.push(counts.length);
+        counts.push(0);
+      }
+    } else if (name === 'li' && !slash && open.length > 0) {
+      counts[open[open.length - 1]]++;
+    }
+  }
+  return counts;
+}
+
+/**
+ * One list, as `markLayout` tracks it: its style and its next number,
+ * from `start` (an `<ol>`'s), counting down if `reversed`.
+ * @param {string} tag
+ * @param {string} name - `ol` or `ul`
+ */
+function openList(tag, name) {
+  const attrs = tagAttributes(tag);
+  const ordered = name === 'ol';
+  const reversed = ordered && attrs.has('reversed');
+  const start = ordered ? integerAttribute(attrs.get('start')) : null;
+  return {
+    ordered,
+    style: listStyle(name, attrs),
+    reversed,
+    next: start ?? 1,
+    hasStart: start !== null,
+  };
 }
 
 /** Deepest indent a list item's bullet gets, in levels of two spaces. */
 const MAX_LIST_INDENT = 8;
 
-/** The marks that open one list item (`MARK.ITEM`). */
-function itemMarks(lists) {
+/** The style marks for a list's numbers (decimal has none). */
+const STYLE_MARKS = {
+  decimal: '',
+  'lower-alpha': MARK.ITEM_LOWER_ALPHA,
+  'upper-alpha': MARK.ITEM_UPPER_ALPHA,
+  'lower-roman': MARK.ITEM_LOWER_ROMAN,
+  'upper-roman': MARK.ITEM_UPPER_ROMAN,
+};
+
+/** The marks that open one list item (`MARK.ITEM`), from its `<li>` tag. */
+function itemMarks(lists, tag) {
   const list = lists[lists.length - 1];
   // Capped, so deeply nested lists can't make the output quadratic.
   const depth = Math.min(lists.length - 1, MAX_LIST_INDENT);
   const levels = MARK.ITEM_LEVEL.repeat(Math.max(0, depth));
-  if (!list?.ordered) return MARK.ITEM + levels;
-  const digits = String(list.next++).replace(/\d/g, (d) =>
+  if (!list || list.style === 'bullet') return MARK.ITEM + levels;
+  if (list.style === 'none') return MARK.ITEM + levels + MARK.ITEM_NO_MARKER;
+  if (list.ordered && tag.length > 4) {
+    const value = integerAttribute(tagAttributes(tag).get('value'));
+    if (value !== null) list.next = value;
+  }
+  const number = list.next;
+  list.next += list.reversed ? -1 : 1;
+  const digits = String(Math.abs(number)).replace(/\d/g, (d) =>
     String.fromCharCode(MARK.ITEM_DIGIT + Number(d))
   );
-  return MARK.ITEM + levels + digits;
+  return (
+    MARK.ITEM +
+    levels +
+    STYLE_MARKS[list.style] +
+    (number < 0 ? MARK.ITEM_MINUS : '') +
+    digits
+  );
 }
 
 /**
  * Puts a mark (`MARK`) in place of each layout tag. A list nested in
  * another list (inside its `<li>`) closes with a line break, not a blank
  * line, as browsers give nested lists no margin (review). Each `<li>` gets
- * its bullet: "- ", or "1. ", "2. " … in an `<ol>` (from its `start`),
- * indented two spaces per level of nesting (P11).
+ * its marker (P11, Q2): "- ", or in an `<ol>` its number from `start`,
+ * `reversed` and `<li value>`, in the list's style ("1. ", "a. ", "iv. ",
+ * none), indented two spaces per level of nesting.
  */
 function markLayout(html) {
   const lists = [];
+  // Only a reversed list needs its items counted first.
+  const counts = /reversed/i.test(html) ? countListItems(html) : null;
+  let opened = 0;
   return html.replace(TAG_RE, (tag, slash, rawName) => {
     const name = rawName.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (!slash) {
-        lists.push({ ordered: name === 'ol', next: listStart(tag) });
+        const list = openList(tag, name);
+        if (list.reversed && !list.hasStart) list.next = counts[opened];
+        opened++;
+        lists.push(list);
         return MARK.BLOCK;
       }
       lists.pop();
       return MARK.ITEM_END + (lists.length > 0 ? MARK.BLOCK : MARK.PARA);
     }
     if (name === 'li') {
-      return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists);
+      return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists, tag);
     }
     return layoutMark(tag, slash, rawName);
   });
@@ -1079,13 +1299,77 @@ function isMark(ch) {
   return (
     (ch >= '\u0001' && ch <= '\u0006') ||
     ch === MARK.ITEM ||
-    (ch >= MARK.ITEM_LEVEL && ch <= '\u0019')
+    (ch >= MARK.ITEM_LEVEL && ch <= MARK.ITEM_MINUS)
   );
 }
 
-/** A list item's bullet, from what its marks said. */
+/** What each style mark after `MARK.ITEM` says about the item's number. */
+const MARK_STYLES = {
+  [MARK.ITEM_LOWER_ALPHA]: 'lower-alpha',
+  [MARK.ITEM_UPPER_ALPHA]: 'upper-alpha',
+  [MARK.ITEM_LOWER_ROMAN]: 'lower-roman',
+  [MARK.ITEM_UPPER_ROMAN]: 'upper-roman',
+};
+
+/** Adds one of the marks after `MARK.ITEM` to the item it describes. */
+function addItemMark(item, ch) {
+  if (!item) return;
+  const code = ch.charCodeAt(0);
+  if (ch === MARK.ITEM_LEVEL) item.level++;
+  else if (ch === MARK.ITEM_NO_MARKER) item.noMarker = true;
+  else if (ch === MARK.ITEM_MINUS) item.number += '-';
+  else if (code <= MARK.ITEM_DIGIT + 9) {
+    item.number += String(code - MARK.ITEM_DIGIT);
+  } else item.style = MARK_STYLES[ch];
+}
+
+const ROMAN_NUMERALS = [
+  [1000, 'm'],
+  [900, 'cm'],
+  [500, 'd'],
+  [400, 'cd'],
+  [100, 'c'],
+  [90, 'xc'],
+  [50, 'l'],
+  [40, 'xl'],
+  [10, 'x'],
+  [9, 'ix'],
+  [5, 'v'],
+  [4, 'iv'],
+  [1, 'i'],
+];
+
+/**
+ * An item's number in its list's style (Q2): letters run a … z, aa, ab …
+ * and numerals i to mmmcmxcix, as in CSS; outside that (zero, negative, past
+ * 3999 for numerals) the number is decimal, as browsers show it.
+ * @param {number} number
+ * @param {string} [style]
+ * @returns {string}
+ */
+function itemLabel(number, style) {
+  let label = '';
+  if (style?.endsWith('alpha') && number >= 1) {
+    for (let n = number; n > 0; n = Math.floor((n - 1) / 26)) {
+      label = String.fromCharCode(97 + ((n - 1) % 26)) + label;
+    }
+  } else if (style?.endsWith('roman') && number >= 1 && number <= 3999) {
+    let n = number;
+    for (const [value, numeral] of ROMAN_NUMERALS) {
+      for (; n >= value; n -= value) label += numeral;
+    }
+  } else {
+    return String(number);
+  }
+  return style.startsWith('upper') ? label.toUpperCase() : label;
+}
+
+/** A list item's marker, from what its marks said: its indent included. */
 function bullet(item) {
-  return `${'  '.repeat(item.level)}${item.number ? `${item.number}.` : '-'} `;
+  const indent = '  '.repeat(item.level);
+  if (item.noMarker) return indent;
+  if (!item.number) return `${indent}- `;
+  return `${indent}${itemLabel(Number(item.number), item.style)}. `;
 }
 
 /**
@@ -1094,17 +1378,21 @@ function bullet(item) {
  * marks and whitespace between two pieces of text becomes:
  * - line breaks, if a mark breaks the line there: a `<br>` always adds
  *   one; a block boundary or list item ends a line only if it has text (so
- *   nested blocks add one, not one each), and `</p>`, `</table>` and lists
- *   leave a blank line. A line holding only `&nbsp;` counts as text, so an
- *   `&nbsp;` spacer block keeps paragraphs apart;
+ *   nested blocks add one, not one each), and `</p>`, `</pre>` (I1),
+ *   `</table>` and lists leave a blank line (line breaks a `<pre>` ends
+ *   with count towards it). A line holding only `&nbsp;` counts as text, so
+ *   an `&nbsp;` spacer block keeps paragraphs apart;
  * - else one space, if it had any space, source line break or cell
  *   boundary (empty cells, `&nbsp;`, indentation and a paragraph
- *   hard-wrapped in the source collapse, as on screen);
+ *   hard-wrapped in the source collapse, as on screen), and only between
+ *   two pieces of text on one line (Q1);
  * - else nothing.
  * Lines therefore carry no leading or trailing spaces, except a list
- * item's indent: its bullet ("- " or "N. ", two spaces per nesting level)
- * goes before the item's first text. Inside `<pre>`, the source's spaces
- * and line breaks are kept as they are, blank lines too.
+ * item's indent: its marker ("- ", "N. ", "a. ", "iv. " or none, two spaces
+ * per nesting level) goes before the item's first text, and the item's
+ * later lines are indented to line up under that text (I2). Inside `<pre>`,
+ * the source's spaces and line breaks are kept as they are, blank lines
+ * too.
  *
  * Deliberately simpler than a browser (review): every `</p>` leaves a blank
  * line, though Outlook's `<p class=MsoNormal>` paragraphs have no margin
@@ -1126,6 +1414,11 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
   let lineOpen = false;
   // The list item whose bullet goes before the next text, if any.
   let item = null;
+  // Inside an item, the indent that lines its later lines up under its
+  // text (I2); empty outside one.
+  let hang = '';
+  // The line breaks the last text inside <pre> ended with (up to 2).
+  let preTail = 0;
   const inRun = (ch) =>
     isMark(ch) || (pre === 0 && (ch === '\n' || LAYOUT_SPACE.has(ch)));
   let i = 0;
@@ -1135,11 +1428,23 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
     if (j > i) {
       const chunk = source.slice(i, j);
       if (item) {
-        out += bullet(item);
+        const marker = bullet(item);
+        out += marker;
+        hang = ' '.repeat(marker.length);
         item = null;
+      } else if (!lineOpen) {
+        out += hang;
       }
       out += pre > 0 ? chunk.replace(/\n/g, MARK.PRE_NEWLINE) : chunk;
       lineOpen = source[j - 1] !== '\n';
+      preTail = 0;
+      while (
+        pre > 0 &&
+        preTail < 2 &&
+        chunk[chunk.length - 1 - preTail] === '\n'
+      ) {
+        preTail++;
+      }
     }
     if (j >= n) break;
 
@@ -1148,6 +1453,7 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
     let spaced = false;
     let open = lineOpen;
     let openedPre = false;
+    let closedPre = false;
     let k = j;
     for (; k < n && inRun(source[k]); k++) {
       const ch = source[k];
@@ -1164,35 +1470,50 @@ function layoutText(text, { keepLineBreaks = false } = {}) {
         spaced = true;
       } else if (ch === MARK.ITEM_END) {
         item = null;
-      } else if (ch === MARK.ITEM_LEVEL) {
-        if (item) item.level++;
-      } else if (ch.charCodeAt(0) >= MARK.ITEM_DIGIT) {
-        if (item) item.number += String(ch.charCodeAt(0) - MARK.ITEM_DIGIT);
+        hang = '';
+      } else if (ch >= MARK.ITEM_LEVEL) {
+        addItemMark(item, ch);
       } else {
         if (open) {
           breaks++;
           open = false;
         }
-        if (ch === MARK.ITEM) item = { level: 0, number: '' };
+        if (ch === MARK.ITEM) {
+          item = { level: 0, number: '' };
+          hang = '';
+        }
         if (ch === MARK.PARA) breaks = Math.max(breaks, 2);
         if (ch === MARK.PRE_OPEN) {
           pre++;
           openedPre = true;
         } else if (ch === MARK.PRE_CLOSE && pre > 0) {
+          // A blank line after it, as after </p> (I1).
           pre--;
+          closedPre = true;
+          breaks = Math.max(breaks, 2);
         }
       }
     }
     if (keepLineBreaks) breaks = Math.max(breaks, sourceBreaks);
+    // The line breaks a closed <pre> ended with count towards that blank
+    // line: a browser shows no empty line for the last one (Q1).
+    if (closedPre) breaks = Math.min(breaks, 2) - preTail;
+    // A browser drops the line break straight after <pre>.
+    if (openedPre && pre > 0 && source[k] === '\n') k++;
     if (breaks > 0) {
       out += breaks > 1 ? '\n\n' : '\n';
       lineOpen = false;
-    } else if (spaced && !item) {
+    } else if (
+      spaced &&
+      !item &&
+      lineOpen &&
+      k < n &&
+      !(pre > 0 && source[k] === '\n')
+    ) {
+      // A space only between two pieces of text on one line (Q1): never at
+      // the start or the end of one.
       out += ' ';
-      lineOpen = true;
     }
-    // A browser drops the line break straight after <pre>.
-    if (openedPre && pre > 0 && source[k] === '\n') k++;
     i = k;
   }
   return out;

@@ -992,7 +992,6 @@ describe('stripHtml drops non-content markup (#414)', () => {
     'header',
     'main',
     'nav',
-    'pre',
     'section',
     'tr',
   ])('<%s> breaks the line where it opens and where it closes (N1)', (tag) => {
@@ -1059,7 +1058,7 @@ describe('stripHtml drops non-content markup (#414)', () => {
   it('keeps the whitespace inside <pre> (N1)', () => {
     expect(
       stripHtml('<p>Code:</p><pre>\nif (x) {\n    run();\n}</pre><p>After</p>')
-    ).toBe('Code:\n\nif (x) {\n    run();\n}\nAfter');
+    ).toBe('Code:\n\nif (x) {\n    run();\n}\n\nAfter');
   });
 
   it('a list nested in a list item adds no blank line (review)', () => {
@@ -1077,7 +1076,7 @@ describe('stripHtml drops non-content markup (#414)', () => {
 
   it('keeps the blank lines inside <pre> (review)', () => {
     expect(stripHtml('<p>Log:</p><pre>a\n\n\n\nb\n   \nc</pre>After')).toBe(
-      'Log:\n\na\n\n\n\nb\n   \nc\nAfter'
+      'Log:\n\na\n\n\n\nb\n   \nc\n\nAfter'
     );
   });
 
@@ -1095,6 +1094,24 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ['tags with long attributes', (n) => `<div ${'a'.repeat(n)}`.repeat(4)],
     ['deeply nested list items (P11)', (n) => '<ol><li>x'.repeat(n)],
     ['hard-wrapped lines (P11)', (n) => 'word\n'.repeat(n)],
+    ['lettered list items (Q2)', (n) => '<ol type="a"><li>x'.repeat(n)],
+    [
+      'roman items from a large start (Q2)',
+      (n) => `<ol type="I" start="999999999">${'<li>x'.repeat(n)}</ol>`,
+    ],
+    ['reversed lists (Q2)', (n) => '<ol reversed><li>x</li>'.repeat(n)],
+    ['item values (Q2)', (n) => '<ol><li value="7">x'.repeat(n)],
+    [
+      'list tags with many attributes (Q2)',
+      (n) => `<ol ${'a="b" '.repeat(n)}>`,
+    ],
+    ['list tags with unclosed quotes (Q2)', (n) => `<ol ${'"\''.repeat(n)}>`],
+    [
+      'long list styles (Q2)',
+      (n) => `<ol style="${'list-style-type:lower-roman;'.repeat(n)}"><li>x`,
+    ],
+    ['line breaks in list items (I2)', (n) => `<li>${'a<br>'.repeat(n)}`],
+    ['closed pre blocks (Q1, I1)', (n) => '<pre>a\n</pre>\n<p>b</p>'.repeat(n)],
   ])('layout input (%s) stays linear (N1)', (_label, make) => {
     expectLinear(make, 20000);
   });
@@ -1215,7 +1232,7 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
   test('<pre> keeps its line breaks beside hard-wrapped text', () => {
     expect(
       stripHtml('<p>wrapped\ntext</p><pre>keep\nthese\n  lines</pre>after\nit')
-    ).toBe('wrapped text\n\nkeep\nthese\n  lines\nafter it');
+    ).toBe('wrapped text\n\nkeep\nthese\n  lines\n\nafter it');
   });
 
   test('nested ul and ol: bullets, numbers and two spaces per level', () => {
@@ -1307,5 +1324,224 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
   test('source control characters cannot pose as list marks', () => {
     expect(stripHtml('a\u0008b\u000Ec\u0010d\u0019e')).toBe('abcde');
     expect(stripHtml('a&#8;b&#14;c&#16;d')).toBe('a&#8;b&#14;c&#16;d');
+    expect(
+      stripHtml('<ol><li>a\u001Ab\u001Bc\u001Cd\u001De\u001Ef\u001Fg</ol>')
+    ).toBe('1. abcdefg');
+  });
+});
+
+describe('stripHtml: <pre> edges (#414, sixth live pass Q1, I1)', () => {
+  test('a line after a <pre> ending in a line break starts with no space', () => {
+    expect(stripHtml('<pre>a\n</pre>\n<p>B</p>')).toBe('a\n\nB');
+    expect(stripHtml('<p>x</p><pre>a\n</pre>\nB')).toBe('x\n\na\n\nB');
+    expect(stripHtml('<pre>\na\n\n</pre>\n<div>B</div>')).toBe('a\n\nB');
+    expect(stripHtml('<pre>a\n</pre>  \n\t <span>B</span> C')).toBe('a\n\nB C');
+  });
+
+  test('no collapsed space starts or ends a line', () => {
+    const bodies = [
+      '<pre>a\n</pre>\n<p>B</p>',
+      '<pre>code\r\n</pre>\r\n<p>Minor · Functional Correctness</p>',
+      '<p>x</p>\n<pre>a\n</pre>\n<p>B\n</p>\n<pre>c\n</pre> \n D',
+      '<pre>a<td>\nb</pre> after',
+      '<div>one\n</div>\n<pre>\ntwo\n</pre>\nthree <br>\n four',
+    ];
+    for (const body of bodies) {
+      expect([body, stripHtml(body)]).not.toEqual([
+        body,
+        expect.stringMatching(/^ | $/m),
+      ]);
+    }
+  });
+
+  test('a <pre> followed by a block or text gets a blank line, as </p> does', () => {
+    expect(stripHtml('Before<pre class="x">Inside</pre>After')).toBe(
+      'Before\nInside\n\nAfter'
+    );
+    expect(stripHtml('<pre>a</pre>\n<p>B</p>')).toBe('a\n\nB');
+    expect(stripHtml('<pre>a</pre><div>B</div>')).toBe('a\n\nB');
+    expect(stripHtml('<pre>a</pre>B')).toBe('a\n\nB');
+    expect(stripHtml('<p>a</p>B')).toBe('a\n\nB');
+    // Opening one breaks the line, as <p> does.
+    expect(stripHtml('A<pre>x</pre>')).toBe('A\nx');
+  });
+});
+
+describe('stripHtml: list item continuation lines (#414, sixth live pass I2)', () => {
+  test('a <br> in an item lines the next line up under its text', () => {
+    expect(stripHtml('<ul><li>A <br> B</li></ul>')).toBe('- A\n  B');
+    expect(stripHtml('<ol><li>A<br>B</li><li>C</li></ol>')).toBe(
+      '1. A\n   B\n2. C'
+    );
+    expect(
+      stripHtml('<ol start="10"><li>Ten<br>more</li></ol><p>After</p>')
+    ).toBe('10. Ten\n    more\n\nAfter');
+  });
+
+  test('nested items hang under their own text', () => {
+    expect(
+      stripHtml('<ul><li>Top<ul><li>A<br>B</li></ul></li><li>Next</li></ul>')
+    ).toBe('- Top\n  - A\n    B\n- Next');
+  });
+
+  test('blocks inside an item stay under its text too', () => {
+    expect(stripHtml('<ul><li><p>P1</p><p>P2</p></li></ul>')).toBe(
+      '- P1\n\n  P2'
+    );
+  });
+
+  test('the indent ends with the item', () => {
+    expect(stripHtml('<ul><li>A<br>B</li></ul>After')).toBe(
+      '- A\n  B\n\nAfter'
+    );
+    expect(stripHtml('<ul><li>A</li></ul><br>After')).toBe('- A\n\nAfter');
+    expect(stripHtml('Intro<li>Loose</li>After<br>Line')).toBe(
+      'Intro\n- Loose\nAfter\nLine'
+    );
+  });
+});
+
+describe('stripHtml: ordered list styles, start and value (#414, sixth live pass Q2)', () => {
+  test.each([
+    ['1', '1. x\n2. y\n3. z'],
+    ['a', 'a. x\nb. y\nc. z'],
+    ['A', 'A. x\nB. y\nC. z'],
+    ['i', 'i. x\nii. y\niii. z'],
+    ['I', 'I. x\nII. y\nIII. z'],
+    ['q', '1. x\n2. y\n3. z'],
+  ])('type="%s"', (type, expected) => {
+    expect(stripHtml(`<ol type="${type}"><li>x<li>y<li>z</ol>`)).toBe(expected);
+  });
+
+  test.each([
+    ['decimal', '1.'],
+    ['lower-alpha', 'a.'],
+    ['lower-latin', 'a.'],
+    ['upper-alpha', 'A.'],
+    ['upper-latin', 'A.'],
+    ['lower-roman', 'i.'],
+    ['upper-roman', 'I.'],
+    ['disc', '-'],
+    ['circle', '-'],
+    ['square', '-'],
+    ['georgian', '1.'],
+  ])('list-style-type: %s', (style, label) => {
+    expect(
+      stripHtml(
+        `<ol style="margin-top:0cm;list-style-type:${style}"><li>x</ol>`
+      )
+    ).toBe(`${label} x`);
+  });
+
+  test("list-style-type: none shows no marker, at the item's indent", () => {
+    expect(
+      stripHtml('<ol style="list-style-type: none"><li>x</li><li>y</li></ol>')
+    ).toBe('x\ny');
+    expect(
+      stripHtml(
+        '<ul><li>Top<ul style="list-style:none"><li>x<br>y</li></ul></li></ul>'
+      )
+    ).toBe('- Top\n  x\n  y');
+  });
+
+  test("Outlook's lettered sub-list keeps its letters", () => {
+    expect(
+      stripHtml(
+        [
+          '<ol style="margin-bottom:0cm" start="1" type="1">',
+          '<li class=MsoListParagraph>Scope',
+          '<ol style="margin-bottom:0cm" start="1" type="a">',
+          '<li class=MsoListParagraph>first</li>',
+          '<li class=MsoListParagraph>second</li>',
+          '<li class=MsoListParagraph>third</li>',
+          '</ol></li>',
+          '<li class=MsoListParagraph>Cost</li>',
+          '</ol>',
+        ].join('\r\n')
+      )
+    ).toBe('1. Scope\n  a. first\n  b. second\n  c. third\n2. Cost');
+  });
+
+  test('CSS wins over type; the last declaration wins; case and spaces do not matter', () => {
+    expect(
+      stripHtml('<ol type="i" style="list-style-type:upper-alpha"><li>x</ol>')
+    ).toBe('A. x');
+    expect(
+      stripHtml(
+        '<OL STYLE=" LIST-STYLE-TYPE : Upper-Roman !important ; list-style-type: lower-alpha"><LI>x</OL>'
+      )
+    ).toBe('a. x');
+    expect(
+      stripHtml('<ol style="list-style: inside lower-roman"><li>x</ol>')
+    ).toBe('i. x');
+  });
+
+  test('attributes are read with quotes, case and spacing as HTML reads them', () => {
+    expect(stripHtml('<OL TYPE=a START=2><li>x</OL>')).toBe('b. x');
+    expect(stripHtml("<ol type = 'A'   start = ' 3 '><li>x</ol>")).toBe('C. x');
+    expect(stripHtml('<ol type="a"start="4"><li>x</ol>')).toBe('d. x');
+    // Inside another attribute's value, `type=` and `start=` are not attributes.
+    expect(
+      stripHtml(
+        '<ol title="type=a start=5" data-x=\'style="list-style-type:upper-roman"\'><li>x</ol>'
+      )
+    ).toBe('1. x');
+    // The first of two attributes with the same name wins, as in HTML.
+    expect(stripHtml('<ol type="I" type="a"><li>x</ol>')).toBe('I. x');
+    // A start that is not a number is ignored.
+    expect(stripHtml('<ol start="ten"><li>x</ol>')).toBe('1. x');
+  });
+
+  test('start, past 26 letters and outside the roman range', () => {
+    expect(stripHtml('<ol type="a" start="3"><li>x</ol>')).toBe('c. x');
+    expect(stripHtml('<ol type="a" start="26"><li>x<li>y<li>z</ol>')).toBe(
+      'z. x\naa. y\nab. z'
+    );
+    expect(stripHtml('<ol type="A" start="702"><li>x<li>y</ol>')).toBe(
+      'ZZ. x\nAAA. y'
+    );
+    expect(stripHtml('<ol type="i" start="1994"><li>x</ol>')).toBe(
+      'mcmxciv. x'
+    );
+    expect(stripHtml('<ol type="I" start="3999"><li>x<li>y</ol>')).toBe(
+      'MMMCMXCIX. x\n4000. y'
+    );
+    // Letters and numerals start at 1: zero and below are decimal.
+    expect(stripHtml('<ol type="a" start="0"><li>x</ol>')).toBe('0. x');
+    expect(stripHtml('<ol start="-2"><li>x<li>y<li>z</ol>')).toBe(
+      '-2. x\n-1. y\n0. z'
+    );
+  });
+
+  test('<li value> sets the number, and later items count on from it', () => {
+    expect(stripHtml('<ol><li value="10">Ten<li>Eleven</ol>')).toBe(
+      '10. Ten\n11. Eleven'
+    );
+    expect(
+      stripHtml('<ol type="i"><li>one<li value="4">four<li>five</ol>')
+    ).toBe('i. one\niv. four\nv. five');
+    // Only in an ordered list.
+    expect(stripHtml('<ul><li value="3">x</ul>')).toBe('- x');
+  });
+
+  test('reversed counts down from the number of items, or from start', () => {
+    expect(stripHtml('<ol reversed><li>a<li>b<li>c</ol>')).toBe(
+      '3. a\n2. b\n1. c'
+    );
+    expect(stripHtml('<ol reversed start="10" type="I"><li>a<li>b</ol>')).toBe(
+      'X. a\nIX. b'
+    );
+    // Items of a nested list are not counted.
+    expect(stripHtml('<ol reversed><li>a<ol><li>x<li>y</ol><li>b</ol>')).toBe(
+      '2. a\n  1. x\n  2. y\n1. b'
+    );
+  });
+
+  test('a lettered list nested in a bulleted one', () => {
+    expect(
+      stripHtml(
+        '<ul><li>Steps<ol type="a"><li>x<li>y</ol></li><li>Next</li></ul>'
+      )
+    ).toBe('- Steps\n  a. x\n  b. y\n- Next');
   });
 });

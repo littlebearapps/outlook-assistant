@@ -4379,7 +4379,7 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     expect(text).not.toContain(DEFINITIVE);
     expect(text).toContain('so a match may still exist');
     expect(text).toContain(
-      'A request to Microsoft Graph failed (502 UnknownError)'
+      'a request to Microsoft Graph failed (502 UnknownError)'
     );
     expect(result._meta.searchMetadata.incomplete).toBe(true);
   });

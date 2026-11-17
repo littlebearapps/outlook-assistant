@@ -2654,13 +2654,14 @@ function buildNoResultsSuggestions(
   }
 
   // Not for a rejected `searchExpression`: Graph answered, the first line
-  // says so, and running the same expression again would not help.
-  if (searchInfo.incomplete && searchInfo.kqlRejected === undefined) {
-    const rerun = searchInfo.retryAfter
-      ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
-      : 'run the search again';
+  // says so, and running the same expression again would not help. The
+  // failure itself is the lead's (`incompleteLead`), so this says only what
+  // to do about it (I6).
+  if (incompleteLead(searchInfo)) {
     suggestions.push(
-      `A request to Microsoft Graph failed (${searchInfo.failure || 'no response'}), so not everything was checked — ${rerun}`
+      searchInfo.retryAfter
+        ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
+        : 'Run the search again'
     );
   }
 

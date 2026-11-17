@@ -343,7 +343,7 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
 
     expect(meta.incomplete).toBe(true);
     expect(text).not.toContain(DEFINITIVE);
-    expect(text).toContain('A request to Microsoft Graph failed');
+    expect(text).toMatch(/a request to Microsoft Graph failed/i);
   });
 
   test('a failed $search follow-up page is not described as a window beyond paging', async () => {
@@ -541,7 +541,7 @@ describe('searchExpression failures', () => {
     expect(text).toContain(
       'Microsoft Graph rejected the `searchExpression`, so nothing was searched.'
     );
-    expect(text).not.toContain('A request to Microsoft Graph failed');
+    expect(text).not.toMatch(/a request to Microsoft Graph failed/i);
   });
 
   test('a pure field-scoped expression: the rejected as-written request is not a failure', async () => {
@@ -1171,7 +1171,7 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(meta.incomplete).toBe(true);
     expect(text).toContain('No emails found');
     expect(text).toContain(
-      'A request to Microsoft Graph failed (503 ServiceUnavailable)'
+      'a request to Microsoft Graph failed (503 ServiceUnavailable)'
     );
   });
 
@@ -1186,7 +1186,7 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(meta.incomplete).toBe(true);
     expect(meta.strategiesAttempted).toContain('client-side-to');
     expect(text).not.toContain('matched locally after');
-    expect(text).toContain('A request to Microsoft Graph failed');
+    expect(text).toContain('a request to Microsoft Graph failed');
   });
 });
 
@@ -1413,6 +1413,9 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
       /^Search incomplete: a request to Microsoft Graph failed \(500 InternalServerError\), so an email matching your filters may exist that was not checked\./
     );
     expect(text).not.toMatch(/^No emails found/);
+    // Said once: the suggestions keep only what to do about it (I6).
+    expect(text.match(/Microsoft Graph failed/g)).toHaveLength(1);
+    expect(text).toContain('- Run the search again');
   });
 
   test('a field-scoped searchExpression whose $search fails (5xx) is still translated', async () => {
@@ -1458,9 +1461,13 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
 
     expect(result.isError).toBeUndefined();
     expect(meta.incomplete).toBe(true);
-    expect(text).toContain(
-      'A request to Microsoft Graph failed (429 TooManyRequests), so not everything was checked — Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again'
+    expect(text).toMatch(
+      /^Search incomplete: a request to Microsoft Graph failed \(429 TooManyRequests\)/
     );
+    expect(text).toContain(
+      '- Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again'
+    );
+    expect(text.match(/Microsoft Graph failed/g)).toHaveLength(1);
   });
 
   test('a refusal does not count: the next step answers', async () => {

@@ -26,9 +26,36 @@ const {
   failureLabel,
   forbiddenError,
   graphFailureError,
+  RETRY_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
+const { AsyncLocalStorage } = require('async_hooks');
+
+/**
+ * Per search, across every step and the translated retry: how many requests
+ * to Graph succeeded, and the last one that failed (not a refusal). A search
+ * where none succeeded checked nothing, so it is an error, not "No emails
+ * found" (#413).
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null}>}
+ */
+const graphTally = new AsyncLocalStorage();
+
+/**
+ * `callGraphAPIPaginated`, counted in the current search's tally. Every
+ * request the ladder makes goes through here.
+ */
+async function graphPage(...args) {
+  const tally = graphTally.getStore();
+  try {
+    const response = await callGraphAPIPaginated(...args);
+    if (tally) tally.succeeded++;
+    return response;
+  } catch (error) {
+    if (tally && classifyFailure(error) === 'failure') tally.failure = error;
+    throw error;
+  }
+}
 
 // Upper bound on how many recent messages the client-side fallback scans
 // before giving up. Deliberately DECOUPLED from the requested result count so
@@ -138,14 +165,27 @@ async function handleSearchEmails(args) {
     }
 
     // Execute progressive search with pagination
-    const response = await progressiveSearch(
-      endpoint,
-      accessToken,
-      { query, from, to, subject, kqlQuery },
-      { hasAttachments, unreadOnly, receivedAfter, receivedBefore },
-      requestedCount,
-      selectFields
+    const tally = { succeeded: 0, failure: null };
+    const response = await graphTally.run(tally, () =>
+      progressiveSearch(
+        endpoint,
+        accessToken,
+        { query, from, to, subject, kqlQuery },
+        { hasAttachments, unreadOnly, receivedAfter, receivedBefore },
+        requestedCount,
+        selectFields
+      )
     );
+    // Every request failed (refusals aside): nothing was searched, so say
+    // so as an error rather than "No emails found" (#413). One success, even
+    // an empty answer, keeps the result and its partial-coverage note.
+    if (
+      tally.succeeded === 0 &&
+      tally.failure &&
+      !(response?.value?.length > 0)
+    ) {
+      throw new SearchAbort('unanswered', tally.failure);
+    }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
     const scopeLabel = searchAllFolders ? 'all folders' : folder;
@@ -179,6 +219,13 @@ async function handleSearchEmails(args) {
     if (kind === 'auth') return authRequiredError();
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
     if (kind === 'unfilterable') return unfilterableError(abort);
+    if (kind === 'unanswered') {
+      return graphFailureError(
+        cause,
+        "Couldn't search the mailbox: no request to Microsoft Graph succeeded",
+        { sharedMailbox, refused: 'search', nextStep: RETRY_NEXT_STEP }
+      );
+    }
 
     // Anything else by status and code only (#408).
     return graphFailureError(cause, 'Error searching emails', {
@@ -483,7 +530,7 @@ async function runSearchLadder(
         $search: kqlForSearch,
       };
 
-      const response = await callGraphAPIPaginated(
+      const response = await graphPage(
         accessToken,
         'GET',
         endpoint,
@@ -628,7 +675,7 @@ async function runSearchLadder(
       searchAttempts.push('combined-search');
       combinedKey = requestKey(params);
 
-      const response = await callGraphAPIPaginated(
+      const response = await graphPage(
         accessToken,
         'GET',
         endpoint,
@@ -803,7 +850,7 @@ async function runSearchLadder(
             // other end only when it really is older than the newest page.
             let rows;
             try {
-              const oldest = await callGraphAPIPaginated(
+              const oldest = await graphPage(
                 accessToken,
                 'GET',
                 endpoint,
@@ -815,7 +862,7 @@ async function runSearchLadder(
             } catch (ascError) {
               if (classifyFailure(ascError) !== 'refusal') throw ascError;
               log.debug('Ascending sort refused, reading the unsorted page');
-              const unsorted = await callGraphAPIPaginated(
+              const unsorted = await graphPage(
                 accessToken,
                 'GET',
                 endpoint,
@@ -961,7 +1008,7 @@ async function runSearchLadder(
       ).$filter;
       filterOnlyParams.$orderby = 'receivedDateTime desc';
 
-      const response = await callGraphAPIPaginated(
+      const response = await graphPage(
         accessToken,
         'GET',
         endpoint,
@@ -1013,13 +1060,7 @@ async function runSearchLadder(
           // Graph returns this page in its own order, so it is put in date
           // order here, as the single-term steps do. (#342)
           const response = orderUnsortedPage(
-            await callGraphAPIPaginated(
-              accessToken,
-              'GET',
-              endpoint,
-              retryParams,
-              maxCount
-            )
+            await graphPage(accessToken, 'GET', endpoint, retryParams, maxCount)
           );
           const { matched, secondaryApplied } = applySecondarySearchTerms(
             response.value || [],
@@ -1086,6 +1127,9 @@ async function runSearchLadder(
         originalTerms: searchTerms,
         filterTerms: filterTerms,
         noResults: true,
+        // The terms a local scan actually matched; a scan that failed is
+        // left out (#413).
+        locallyMatched: scanState.locallyMatched || [],
         // Disclose scan coverage if a client-side fallback ran but matched
         // nothing — otherwise a bounded scan reads as a definitive "none". (#169)
         ...(scanState.candidatesScanned !== undefined && {
@@ -1133,7 +1177,7 @@ async function runSearchLadder(
     $orderby: 'receivedDateTime desc',
   };
 
-  const response = await callGraphAPIPaginated(
+  const response = await graphPage(
     accessToken,
     'GET',
     endpoint,
@@ -1193,19 +1237,13 @@ async function fetchSortedOrUnsorted(
 ) {
   if (sorted) {
     try {
-      return await callGraphAPIPaginated(
-        accessToken,
-        'GET',
-        endpoint,
-        sorted,
-        maxCount
-      );
+      return await graphPage(accessToken, 'GET', endpoint, sorted, maxCount);
     } catch (error) {
       if (classifyFailure(error) !== 'refusal') throw error;
       log.debug('Sorted filter refused, retrying unsorted');
     }
   }
-  const response = await callGraphAPIPaginated(
+  const response = await graphPage(
     accessToken,
     'GET',
     endpoint,
@@ -1515,7 +1553,7 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   ) {
     let next;
     try {
-      next = await callGraphAPIPaginated(
+      next = await graphPage(
         ctx.accessToken,
         'GET',
         nextLink,
@@ -1577,7 +1615,7 @@ function graphErrorMessage(error) {
 /** A failure the ladder must not absorb: the handler turns it into a tool error. */
 class SearchAbort extends Error {
   /**
-   * @param {'auth'|'forbidden'|'unfilterable'} kind
+   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'} kind
    * @param {Error} [cause]
    * @param {string[]} [filters] - for `unfilterable`: the filters left unapplied
    */
@@ -1895,7 +1933,7 @@ async function fetchRecentCandidates(
   let response;
   if (windowed) {
     try {
-      response = await callGraphAPIPaginated(
+      response = await graphPage(
         accessToken,
         'GET',
         endpoint,
@@ -1912,13 +1950,7 @@ async function fetchRecentCandidates(
   }
   response =
     response ||
-    (await callGraphAPIPaginated(
-      accessToken,
-      'GET',
-      endpoint,
-      params,
-      scanLimit
-    ));
+    (await graphPage(accessToken, 'GET', endpoint, params, scanLimit));
   const messages = response.value || [];
   return {
     messages,
@@ -2001,6 +2033,9 @@ async function runClientSideFallback(
     scanState.candidatesScanned = candidatesScanned;
     scanState.scanLimit = CLIENT_SCAN_LIMIT;
     scanState.truncated = truncated;
+    // The scan read its candidates, so this term really was matched
+    // locally; a scan that failed is never reported as one (#413).
+    scanState.locallyMatched = [...(scanState.locallyMatched || []), kind];
   }
   // Apply the term matcher, then RE-APPLY any active boolean/date filters —
   // the server-side path enforces these via $filter, so the local fallback
@@ -2331,12 +2366,16 @@ function buildNoResultsSuggestions(
     );
   }
 
-  // Report the fallback the ladder actually took, instead of guessing at one.
-  const clientSide = strategies.filter((s) => s.startsWith('client-side-'));
-  if (clientSide.length > 0) {
-    const fields = clientSide
-      .map((s) => `\`${s.slice('client-side-'.length)}\``)
-      .join(', ');
+  // Report the fallback the ladder actually took, instead of guessing at one:
+  // only a scan that read its candidates, not one that was tried and failed
+  // (#413).
+  const localTerms =
+    searchInfo.locallyMatched ||
+    strategies
+      .filter((s) => s.startsWith('client-side-'))
+      .map((s) => s.slice('client-side-'.length));
+  if (localTerms.length > 0) {
+    const fields = localTerms.map((t) => `\`${t}\``).join(', ');
     let note = `${fields} was matched locally after the server-side filter came back empty`;
     if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;

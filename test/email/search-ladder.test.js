@@ -255,22 +255,21 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
     }
   );
 
+  // Nothing was searched, so it is an error, not "nothing matches" (#413).
   test.each(FAILURES)(
-    '%s on every request: not "nothing matches"',
+    '%s on every request: an error, not "nothing matches"',
     async (_n, error) => {
-      const { text, meta, result } = await run(
+      const { text, result } = await run(
         { subject: 'zzzqqq' },
         {
           fail: () => error,
         }
       );
 
-      expect(result.isError).toBeUndefined();
-      expect(result._meta.returned).toBe(0);
-      expect(meta.incomplete).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(text).toContain("Couldn't search the mailbox");
       expect(text).not.toContain(DEFINITIVE);
-      expect(text).toContain('so a match may still exist');
-      expect(text).toContain('A request to Microsoft Graph failed');
+      expect(text).not.toContain('No emails found');
     }
   );
 
@@ -300,8 +299,9 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
       ),
     ],
     [
+      // `from` answers; with no step answering, it is an error (#413).
       'the local scan',
-      { to: 'nobody-at-all' },
+      { from: 'bob', to: 'nobody-at-all' },
       failWhen(isScan, graphError(502, 'UnknownError')),
     ],
     [
@@ -411,19 +411,19 @@ describe('401 and 403 are tool errors, not empty results', () => {
 });
 
 describe('searchExpression failures', () => {
+  // Nothing was searched, so it is an error (#413).
   test.each(FAILURES)(
-    '%s: incomplete, with the softened wording',
+    '%s: an error, not an empty result',
     async (_n, error) => {
-      const { text, meta, result } = await run(
+      const { text, result } = await run(
         { searchExpression: 'invoice OR note' },
         { fail: () => error }
       );
 
-      expect(result.isError).toBeUndefined();
-      expect(result._meta.returned).toBe(0);
-      expect(meta.incomplete).toBe(true);
+      expect(result.isError).toBe(true);
+      expect(text).toContain("Couldn't search the mailbox");
       expect(text).not.toContain(DEFINITIVE);
-      expect(text).toContain('A request to Microsoft Graph failed');
+      expect(text).not.toContain('No emails found');
     }
   );
 
@@ -906,5 +906,108 @@ describe('a refused recipient filter is sent once (#376)', () => {
     const { meta, calls } = await run({ to: 'empresio' }, { lambdaOk: true });
     expect(lambdaRequests(calls)).toHaveLength(1);
     expect(meta.strategiesAttempted).toEqual(['combined-search']);
+  });
+});
+
+// #413 (v3.14.3 live test, F6): with every request failing, the search said
+// "No emails found" (isError false) beside a note that a request failed, and
+// claimed a local `query` match that never ran.
+describe('a search where no Graph request succeeded is an error (#413)', () => {
+  const NONE_SUCCEEDED = "Couldn't search the mailbox";
+
+  test('the live-test repro: every request a 400 with an unknown code', async () => {
+    const { result, text } = await run(
+      { query: 'invoice', count: 5 },
+      { fail: () => graphError(400, 'ErrorSomethingNew', 'secret detail') }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain(NONE_SUCCEEDED);
+    expect(text).toContain('400 ErrorSomethingNew');
+    expect(text).toMatch(/Next step: .*retry/);
+    expect(text).toContain('`auth` with action=about');
+    expect(text).not.toContain('No emails found');
+    expect(text).not.toContain('matched locally');
+    expect(text).not.toContain('secret detail');
+  });
+
+  test.each([
+    [{ subject: 'zzzqqq' }],
+    [{ query: 'invoice' }],
+    [{ to: 'empresio' }],
+    [{ from: 'bob', to: 'empresio', subject: 'invoice' }],
+    [{ query: 'invoice', receivedBefore: day(100) }],
+    [{ searchExpression: 'invoice OR note' }],
+    [{ searchExpression: 'from:bob@corp.com' }],
+  ])('%j with every request failing', async (args) => {
+    for (const [name, error] of FAILURES) {
+      const { result, text } = await run(args, { fail: () => error });
+
+      expect([name, result.isError]).toEqual([name, true]);
+      expect(text).toContain(NONE_SUCCEEDED);
+      expect(text).not.toContain('No emails found');
+    }
+  });
+
+  test('refusals, then failures of everything else: still an error', async () => {
+    // The recipient filter is refused (an answer, but no mail), then the
+    // local scan fails: nothing was searched.
+    const { result, text } = await run(
+      { to: 'nobody-at-all' },
+      failWhen(isScan, graphError(502, 'UnknownError'))
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain(`${NONE_SUCCEEDED}`);
+    expect(text).toContain('502 UnknownError');
+    expect(text).not.toContain('matched locally');
+  });
+
+  test('refusals, then a scan that succeeds with nothing: an answer, not an error', async () => {
+    const { result, text, meta } = await run({ to: 'nobody-at-all' });
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBeUndefined();
+    expect(text).toContain('No emails found');
+    expect(text).toContain('`to` was matched locally');
+  });
+
+  test('a refused step followed by a successful one returns its results', async () => {
+    const { result, meta } = await run(
+      { subject: 'invoice', count: 5 },
+      failAt(0, graphError(400, 'InefficientFilter'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+    expect(meta.incomplete).toBeUndefined();
+  });
+
+  test('a failed step followed by a successful empty one keeps the partial note', async () => {
+    const { result, text, meta } = await run(
+      { subject: 'zzzqqq' },
+      failAt(0, graphError(503, 'ServiceUnavailable'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    expect(text).toContain('No emails found');
+    expect(text).toContain(
+      'A request to Microsoft Graph failed (503 ServiceUnavailable)'
+    );
+  });
+
+  test('a local scan that failed is not reported as a local match', async () => {
+    // `from` answers (no message also goes to the recipient); the scan fails.
+    const { result, text, meta } = await run(
+      { from: 'bob', to: 'nobody-at-all', count: 25 },
+      failWhen(isScan, graphError(502, 'UnknownError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    expect(meta.strategiesAttempted).toContain('client-side-to');
+    expect(text).not.toContain('matched locally after');
+    expect(text).toContain('A request to Microsoft Graph failed');
   });
 });

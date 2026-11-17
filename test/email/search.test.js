@@ -262,6 +262,50 @@ describe('filterToClientSide', () => {
     const result = filterToClientSide(messages, 'nonexistent@nowhere.com');
     expect(result).toHaveLength(0);
   });
+
+  // As permissive as buildToFilter, never narrower (wave N review).
+  test('an @domain matches a subdomain address, as Graph does', () => {
+    const sub = [
+      mockEmail({
+        id: 's',
+        toRecipients: [
+          { emailAddress: { name: 'A', address: 'alice@mail.example.com' } },
+        ],
+      }),
+    ];
+    expect(filterToClientSide(sub, '@example.com')).toHaveLength(1);
+    expect(filterToClientSide(sub, 'example.com')).toHaveLength(1);
+    expect(
+      filterToClientSide(messages, '@bristax.com.au').map((m) => m.id)
+    ).toEqual(['1', '3']);
+  });
+
+  test('a domain is matched against the address only, as Graph does', () => {
+    const named = [
+      mockEmail({
+        id: 'n',
+        toRecipients: [
+          { emailAddress: { name: 'team example.com', address: 'x@y.org' } },
+        ],
+      }),
+    ];
+    expect(filterToClientSide(named, 'example.com')).toHaveLength(0);
+  });
+
+  test('an address is matched whole, as Graph eq does', () => {
+    expect(filterToClientSide(messages, 'blake@bristax.com.au')).toHaveLength(
+      0
+    );
+  });
+
+  test('a name matches the display name or the address', () => {
+    expect(filterToClientSide(messages, 'charlie').map((m) => m.id)).toEqual([
+      '3',
+    ]);
+    expect(filterToClientSide(messages, 'Blake').map((m) => m.id)).toEqual([
+      '1',
+    ]);
+  });
 });
 
 // ──────────────────────────────────────────────────

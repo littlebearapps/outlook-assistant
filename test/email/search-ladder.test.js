@@ -2151,6 +2151,7 @@ describe('a complete scan settles only the filters it matches exactly (#413 wave
     ['to (a name)', { to: 'Nobody' }],
     ['to (an address)', { to: 'x@nowhere.example' }],
     ['to (a domain)', { to: 'nowhere.example' }],
+    ['to (an @domain)', { to: '@nowhere.example' }],
     ['to + from', { to: 'nobody-at-all', from: 'bob' }],
     ['to + subject', { to: 'nobody-at-all', subject: 'invoice' }],
     ['to + hasAttachments', { to: 'nobody-at-all', hasAttachments: true }],
@@ -2362,4 +2363,30 @@ describe('a scan that stopped at its limit: narrowing advice, not "raise count" 
       'boolean-filters-only'
     );
   });
+});
+
+describe('the local `to` match is never narrower than Graph’s (wave N review)', () => {
+  // 120 messages to other@corp.com; one in the window went to a subdomain.
+  const SUB = Array.from({ length: 120 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      to: i === 80 ? 'alice@mail.example.com' : 'other@corp.com',
+    })
+  );
+
+  test.each([['@example.com'], ['example.com']])(
+    'to %s finds the subdomain recipient, not "no message in that window matches"',
+    async (to) => {
+      const { result, ids, text } = await run(
+        { to, receivedAfter: day(50), count: 5 },
+        {},
+        SUB
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(ids).toEqual(['d80']);
+      expect(text).not.toContain('no message in that window matches');
+    }
+  );
 });

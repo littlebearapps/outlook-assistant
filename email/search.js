@@ -1633,20 +1633,29 @@ function buildToFilter(val) {
 /**
  * Client-side filter for toRecipients — used when the OData toRecipients/any()
  * lambda expression fails on personal accounts (InefficientFilter).
- * Mirrors the pattern from conversations.js lines 138-147.
+ * Mirrors buildToFilter branch for branch, as filterFromClientSide mirrors
+ * buildFromFilter: a domain (leading `@` dropped) is a substring of the
+ * address, an address is matched whole, and a name a substring of either
+ * field of the same recipient. Like Graph's filter, it reads toRecipients
+ * only. Never narrower than Graph, so a scan that matched nothing proves
+ * nothing would (a `@domain` once missed subdomain addresses; wave N review).
  * @param {Array} messages - Array of message objects with toRecipients
  * @param {string} toValue - The to filter value (email, domain, or name)
  * @returns {Array} - Filtered messages where at least one recipient matches
  */
 function filterToClientSide(messages, toValue) {
-  const toLower = toValue.toLowerCase();
-  return messages.filter((m) =>
-    (m.toRecipients || []).some((r) => {
-      const addr = (r.emailAddress?.address || '').toLowerCase();
-      const name = (r.emailAddress?.name || '').toLowerCase();
-      return addr.includes(toLower) || name.includes(toLower);
-    })
-  );
+  const type = classifyEmailFilter(toValue);
+  const needle = (
+    type === 'domain' && toValue.startsWith('@') ? toValue.slice(1) : toValue
+  ).toLowerCase();
+  const matches = (r) => {
+    const addr = (r.emailAddress?.address || '').toLowerCase();
+    const name = (r.emailAddress?.name || '').toLowerCase();
+    if (type === 'domain') return addr.includes(needle);
+    if (type === 'email') return addr === needle;
+    return name.includes(needle) || addr.includes(needle);
+  };
+  return messages.filter((m) => (m.toRecipients || []).some(matches));
 }
 
 /**
@@ -2376,12 +2385,13 @@ async function runClientSideFallback(
     if (cutShort) scanState.scanCutShort = true;
     scanState.scanWindowRead = windowRead;
     // Whether that settles it: only when every filter is matched locally at
-    // least as broadly as Graph would match it. `to`: Graph's filter reads
-    // toRecipients only, as an address `eq`/`contains` or a name
-    // `contains`; the local test is a substring of either, so it misses
-    // nothing Graph would match. `from` and `subject` mirror their
-    // filters; `hasAttachments`, `unreadOnly` and the dates are the same
-    // fields. `query` is not: `$search` reads the whole body, the local
+    // least as broadly as Graph would match it. `to` and `from` mirror
+    // buildToFilter/buildFromFilter branch for branch (a domain without its
+    // `@` as a substring of the address, an address whole, a name in either
+    // field; `to` reads toRecipients only, as Graph's filter does).
+    // `subject` is the same substring test (the local one trims, so it is
+    // never narrower); `hasAttachments`, `unreadOnly` and the dates are the
+    // same fields and bounds. `query` is not: `$search` reads the whole body, the local
     // matcher only the subject, preview and sender (wave N review).
     scanState.scanExact = scanState.scanComplete && !searchTerms.query;
     // The scan read its candidates, so this term really was matched

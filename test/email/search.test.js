@@ -109,8 +109,12 @@ describe('classifyEmailFilter', () => {
     ['Acme Co', 'name'],
     ['Hotel Sol via Booking.com', 'name'],
     ['example.com.', 'name'],
-    ['José.García', 'name'],
-    ['münchen.de', 'name'],
+    ['José.García', 'domain'], // hostname-shaped, so the `to` name test keeps it
+    ['münchen.de', 'domain'],
+    ['@münchen.de', 'domain'],
+    ['@my_host.example.com', 'domain'],
+    ["@d'angelo.com", 'domain'], // any `@` prefix without whitespace, as v3.14.2
+    ['@ Acme', 'name'],
     ['Bob <bob@x.com>', 'name'],
     ['examplecorp', 'name'],
   ])('%s is a %s', (value, type) => {
@@ -1392,6 +1396,9 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
     ['co', 'Acme Co.', 'hello@acme-mail.net'],
     ['via', 'Hotel Sol via Booking.com', 'noreply@guest.example.net'],
     ['uni', 'José García', 'jose@uni.es'],
+    ['mu', 'Müller', 'x@mail.münchen.de'],
+    ['us', 'Underscore', 'y@my_host.example.com'],
+    ['da', "D'Angelo", "z@d'angelo.com"],
   ];
   const rows = PEOPLE.map(([id, name, address]) =>
     mockEmail({
@@ -1436,8 +1443,12 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
     // [class, value, to ids, from ids]
     ['full address', 'bob@x.com', ['bob', 'bbob'], ['bob']],
     ['mixed-case address', 'BOB@X.COM', ['bob', 'bbob'], ['bob']],
-    ['@domain', '@example.com', ['sub'], ['sub']],
-    ['bare domain', 'example.com', ['sub', 'team'], ['sub']],
+    ['@domain', '@example.com', ['sub', 'us'], ['sub', 'us']],
+    ['bare domain', 'example.com', ['sub', 'team', 'us'], ['sub', 'us']],
+    ['unicode @domain', '@münchen.de', ['mu'], ['mu']],
+    ['unicode bare domain', 'münchen.de', ['mu'], ['mu']],
+    ['@domain with _', '@my_host.example.com', ['us'], ['us']],
+    ["@domain with '", "@d'angelo.com", ['da'], ['da']],
     ['subdomain recipient', 'mail.example.com', ['sub'], ['sub']],
     ['name with an initial', 'J. Smith', ['initial'], ['initial']],
     ['dotted initials', 'M.J. Watson', ['initials'], ['initials']],
@@ -1450,6 +1461,21 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
   ])('%s (%s)', (_class, value, to, from) => {
     expect(ids(filterToClientSide(rows, value))).toEqual(to);
     expect(ids(filterFromClientSide(rows, value))).toEqual(from);
+  });
+
+  // The server-side filters give the same domain match (wave O review).
+  test.each([
+    ['@münchen.de', 'münchen.de'],
+    ['münchen.de', 'münchen.de'],
+    ['@my_host.example.com', 'my_host.example.com'],
+    ["@d'angelo.com", "d''angelo.com"],
+  ])('%s is a domain server-side too', (value, needle) => {
+    expect(buildFromFilter(value)).toBe(
+      `contains(from/emailAddress/address, '${needle}')`
+    );
+    expect(buildToFilter(value)).toBe(
+      `toRecipients/any(r: contains(r/emailAddress/address, '${needle}'))`
+    );
   });
 
   test.each(
@@ -1473,6 +1499,10 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
       '@examplecorp',
       'Bob <bob@x.com>',
       'example.com.',
+      '@münchen.de',
+      'münchen.de',
+      '@my_host.example.com',
+      "@d'angelo.com",
     ].map((v) => [v])
   )('%s finds everything v3.14.2 found', (value) => {
     const toNow = ids(filterToClientSide(rows, value));

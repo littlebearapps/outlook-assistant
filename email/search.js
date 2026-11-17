@@ -1572,25 +1572,28 @@ function orderUnsortedPage(response) {
   return response;
 }
 
-/** Hostname labels (letters, digits, hyphens) joined by at least one dot. */
-const HOSTNAME_SHAPE = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
-/** One label after a leading `@` (`@examplecorp`), a domain as before. */
-const AT_LABEL_SHAPE = /^@[A-Za-z0-9-]+$/;
+/**
+ * Hostname labels (letters and digits in any script, `_`, `-`) joined by at
+ * least one dot, so `münchen.de` is a domain too.
+ */
+const HOSTNAME_SHAPE = /^[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+$/u;
 /** One `@` with something on each side and no whitespace. */
 const ADDRESS_SHAPE = /^[^\s@]+@[^\s@]+$/;
 
 /**
  * Detect if a value is a domain-only filter (e.g. "@souliv.com.au" or "souliv.com.au")
  * vs a full email address (e.g. "user@souliv.com.au") vs a display name (e.g. "Billie")
- * A domain must be hostname-shaped, so a display name with a dot ("J. Smith",
+ * A domain has a leading `@` or is hostname-shaped, so a display name with a dot ("J. Smith",
  * "Acme Co.") is a name: as a domain it was matched against the address only
  * and its mail was missed (#413 ninth pass, N1).
  * @param {string} val - The from/to filter value
  * @returns {'domain'|'email'|'name'} - The type of filter
  */
 function classifyEmailFilter(val) {
-  const host = val.startsWith('@') ? val.slice(1) : val;
-  if (HOSTNAME_SHAPE.test(host) || AT_LABEL_SHAPE.test(val)) return 'domain';
+  // A leading `@` says domain, as in v3.14.2 (`@examplecorp`,
+  // `@my_host.example.com`), unless whitespace or another `@` follows.
+  if (val.startsWith('@') && !/[\s@]/.test(val.slice(1))) return 'domain';
+  if (HOSTNAME_SHAPE.test(val)) return 'domain';
   if (ADDRESS_SHAPE.test(val)) return 'email';
   return 'name';
 }

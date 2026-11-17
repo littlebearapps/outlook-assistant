@@ -333,6 +333,9 @@ describe('buildActions', () => {
     expect(warnings).toEqual([
       expect.stringContaining(`Copy-to folder "${FOLDER_ID}" not found`),
     ]);
+    // Its step names only the parameter used (review).
+    expect(warnings[0]).toContain('or ID in `copyToFolder`.');
+    expect(warnings[0]).not.toContain('moveToFolder');
   });
 
   it('should report an invalid folder path as not found, with the reason', async () => {

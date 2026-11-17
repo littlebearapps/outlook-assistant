@@ -115,9 +115,14 @@ function buildConditions(args) {
   return { conditions, warnings };
 }
 
-/** Where to find a folder when the resolver gave no step of its own. */
-const FOLDER_HINT =
-  'Use `folders` action=list to see folders (with IDs and full paths), then pass its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.';
+/**
+ * Where to find a folder when the resolver gave no step of its own, naming
+ * the one rule parameter used (review).
+ * @param {string} param - e.g. `moveToFolder`
+ */
+function folderHint(param) {
+  return `Use \`folders\` action=list to see folders (with IDs and full paths), then pass its path (e.g. "Parent/Child") or ID in \`${param}\`.`;
+}
 
 /**
  * Resolve a rule's target folder (ID, well-known alias, nested path such as
@@ -146,7 +151,7 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
     const message = own ? error.message : '';
     // The resolver's own next step (#416), kept apart from the message so a
     // refused rule can show one step of its own.
-    const nextStep = (own && error.nextStep) || FOLDER_HINT;
+    const nextStep = (own && error.nextStep) || folderHint(param);
     if (own && message.includes('ambiguous')) {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
@@ -386,10 +391,6 @@ function hasAnyAction(args) {
   );
 }
 
-/**
- * A create/update whose folder action couldn't resolve, leaving no action:
- * refused before any write (#416).
- */
 /**
  * The next step when a rule's folder action didn't resolve and nothing was
  * saved (#416), naming only the folder parameters that failed (N4).

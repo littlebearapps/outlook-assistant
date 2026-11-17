@@ -491,6 +491,27 @@ describe('handleGetFocusedInboxOverrides', () => {
 });
 
 describe('handleSetFocusedInboxOverride', () => {
+  it('strips @odata keys from _meta.override (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: [] });
+    callGraphAPI.mockResolvedValueOnce({
+      '@odata.context':
+        "https://graph.microsoft.com/v1.0/$metadata#users('me%40example.com')/inferenceClassification/overrides/$entity",
+      id: 'new-override',
+      classifyAs: 'focused',
+      senderEmailAddress: { name: 'Boss', address: 'boss@example.com' },
+    });
+
+    const result = await handleSetFocusedInboxOverride({
+      emailAddress: 'boss@example.com',
+    });
+
+    expect(result._meta.override).toEqual({
+      id: 'new-override',
+      classifyAs: 'focused',
+      senderEmailAddress: { name: 'Boss', address: 'boss@example.com' },
+    });
+  });
+
   it('should create a new override', async () => {
     // First call: GET existing overrides (empty)
     callGraphAPI.mockResolvedValueOnce({ value: [] });

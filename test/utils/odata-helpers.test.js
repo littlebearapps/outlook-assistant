@@ -4,6 +4,7 @@ const {
   quoteSearchPhrase,
   isWholeQuotedSearch,
   quoteSearchExpression,
+  stripODataKeys,
 } = require('../../utils/odata-helpers');
 
 describe('escapeSearchPhrase', () => {
@@ -112,5 +113,31 @@ describe('quoteSearchExpression', () => {
       '"\\"invoice\\" OR \\"receipt\\""'
     );
     expect(quoteSearchExpression('C:\\Reports')).toBe('"C:\\\\Reports"');
+  });
+});
+
+describe('stripODataKeys (#376)', () => {
+  test('drops @odata.* keys at every depth and keeps the rest', () => {
+    const input = {
+      '@odata.context':
+        "https://graph.microsoft.com/v1.0/$metadata#users('me%40example.com')/mailboxSettings",
+      timeZone: 'UTC',
+      workingHours: { '@odata.type': '#x', startTime: '09:00' },
+      list: [{ '@odata.etag': 'W/1', id: 'a' }, 'plain'],
+    };
+    expect(stripODataKeys(input)).toEqual({
+      timeZone: 'UTC',
+      workingHours: { startTime: '09:00' },
+      list: [{ id: 'a' }, 'plain'],
+    });
+    // The input is left alone.
+    expect(input['@odata.context']).toBeDefined();
+  });
+
+  test('passes primitives and null through', () => {
+    expect(stripODataKeys(null)).toBeNull();
+    expect(stripODataKeys(undefined)).toBeUndefined();
+    expect(stripODataKeys('x')).toBe('x');
+    expect(stripODataKeys(3)).toBe(3);
   });
 });

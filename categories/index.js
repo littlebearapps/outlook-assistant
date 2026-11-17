@@ -8,6 +8,7 @@ const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
+const { stripODataKeys } = require('../utils/odata-helpers');
 
 // Category color presets (Outlook uses these names)
 const CATEGORY_COLORS = [
@@ -528,7 +529,7 @@ async function handleGetFocusedInboxOverrides(args) {
         count: overrides.length,
         focused: focused.length,
         other: other.length,
-        overrides: overrides,
+        overrides: stripODataKeys(overrides),
       },
     };
   } catch (error) {
@@ -635,7 +636,7 @@ async function handleSetFocusedInboxOverride(args) {
       ],
       _meta: {
         action: existing ? 'updated' : 'created',
-        override: response,
+        override: stripODataKeys(response),
       },
     };
   } catch (error) {

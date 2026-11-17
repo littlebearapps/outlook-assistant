@@ -3393,19 +3393,21 @@ describe('failed-page shapes find at least what v3.14.2 found (#413 eleventh pas
 // with `from`, with `to` or with a window returns at least what v3.14.2's
 // later steps returned (#413 eleventh pass follow-up). The oracle ports
 // v3.14.2's later steps: the single-term `from` read (newest `count`, then
-// the oldest `count`), the `to` scan (the newest 500), and the single-term
-// subject read for `query` (its newest `count` in the window).
+// the oldest `count`), the single-term `to` read (unsorted: Graph's oldest
+// `count`), and the single-term subject read for `query` (its newest
+// `count` in the window). Every case really fails a follow-up page.
 describe('combined `query` reads cut short find at least what v3.14.2 found (#413)', () => {
-  // 600 days. "Invoice" in every third subject; Bob on even days; the
-  // recipient on every twentieth day below 400 and on 560 and 580.
-  const BOX600Q = Array.from({ length: 600 }, (_, i) =>
+  // 1,200 days. Bob, and the recipient, on every even day (600 each);
+  // "Invoice" on every odd day; "Receipt" on every thirtieth day, so a
+  // 50-row page of Bob's or the recipient's mail holds only 3 or 4.
+  const BOXQ = Array.from({ length: 1200 }, (_, i) =>
     msg({
       id: `d${i}`,
       date: day(i),
-      subject: i % 3 === 0 ? `Invoice ${i}` : `Note ${i}`,
+      subject: `${i % 2 === 1 ? 'Invoice' : 'Note'}${i % 30 === 0 ? ' Receipt' : ''} ${i}`,
       from: i % 2 === 0 ? 'bob@corp.com' : 'alice@example.com',
       fromName: i % 2 === 0 ? 'Bob' : 'Alice',
-      to: i % 20 === 0 && (i < 400 || i >= 560) ? 'me@live.com' : 'x@other.org',
+      to: i % 2 === 0 ? 'me@live.com' : 'x@other.org',
     })
   );
   const t = (m) => Date.parse(m.receivedDateTime);
@@ -3449,7 +3451,7 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
   const ORACLES = {
     // The single-term `from` read, both ends, narrowed by `query`.
     'query + from': (args) => {
-      const reads = newest(BOX600Q).filter(
+      const reads = newest(BOXQ).filter(
         (m) => v3142.from(m, args.from) && inWindow(args)(m)
       );
       let got = reads.slice(0, args.count).filter(all(args));
@@ -3466,7 +3468,7 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
     // (unsorted, so Graph's oldest `count`) narrowed by `query`.
     'query + to': (args) =>
       newest(
-        [...newest(BOX600Q)]
+        [...newest(BOXQ)]
           .reverse()
           .filter((m) => v3142.to(m, args.to) && inWindow(args)(m))
           .slice(0, args.count)
@@ -3474,14 +3476,15 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
       ),
     // The single-term subject read for `query`, in the window.
     'query + window': (args) =>
-      newest(BOX600Q)
+      newest(BOXQ)
         .filter((m) => v3142.subject(m, args.query) && inWindow(args)(m))
         .slice(0, args.count),
   };
   const SHAPES = [
-    ['query + from', { query: 'invoice', from: 'bob' }, {}],
-    ['query + to', { query: 'invoice', to: 'me@live.com' }, { lambdaOk: true }],
-    ['query + window', { query: 'invoice', receivedAfter: day(100) }, {}],
+    ['query + from', { query: 'receipt', from: 'bob' }, {}],
+    ['query + to', { query: 'receipt', to: 'me@live.com' }, { lambdaOk: true }],
+    // `$search` is newest first; the window keeps only 5 of its first page.
+    ['query + window', { query: 'invoice', receivedBefore: day(1110) }, {}],
   ];
   const CASES = [];
   for (const [name, terms, graphOpts] of SHAPES) {
@@ -3489,40 +3492,40 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
       CASES.push([name, count, terms, graphOpts]);
     }
   }
-  /** The first follow-up page fails, or (no follow-up) the scan's page 2. */
-  const failFirstLater = (count) => {
-    let done = false;
-    return {
+  /** The first follow-up (nextLink) page fails with a 500. */
+  const failFirstFollowUp = () => {
+    const state = { injected: false };
+    state.opts = {
       fail: (_n, _p, endpoint) => {
-        if (done || !String(endpoint).startsWith('http')) return null;
-        done = true;
+        if (state.injected || !String(endpoint).startsWith('http')) {
+          return null;
+        }
+        state.injected = true;
         return graphError(500, 'InternalServerError');
       },
-      failPage: (_n, params) => {
-        if (done || !isScan(params)) return null;
-        done = true;
-        return {
-          page: 1,
-          error: graphError(500, 'InternalServerError'),
-          size: Math.min(25, count / 2),
-        };
-      },
     };
+    return state;
   };
 
   test.each(CASES)(
-    '%s, count %d, a later page fails',
+    '%s, count %d, a follow-up page fails',
     async (name, count, terms, graphOpts) => {
       const args = { ...terms, count };
-      const { result, ids } = await run(
+      const failure = failFirstFollowUp();
+      const { result, ids, text } = await run(
         args,
-        { ...graphOpts, ...failFirstLater(count) },
-        BOX600Q
+        { ...graphOpts, ...failure.opts },
+        BOXQ
       );
-      const byId = new Map(BOX600Q.map((m) => [m.id, m]));
+      const byId = new Map(BOXQ.map((m) => [m.id, m]));
       const expected = ORACLES[name](args).map((m) => m.id);
 
+      expect(failure.injected).toBe(true);
       expect(result.isError).toBeUndefined();
+      expect(result._meta.searchMetadata.incomplete).toBe(true);
+      expect(text).toContain(
+        'A request to Microsoft Graph failed (500 InternalServerError)'
+      );
       expect(ids.every((id) => all(args)(byId.get(id)))).toBe(true);
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids.length).toBeLessThanOrEqual(count);
@@ -3536,25 +3539,22 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
   );
 
   test('query + from, count 100: the structured read is held and the from step merged', async () => {
-    const args = { query: 'invoice', from: 'bob', count: 100 };
-    const { result, text, ids, calls } = await run(
-      args,
-      failFirstLater(100),
-      BOX600Q
-    );
+    const args = { query: 'receipt', from: 'bob', count: 100 };
+    const failure = failFirstFollowUp();
+    const { result, ids, calls } = await run(args, failure.opts, BOXQ);
 
-    expect(calls.some((c) => c.endpoint === 'NEXT')).toBe(true);
+    expect(failure.injected).toBe(true);
     expect(result._meta.searchMetadata.incomplete).toBe(true);
-    expect(text).toContain(
-      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
-    );
-    expect(ids.length).toBeGreaterThan(17); // the structured read kept 17
+    // The structured read kept the 4 on its first page (days 1170–1080);
+    // the from step's newest and oldest pages add the rest.
+    expect(ids.length).toBeGreaterThan(4);
+    expect(calls.some((c) => / asc$/.test(c.$orderby || ''))).toBe(true);
   });
 
   test('query + window: every later request fails too, the kept rows come back alone', async () => {
     let failing = false;
     const { result, ids } = await run(
-      { query: 'invoice', receivedAfter: day(100), count: 100 },
+      { query: 'invoice', receivedBefore: day(1110), count: 100 },
       {
         fail: (_n, _p, endpoint) => {
           if (failing) return graphError(500, 'InternalServerError');
@@ -3565,11 +3565,11 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
           return null;
         },
       },
-      BOX600Q
+      BOXQ
     );
 
     expect(result.isError).toBeUndefined();
-    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).toEqual(['d1109', 'd1107', 'd1105', 'd1103', 'd1101']);
     expect(result._meta.searchMetadata.incomplete).toBe(true);
   });
 });

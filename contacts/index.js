@@ -10,11 +10,10 @@ const {
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
 const {
-  accessError,
   failureDetails,
   failureLabel,
   graphFailureError,
@@ -232,6 +231,11 @@ async function handleListContacts(args) {
     const totalAvailable = response['@odata.count'];
     const hasMore = Boolean(response['@odata.nextLink']);
 
+    // A folder ID alone means nothing to the user: name it (#412).
+    if (folder && !folderLabel) {
+      folderLabel = await contactFolderDisplayName(accessToken, folder);
+    }
+
     const output = [];
     output.push(`# Contacts\n`);
     if (folderLabel) output.push(`**Folder**: ${folderLabel}`);
@@ -254,6 +258,9 @@ async function handleListContacts(args) {
         `**More available**: pass \`skip: ${skip + contacts.length}\` to fetch the next page (or \`count\` to raise the page size up to 100).`
       );
     }
+    if (contacts.length === 0) {
+      output.push(emptyListNote({ folder, folderLabel, skip, totalAvailable }));
+    }
     output.push('');
 
     contacts.forEach((contact) => {
@@ -271,19 +278,51 @@ async function handleListContacts(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    // 401/403 from Graph get the shared access error and next step
-    const denied = accessError(error, null, 'contact listing');
-    if (denied) return denied;
-    // Status and code only: the Graph body goes to the debug log
-    log.debug(`Contact listing failed: ${redact(error.message)}`);
-    return toolError(`Error listing contacts (${failureLabel(error)}).`, {
-      nextStep:
-        'Try again in a moment. If it keeps failing, run `auth` action=about to check the sign-in and granted scopes.',
+    // Status and code only, with the shared next steps (#412); the Graph
+    // body goes to the debug log.
+    return graphFailureError(error, 'Error listing contacts', {
+      refused: 'contact listing',
     });
   }
+}
+
+/**
+ * A contact folder's display name, or null when it can't be read. One small
+ * GET; a failure only leaves the name out, never fails the listing (#412).
+ * @param {string} accessToken
+ * @param {string} folderId - Already checked by `folderIdProblem`
+ * @returns {Promise<string|null>}
+ */
+async function contactFolderDisplayName(accessToken, folderId) {
+  try {
+    const found = await callGraphAPI(
+      accessToken,
+      'GET',
+      `me/contactFolders/${folderId}`,
+      null,
+      { $select: 'displayName' }
+    );
+    const name = found?.displayName;
+    return typeof name === 'string' && name.trim() ? name : null;
+  } catch (error) {
+    log.debug(`Contact folder name lookup failed: ${redact(error?.message)}`);
+    return null;
+  }
+}
+
+/**
+ * What an empty contact page means, in words (#412): a page past the end,
+ * or a folder (named where known) with no contacts.
+ */
+function emptyListNote({ folder, folderLabel, skip, totalAvailable }) {
+  if (skip > 0) {
+    return typeof totalAvailable === 'number'
+      ? `No contacts at offset ${skip}: there are ${totalAvailable} in total.`
+      : `No contacts at offset ${skip}.`;
+  }
+  if (folderLabel) return `No contacts in the folder "${folderLabel}".`;
+  if (folder) return `No contacts in the folder with ID \`${folder}\`.`;
+  return 'No contacts in the default Contacts folder.';
 }
 
 /**
@@ -294,19 +333,9 @@ async function handleListContactFolders() {
     const accessToken = await ensureAuthenticated();
     return await listContactFolders(accessToken);
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    const denied = accessError(error, null, 'contact folder listing');
-    if (denied) return denied;
-    log.debug(`Contact folder listing failed: ${redact(error.message)}`);
-    return toolError(
-      `Error listing contact folders (${failureLabel(error)}).`,
-      {
-        nextStep:
-          'Try again in a moment. If it keeps failing, run `auth` action=about to check the sign-in and granted scopes.',
-      }
-    );
+    return graphFailureError(error, 'Error listing contact folders', {
+      refused: 'contact folder listing',
+    });
   }
 }
 

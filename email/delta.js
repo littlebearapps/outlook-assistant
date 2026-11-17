@@ -148,6 +148,15 @@ function changedFields(email) {
   return fields.length > 0 ? fields.join(', ') : 'properties not returned';
 }
 
+// Graph reports a message moved to another folder the same way as a deleted
+// one (`@removed`), so the label can't say which (#376).
+const REMOVED_LABEL = 'Removed from this folder (moved or deleted)';
+
+// After the first sync Graph doesn't say whether an item is new or changed,
+// so both count as `updated` (#376).
+const UPDATED_NOTE =
+  'New and changed messages both count as Created/Updated (`_meta.changesSummary.updated`): Graph does not say which.';
+
 const PARTIAL_NOTE =
   'Graph returns only the changed properties of an updated message, so items marked `changed:` have no subject or sender here; read one by ID for the rest.';
 
@@ -311,7 +320,7 @@ async function handleListEmailsDelta(args) {
         }
       }
       if (removed.length > 0) {
-        resultText += `\n**Removed (${removed.length})**: `;
+        resultText += `\n**${REMOVED_LABEL}** (${removed.length}): `;
         resultText += removed.map((e) => `\`${e.id}\``).join(', ');
         resultText += '\n';
       }
@@ -333,11 +342,14 @@ async function handleListEmailsDelta(args) {
       resultText += `|-------------|-------|\n`;
       if (!isInitialSync) {
         resultText += `| Created/Updated | ${changesSummary.updated} |\n`;
-        resultText += `| Deleted | ${changesSummary.deleted} |\n`;
+        resultText += `| Removed (moved or deleted) | ${changesSummary.deleted} |\n`;
       } else {
         resultText += `| Synced | ${changesSummary.created} |\n`;
       }
       resultText += `| Total | ${processedEmails.length} |\n`;
+      if (!isInitialSync && changesSummary.updated > 0) {
+        resultText += `\n${UPDATED_NOTE}\n`;
+      }
 
       // Emails list (non-deleted only)
       const activeEmails = processedEmails.filter(
@@ -366,10 +378,10 @@ async function handleListEmailsDelta(args) {
         resultText += `\n${PARTIAL_NOTE}\n`;
       }
 
-      // Deleted items
+      // Removed items (moved out of the folder or deleted)
       const deletedEmails = processedEmails.filter((e) => e.removed);
       if (deletedEmails.length > 0) {
-        resultText += `\n### Deleted Items (${deletedEmails.length})\n\n`;
+        resultText += `\n### ${REMOVED_LABEL}: ${deletedEmails.length}\n\n`;
         for (const del of deletedEmails.slice(0, 10)) {
           resultText += `- ID: \`${del.id}\`\n`;
         }

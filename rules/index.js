@@ -6,7 +6,7 @@ const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit } = require('../utils/safety');
+const { checkRateLimit, peekRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { pickStoredSequence, describeSequence } = require('./sequence');
@@ -22,6 +22,10 @@ async function handleDeleteRule(args) {
   if (!ruleName && !ruleId) {
     return toolError('Either ruleName or ruleId is required.');
   }
+
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -86,6 +90,10 @@ async function handleEditRuleSequence(args) {
       'A positive sequence number is required. Lower numbers run first (higher priority).'
     );
   }
+
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
 
   try {
     const accessToken = await ensureAuthenticated();

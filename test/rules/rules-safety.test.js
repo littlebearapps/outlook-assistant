@@ -328,3 +328,62 @@ describe('manage-rules rate limit', () => {
     expect(created.content[0].text).toMatch(/Rate limit reached/);
   });
 });
+
+// #376: with the limit at 0 (or used up), create read the rule list before
+// the limit refused it. Every real write now checks first; dry runs still
+// preview, and a refusal still uses up no slot.
+describe('a blocked or used-up limit refuses before any Graph request (#376)', () => {
+  const CREATE = { name: 'Rule', containsSubject: 'x', markAsRead: true };
+
+  it.each([
+    ['create', () => handleCreateRule(CREATE)],
+    [
+      'update',
+      () =>
+        handleUpdateRule({ ruleName: 'Move newsletters', isEnabled: false }),
+    ],
+    [
+      'reorder',
+      () =>
+        handleEditRuleSequence({ ruleName: 'Move newsletters', sequence: 5 }),
+    ],
+    [
+      'delete by name',
+      () => handleDeleteRule({ ruleName: 'Move newsletters' }),
+    ],
+    ['delete by ID', () => handleDeleteRule({ ruleId: 'rule-1' })],
+  ])('%s with the limit at 0', async (_label, call) => {
+    process.env[LIMIT_ENV] = '0';
+    callGraphAPI.mockResolvedValue({ value: mockRules });
+
+    const result = await call();
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/manage-rules is blocked/);
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  it('a create dry run still previews with the limit at 0', async () => {
+    process.env[LIMIT_ENV] = '0';
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    const preview = await handleCreateRule({ ...CREATE, dryRun: true });
+
+    expect(preview.isError).toBeUndefined();
+    expect(preview.content[0].text).toMatch(/\(not (created|applied)\)/);
+  });
+
+  it('a used-up limit refuses create before reading the rules', async () => {
+    process.env[LIMIT_ENV] = '1';
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [] })
+      .mockResolvedValueOnce({ id: 'new-rule-id' });
+    expect((await handleCreateRule(CREATE)).isError).toBeUndefined();
+
+    callGraphAPI.mockClear();
+    const second = await handleCreateRule({ ...CREATE, name: 'B' });
+    expect(second.isError).toBe(true);
+    expect(second.content[0].text).toMatch(/Rate limit reached/);
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+});

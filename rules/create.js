@@ -3,7 +3,11 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit, formatRuleDryRunPreview } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  formatRuleDryRunPreview,
+} = require('../utils/safety');
 const { getInboxRules } = require('./list');
 const {
   buildConditions,
@@ -52,6 +56,13 @@ async function handleCreateRule(args) {
   // Refuse the whole rule if the allowlist blocks any forwarding (#273)
   const recipientError = checkRuleRecipients(args, { dryRun });
   if (recipientError) return recipientError;
+
+  // A blocked or used-up limit refuses before any Graph read (#376); dry
+  // runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('manage-rules');
+    if (limitError) return limitError;
+  }
 
   try {
     const accessToken = await ensureAuthenticated();

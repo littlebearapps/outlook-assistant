@@ -141,6 +141,23 @@ function checkRateLimit(toolName, limit) {
 }
 
 /**
+ * The refusal checkRateLimit would give, without taking a slot: for a tool
+ * that is blocked (cap 0) or has used up its cap. Lets a handler refuse
+ * before it reads anything from Graph, and still count only real writes
+ * (#376).
+ * @param {string} toolName
+ * @returns {object|null} - MCP error response if refused, null if OK
+ */
+function peekRateLimit(toolName) {
+  const { limit } = resolveSessionLimit(toolName);
+  if (limit === null) return null;
+  if (limit === 0 || (sessionCounters[toolName] || 0) >= limit) {
+    return checkRateLimit(toolName);
+  }
+  return null;
+}
+
+/**
  * Give back a slot taken by checkRateLimit when the call turned out to
  * leave nothing behind (e.g. a reply draft the allowlist refused and that
  * was deleted again, #299).
@@ -422,6 +439,7 @@ function dryRunUnsupported(toolName, action, previewAction) {
 
 module.exports = {
   checkRateLimit,
+  peekRateLimit,
   releaseRateLimit,
   resolveSessionLimit,
   describeSessionLimits,

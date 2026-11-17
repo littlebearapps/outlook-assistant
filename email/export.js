@@ -35,7 +35,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
   failureReason,
-  failureNextStep,
+  itemNextStep,
   batchNextStep: failuresNextStep,
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -862,7 +862,7 @@ async function saveAttachments(
       skipped,
       failed,
       error: failureReason(error),
-      nextStep: failureNextStep(error),
+      nextStep: itemNextStep(error),
     };
   }
 
@@ -898,7 +898,7 @@ async function saveAttachments(
       failed.push({
         filename: safeFilename,
         reason: failureReason(error),
-        nextStep: failureNextStep(error),
+        nextStep: itemNextStep(error),
       });
     }
   }

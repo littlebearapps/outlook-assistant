@@ -206,3 +206,83 @@ test('a batch export where every message failed writes no CSV file', async () =>
   expect(result._meta).toMatchObject({ successful: 0, failed: 1 });
   expect(fs.readdirSync(outputDir)).toEqual([]);
 });
+
+// Coordinator follow-up to N2/N3: per-item and attachment failures that
+// bypassed the long-429 step (#419).
+describe('attachment and branch failures give the throttling wait (#419)', () => {
+  const LONG = () => graphError(429, 'TooManyRequests', 120);
+  const WAIT =
+    'Next step: Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry.';
+
+  /** Messages answer with an attachment; the attachment list fails. */
+  const failAttachments = (make) =>
+    callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+      if (endpoint.endsWith('/attachments')) return Promise.reject(make());
+      const id = /messages\/([^/]+)/.exec(endpoint)?.[1] || 'x';
+      return Promise.resolve({ ...MESSAGE(id), hasAttachments: true });
+    });
+
+  test('batch export: a long 429 on the attachment list says how long to wait', async () => {
+    failAttachments(LONG);
+    const result = await run('export', {
+      target: 'messages',
+      emailIds: ['AAMk1', 'AAMk2'],
+      format: 'json',
+      outputDir,
+      includeAttachments: true,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.successful).toBe(2);
+    expect(text).toContain('429 TooManyRequests');
+    expect(countOf(text, 'Next step:')).toBe(1);
+    expect(text).toContain(WAIT);
+    expect(JSON.stringify(result)).not.toContain(BODY);
+  });
+
+  test('single export: a long 429 on the attachment list says how long to wait', async () => {
+    failAttachments(LONG);
+    const result = await run('export', {
+      id: 'AAMk1',
+      format: 'json',
+      savePath: `${outputDir}/`,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain('429 TooManyRequests');
+    expect(text).toContain(WAIT);
+  });
+
+  test('a 500 on the attachment list keeps the attachments-tool advice only (control)', async () => {
+    failAttachments(() => graphError(500, 'InternalServerError'));
+    const result = await run('export', {
+      target: 'messages',
+      emailIds: ['AAMk1'],
+      format: 'json',
+      outputDir,
+      includeAttachments: true,
+    });
+
+    expect(result.content[0].text).toContain('500 InternalServerError');
+    expect(result.content[0].text).not.toContain('Next step:');
+  });
+
+  test('folders list: a long 429 on a branch says how long to wait', async () => {
+    callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+      if (endpoint.endsWith('/childFolders')) return Promise.reject(LONG());
+      return Promise.resolve({
+        value: [{ id: 'F1', displayName: 'Inbox', childFolderCount: 2 }],
+      });
+    });
+    const result = await run('folders', { action: 'list' });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain('Partial listing');
+    expect(text).toContain('429 TooManyRequests');
+    expect(countOf(text, 'Next step:')).toBe(1);
+    expect(text).toContain(WAIT);
+  });
+});

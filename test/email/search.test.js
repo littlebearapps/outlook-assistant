@@ -4286,8 +4286,6 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
   test.each([
     [{}, BETWEEN],
     [{ receivedAfter: '2021-01-01' }, BETWEEN],
-    [{ receivedBefore: '2022-01-01' }, BETWEEN],
-    [{ receivedAfter: '2021-01-01', receivedBefore: '2022-01-01' }, BETWEEN],
   ])(
     'no match with window %j: both ends were read, so it says %s',
     async (window, advice) => {
@@ -4306,6 +4304,37 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
       expect(text).toContain('the newest and the oldest');
       expect(text).toContain(advice);
       expect(text).not.toContain('narrow with `receivedAfter`');
+    }
+  );
+
+  // A window before the 600 recent messages holds only the 62 invoices: the
+  // `to` scan reads all of them, which settles it (eighth live pass, S1).
+  test.each([
+    [{ receivedBefore: '2022-01-01' }, 62],
+    [{ receivedAfter: '2021-01-01', receivedBefore: '2022-01-01' }, 62],
+  ])(
+    'no match with window %j: the scan read the whole window, so it says none matched',
+    async (window, n) => {
+      mockPersonalMailbox(buildMailbox());
+
+      const result = await handleSearchEmails({
+        subject: 'invoice',
+        to: 'nobody-at-all',
+        searchAllFolders: true,
+        count: 25,
+        ...window,
+      });
+
+      const text = result.content[0].text;
+      expect(result._meta.returned).toBe(0);
+      expect(text).toContain(
+        'All folders were searched and every message in the date window was checked, so no message in that window matches these filters'
+      );
+      expect(text).toContain(
+        `all ${n} messages in the date window were checked, and none matched`
+      );
+      expect(text).not.toContain('the newest and the oldest');
+      expect(text).not.toContain('may still exist');
     }
   );
 
@@ -4522,11 +4551,19 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   const isLambda = (p) => (p.$filter || '').includes('toRecipients/any(');
   const isScan = (p) =>
     p.$orderby && !/contains\(|from\//.test(p.$filter || '');
+  // A scan that reads its limit and matches nothing, so the subject step
+  // still runs (an empty scan would be an empty mailbox).
+  const scanMiss = () =>
+    Promise.resolve({
+      value: Array.from({ length: 500 }, (_, i) =>
+        row(`news-${i}`, at(2026, 6, 1), 'me@example.com', 'Newsletter')
+      ),
+    });
 
   test('a match on the newest page and one on the oldest page both come back, flagged partial', async () => {
     callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
       if (isLambda(params)) return lambdaRejected();
-      if (isScan(params)) return Promise.resolve({ value: [] });
+      if (isScan(params)) return scanMiss();
       return Promise.resolve(
         params.$orderby && !/ asc$/.test(params.$orderby)
           ? {
@@ -4565,7 +4602,7 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   test('a page that was the whole answer is not read twice', async () => {
     callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
       if (isLambda(params)) return lambdaRejected();
-      if (isScan(params)) return Promise.resolve({ value: [] });
+      if (isScan(params)) return scanMiss();
       return Promise.resolve({
         value: [row('only', at(2026, 5, 1), 'a@empresio.example')],
       });

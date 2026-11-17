@@ -69,10 +69,16 @@ describe('the read cap stopped the search', () => {
 describe('nothing found within the read cap', () => {
   test('the no-results note gives no advice to raise count', async () => {
     // 400 invoices, all newer than the window: the `$search` read stops at
-    // its 250 cap without reaching it, whatever `count` is.
-    const box = Array.from({ length: 400 }, (_, i) =>
-      msg({ id: `v${i}`, date: day(2000 + i), subject: `Invoice ${i}` })
-    );
+    // its 250 cap without reaching it, whatever `count` is. 600 older notes
+    // fill the window past the local scan's 500, so it isn't settled there.
+    const box = [
+      ...Array.from({ length: 400 }, (_, i) =>
+        msg({ id: `v${i}`, date: day(2000 + i), subject: `Invoice ${i}` })
+      ),
+      ...Array.from({ length: 600 }, (_, i) =>
+        msg({ id: `n${i}`, date: day(1000 + i), subject: `Note ${i}` })
+      ),
+    ];
     graph = makeGraph(box, { select: true, searchCap: 400 });
     callGraphAPIPaginated.mockImplementation(graph);
 

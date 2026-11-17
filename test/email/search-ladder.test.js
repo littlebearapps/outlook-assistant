@@ -1953,3 +1953,114 @@ describe('a later $search page read one at a time: the same advice as other late
     expect(text).not.toContain('refused a later page');
   });
 });
+
+describe('a scan that read every message in scope ends the search (#413 eighth pass, S1)', () => {
+  const isDateOnly = (p) =>
+    p.$orderby &&
+    /^receivedDateTime ge \S+$/.test(p.$filter || '') &&
+    Number(p.$top) < 50;
+  const strategies = (result) =>
+    result._meta.searchMetadata.strategiesAttempted;
+
+  test('to + receivedAfter, the whole window scanned, no match: no date-only re-read, a plain "none matched"', async () => {
+    const { result, text, calls } = await run({
+      to: 'nobody-at-all',
+      receivedAfter: day(2700),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(calls.some(isDateOnly)).toBe(false);
+    // The refused recipient filter, then the scan: nothing re-read.
+    expect(calls).toHaveLength(2);
+    expect(strategies(result)).not.toContain('boolean-filters-only');
+    expect(text.split('**Suggestions:**\n')[1].split('\n').slice(0, 2)).toEqual(
+      [
+        '- All folders were searched and every message in the date window was checked, so no message in that window matches these filters',
+        '- `to` was matched locally after the server-side filter came back empty — all 300 messages in the date window were checked, and none matched',
+      ]
+    );
+    expect(text).not.toContain('may still exist');
+    expect(text).not.toContain('raise `count`');
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('from + to + window: the from page narrowed to nothing is moot once the scan read the whole window', async () => {
+    const { result, text } = await run({
+      from: 'bob',
+      to: 'nobody-at-all',
+      receivedAfter: day(2700),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(strategies(result)).not.toContain('boolean-filters-only');
+    expect(text).toContain(
+      'every message in the date window was checked, so no message in that window matches these filters'
+    );
+    expect(text).not.toContain('may still exist');
+    expect(text).not.toContain('would not have been seen');
+  });
+
+  test('to + subject + window: no subject step after the scan read the whole window', async () => {
+    const { result, calls } = await run({
+      to: 'nobody-at-all',
+      subject: 'invoice',
+      receivedAfter: day(2700),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(
+      calls.some((c) =>
+        /^receivedDateTime ge \S+ and contains\(subject/.test(c.$filter || '')
+      )
+    ).toBe(false);
+    expect(strategies(result)).not.toContain('single-term-subject');
+  });
+
+  test('no window, a mailbox smaller than the scan: every message was checked', async () => {
+    const small = BOX.slice(0, 120);
+    const { result, text } = await run(
+      { to: 'nobody-at-all', unreadOnly: true, count: 5 },
+      {},
+      small
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(strategies(result)).not.toContain('boolean-filters-only');
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — all 120 messages were checked, and none matched'
+    );
+    expect(text).toContain(DEFINITIVE);
+    expect(text).not.toContain('may still exist');
+  });
+
+  test('a window with no messages in it: says so, and reads nothing else', async () => {
+    const { result, text, calls } = await run({
+      to: 'nobody-at-all',
+      receivedBefore: day(-10),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — there were no messages in the date window to check'
+    );
+    expect(text).not.toContain('may still exist');
+  });
+
+  test('control: a scan that hit its limit still leaves the window partly unchecked', async () => {
+    const { result, text } = await run({
+      to: 'nobody-at-all',
+      receivedAfter: day(2000),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain('hitting the 500 scan limit');
+    expect(text).toContain('may still exist');
+    expect(text).not.toContain('none matched');
+  });
+});

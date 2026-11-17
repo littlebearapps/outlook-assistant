@@ -1253,6 +1253,9 @@ async function runSearchLadder(
           `Client-side ${term} fallback also failed: ${fallbackError.message}`
         );
       }
+      // The scan read every message in scope and matched none: a later
+      // term step or the date/boolean step would only re-read part of it.
+      if (scanState.scanComplete) break;
     }
   }
 
@@ -1261,7 +1264,7 @@ async function runSearchLadder(
     filterTerms.hasAttachments === true || filterTerms.unreadOnly === true;
   const hasDateFilters =
     filterTerms.receivedAfter || filterTerms.receivedBefore;
-  if (hasBooleanFilters || hasDateFilters) {
+  if ((hasBooleanFilters || hasDateFilters) && !scanState.scanComplete) {
     try {
       log.debug('Attempting search with only boolean/date filters');
       searchAttempts.push('boolean-filters-only');
@@ -1412,16 +1415,19 @@ async function runSearchLadder(
           scanLimit: scanState.scanLimit,
           truncated: scanState.truncated,
           ...(scanState.scanStopped && { scanStopped: true }),
+          ...(scanState.scanComplete && { scanComplete: true }),
         }),
         // A local narrowing pass that matched nothing looked only at the page
-        // the winning filter returned, so say how much that was. (#229)
-        ...(scanState.narrowedCandidates !== undefined && {
-          narrowedCandidates: scanState.narrowedCandidates,
-          ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
-          ...(scanState.narrowedOldestOnly &&
-            !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
-          ...(scanState.narrowedCapped && { narrowedCapped: true }),
-        }),
+        // the winning filter returned, so say how much that was (#229). Not
+        // after a scan that read everything in scope: that settles it.
+        ...(scanState.narrowedCandidates !== undefined &&
+          !scanState.scanComplete && {
+            narrowedCandidates: scanState.narrowedCandidates,
+            ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
+            ...(scanState.narrowedOldestOnly &&
+              !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
+            ...(scanState.narrowedCapped && { narrowedCapped: true }),
+          }),
         // A step failed without answering (a 5xx, a timeout), so nothing
         // here proves the mailbox holds no match.
         ...(scanState.incomplete && {
@@ -2329,6 +2335,10 @@ async function runClientSideFallback(
     scanState.scanLimit = CLIENT_SCAN_LIMIT;
     scanState.truncated = truncated;
     scanState.scanStopped = scanStopped;
+    // Every message in scope (the date window, or the whole mailbox) was
+    // read and every filter applied to it: nothing a later step reads can
+    // match (eighth live pass, S1).
+    scanState.scanComplete = !truncated && !scanStopped;
     // The scan read its candidates, so this term really was matched
     // locally; a scan that failed is never reported as one (#413).
     scanState.locallyMatched = [...(scanState.locallyMatched || []), kind];
@@ -2665,6 +2675,12 @@ function buildNoResultsSuggestions(
   // Items or Junk Email, so it is not proof of absence either. (#333)
   const answeredBySearchOnly =
     Boolean(filters.kqlQuery) && !strategies.includes('raw-kql-translated');
+  // A local scan read every message in the date window and matched none:
+  // absence is proven for the window, not for the mailbox (S1).
+  const dates = searchInfo.filterTerms || {};
+  const windowChecked =
+    Boolean(searchInfo.scanComplete) &&
+    Boolean(dates.receivedAfter || dates.receivedBefore);
   if (searchInfo.kqlRejected !== undefined) {
     // Graph refused the expression itself, so no mail was searched at all.
     // Graph's reason may end its own sentence: no second full stop (#417).
@@ -2679,6 +2695,10 @@ function buildNoResultsSuggestions(
     );
   } else if (searchAllFolders && searchInfo.incomplete) {
     // Nothing to add to the lead: all folders were tried.
+  } else if (searchAllFolders && windowChecked) {
+    suggestions.push(
+      'All folders were searched and every message in the date window was checked, so no message in that window matches these filters'
+    );
   } else if (searchAllFolders && answeredBySearchOnly) {
     suggestions.push(
       'Graph `$search` across all folders leaves out Deleted Items and Junk Email, so a match may still exist there (name the folder to search inside one)'
@@ -2710,7 +2730,13 @@ function buildNoResultsSuggestions(
   if (localTerms.length > 0) {
     const fields = localTerms.map((t) => `\`${t}\``).join(', ');
     let note = `${fields} was matched locally after the server-side filter came back empty`;
-    if (searchInfo.candidatesScanned) {
+    const where = windowChecked ? ' in the date window' : '';
+    if (searchInfo.scanComplete && !searchInfo.candidatesScanned) {
+      note += ` — there were no messages${where} to check`;
+    } else if (searchInfo.scanComplete) {
+      // Every message in scope was read: say so, not "recent messages" (S1).
+      note += ` — all ${searchInfo.candidatesScanned} messages${where} were checked, and none matched`;
+    } else if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
       if (searchInfo.scanStopped) {
         note += ' before a failed request stopped the scan';

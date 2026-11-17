@@ -160,6 +160,17 @@ describe('create-event dryRun', () => {
     );
   });
 
+  test('says only you are invited when you are the only attendee (#376)', async () => {
+    mockReads(null);
+    const result = await handleCreateEvent({
+      ...args,
+      attendees: ['me@company.com'],
+    });
+    expect(textOf(result)).toContain(
+      'Only you are an attendee, so no invitations are sent.'
+    );
+  });
+
   test('says nobody is invited when there are no attendees', async () => {
     const result = await handleCreateEvent({ ...args, attendees: undefined });
 
@@ -249,6 +260,22 @@ describe('manage-event cancel dryRun', () => {
     const result = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
 
     expect(textOf(result)).toContain('nobody is emailed');
+  });
+
+  test('says only you are an attendee when you are the only one (#376)', async () => {
+    mockReads({ ...EVENT, attendees: [attendee('me@company.com')] });
+
+    const cancel = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(cancel)).toContain(
+      'Only you are an attendee, so nobody else is emailed.'
+    );
+    expect(textOf(cancel)).not.toMatch(/no attendees/);
+
+    const del = await handleDeleteEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(del)).toContain(
+      'Nobody else is emailed: only you are an attendee.'
+    );
+    expect(textOf(del)).not.toMatch(/no attendees/);
   });
 });
 

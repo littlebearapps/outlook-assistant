@@ -56,8 +56,9 @@ async function ownAddressFor(accessToken, event) {
 
 /**
  * Split Graph attendees into people and rooms/resources, leaving out the
- * signed-in user, and mark each person external or not.
- * @returns {{people: Array<{address: string, external: (boolean|null)}>, resources: string[], external: (number|null)}}
+ * signed-in user, and mark each person external or not. `includesSelf`
+ * says the signed-in user was on the list (#376).
+ * @returns {{people: Array<{address: string, external: (boolean|null)}>, resources: string[], external: (number|null), includesSelf: boolean}}
  */
 function summariseAttendees(attendees, ownAddress) {
   const own = ownAddress ? ownAddress.toLowerCase() : null;
@@ -66,8 +67,10 @@ function summariseAttendees(attendees, ownAddress) {
   const resources = [];
   // An address listed twice (in any letter case) is one recipient.
   const seen = new Set();
+  let includesSelf = false;
   for (const attendee of attendees || []) {
     const address = attendee?.emailAddress?.address;
+    if (address && address.toLowerCase() === own) includesSelf = true;
     if (!address || address.toLowerCase() === own) continue;
     if (seen.has(address.toLowerCase())) continue;
     seen.add(address.toLowerCase());
@@ -81,8 +84,11 @@ function summariseAttendees(attendees, ownAddress) {
     }
   }
   const external = ownDomain ? people.filter((p) => p.external).length : null;
-  return { people, resources, external };
+  return { people, resources, external, includesSelf };
 }
+
+/** "Only you are an attendee" when the list held just the signed-in user. */
+const ONLY_YOU = 'Only you are an attendee';
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -267,7 +273,11 @@ async function previewCreateEvent(event) {
       `${head} and emails invitations to ${totals.phrase}. No people are invited.`,
     ];
   } else {
-    lines = [`${head}. No attendees, so no invitations are sent.`];
+    lines = [
+      summary.includesSelf
+        ? `${head}. ${ONLY_YOU}, so no invitations are sent.`
+        : `${head}. No attendees, so no invitations are sent.`,
+    ];
   }
 
   return dryRunResult([...lines, ...recipientLines(summary)], {
@@ -308,7 +318,11 @@ async function previewCancelEvent(accessToken, { eventId, comment }) {
           `Cancels ${title} and emails a cancellation to ${totals.phrase}.`,
           messageLine(comment),
         ]
-      : [`Cancels ${title}. It has no attendees, so nobody is emailed.`];
+      : [
+          summary.includesSelf
+            ? `Cancels ${title}. ${ONLY_YOU}, so nobody else is emailed.`
+            : `Cancels ${title}. It has no attendees, so nobody is emailed.`,
+        ];
 
   return dryRunResult([...lines, ...recipientLines(summary)], {
     ...meta,
@@ -384,10 +398,12 @@ async function previewDeleteEvent(accessToken, { eventId }) {
     await ownAddressFor(accessToken, event)
   );
   if (event.isCancelled || emailedTotals(summary).notified === 0) {
-    const why = event.isCancelled
-      ? "it's already cancelled"
-      : 'it has no attendees';
-    return dryRunResult([`${head}. Nobody is emailed: ${why}.`, RESTORE_NOTE], {
+    let why = 'Nobody is emailed: it has no attendees';
+    if (event.isCancelled) why = "Nobody is emailed: it's already cancelled";
+    else if (summary.includesSelf) {
+      why = 'Nobody else is emailed: only you are an attendee';
+    }
+    return dryRunResult([`${head}. ${why}.`, RESTORE_NOTE], {
       ...meta,
       notified: 0,
     });
@@ -477,7 +493,11 @@ async function describeUpdateRecipients(
   const empty = (summary) =>
     summary.people.length === 0 && summary.resources.length === 0;
   if (empty(before) && empty(after)) {
-    lines.push(`Updates ${title}. It has no attendees, so nobody is emailed.`);
+    lines.push(
+      after.includesSelf
+        ? `Updates ${title}. ${ONLY_YOU}, so nobody else is emailed.`
+        : `Updates ${title}. It has no attendees, so nobody is emailed.`
+    );
     return { lines, notified: 0, external: 0 };
   }
 

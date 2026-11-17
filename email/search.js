@@ -106,6 +106,20 @@ function wasRetried(error) {
   return error?.code === 'ETIMEDOUT' || error?.code === 'ECONNRESET';
 }
 
+/**
+ * Whether a combined request that failed outright is sent once more (P1):
+ * a `$filter` carrying two or more of `from`/`to`/`subject`/`query`. With one
+ * term the single-term step sends the same request itself (79b73b3), and a
+ * `$search` has the subject filter after it.
+ */
+function resendsCombined(searchTerms, params) {
+  if (params.$search) return false;
+  const terms = ['from', 'to', 'subject', 'query'].filter(
+    (t) => searchTerms[t]
+  );
+  return terms.length >= 2;
+}
+
 /** One request's shape: where it went and what it asked. */
 function requestShape(endpoint, params) {
   return `${endpoint} ${requestKey(params || {})}`;
@@ -836,13 +850,34 @@ async function runSearchLadder(
       searchAttempts.push('combined-search');
       combinedKey = requestKey(params);
 
-      const response = await graphPage(
-        accessToken,
-        'GET',
-        endpoint,
-        params,
-        narrows ? pageSize : maxCount
-      );
+      const sendCombined = () =>
+        graphPage(
+          accessToken,
+          'GET',
+          endpoint,
+          params,
+          narrows ? pageSize : maxCount
+        );
+      let response;
+      try {
+        response = await sendCombined();
+      } catch (firstError) {
+        // With two or more terms no later step sends this request, and only
+        // it returns the newest messages matching all of them: the
+        // single-term steps sample a page of one term each and narrow it
+        // locally. So after an outright failure (a blip, or a burst the
+        // client already retried) it is sent once more. isOutage still ends
+        // a real outage within three requests (P1, fifth live pass).
+        if (
+          firstError instanceof SearchAbort ||
+          !resendsCombined(searchTerms, params) ||
+          !isOutrightFailure(firstError)
+        ) {
+          throw firstError;
+        }
+        log.debug('Combined search failed outright; sending it once more');
+        response = await sendCombined();
+      }
       const narrowCtx = {
         accessToken,
         pageSize,
@@ -2447,6 +2482,21 @@ function addBooleanFilters(params, filterTerms) {
 }
 
 /**
+ * The first sentence of an empty result after a failed request (P1): the
+ * failure, as the reason a match may still exist, before any "No emails
+ * found". Null when every request answered, or Graph rejected a
+ * `searchExpression` (its own message says nothing was searched).
+ * @param {object|undefined} searchInfo - The ladder's `_searchInfo`
+ * @returns {string|null}
+ */
+function incompleteLead(searchInfo) {
+  if (!searchInfo?.incomplete || searchInfo.kqlRejected !== undefined) {
+    return null;
+  }
+  return `Search incomplete: a request to Microsoft Graph failed (${searchInfo.failure || 'no response'}), so an email matching your filters may exist that was not checked.`;
+}
+
+/**
  * Candidates are read newest first, so what a bounded read misses is older
  * mail: the way to reach it is an earlier upper bound, not a lower one.
  */
@@ -2764,7 +2814,11 @@ function formatSearchResults(
       if (sentItemsFrom) suggestions.unshift(SENT_ITEMS_FROM_HINT);
 
       const bullets = suggestions.map((line) => `- ${line}`).join('\n');
-      const text = `No emails found matching your filters in "${folder}"${filterDesc}.\n\n**Suggestions:**\n${bullets}`;
+      const lead = incompleteLead(response._searchInfo);
+      const headline = lead
+        ? `${lead} No emails found in the part of "${folder}" that was checked${filterDesc}.`
+        : `No emails found matching your filters in "${folder}"${filterDesc}.`;
+      const text = `${headline}\n\n**Suggestions:**\n${bullets}`;
 
       return {
         content: [{ type: 'text', text }],
@@ -2772,11 +2826,14 @@ function formatSearchResults(
       };
     }
 
+    const lead = incompleteLead(response._searchInfo);
     return {
       content: [
         {
           type: 'text',
-          text: 'No emails found matching your search criteria.',
+          text: lead
+            ? `${lead} No emails found in the part that was checked. Run the search again.`
+            : 'No emails found matching your search criteria.',
         },
       ],
       _meta: meta,

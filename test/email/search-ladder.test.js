@@ -1342,6 +1342,54 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
     expect(ids.length).toBeGreaterThan(0);
   });
 
+  // P1 (fifth live pass): from + subject after one failure of the combined
+  // request sampled single-term pages, matched none locally and answered
+  // "No emails found". The combined request is resent once instead.
+  const NEWEST_BOB_INVOICES = ['d2985', 'd2970', 'd2955', 'd2940', 'd2925'];
+  test.each([
+    ['500', graphError(500, 'InternalServerError')],
+    ['503 (after the client retries)', graphError(503, 'ServiceUnavailable')],
+    ['429 (after the client retries)', graphError(429, 'TooManyRequests')],
+    [
+      'a network error',
+      Object.assign(new Error('Network error during API call: reset'), {
+        code: 'ECONNRESET',
+      }),
+    ],
+  ])(
+    'one %s on a from + subject combined request: resent once, the newest matches (P1)',
+    async (_n, error) => {
+      const { result, ids, meta, calls, text } = await run(
+        { from: 'bob', subject: 'invoice', count: 5 },
+        failAt(0, error)
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(ids).toEqual(NEWEST_BOB_INVOICES);
+      expect(calls).toHaveLength(2);
+      expect(requestKeyOf(calls[1])).toBe(requestKeyOf(calls[0]));
+      expect(meta.incomplete).toBeUndefined();
+      expect(text).not.toContain('Partial coverage');
+    }
+  );
+
+  test('the combined request failing twice: the ladder goes on, and a miss says it is incomplete (P1)', async () => {
+    const error = graphError(500, 'InternalServerError');
+    const { result, text, meta } = await run(
+      { from: 'bob', subject: 'zzzqqq', count: 5 },
+      { fail: (i) => (i < 2 ? error : null) }
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    // The first words say the search is incomplete and why, never a bare
+    // "No emails found".
+    expect(text).toMatch(
+      /^Search incomplete: a request to Microsoft Graph failed \(500 InternalServerError\), so an email matching your filters may exist that was not checked\./
+    );
+    expect(text).not.toMatch(/^No emails found/);
+  });
+
   test('a field-scoped searchExpression whose $search fails (5xx) is still translated', async () => {
     const { result, ids } = await run(
       { searchExpression: 'from:bob@corp.com', count: 5 },

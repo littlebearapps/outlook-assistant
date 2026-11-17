@@ -261,6 +261,27 @@ describe('handleCreateFolder', () => {
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
+  it("keeps the resolver's own next step for an ambiguous parent (#416 review)", async () => {
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Archive" is ambiguous — 2 folders match:', {
+        nextStep:
+          'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
+      })
+    );
+
+    const result = await handleCreateFolder({
+      name: 'Child',
+      parentFolder: 'Archive',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Next step: Disambiguate with one of the folder paths above'
+    );
+    expect(result.content[0].text).not.toContain('find the parent');
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
   it('marks an ambiguous parent as a refusal, without attempting a write', async () => {
     resolveFolder.mockRejectedValue(ownError('Folder name is ambiguous'));
 
@@ -430,6 +451,30 @@ describe('handleMoveEmails', () => {
 
     expect(result.content[0].text).toContain('ambiguous');
     expect(result.content[0].text).toContain('Triage/Delete');
+  });
+
+  it('refuses an ambiguous target with its next step and moves nothing (#416 review)', async () => {
+    resolveFolder.mockRejectedValue(
+      ownError(
+        'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)',
+        {
+          nextStep:
+            'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
+        }
+      )
+    );
+
+    const result = await handleMoveEmails({
+      emailIds: 'msg-1,msg-2',
+      targetFolder: 'Delete',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('Old/Delete');
+    expect(result.content[0].text).toContain(
+      '\n\nNext step: Disambiguate with one of the folder paths above'
+    );
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should handle partial failures', async () => {

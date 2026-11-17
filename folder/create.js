@@ -88,7 +88,10 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
         return {
           success: false,
           message: `Parent folder could not be resolved: ${resolveError.message}`,
+          // The resolver's own step when it has one (an ambiguous name
+          // lists the candidates to pick from), else where to find the parent.
           nextStep:
+            resolveError.nextStep ||
             'Use `folders` action=list to find the parent, then retry with its full path in `parentFolder` or its ID in `parentFolderId`.',
         };
       }

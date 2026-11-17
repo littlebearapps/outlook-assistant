@@ -931,10 +931,17 @@ const MARK = {
   PRE_OPEN: '\u0005',
   PRE_CLOSE: '\u0006',
   PRE_NEWLINE: '\u0007', // a line break inside <pre>, restored last
+  // A list item (#414, P11): as BLOCK, then its bullet before the next
+  // text. ITEM_LEVEL marks after it indent the bullet one level each, and
+  // digit marks (ITEM_DIGIT + 0–9) make it "N. " in place of "- ".
+  ITEM: '\u0008',
+  ITEM_LEVEL: '\u000E',
+  ITEM_DIGIT: 0x10, // code point of the mark for digit 0 (to 0x19 for 9)
 };
-// The marks are control characters on purpose.
+// The marks are control characters on purpose: never tab, line feed or
+// carriage return, and C0 references stay as text (decodeEntity).
 // eslint-disable-next-line no-control-regex
-const LAYOUT_MARK_RE = /[\u0001-\u0007]/g;
+const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E\u0010-\u0019]/g;
 // eslint-disable-next-line no-control-regex
 const PRE_NEWLINE_RE = /\u0007/g;
 
@@ -1004,23 +1011,48 @@ function layoutMark(tag, slash, rawName) {
   return tag;
 }
 
+/** The `start` of an `<ol>` tag, or 1. */
+function listStart(tag) {
+  const match = /\sstart\s*=\s*["']?(\d{1,9})/i.exec(tag);
+  return match ? Number(match[1]) : 1;
+}
+
+/** Deepest indent a list item's bullet gets, in levels of two spaces. */
+const MAX_LIST_INDENT = 8;
+
+/** The marks that open one list item (`MARK.ITEM`). */
+function itemMarks(lists) {
+  const list = lists[lists.length - 1];
+  // Capped, so deeply nested lists can't make the output quadratic.
+  const depth = Math.min(lists.length - 1, MAX_LIST_INDENT);
+  const levels = MARK.ITEM_LEVEL.repeat(Math.max(0, depth));
+  if (!list?.ordered) return MARK.ITEM + levels;
+  const digits = String(list.next++).replace(/\d/g, (d) =>
+    String.fromCharCode(MARK.ITEM_DIGIT + Number(d))
+  );
+  return MARK.ITEM + levels + digits;
+}
+
 /**
  * Puts a mark (`MARK`) in place of each layout tag. A list nested in
  * another list (inside its `<li>`) closes with a line break, not a blank
- * line, as browsers give nested lists no margin (review).
+ * line, as browsers give nested lists no margin (review). Each `<li>` gets
+ * its bullet: "- ", or "1. ", "2. " … in an `<ol>` (from its `start`),
+ * indented two spaces per level of nesting (P11).
  */
 function markLayout(html) {
-  let lists = 0;
+  const lists = [];
   return html.replace(TAG_RE, (tag, slash, rawName) => {
     const name = rawName.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (!slash) {
-        lists++;
+        lists.push({ ordered: name === 'ol', next: listStart(tag) });
         return MARK.BLOCK;
       }
-      lists = Math.max(0, lists - 1);
-      return lists > 0 ? MARK.BLOCK : MARK.PARA;
+      lists.pop();
+      return lists.length > 0 ? MARK.BLOCK : MARK.PARA;
     }
+    if (name === 'li' && !slash) return itemMarks(lists);
     return layoutMark(tag, slash, rawName);
   });
 }
@@ -1031,27 +1063,38 @@ for (let cp = 0x2000; cp <= 0x200a; cp++) {
   LAYOUT_SPACE.add(String.fromCharCode(cp));
 }
 
-/** Whether `ch` is one of the `MARK` characters. */
+/** Whether `ch` is one of the `MARK` characters (PRE_NEWLINE aside). */
 function isMark(ch) {
-  return ch >= '\u0001' && ch <= '\u0006';
+  return (
+    (ch >= '\u0001' && ch <= '\u0006') ||
+    ch === MARK.ITEM ||
+    ch === MARK.ITEM_LEVEL ||
+    (ch >= '\u0010' && ch <= '\u0019')
+  );
+}
+
+/** A list item's bullet, from what its marks said. */
+function bullet(item) {
+  return `${'  '.repeat(item.level)}${item.number ? `${item.number}.` : '-'} `;
 }
 
 /**
  * Turns marks and whitespace into the text's line breaks and spaces, as a
- * browser lays them out (#414, N1), in one linear pass. Each run of marks
- * and whitespace between two pieces of text becomes:
- * - line breaks, if a mark or the source breaks the line there: a `<br>`
- *   always adds one; a block boundary ends a line only if it has text (so
+ * browser lays them out (#414, N1, P11), in one linear pass. Each run of
+ * marks and whitespace between two pieces of text becomes:
+ * - line breaks, if a mark breaks the line there: a `<br>` always adds
+ *   one; a block boundary or list item ends a line only if it has text (so
  *   nested blocks add one, not one each), and `</p>`, `</table>` and lists
  *   leave a blank line. A line holding only `&nbsp;` counts as text, so an
- *   `&nbsp;` spacer block keeps paragraphs apart. A run with a mark in it
- *   ignores the source's own line breaks (`</tr>\r\n<tr>`, cells on
- *   separate source lines); a run without one keeps them;
- * - else one space, if it had any space or cell boundary (empty cells,
- *   `&nbsp;` and indentation collapse);
+ *   `&nbsp;` spacer block keeps paragraphs apart;
+ * - else one space, if it had any space, source line break or cell
+ *   boundary (empty cells, `&nbsp;`, indentation and a paragraph
+ *   hard-wrapped in the source collapse, as on screen);
  * - else nothing.
- * Lines therefore carry no leading or trailing spaces. Inside `<pre>`, the
- * source's spaces and line breaks are kept as they are, blank lines too.
+ * Lines therefore carry no leading or trailing spaces, except a list
+ * item's indent: its bullet ("- " or "N. ", two spaces per nesting level)
+ * goes before the item's first text. Inside `<pre>`, the source's spaces
+ * and line breaks are kept as they are, blank lines too.
  *
  * Deliberately simpler than a browser (review): every `</p>` leaves a blank
  * line, though Outlook's `<p class=MsoNormal>` paragraphs have no margin
@@ -1068,6 +1111,8 @@ function layoutText(text) {
   let pre = 0;
   // Whether the output's current line has something on it.
   let lineOpen = false;
+  // The list item whose bullet goes before the next text, if any.
+  let item = null;
   const inRun = (ch) =>
     isMark(ch) || (pre === 0 && (ch === '\n' || LAYOUT_SPACE.has(ch)));
   let i = 0;
@@ -1076,53 +1121,55 @@ function layoutText(text) {
     while (j < n && !inRun(source[j])) j++;
     if (j > i) {
       const chunk = source.slice(i, j);
+      if (item) {
+        out += bullet(item);
+        item = null;
+      }
       out += pre > 0 ? chunk.replace(/\n/g, MARK.PRE_NEWLINE) : chunk;
       lineOpen = source[j - 1] !== '\n';
     }
     if (j >= n) break;
 
     let breaks = 0;
-    let sourceBreaks = 0;
-    let marked = false;
     let spaced = false;
     let open = lineOpen;
     let openedPre = false;
     let k = j;
     for (; k < n && inRun(source[k]); k++) {
       const ch = source[k];
-      if (ch === '\n') {
-        sourceBreaks++;
-      } else if (!isMark(ch)) {
+      if (!isMark(ch)) {
+        // A source line break is a space on screen (P11).
         spaced = true;
         // &nbsp; and the like are visible text to a line, unlike spaces.
-        if (ch !== ' ' && ch !== '\t') open = true;
+        if (ch !== ' ' && ch !== '\t' && ch !== '\n') open = true;
+      } else if (ch === MARK.BR) {
+        breaks++;
+        open = false;
+      } else if (ch === MARK.CELL) {
+        spaced = true;
+      } else if (ch === MARK.ITEM_LEVEL) {
+        if (item) item.level++;
+      } else if (ch.charCodeAt(0) >= MARK.ITEM_DIGIT) {
+        if (item) item.number += String(ch.charCodeAt(0) - MARK.ITEM_DIGIT);
       } else {
-        marked = true;
-        if (ch === MARK.BR) {
+        if (open) {
           breaks++;
           open = false;
-        } else if (ch === MARK.CELL) {
-          spaced = true;
-        } else {
-          if (open) {
-            breaks++;
-            open = false;
-          }
-          if (ch === MARK.PARA) breaks = Math.max(breaks, 2);
-          if (ch === MARK.PRE_OPEN) {
-            pre++;
-            openedPre = true;
-          } else if (ch === MARK.PRE_CLOSE && pre > 0) {
-            pre--;
-          }
+        }
+        if (ch === MARK.ITEM) item = { level: 0, number: '' };
+        if (ch === MARK.PARA) breaks = Math.max(breaks, 2);
+        if (ch === MARK.PRE_OPEN) {
+          pre++;
+          openedPre = true;
+        } else if (ch === MARK.PRE_CLOSE && pre > 0) {
+          pre--;
         }
       }
     }
-    if (!marked) breaks = sourceBreaks;
     if (breaks > 0) {
       out += breaks > 1 ? '\n\n' : '\n';
       lineOpen = false;
-    } else if (spaced) {
+    } else if (spaced && !item) {
       out += ' ';
       lineOpen = true;
     }

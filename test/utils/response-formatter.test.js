@@ -771,8 +771,8 @@ describe('stripHtml drops non-content markup (#414)', () => {
 
   it.each([
     ['tr', '<tr><td>One</td></tr><tr><td>Two</td></tr>', 'One\nTwo'],
-    ['li', '<ul><li>One</li><li>Two</li></ul>Next', 'One\nTwo\n\nNext'],
-    ['ol', '<ol><li>One</li></ol>Next', 'One\n\nNext'],
+    ['li', '<ul><li>One</li><li>Two</li></ul>Next', '- One\n- Two\n\nNext'],
+    ['ol', '<ol><li>One</li></ol>Next', '1. One\n\nNext'],
     ['div', '<div>One</div><div>Two</div>', 'One\nTwo'],
     ['h1', '<h1>Title</h1>Body', 'Title\nBody'],
     ['h6', '<H6>Small</H6>Body', 'Small\nBody'],
@@ -932,10 +932,10 @@ describe('stripHtml drops non-content markup (#414)', () => {
         '',
         'Cell',
         'AfterStyle',
-        'One',
-        'Two',
+        '- One',
+        '- Two',
         '',
-        'Three',
+        '1. Three',
         '',
         'Para after list',
         'Deep',
@@ -990,7 +990,6 @@ describe('stripHtml drops non-content markup (#414)', () => {
     'h1',
     'h6',
     'header',
-    'li',
     'main',
     'nav',
     'pre',
@@ -1009,7 +1008,7 @@ describe('stripHtml drops non-content markup (#414)', () => {
     expect(stripHtml('Intro<table><tr><td>Cell</td></tr></table>')).toBe(
       'Intro\nCell'
     );
-    expect(stripHtml('Intro<ul><li>One</li></ul>')).toBe('Intro\nOne');
+    expect(stripHtml('Intro<ul><li>One</li></ul>')).toBe('Intro\n- One');
     expect(stripHtml('Intro<dl><dt>Term</dt></dl>')).toBe('Intro\nTerm');
   });
 
@@ -1043,9 +1042,9 @@ describe('stripHtml drops non-content markup (#414)', () => {
       )
     ).toBe('Indented\nNext line');
     expect(stripHtml('<p>a\t\t b</p>')).toBe('a b');
-    // Source line breaks with no tag at them stay, without their indentation.
+    // A source line break with no tag at it is a space, as on screen (P11).
     expect(stripHtml('<p>first line\r\n    second line</p>')).toBe(
-      'first line\nsecond line'
+      'first line second line'
     );
   });
 
@@ -1068,12 +1067,12 @@ describe('stripHtml drops non-content markup (#414)', () => {
       stripHtml(
         '<ul><li>One<ul><li>Sub</li></ul></li><li>Two</li></ul><p>After</p>'
       )
-    ).toBe('One\nSub\nTwo\n\nAfter');
+    ).toBe('- One\n  - Sub\n- Two\n\nAfter');
     expect(
       stripHtml(
         '<ol><li>One<ol><li>Sub<ul><li>Deep</li></ul></li></ol></li><li>Two</li></ol>Next'
       )
-    ).toBe('One\nSub\nDeep\nTwo\n\nNext');
+    ).toBe('1. One\n  1. Sub\n    - Deep\n2. Two\n\nNext');
   });
 
   it('keeps the blank lines inside <pre> (review)', () => {
@@ -1094,6 +1093,8 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ['one long block-and-space run', (n) => `a${'<div> \n'.repeat(n)}b`],
     ['unclosed pre tags', (n) => '<pre> x \n'.repeat(n)],
     ['tags with long attributes', (n) => `<div ${'a'.repeat(n)}`.repeat(4)],
+    ['deeply nested list items (P11)', (n) => '<ol><li>x'.repeat(n)],
+    ['hard-wrapped lines (P11)', (n) => 'word\n'.repeat(n)],
   ])('layout input (%s) stays linear (N1)', (_label, make) => {
     expectLinear(make, 20000);
   });
@@ -1171,5 +1172,100 @@ describe('stripHtml decodes every valid character reference (#414, fifth live pa
     const started = Date.now();
     stripHtml(html);
     expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+
+describe('stripHtml: source line breaks and list bullets (#414, fifth live pass P11)', () => {
+  test('a paragraph hard-wrapped in the source reads as one line', () => {
+    expect(
+      stripHtml(
+        '<p>This is a long\r\nhard-wrapped paragraph\n   of text.</p>\n<p>Next\nparagraph</p>'
+      )
+    ).toBe('This is a long hard-wrapped paragraph of text.\n\nNext paragraph');
+    // Text with no tags at all, as some mailers send it.
+    expect(stripHtml('line one\nline two\n\nline three')).toBe(
+      'line one line two line three'
+    );
+  });
+
+  test('<br> and block boundaries still break the line; no words join', () => {
+    expect(stripHtml('One<br>\nTwo\n<div>Three\n</div>\nFour')).toBe(
+      'One\nTwo\nThree\nFour'
+    );
+    expect(stripHtml('<span>Hel</span>\n<span>lo</span>')).toBe('Hel lo');
+  });
+
+  test('<pre> keeps its line breaks beside hard-wrapped text', () => {
+    expect(
+      stripHtml('<p>wrapped\ntext</p><pre>keep\nthese\n  lines</pre>after\nit')
+    ).toBe('wrapped text\n\nkeep\nthese\n  lines\nafter it');
+  });
+
+  test('nested ul and ol: bullets, numbers and two spaces per level', () => {
+    expect(
+      stripHtml(
+        [
+          '<ul>',
+          '  <li>Fruit',
+          '    <ol>',
+          '      <li>Apple</li>',
+          '      <li>Pear',
+          '        <ul><li>Nashi</li></ul>',
+          '      </li>',
+          '    </ol>',
+          '  </li>',
+          '  <li>Veg</li>',
+          '</ul>',
+          '<p>After</p>',
+        ].join('\n')
+      )
+    ).toBe('- Fruit\n  1. Apple\n  2. Pear\n    - Nashi\n- Veg\n\nAfter');
+  });
+
+  test('an ordered list counts from its start, and unclosed items still count', () => {
+    expect(stripHtml('<ol start="9"><li>Nine<li>Ten<li>Eleven</ol>')).toBe(
+      '9. Nine\n10. Ten\n11. Eleven'
+    );
+  });
+
+  test('an item whose content is a block gets its bullet on the same line', () => {
+    expect(
+      stripHtml(
+        '<ul><li><p>Para item</p></li><li><div><b>Bold</b> item</div></li></ul>'
+      )
+    ).toBe('- Para item\n\n- Bold item');
+  });
+
+  test('an empty item adds no bullet; an item outside a list gets one', () => {
+    expect(stripHtml('<ul><li></li><li> </li><li>Real</li></ul>')).toBe(
+      '- Real'
+    );
+    expect(stripHtml('Intro<li>Loose</li>After')).toBe('Intro\n- Loose\nAfter');
+  });
+
+  test('a list inside a table cell', () => {
+    expect(
+      stripHtml(
+        '<table><tr><td>Notes</td><td><ul><li>A</li><li>B</li></ul></td></tr></table>After'
+      )
+    ).toBe('Notes\n- A\n- B\n\nAfter');
+  });
+
+  test('Outlook MsoNormal paragraphs keep one blank line between them', () => {
+    expect(
+      stripHtml(
+        '<p class=MsoNormal>Hi Sam,<o:p></o:p></p>\r\n<p class=MsoNormal><o:p>&nbsp;</o:p></p>\r\n<p class=MsoNormal>Thanks\r\nfor that.<o:p></o:p></p>'
+      )
+    ).toBe('Hi Sam,\n\nThanks for that.');
+  });
+
+  test('indentation stops at eight levels', () => {
+    const text = stripHtml(`${'<ul><li>x'.repeat(12)}`);
+    expect(text.split('\n').at(-1)).toBe(`${'  '.repeat(8)}- x`);
+  });
+
+  test('source control characters cannot pose as list marks', () => {
+    expect(stripHtml('a\u0008b\u000Ec\u0010d\u0019e')).toBe('abcde');
+    expect(stripHtml('a&#8;b&#14;c&#16;d')).toBe('a&#8;b&#14;c&#16;d');
   });
 });

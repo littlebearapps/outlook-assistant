@@ -7,7 +7,22 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const {
+  failureDetails,
+  failureReason,
+  graphFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+
+/** A 400 or 404 on a category: it was renamed or deleted (#408). */
+const CATEGORY_NEXT_STEP =
+  'Use manage-category with action=list to see current categories, then retry.';
+const CATEGORY_STEPS = { 400: CATEGORY_NEXT_STEP, 404: CATEGORY_NEXT_STEP };
+const MESSAGE_ID_STEPS = {
+  400: FRESH_MESSAGE_ID_NEXT_STEP,
+  404: FRESH_MESSAGE_ID_NEXT_STEP,
+};
 
 // Category color presets (Outlook uses these names)
 const CATEGORY_COLORS = [
@@ -138,10 +153,9 @@ async function handleListCategories(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error listing categories: ${error.message}`);
+    return graphFailureError(error, 'Error listing categories', {
+      refused: 'category listing',
+    });
   }
 }
 
@@ -195,15 +209,18 @@ async function handleCreateCategory(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (
+      failureDetails(error).status === 409 ||
+      String(error?.message).includes('already exists')
+    ) {
+      return toolError(`A category named "${displayName}" already exists.`, {
+        nextStep: CATEGORY_NEXT_STEP,
+      });
     }
 
-    if (error.message.includes('already exists')) {
-      return toolError(`A category named "${displayName}" already exists.`);
-    }
-
-    return toolError(`Error creating category: ${error.message}`);
+    return graphFailureError(error, 'Error creating category', {
+      refused: 'category creation',
+    });
   }
 }
 
@@ -280,10 +297,10 @@ async function handleUpdateCategory(args) {
       _meta: { category: formatCategory(fresh) },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error updating category: ${error.message}`);
+    return graphFailureError(error, 'Error updating category', {
+      refused: 'category update',
+      byStatus: CATEGORY_STEPS,
+    });
   }
 }
 
@@ -318,17 +335,16 @@ async function handleDeleteCategory(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    // By the Graph status, never by text in the message (#341, #408).
+    if (failureDetails(error).status === 404) {
+      return toolError('Category not found.', {
+        nextStep: CATEGORY_NEXT_STEP,
+      });
     }
 
-    if (error.message.includes('not found') || error.message.includes('404')) {
-      return toolError(
-        `Category not found. Use manage-category with action=list to see available categories.`
-      );
-    }
-
-    return toolError(`Error deleting category: ${error.message}`);
+    return graphFailureError(error, 'Error deleting category', {
+      refused: 'category deletion',
+    });
   }
 }
 
@@ -401,7 +417,8 @@ async function handleApplyCategory(args) {
 
         results.push({ id, success: true, categories: newCategories });
       } catch (err) {
-        errors.push({ id, error: err.message });
+        // Status and code only, never the Graph body (#408).
+        errors.push({ id, error: failureReason(err) });
       }
     }
 
@@ -444,10 +461,11 @@ async function handleApplyCategory(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error applying categories: ${error.message}`);
+    return graphFailureError(error, 'Error applying categories', {
+      refused: 'category update',
+      sharedMailbox: mailbox,
+      byStatus: MESSAGE_ID_STEPS,
+    });
   }
 }
 
@@ -532,10 +550,9 @@ async function handleGetFocusedInboxOverrides(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting Focused Inbox overrides: ${error.message}`);
+    return graphFailureError(error, 'Error getting Focused Inbox overrides', {
+      refused: 'Focused Inbox read',
+    });
   }
 }
 
@@ -639,10 +656,9 @@ async function handleSetFocusedInboxOverride(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error setting Focused Inbox override: ${error.message}`);
+    return graphFailureError(error, 'Error setting Focused Inbox override', {
+      refused: 'Focused Inbox update',
+    });
   }
 }
 

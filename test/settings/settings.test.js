@@ -175,13 +175,21 @@ describe('handleGetMailboxSettings', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Settings fetch failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetMailboxSettings({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting mailbox settings: Settings fetch failed'
+    expect(result.content[0].text).toMatch(
+      /^Error getting mailbox settings \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -240,13 +248,21 @@ describe('handleGetAutomaticReplies', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetAutomaticReplies({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting automatic replies: API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error getting automatic replies \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -429,13 +445,21 @@ describe('handleSetAutomaticReplies', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('PATCH failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSetAutomaticReplies({ enabled: true });
 
-    expect(result.content[0].text).toBe(
-      'Error setting automatic replies: PATCH failed'
+    expect(result.content[0].text).toMatch(
+      /^Error setting automatic replies \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -466,13 +490,21 @@ describe('handleGetWorkingHours', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetWorkingHours({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting working hours: API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error getting working hours \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -576,13 +608,21 @@ describe('handleSetWorkingHours', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Update failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSetWorkingHours({ startTime: '09:00' });
 
-    expect(result.content[0].text).toBe(
-      'Error setting working hours: Update failed'
+    expect(result.content[0].text).toMatch(
+      /^Error setting working hours \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 

@@ -86,11 +86,21 @@ describe('handleListCategories', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleListCategories({});
 
-    expect(result.content[0].text).toBe('Error listing categories: API Error');
+    expect(result.content[0].text).toMatch(
+      /^Error listing categories \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -289,7 +299,14 @@ describe('handleDeleteCategory', () => {
   });
 
   it('should handle not found error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('not found'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+        ),
+        { status: 404, graphCode: 'ErrorItemNotFound' }
+      )
+    );
 
     const result = await handleDeleteCategory({ id: 'bad-id' });
 
@@ -306,6 +323,28 @@ describe('handleDeleteCategory', () => {
 });
 
 describe('handleApplyCategory', () => {
+  it('lists a failed message by status and code, never the body (#408)', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+          ),
+          { status: 404, graphCode: 'ErrorItemNotFound' }
+        )
+      );
+
+    const result = await handleApplyCategory({
+      messageIds: ['msg-1', 'msg-2'],
+      categories: ['Work'],
+    });
+
+    expect(result.content[0].text).toContain('1 error(s):');
+    expect(result.content[0].text).toContain('404 ErrorItemNotFound');
+    expect(JSON.stringify(result)).not.toContain('secret body text');
+  });
+
   it('should apply categories to a single message (set)', async () => {
     callGraphAPI.mockResolvedValue({});
 
@@ -480,13 +519,21 @@ describe('handleGetFocusedInboxOverrides', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetFocusedInboxOverrides({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting Focused Inbox overrides: API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error getting Focused Inbox overrides \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 

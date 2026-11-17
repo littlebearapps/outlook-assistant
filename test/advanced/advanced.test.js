@@ -289,18 +289,45 @@ describe('handleAccessSharedMailbox', () => {
   });
 
   it('should handle access denied error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Access is denied'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 403: {"error":{"code":"ErrorAccessDenied","message":"secret body text"}}'
+        ),
+        { status: 403, graphCode: 'ErrorAccessDenied' }
+      )
+    );
 
     const result = await handleAccessSharedMailbox({
       sharedMailbox: 'shared@company.com',
     });
 
-    expect(result.content[0].text).toContain('Access denied');
+    expect(result.content[0].text).toContain(
+      'Access denied to shared mailbox "shared@company.com" (403 ErrorAccessDenied).'
+    );
+    expect(result.content[0].text).toContain('Next step:');
+    expect(result.content[0].text).not.toContain('secret body text');
+  });
+
+  it('does not take "403" in other text for a refusal (#408)', async () => {
+    callGraphAPI.mockRejectedValue(new Error('socket closed after 403 bytes'));
+
+    const result = await handleAccessSharedMailbox({
+      sharedMailbox: 'shared@company.com',
+    });
+
+    expect(result.content[0].text).not.toContain('Access denied');
+    expect(result.content[0].text).not.toContain('403 bytes');
   });
 
   it('should handle mailbox not found error', async () => {
     callGraphAPI.mockRejectedValue(
-      new Error('Resource not found for the segment')
+      Object.assign(
+        new Error(
+          'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+        ),
+        { status: 404, graphCode: 'ErrorItemNotFound' }
+      )
     );
 
     const result = await handleAccessSharedMailbox({
@@ -321,15 +348,23 @@ describe('handleAccessSharedMailbox', () => {
   });
 
   it('should handle generic API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Server error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleAccessSharedMailbox({
       sharedMailbox: 'shared@company.com',
     });
 
-    expect(result.content[0].text).toBe(
-      'Error accessing shared mailbox: Server error'
+    expect(result.content[0].text).toMatch(
+      /^Error accessing shared mailbox \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -913,12 +948,21 @@ describe('handleFindMeetingRooms', () => {
   it('should handle both endpoints failing', async () => {
     callGraphAPI
       .mockRejectedValueOnce(new Error('Forbidden')) // /places fails
-      .mockRejectedValueOnce(new Error('Not supported')); // /me/findRooms fails
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            'API call failed with status 400: {"error":{"code":"BadRequest","message":"secret body text"}}'
+          ),
+          { status: 400, graphCode: 'BadRequest' }
+        )
+      ); // /me/findRooms fails
 
     const result = await handleFindMeetingRooms({});
 
     expect(result.content[0].text).toContain("Couldn't list meeting rooms");
-    expect(result.content[0].text).toContain('Not supported');
+    // Status and code only, never the Graph body (#408).
+    expect(result.content[0].text).toContain('also failed (400 BadRequest).');
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   it('should handle auth error', async () => {

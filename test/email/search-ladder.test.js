@@ -1074,6 +1074,45 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     }
   );
 
+  // Review: the next step offers only what the search didn't already do.
+  const stepOf = (text) => text.slice(text.indexOf('Next step:'));
+  const refuseAll = { fail: () => graphError(400, 'InefficientFilter') };
+
+  test('one folder with a date window already: suggests the full-text forms only', async () => {
+    const { result, text } = await run(
+      { subject: 'invoice', searchAllFolders: false, receivedAfter: day(2000) },
+      refuseAll
+    );
+
+    expect(result.isError).toBe(true);
+    const step = stepOf(text);
+    expect(step).toContain('`query`');
+    expect(step).toContain('plain `searchExpression`');
+    expect(step).not.toContain('one `folder`');
+    expect(step).not.toContain('`receivedAfter`');
+  });
+
+  test('all folders and no window: suggests one folder and a window too', async () => {
+    const { text } = await run({ from: 'substack.com' }, refuseAll);
+
+    const step = stepOf(text);
+    expect(step).toContain('`query`');
+    expect(step).toContain('one `folder`');
+    expect(step).toContain('`receivedAfter`/`receivedBefore`');
+  });
+
+  test('a `query` search already: does not suggest `query` again', async () => {
+    const { result, text } = await run(
+      { query: 'invoice', searchAllFolders: false, receivedBefore: day(2000) },
+      refuseAll
+    );
+
+    expect(result.isError).toBe(true);
+    const step = stepOf(text);
+    expect(step).not.toContain('in `query`');
+    expect(step).toContain('plain `searchExpression`');
+  });
+
   test('every request refused with ErrorInvalidUrlQueryFilter names that code', async () => {
     const { result, text } = await run(
       { subject: 'invoice' },

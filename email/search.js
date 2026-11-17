@@ -42,9 +42,36 @@ const STALE_ID_NEXT_STEP =
 const SEARCH_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the search as sent: check the search parameters (the `searchExpression` KQL, the `from`/`to`/`subject` values and the dates), then retry once. Run `auth` with action=about if it keeps failing.';
 
-/** Every request was refused as a shape Graph doesn't support: try another. */
-const SEARCH_SHAPE_NEXT_STEP =
-  "Don't report that no message matches: nothing was checked. Change the search and retry: put the words in `query` or a plain `searchExpression` (a full-text search Graph runs without a filter), or search one `folder` with a `receivedAfter`/`receivedBefore` window.";
+/**
+ * Every request was refused as a shape Graph doesn't support: the next step
+ * offers only the forms this search didn't already use (#413 review): the
+ * full-text forms, one folder, a date window.
+ * @param {{query: boolean, kqlQuery: boolean, allFolders: boolean, window: boolean}} used
+ * @returns {string}
+ */
+function searchShapeNextStep(used) {
+  const options = [];
+  if (!used.query && !used.kqlQuery) {
+    options.push(
+      'put the words in `query` or a plain `searchExpression` (a full-text search Graph runs without a filter)'
+    );
+  } else if (!used.kqlQuery) {
+    options.push(
+      "put the same words in a plain `searchExpression` (Graph's full-text search)"
+    );
+  } else if (!used.query) {
+    options.push('put the words in `query`');
+  }
+  if (used.allFolders) options.push('search one `folder`');
+  if (!used.window) {
+    options.push('add a `receivedAfter`/`receivedBefore` window');
+  }
+  const lead = "Don't report that no message matches: nothing was checked.";
+  if (options.length === 0) {
+    return `${lead} Retry once with fewer or simpler terms; if Graph refuses that too, tell the user it refused this search.`;
+  }
+  return `${lead} Change the search and retry: ${options.join(', or ')}.`;
+}
 
 /**
  * Per search, across every step and the translated retry: how many requests
@@ -336,7 +363,14 @@ async function handleSearchEmails(args) {
     if (kind === 'refused') {
       return toolError(
         `Couldn't search the mailbox: Microsoft Graph refused every form of this search (${failureLabel(cause)}), so nothing was searched.`,
-        { nextStep: SEARCH_SHAPE_NEXT_STEP }
+        {
+          nextStep: searchShapeNextStep({
+            query: Boolean(query),
+            kqlQuery: Boolean(kqlQuery),
+            allFolders: Boolean(searchAllFolders),
+            window: Boolean(receivedAfter || receivedBefore),
+          }),
+        }
       );
     }
 

@@ -1748,7 +1748,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     onePartialNote(text);
   });
 
-  test('a single-term from + to page cut short: no "other end" read, only the failure note', async () => {
+  test('a single-term from + to page cut short: no "other end" read; the `to` scan fills `count` (P1)', async () => {
     const isFrom = (p) => /from\/emailAddress/.test(p.$filter || '');
     const { result, text, meta, calls } = await run(
       { from: 'bob', to: 'me@live.com', count: 100 },
@@ -1760,10 +1760,15 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     );
 
     expect(result.isError).toBeUndefined();
-    expect(result._meta.returned).toBe(50);
+    // The from read's 50, merged with the `to` scan's matches (#413 P1).
+    expect(result._meta.returned).toBe(100);
     expect(meta.incomplete).toBe(true);
     expect(calls.some((c) => / asc$/.test(c.$orderby || ''))).toBe(false);
-    onePartialNote(text);
+    // The failure, and the scan's own limit; nothing about the other end.
+    expect(text.match(/Partial coverage/g)).toHaveLength(2);
+    expect(text).toContain('A request to Microsoft Graph failed');
+    expect(text).toContain('the scan stopped at its limit of 500');
+    expect(text).not.toContain('between the two');
   });
 
   test('the scan’s first page failing after the refused lambda: still the #413 error', async () => {
@@ -1834,7 +1839,7 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
     ['500', graphError(500, 'InternalServerError'), 'Run the search again.'],
     ['400', graphError(400, 'BadRequest'), 'refused a later page'],
   ])(
-    'from + to, the from read cut short by a %s, some rows matching: only the failure note',
+    'from + to, the from read cut short by a %s, some rows matching: the failure note, then the `to` scan as v3.14.2 (P1)',
     async (_n, error, advice) => {
       const { result, text, meta, ids } = await run(
         { from: 'bob', to: 'me@live.com', count: 100 },
@@ -1843,11 +1848,17 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
       );
 
       expect(result.isError).toBeUndefined();
-      expect(ids).toEqual(['d580', 'd560', 'd540', 'd520', 'd500']);
-      expect(result._meta.hasMore).toBe(false);
+      // The from read's 5, then the `to` scan's matches over the newest 500
+      // (#413 eleventh pass, P1): every twentieth day from 580 down to 100.
+      expect(ids.slice(0, 5)).toEqual(['d580', 'd560', 'd540', 'd520', 'd500']);
+      expect(ids).toEqual(
+        Array.from({ length: 25 }, (_, k) => `d${580 - 20 * k}`)
+      );
       expect(meta.incomplete).toBe(true);
       expect(meta.narrowedCandidates).toBeUndefined();
-      expect(text.match(/Partial coverage/g)).toHaveLength(1);
+      // The failure, and the scan's own limit (it really stopped at 500).
+      expect(text.match(/Partial coverage/g)).toHaveLength(2);
+      expect(text).toContain('the scan stopped at its limit of 500');
       expect(text).toContain(advice);
       failureNoteOnly(text);
     }
@@ -3173,5 +3184,212 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
     const { calls } = await run(ARGS, {}, box(range(200, 249)));
 
     expect(scanCalls(calls)).toHaveLength(1);
+  });
+});
+
+// #413 eleventh pass, P1: a single-term read a failed page cut short with
+// fewer than `count` matches came back alone. v3.14.2 dropped that step and
+// its later ones (above all the `to` scan) found more. Every failed-page shape
+// here must return at least what v3.14.2's fallback returned. The oracle
+// ports v3.14.2's later steps: the `to` scan (the newest 500 messages, every
+// term matched locally with v3.14.2's matchers) and the single-term `from`
+// read after a failed combined read (its newest `count` matches, then the
+// oldest `count` when the newest fell short, narrowed locally).
+describe('failed-page shapes find at least what v3.14.2 found (#413 eleventh pass, P1)', () => {
+  const SCAN = 500;
+  // 600 days. Bob on even days; "Invoice" on every third; the recipient on
+  // every twentieth day below 400 and on days 560 and 580, so the from and
+  // subject reads' first pages hold only a few matches.
+  const BOX600 = Array.from({ length: 600 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: i % 3 === 0 ? `Invoice ${i}` : `Note ${i}`,
+      from: i % 2 === 0 ? 'bob@corp.com' : 'alice@example.com',
+      fromName: i % 2 === 0 ? 'Bob' : 'Alice',
+      to: i % 20 === 0 && (i < 400 || i >= 560) ? 'me@live.com' : 'x@other.org',
+    })
+  );
+  const newest = (list) =>
+    [...list].sort(
+      (a, b) => Date.parse(b.receivedDateTime) - Date.parse(a.receivedDateTime)
+    );
+  // v3.14.2's local matchers (main, email/search.js).
+  const v3142 = {
+    from: (m, v) => {
+      const lower = v.toLowerCase();
+      const addr = m.from.emailAddress.address.toLowerCase();
+      const name = m.from.emailAddress.name.toLowerCase();
+      if (v.startsWith('@') || (!v.includes('@') && v.includes('.'))) {
+        return addr.includes(lower.startsWith('@') ? lower.slice(1) : lower);
+      }
+      if (v.includes('@')) return addr === lower;
+      return name.includes(lower) || addr.includes(lower);
+    },
+    to: (m, v) =>
+      m.toRecipients.some((r) =>
+        `${r.emailAddress.address}\u0000${r.emailAddress.name}`
+          .toLowerCase()
+          .includes(v.toLowerCase())
+      ),
+    subject: (m, v) => m.subject.toLowerCase().includes(v.toLowerCase()),
+  };
+  const matchesAll = (m, terms) =>
+    Object.entries(terms).every(([k, v]) => v3142[k](m, v));
+  const v3142Scan = (terms, count) =>
+    newest(BOX600)
+      .slice(0, SCAN)
+      .filter((m) => matchesAll(m, terms))
+      .slice(0, count);
+  // v3.14.2's single-term read of `term`: its newest `count` matches, then
+  // the oldest `count` when those fell short, narrowed locally.
+  const v3142TermRead = (term) => (terms, count) => {
+    const all = newest(BOX600).filter((m) => v3142[term](m, terms[term]));
+    const ok = (m) => matchesAll(m, terms);
+    let got = all.slice(0, count).filter(ok);
+    if (got.length < count && all.length > count) {
+      const oldest = [...all].reverse().slice(0, count).filter(ok);
+      got = newest([
+        ...new Map([...got, ...oldest].map((m) => [m.id, m])).values(),
+      ]);
+    }
+    return got.slice(0, count);
+  };
+  const isFromOnly = (p) =>
+    Boolean(p.$orderby) &&
+    /from\/emailAddress/.test(p.$filter || '') &&
+    !/contains\(subject|toRecipients/.test(p.$filter || '');
+  const isSubjectOnly = (p) =>
+    Boolean(p.$orderby) &&
+    /contains\(subject/.test(p.$filter || '') &&
+    !/from\/emailAddress|toRecipients/.test(p.$filter || '');
+  const isFromAndSubject = (p) =>
+    Boolean(p.$orderby) &&
+    /from\/emailAddress/.test(p.$filter || '') &&
+    /contains\(subject/.test(p.$filter || '');
+
+  const SHAPES = [
+    // [name, terms, which read fails, v3.14.2's later step]
+    [
+      'from + to',
+      { from: 'bob', to: 'me@live.com' },
+      isFromOnly,
+      (t, c) => v3142Scan(t, c),
+    ],
+    [
+      'to + subject',
+      { to: 'me@live.com', subject: 'invoice' },
+      isSubjectOnly,
+      (t, c) => v3142Scan(t, c),
+    ],
+    [
+      // Graph takes both filters at once: the combined read fails, and
+      // v3.14.2 went on to the single-term `from` read.
+      'from + subject',
+      { from: 'bob', subject: 'invoice' },
+      isFromAndSubject,
+      v3142TermRead('from'),
+    ],
+  ];
+  const CASES = [];
+  for (const [name, terms, fails, oracle] of SHAPES) {
+    for (const count of [10, 50, 100]) {
+      for (const status of [500, 503]) {
+        CASES.push([name, count, status, terms, fails, oracle]);
+      }
+    }
+  }
+
+  test.each(CASES)(
+    '%s, count %d, a %d on the read’s second page',
+    async (_name, count, status, terms, fails, oracle) => {
+      const error = graphError(
+        status,
+        status === 500 ? 'InternalServerError' : 'ServiceUnavailable'
+      );
+      // The first such read fails part-way, its pages half of `count`, so
+      // it stops at every count.
+      let stopped = false;
+      const { result, ids } = await run(
+        { ...terms, count },
+        {
+          failPage: (_n, params) => {
+            if (!fails(params) || stopped) return null;
+            stopped = true;
+            return { page: 1, error, size: count / 2 };
+          },
+        },
+        BOX600
+      );
+      const expected = oracle(terms, count).map((m) => m.id);
+      const byId = new Map(BOX600.map((m) => [m.id, m]));
+
+      expect(result.isError).toBeUndefined();
+      expect(result._meta.searchMetadata.incomplete).toBe(true);
+      // Every result matches every filter, at most `count`, no duplicates.
+      expect(ids.every((id) => matchesAll(byId.get(id), terms))).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.length).toBeLessThanOrEqual(count);
+      // At least v3.14.2's: all of them, unless `count` is already filled.
+      expect(ids.length).toBeGreaterThanOrEqual(
+        Math.min(count, expected.length)
+      );
+      if (ids.length < count) {
+        expect(expected.filter((id) => !ids.includes(id))).toEqual([]);
+      }
+    }
+  );
+
+  test('the live repro: from + to, count 100, 500 on page 2 → the `to` scan’s matches merged', async () => {
+    const terms = { from: 'bob', to: 'me@live.com' };
+    const { result, text, ids } = await run(
+      { ...terms, count: 100 },
+      {
+        failPage: (_n, params) =>
+          isFromOnly(params)
+            ? { page: 1, error: graphError(500, 'InternalServerError') }
+            : null,
+      },
+      BOX600
+    );
+
+    // Days 580 and 560 from the from read; 380 down to 200 from the scan.
+    expect(ids).toEqual(v3142Scan(terms, 100).map((m) => m.id));
+    expect(ids.slice(0, 2)).toEqual(['d580', 'd560']);
+    expect(result._meta.searchMetadata.incomplete).toBe(true);
+    expect(text).toContain(
+      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
+    );
+  });
+
+  test('every later request fails too: the from read’s matches, without an outage error', async () => {
+    let failed = false;
+    const { result, ids, calls } = await run(
+      { from: 'bob', to: 'me@live.com', count: 100 },
+      {
+        fail: () => (failed ? graphError(500, 'InternalServerError') : null),
+        failPage: (_n, params) => {
+          if (!isFromOnly(params)) return null;
+          failed = true;
+          return { page: 1, error: graphError(500, 'InternalServerError') };
+        },
+      },
+      BOX600
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d580', 'd560']);
+    expect(calls.length).toBeLessThanOrEqual(6);
+  });
+
+  test('an outage from the first request still ends early', async () => {
+    const { result, calls } = await run(
+      { from: 'bob', to: 'me@live.com', count: 100 },
+      { fail: () => graphError(500, 'InternalServerError') },
+      BOX600
+    );
+
+    expect(result.isError).toBe(true);
+    expect(calls.length).toBeLessThanOrEqual(3);
   });
 });

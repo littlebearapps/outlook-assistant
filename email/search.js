@@ -669,6 +669,14 @@ async function progressiveSearch(
     const merged = newestFirstUnique([...response.value, ...scan.value]);
     response.value = merged.slice(0, maxCount);
     if (merged.length > maxCount || scan.hasMore) response.hasMore = true;
+  }
+  // A held-back read that was not a local scan (a single-term read a failed
+  // page cut short) has no scan coverage to report.
+  if (
+    scan &&
+    result === response &&
+    scan._searchInfo?.candidatesScanned !== undefined
+  ) {
     Object.assign(response._searchInfo, {
       candidatesScanned: scan._searchInfo.candidatesScanned,
       scanLimit: scan._searchInfo.scanLimit,
@@ -728,6 +736,43 @@ function dateStepReadsMore(scanState, filterTerms, maxCount) {
     !scanState.scanComplete &&
     !windowScanCovers
   );
+}
+
+/**
+ * Keep a partial result while later ladder steps run; progressiveSearch
+ * merges it with whatever they return (by ID, newest first, at most
+ * `count`), or returns it alone if they find nothing. A result already held
+ * keeps its matches.
+ * @param {object} scanState - The ladder's scan side-channel
+ * @param {object} result - The partial result to hold
+ * @param {string[]} searchAttempts - Strategies so far
+ */
+function holdBack(scanState, result, searchAttempts) {
+  const prev = scanState.pendingScan;
+  const held = prev?.value || [];
+  // A local scan's coverage stays reported whichever was held first.
+  const prevInfo = prev?._searchInfo || {};
+  const keepScan =
+    prevInfo.candidatesScanned !== undefined &&
+    result._searchInfo?.candidatesScanned === undefined;
+  scanState.pendingScan = {
+    ...result,
+    value: newestFirstUnique([...(result.value || []), ...held]),
+    ...((prev?.hasMore || result.hasMore) && { hasMore: true }),
+    _searchInfo: {
+      ...result._searchInfo,
+      ...(keepScan && {
+        candidatesScanned: prevInfo.candidatesScanned,
+        scanLimit: prevInfo.scanLimit,
+        truncated: prevInfo.truncated,
+        ...(prevInfo.scanStopped && { scanStopped: true }),
+        ...(prevInfo.scanCutShort && { scanCutShort: true }),
+        ...(prevInfo.scanWindowRead && { scanWindowRead: true }),
+      }),
+      strategies: [...searchAttempts],
+      attemptsCount: searchAttempts.length,
+    },
+  };
 }
 
 /** The ladder itself; see progressiveSearch. */
@@ -998,7 +1043,12 @@ async function runSearchLadder(
           // The combined $filter carried every supplied term. (#229)
           appliedTerms: SEARCH_TERM_KEYS.filter((t) => searchTerms[t]),
         };
-        return response;
+        // Cut short by a failed page with fewer than `count`: v3.14.2 went
+        // on to the single-term steps, so hold these and merge (#413 P1).
+        if (!(response._pageFailure && response.value.length < maxCount)) {
+          return response;
+        }
+        holdBack(scanState, response, searchAttempts);
       } else if (!params.$search && !structuredQuery) {
         emptyCombinedRequest = requestKey(params);
       }
@@ -1219,7 +1269,15 @@ async function runSearchLadder(
               clientSideTerms: secondaryApplied,
             }),
           };
-          return response;
+          // A failed page cut this read short with fewer than `count`
+          // matches (the eighth pass's R2 shape). v3.14.2 dropped the step
+          // there, and its later steps (the `to` scan above all) found more,
+          // so hold these back, let them run, and merge (#413 eleventh pass,
+          // P1). If they find nothing, these come back alone.
+          if (!(response._pageFailure && matched.length < maxCount)) {
+            return response;
+          }
+          holdBack(scanState, response, searchAttempts);
         }
         recordNarrowingMiss(
           scanState,
@@ -1292,17 +1350,7 @@ async function runSearchLadder(
           if (!(partial && moreSelectiveStepLeft) && !tooFewAfterStop) {
             return fallback;
           }
-          // A second scan's held-back matches join the first's.
-          const held = scanState.pendingScan?.value || [];
-          scanState.pendingScan = {
-            ...fallback,
-            value: newestFirstUnique([...(fallback.value || []), ...held]),
-            _searchInfo: {
-              ...fallback._searchInfo,
-              strategies: [...searchAttempts],
-              attemptsCount: searchAttempts.length,
-            },
-          };
+          holdBack(scanState, fallback, searchAttempts);
         }
       } catch (fallbackError) {
         // A scan that stopped part-way has not checked the mailbox.

@@ -1517,3 +1517,165 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
     expect(text).toContain('`unreadOnly` could not be applied');
   });
 });
+
+// #413 R1 (seventh live pass): on a personal account a `to` search scans mail
+// in 50-message pages. When a later page failed (400, 200, 500), the pages
+// already read were thrown away and the search said "no request to Microsoft
+// Graph succeeded". Every page that answered counts, and its matches are kept
+// under the partial-coverage wording.
+describe('a later page that fails keeps the pages already read (#413 R1)', () => {
+  /** Fail page `k` of every multi-page read matching `test`. */
+  const failPageWhen = (test, k, error) => ({
+    failPage: (_i, params, endpoint) =>
+      test(params, endpoint) ? { page: k, error } : null,
+  });
+  const isSubject = (p) => /contains\(subject/.test(p.$filter || '');
+  const throttled = () =>
+    Object.assign(graphError(429, 'TooManyRequests'), { retryAfter: 120 });
+  const LEAD_500 =
+    'Search incomplete: a request to Microsoft Graph failed (500 InternalServerError), so an email matching your filters may exist that was not checked.';
+
+  test.each([
+    ['500', graphError(500, 'InternalServerError'), '500 InternalServerError'],
+    [
+      '503 (after the client retries)',
+      graphError(503, 'ServiceUnavailable'),
+      '503 ServiceUnavailable',
+    ],
+  ])(
+    'the live repro (%s on the scan’s second page): the first page’s matches, marked partial',
+    async (_n, error, label) => {
+      const { result, text, meta, ids, calls } = await run(
+        { to: 'me@live.com', count: 5 },
+        failPageWhen(isScan, 1, error)
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(ids).toEqual(['d2999', 'd2998', 'd2997', 'd2996', 'd2995']);
+      expect(meta.incomplete).toBe(true);
+      expect(meta.candidatesScanned).toBe(50);
+      expect(text).toContain(
+        `> **Partial coverage**: A request to Microsoft Graph failed (${label}) after 50 messages had been scanned locally, so these results may be incomplete. Run the search again.`
+      );
+      expect(text).not.toContain('no request to Microsoft Graph succeeded');
+      expect(text).not.toContain('All folders were');
+      // The refused lambda, then the scan: nothing sent again.
+      expect(calls).toHaveLength(2);
+    }
+  );
+
+  test('a page failure before any match: no match in the part that was checked', async () => {
+    const { result, text, meta } = await run(
+      { to: 'nobody-at-all', count: 5 },
+      failPageWhen(isScan, 2, graphError(500, 'InternalServerError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    expect(text).toBe(
+      `${LEAD_500} No emails found in the part of "all folders" that was checked (filters: to).\n\n**Suggestions:**\n- \`to\` was matched locally after the server-side filter came back empty — 100 recent messages examined before a failed request stopped the scan\n- Run the search again`
+    );
+  });
+
+  test('a windowed scan: the matches from the pages read, newest first', async () => {
+    const { result, text, meta, ids } = await run(
+      { to: 'empresio', receivedBefore: day(170), count: 5 },
+      failPageWhen(isScan, 1, graphError(500, 'InternalServerError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d160', 'd159', 'd158', 'd157', 'd156']);
+    expect(meta.incomplete).toBe(true);
+    expect(text).toContain('after 50 messages had been scanned locally');
+  });
+
+  test('a long 429 on a later page: the results say how long to wait', async () => {
+    const { result, text } = await run(
+      { to: 'me@live.com', count: 5 },
+      failPageWhen(isScan, 1, throttled())
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      '> **Partial coverage**: A request to Microsoft Graph failed (429 TooManyRequests) after 50 messages had been scanned locally, so these results may be incomplete. Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
+    );
+    expect(text).not.toContain('Run the search again.');
+  });
+
+  test('a long 429 on a later page with no match: the suggestion says how long to wait', async () => {
+    const { result, text } = await run(
+      { to: 'nobody-at-all', count: 5 },
+      failPageWhen(isScan, 1, throttled())
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toMatch(
+      /^Search incomplete: a request to Microsoft Graph failed \(429 TooManyRequests\)/
+    );
+    expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
+      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      '- Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again',
+    ]);
+  });
+
+  test('a stopped scan is not an outage start: the subject step still runs, and both are merged', async () => {
+    const { result, meta, ids, calls } = await run(
+      { to: 'me@live.com', subject: 'invoice', count: 5 },
+      failPageWhen(isScan, 1, graphError(503, 'ServiceUnavailable'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d2997', 'd2994', 'd2991', 'd2988', 'd2985']);
+    expect(meta.incomplete).toBe(true);
+    expect(calls.some((c) => isSubject(c) && c.$orderby)).toBe(true);
+  });
+
+  test('a server-side step reading two pages (count over 50): the first page is kept', async () => {
+    const { result, text, meta } = await run(
+      { subject: 'invoice', count: 100 },
+      failPageWhen(isSubject, 1, graphError(500, 'InternalServerError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(50);
+    expect(meta.incomplete).toBe(true);
+    expect(text).toContain(
+      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.'
+    );
+  });
+
+  test('the scan’s first page failing after the refused lambda: still the #413 error', async () => {
+    const { result, text, calls } = await run(
+      { to: 'me@live.com', count: 5 },
+      failWhen(isScan, graphError(500, 'InternalServerError'))
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(result.isError).toBe(true);
+    expect(text).toContain(
+      "Couldn't search the mailbox: no request to Microsoft Graph succeeded (500 InternalServerError)"
+    );
+  });
+
+  test.each([
+    ['503', graphError(503, 'ServiceUnavailable')],
+    ['500', graphError(500, 'InternalServerError')],
+  ])(
+    'an outage (%s on every request and every page) still ends within 3 requests',
+    async (_n, error) => {
+      for (const args of [
+        { to: 'me@live.com' },
+        { to: 'empresio', subject: 'invoice' },
+        { subject: 'invoice', count: 100 },
+      ]) {
+        const { result, calls } = await run(args, {
+          fail: () => error,
+          failPage: () => ({ page: 1, error }),
+        });
+
+        expect([args, calls.length <= 3]).toEqual([args, true]);
+        expect(result.isError).toBe(true);
+      }
+    }
+  );
+});

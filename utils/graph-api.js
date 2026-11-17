@@ -509,7 +509,9 @@ async function callGraphAPI(
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
  * @returns {Promise<{value: Array<object>, hasMore: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
- * @throws {Error} If any page request fails for any other reason
+ * @throws {Error} If any page request fails for any other reason. When a
+ *   later page fails, the error carries `partial: {value, pages}`: the items
+ *   of the pages that answered before it, so a caller can keep them (#413 R1)
  */
 async function callGraphAPIPaginated(
   accessToken,
@@ -523,6 +525,7 @@ async function callGraphAPIPaginated(
   }
 
   const allItems = [];
+  let pagesRead = 0;
   const seenLinks = new Set();
   let currentUrl = path;
   let currentParams = { ...queryParams };
@@ -539,6 +542,7 @@ async function callGraphAPIPaginated(
         currentParams
       );
 
+      pagesRead++;
       if (response.value && Array.isArray(response.value)) {
         allItems.push(...response.value);
       }
@@ -572,6 +576,9 @@ async function callGraphAPIPaginated(
     };
   } catch (error) {
     log.debug('Error during pagination:', error);
+    if (pagesRead > 0 && error && typeof error === 'object') {
+      error.partial = { value: allItems, pages: pagesRead };
+    }
     throw error;
   }
 }

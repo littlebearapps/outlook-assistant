@@ -83,7 +83,8 @@ function searchShapeNextStep(used) {
  * one Graph refused. A search where none succeeded checked nothing, so it is
  * an error, not "No emails found" (#413).
  * `outright` lists the outright failures before any success (#419).
- * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>}>}
+ * `pageFailure` is a later page that failed after earlier ones answered.
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>, pageFailure?: Error}>}
  */
 const graphTally = new AsyncLocalStorage();
 
@@ -151,6 +152,13 @@ function isOutage(tally, error, shape) {
  * request the ladder makes goes through here. On an outage (isOutage) the
  * whole ladder stops: every later step would fail the same way, each after
  * the client's own retries (#419).
+ *
+ * A read of several pages whose later page fails (a `to` scan reads 50 at a
+ * time) is not thrown away (#413 R1): each page that answered counts as a
+ * success, so the failure is neither "no request succeeded" nor the start of
+ * an outage, and the rows read come back with `hasMore` and `_pageFailure`
+ * (the error). The tally keeps it as `pageFailure`, so the result is marked
+ * incomplete. A 401 or 403 there still stops the search.
  */
 async function graphPage(...args) {
   const tally = graphTally.getStore();
@@ -160,15 +168,21 @@ async function graphPage(...args) {
     return response;
   } catch (error) {
     if (error instanceof SearchAbort) throw error;
-    const kind = tally ? classifyFailure(error) : null;
-    if (kind === 'failure') tally.failure = error;
+    const kind = classifyFailure(error);
+    const read = error?.partial?.pages > 0 ? error.partial : null;
+    if (tally && read) tally.succeeded += read.pages;
+    if (tally && kind === 'failure') tally.failure = error;
     // The longest wait Graph asked for, for the partial-result note (N3).
     if (tally && isLongThrottle(error)) {
       tally.retryAfter = Math.max(tally.retryAfter || 0, error.retryAfter);
     }
-    if (kind === 'refusal') tally.refusal = error;
+    if (tally && kind === 'refusal') tally.refusal = error;
     if (tally && isOutage(tally, error, requestShape(args[2], args[3]))) {
       throw new SearchAbort('unanswered', error);
+    }
+    if (read && kind !== 'auth' && kind !== 'forbidden') {
+      if (tally) tally.pageFailure = error;
+      return { value: read.value || [], hasMore: true, _pageFailure: error };
     }
     throw error;
   }
@@ -310,6 +324,14 @@ async function handleSearchEmails(args) {
       response?._searchInfo?.kqlRejected === undefined
     ) {
       throw new SearchAbort('refused', tally.refusal);
+    }
+
+    // A later page failed after earlier ones answered (#413 R1): their rows
+    // were kept, but the search did not read everything it meant to.
+    const info = response?._searchInfo;
+    if (tally.pageFailure && info && info.kqlRejected === undefined) {
+      if (!info.incomplete) info.failure = failureLabel(tally.pageFailure);
+      info.incomplete = true;
     }
 
     // A long 429 cut the search short: the note says how long to wait (N3).
@@ -635,6 +657,7 @@ async function progressiveSearch(
       candidatesScanned: scan._searchInfo.candidatesScanned,
       scanLimit: scan._searchInfo.scanLimit,
       truncated: scan._searchInfo.truncated,
+      ...(scan._searchInfo.scanStopped && { scanStopped: true }),
     });
   }
   // `$search` was read to its paging limit without reaching the date window,
@@ -1183,12 +1206,15 @@ async function runSearchLadder(
           scanState
         );
         if (fallback) {
-          // A scan that filled its budget is partial. If a server-side
-          // `subject` or `query` step can still run, it reaches further
-          // back than the scan did, so let it run and merge the two.
+          // A scan that filled its budget, or that a failed page stopped
+          // (#413 R1), is partial. If a server-side `subject` or `query`
+          // step can still run, it reaches further back than the scan did,
+          // so let it run and merge the two.
           const moreSelectiveStepLeft =
             term === 'to' && Boolean(searchTerms.subject || searchTerms.query);
-          if (!(fallback._searchInfo.truncated && moreSelectiveStepLeft)) {
+          const partial =
+            fallback._searchInfo.truncated || fallback._searchInfo.scanStopped;
+          if (!(partial && moreSelectiveStepLeft)) {
             return fallback;
           }
           scanState.pendingScan = {
@@ -1365,6 +1391,7 @@ async function runSearchLadder(
           candidatesScanned: scanState.candidatesScanned,
           scanLimit: scanState.scanLimit,
           truncated: scanState.truncated,
+          ...(scanState.scanStopped && { scanStopped: true }),
         }),
         // A local narrowing pass that matched nothing looked only at the page
         // the winning filter returned, so say how much that was. (#229)
@@ -2186,6 +2213,8 @@ async function fetchRecentCandidates(
     candidatesScanned: messages.length,
     // Filled the scan budget → older unscanned messages may also match.
     truncated: messages.length >= scanLimit,
+    // A later page failed: the pages before it were read (#413 R1).
+    stoppedBy: response._pageFailure || null,
   };
 }
 
@@ -2249,19 +2278,30 @@ async function runClientSideFallback(
   kind,
   scanState
 ) {
-  const { messages, candidatesScanned, truncated } =
+  const { messages, candidatesScanned, truncated, stoppedBy } =
     await fetchRecentCandidates(
       accessToken,
       endpoint,
       CLIENT_SCAN_LIMIT,
       filterTerms
     );
+  // A later page failed: the matches in the pages read are kept, and the
+  // search is incomplete, whatever kind of failure stopped it (#413 R1).
+  const scanStopped = Boolean(stoppedBy);
+  if (stoppedBy) {
+    noteFailure(scanState, stoppedBy);
+    if (scanState) {
+      scanState.incomplete = true;
+      scanState.failure = failureLabel(stoppedBy);
+    }
+  }
   // Record scan coverage even when nothing matches, so the eventual
   // no-results response can still disclose that the scan was bounded. (#169)
   if (scanState) {
     scanState.candidatesScanned = candidatesScanned;
     scanState.scanLimit = CLIENT_SCAN_LIMIT;
     scanState.truncated = truncated;
+    scanState.scanStopped = scanStopped;
     // The scan read its candidates, so this term really was matched
     // locally; a scan that failed is never reported as one (#413).
     scanState.locallyMatched = [...(scanState.locallyMatched || []), kind];
@@ -2301,6 +2341,7 @@ async function runClientSideFallback(
       candidatesScanned,
       scanLimit: CLIENT_SCAN_LIMIT,
       truncated,
+      ...(scanStopped && { scanStopped: true }),
     },
   };
 }
@@ -2512,6 +2553,18 @@ function incompleteLead(searchInfo) {
 }
 
 /**
+ * What to do about a failed request: run the search again, after the wait
+ * Graph asked for when it throttled for longer than the client waits (N3).
+ * @param {object} searchInfo - The ladder's `_searchInfo`
+ * @returns {string} - A sentence without its full stop
+ */
+function rerunAdvice(searchInfo) {
+  return searchInfo.retryAfter
+    ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
+    : 'Run the search again';
+}
+
+/**
  * Candidates are read newest first, so what a bounded read misses is older
  * mail: the way to reach it is an earlier upper bound, not a lower one.
  */
@@ -2629,7 +2682,9 @@ function buildNoResultsSuggestions(
     let note = `${fields} was matched locally after the server-side filter came back empty`;
     if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
-      if (searchInfo.truncated) {
+      if (searchInfo.scanStopped) {
+        note += ' before a failed request stopped the scan';
+      } else if (searchInfo.truncated) {
         note += `, hitting the ${searchInfo.scanLimit} scan limit, so older matches were not seen (${earlierBeforeAdvice(searchInfo.filterTerms)} to reach them)`;
       }
     }
@@ -2660,13 +2715,7 @@ function buildNoResultsSuggestions(
   // says so, and running the same expression again would not help. The
   // failure itself is the lead's (`incompleteLead`), so this says only what
   // to do about it (I6).
-  if (incompleteLead(searchInfo)) {
-    suggestions.push(
-      searchInfo.retryAfter
-        ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
-        : 'Run the search again'
-    );
-  }
+  if (incompleteLead(searchInfo)) suggestions.push(rerunAdvice(searchInfo));
 
   if (searchInfo.ignoredFilters?.length > 0) {
     suggestions.push(ignoredFiltersNote(searchInfo.ignoredFilters));
@@ -2895,7 +2944,12 @@ function formatSearchResults(
     // DID match is exactly as incomplete and reads as authoritative. On a
     // large archive that silently caps historical searches.
     if (response._searchInfo.incomplete) {
-      searchNote += `\n\n> **Partial coverage**: A request to Microsoft Graph failed (${response._searchInfo.failure || 'no response'}), so these results may be incomplete. Run the search again.`;
+      const info = response._searchInfo;
+      // A local scan a failed page stopped: say how far it got (#413 R1).
+      const scanned = info.scanStopped
+        ? ` after ${info.candidatesScanned} message${info.candidatesScanned === 1 ? '' : 's'} had been scanned locally`
+        : '';
+      searchNote += `\n\n> **Partial coverage**: A request to Microsoft Graph failed (${info.failure || 'no response'})${scanned}, so these results may be incomplete. ${rerunAdvice(info)}.`;
     }
     if (response._searchInfo.searchWindowUnreached) {
       searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo)}`;

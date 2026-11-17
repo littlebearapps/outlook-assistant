@@ -11,6 +11,9 @@
  * - date windows are evaluated, and results page by `@odata.nextLink`.
  *
  * `opts.fail(n, params, endpoint)` may return an Error to throw for request `n`.
+ * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
+ * page `k` (k ≥ 1) of a multi-page read: the error is thrown carrying the
+ * pages already read (`partial`), as `callGraphAPIPaginated` does (#413 R1).
  * With `opts.select`, rows come back with only the fields named in `$select`
  * (next pages keep the first request's), as Graph returns them.
  */
@@ -148,9 +151,25 @@ function makeGraph(mailbox, opts = {}) {
     rows = [...rows].sort((a, b) => (newestFirst ? t(b) - t(a) : t(a) - t(b)));
     return page(rows, top, max, params.$select);
   };
+  // A later page of a multi-page read fails: the pages before it answered.
+  const respondPaged = (endpoint, params, max) => {
+    const n = calls.length;
+    const out = respond(endpoint, params, max);
+    const spec = opts.failPage && opts.failPage(n, params, endpoint);
+    const top = endpoint.startsWith('http')
+      ? pages.get(endpoint)?.top || 10
+      : Number(params.$top) || 10;
+    if (spec && spec.page >= 1 && spec.page * top < out.value.length) {
+      const read = out.value.slice(0, spec.page * top);
+      throw Object.assign(new Error(spec.error.message), spec.error, {
+        partial: { value: read, pages: spec.page },
+      });
+    }
+    return out;
+  };
   // Rejections, not synchronous throws, as the real client gives.
   const fn = (_tok, _m, endpoint, params = {}, max = 0) =>
-    Promise.resolve().then(() => respond(endpoint, params, max));
+    Promise.resolve().then(() => respondPaged(endpoint, params, max));
   fn.calls = calls;
   return fn;
 }

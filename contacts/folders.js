@@ -5,7 +5,8 @@
  * folder (not the default folder itself); each folder's own child folders
  * come from `me/contactFolders/{id}/childFolders`. Contact folders have no
  * child count, so the walk asks every folder, level by level, to a bounded
- * depth and total.
+ * depth and total. It reports `truncated` only when a folder really was
+ * left out, and `possiblyIncomplete` when it stopped without knowing.
  */
 const { callGraphAPIPaginated } = require('../utils/graph-api');
 const { toolError } = require('../utils/tool-error');
@@ -70,13 +71,38 @@ function badFolderIdError(problem) {
 }
 
 /**
+ * Does any of these folders have a child folder? One request per folder,
+ * asking for a single child, so a walk that stops at the depth limit can
+ * say whether it left anything out.
+ */
+async function anyHasChildren(accessToken, parents) {
+  const answers = await Promise.all(
+    parents.map(async (parent) => {
+      if (folderIdProblem(parent.id)) return false;
+      const page = await callGraphAPIPaginated(
+        accessToken,
+        'GET',
+        `me/contactFolders/${parent.id}/childFolders`,
+        { $select: 'id', $top: 1 },
+        1
+      );
+      return Boolean(page?.hasMore) || (page?.value || []).length > 0;
+    })
+  );
+  return answers.some(Boolean);
+}
+
+/**
  * Every contact folder below the default Contacts folder, with its path.
  * @param {string} accessToken
- * @returns {Promise<{folders: Array<{id: string, displayName: string, parentFolderId?: string, path: string, depth: number}>, truncated: boolean}>}
+ * @returns {Promise<{folders: Array<{id: string, displayName: string, parentFolderId?: string, path: string, depth: number}>, truncated: boolean, possiblyIncomplete: boolean}>}
+ *   truncated: a folder was left out; possiblyIncomplete: the walk stopped
+ *   at the folder cap without asking the last folders for children
  */
 async function collectContactFolders(accessToken) {
   const folders = [];
   let truncated = false;
+  let possiblyIncomplete = false;
 
   const top = await callGraphAPIPaginated(
     accessToken,
@@ -94,9 +120,14 @@ async function collectContactFolders(accessToken) {
   folders.push(...level);
 
   for (let depth = 2; level.length > 0; depth++) {
-    if (depth > MAX_FOLDER_DEPTH || folders.length >= MAX_FOLDERS) {
+    if (folders.length >= MAX_FOLDERS) {
       // These folders' children were never asked for
-      truncated = true;
+      possiblyIncomplete = !truncated;
+      break;
+    }
+    if (depth > MAX_FOLDER_DEPTH) {
+      // Ask the deepest folders only whether they have children
+      if (await anyHasChildren(accessToken, level)) truncated = true;
       break;
     }
     const children = await Promise.all(
@@ -129,11 +160,21 @@ async function collectContactFolders(accessToken) {
   folders.sort((a, b) =>
     a.path.localeCompare(b.path, undefined, { sensitivity: 'base' })
   );
-  return { folders, truncated };
+  return { folders, truncated, possiblyIncomplete };
 }
 
-/** Why the list may be incomplete. */
-const TRUNCATED_NOTE = `Only the first ${MAX_FOLDERS} folders, up to ${MAX_FOLDER_DEPTH} levels deep, were checked; deeper or later folders aren't shown.`;
+/** A folder was left out. */
+const TRUNCATED_NOTE = `Some contact folders were left out: only the first ${MAX_FOLDERS} folders, up to ${MAX_FOLDER_DEPTH} levels deep, are listed.`;
+
+/** The walk stopped at the cap without checking the last folders. */
+const POSSIBLY_INCOMPLETE_NOTE = `The folder list stopped at ${MAX_FOLDERS} folders, so folders below the last ones listed weren't checked and may be missing.`;
+
+/** The note for a walk, or null when it was complete. */
+function incompleteNote({ truncated, possiblyIncomplete }) {
+  if (truncated) return TRUNCATED_NOTE;
+  if (possiblyIncomplete) return POSSIBLY_INCOMPLETE_NOTE;
+  return null;
+}
 
 /** Fold case (and compatibility forms) for a case-insensitive exact match. */
 function foldName(name) {
@@ -154,7 +195,9 @@ function folderLine(folder) {
  * that name means the default folder.
  * @param {string} accessToken
  * @param {string} folderName
- * @returns {Promise<{folder: object|null}|{error: object}>} folder null = default folder
+ * @returns {Promise<{folder: object|null, note: string|null}|{error: object}>}
+ *   folder null = default folder; note: set when the walk was incomplete, so
+ *   another folder with the same name may exist past the cut
  */
 async function resolveContactFolderName(accessToken, folderName) {
   const wanted = foldName(folderName);
@@ -166,10 +209,19 @@ async function resolveContactFolderName(accessToken, folderName) {
     };
   }
 
-  const { folders, truncated } = await collectContactFolders(accessToken);
+  const walk = await collectContactFolders(accessToken);
+  const { folders } = walk;
+  const cutNote = incompleteNote(walk);
   const matches = folders.filter((f) => foldName(f.displayName) === wanted);
 
-  if (matches.length === 1) return { folder: matches[0] };
+  if (matches.length === 1) {
+    return {
+      folder: matches[0],
+      note: cutNote
+        ? `${cutNote} There may be another folder with this name among them; pass the folder's ID as \`folder\` to be sure.`
+        : null,
+    };
+  }
 
   if (matches.length > 1) {
     return {
@@ -180,7 +232,7 @@ async function resolveContactFolderName(accessToken, folderName) {
     };
   }
 
-  if (wanted === 'contacts') return { folder: null };
+  if (wanted === 'contacts') return { folder: null, note: null };
 
   let message;
   if (folders.length === 0) {
@@ -193,7 +245,7 @@ async function resolveContactFolderName(accessToken, folderName) {
         : '';
     message = `No contact folder named "${folderName}". Contact folders:\n${shown.join('\n')}${more}`;
   }
-  if (truncated) message += `\n\n${TRUNCATED_NOTE}`;
+  if (cutNote) message += `\n\n${cutNote}`;
   return {
     error: toolError(message, {
       nextStep: `Use one of these names (the last part of the path) as \`folderName\`, or omit it for the default Contacts folder. ${LIST_FOLDERS_HINT}`,
@@ -207,7 +259,9 @@ async function resolveContactFolderName(accessToken, folderName) {
  * @returns {Promise<object>} MCP result
  */
 async function listContactFolders(accessToken) {
-  const { folders, truncated } = await collectContactFolders(accessToken);
+  const walk = await collectContactFolders(accessToken);
+  const { folders } = walk;
+  const cutNote = incompleteNote(walk);
 
   const output = ['# Contact Folders', ''];
   if (folders.length === 0) {
@@ -221,13 +275,14 @@ async function listContactFolders(accessToken) {
     );
     output.push(...folders.map(folderLine));
   }
-  if (truncated) output.push('', TRUNCATED_NOTE);
+  if (cutNote) output.push('', cutNote);
 
   return {
     content: [{ type: 'text', text: output.join('\n') }],
     _meta: {
       count: folders.length,
-      truncated,
+      truncated: walk.truncated,
+      possiblyIncomplete: walk.possiblyIncomplete,
       folders: folders.map((f) => ({
         id: f.id,
         name: f.displayName,
@@ -240,6 +295,7 @@ async function listContactFolders(accessToken) {
 module.exports = {
   MAX_FOLDER_DEPTH,
   MAX_FOLDERS,
+  LIST_FOLDERS_HINT,
   collectContactFolders,
   folderIdProblem,
   badFolderIdError,

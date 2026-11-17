@@ -37,18 +37,35 @@ const TREE = {
 
 let folderCalls;
 
+/** A page as callGraphAPIPaginated returns it, honouring maxCount. */
+function page(items = [], maxCount = 0) {
+  if (maxCount > 0 && items.length > maxCount) {
+    return { value: items.slice(0, maxCount), hasMore: true };
+  }
+  return { value: items, hasMore: false };
+}
+
 function serveTree(tree) {
-  graph.callGraphAPIPaginated.mockImplementation((_t, _m, path) => {
-    folderCalls.push(path);
-    if (path === 'me/contactFolders') {
-      return Promise.resolve({ value: tree.root, hasMore: false });
+  graph.callGraphAPIPaginated.mockImplementation(
+    (_t, _m, path, _params, maxCount) => {
+      folderCalls.push(path);
+      if (path === 'me/contactFolders') {
+        return Promise.resolve(page(tree.root, maxCount));
+      }
+      const m = /^me\/contactFolders\/([^/]+)\/childFolders$/.exec(path);
+      if (m) return Promise.resolve(page(tree[m[1]], maxCount));
+      return Promise.reject(new Error(`unexpected path ${path}`));
     }
-    const m = /^me\/contactFolders\/([^/]+)\/childFolders$/.exec(path);
-    if (m) {
-      return Promise.resolve({ value: tree[m[1]] || [], hasMore: false });
-    }
-    return Promise.reject(new Error(`unexpected path ${path}`));
-  });
+  );
+}
+
+/** A Graph client failure, shaped as utils/graph-api.js throws it. */
+function graphFailure(status, code, detail = 'raw body detail') {
+  const body = JSON.stringify({ error: { code, message: detail } });
+  return Object.assign(
+    new Error(`API call failed with status ${status}: ${body}`),
+    { status, graphCode: code }
+  );
 }
 
 beforeEach(() => {
@@ -225,4 +242,222 @@ describe('manage-contact list with a folder ID (#250)', () => {
       expect(graph.callGraphAPI).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('list-folders truncation is reported only when something was left out (#250)', () => {
+  /** A chain of `n` nested folders: c1 > c2 > ... > cn */
+  function chain(n) {
+    const tree = { root: [{ id: 'c1', displayName: 'C1' }] };
+    for (let i = 1; i < n; i++) {
+      tree[`c${i}`] = [{ id: `c${i + 1}`, displayName: `C${i + 1}` }];
+    }
+    return tree;
+  }
+
+  it('a tree exactly as deep as the limit is not truncated', async () => {
+    serveTree(chain(5));
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(result._meta.count).toBe(5);
+    expect(result._meta.truncated).toBe(false);
+    expect(textOf(result)).not.toMatch(/left out|may be missing/);
+  });
+
+  it('a folder below the depth limit is reported as left out', async () => {
+    serveTree(chain(6));
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(result._meta.count).toBe(5);
+    expect(result._meta.truncated).toBe(true);
+    expect(textOf(result)).toMatch(/5 levels deep/);
+    expect(textOf(result)).toMatch(/left out/);
+  });
+
+  it('more top-level folders than the cap are reported as left out', async () => {
+    const root = Array.from({ length: 251 }, (_, i) => ({
+      id: `f${i}`,
+      displayName: `F${i}`,
+    }));
+    serveTree({ root });
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(result._meta.count).toBe(250);
+    expect(result._meta.truncated).toBe(true);
+  });
+
+  it('exactly the cap says only that deeper folders may be missing', async () => {
+    const root = Array.from({ length: 250 }, (_, i) => ({
+      id: `f${i}`,
+      displayName: `F${i}`,
+    }));
+    serveTree({ root });
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(result._meta.count).toBe(250);
+    expect(result._meta.truncated).toBe(false);
+    expect(result._meta.possiblyIncomplete).toBe(true);
+    expect(textOf(result)).toMatch(/may be missing/);
+  });
+
+  it('a folderName match from a cut-short walk carries the note', async () => {
+    serveTree(chain(6));
+
+    const result = await run({ action: 'list', folderName: 'C2' });
+
+    expect(result.isError).toBeUndefined();
+    expect(graph.callGraphAPI).toHaveBeenCalledWith(
+      'token',
+      'GET',
+      'me/contactFolders/c2/contacts',
+      null,
+      expect.any(Object)
+    );
+    expect(textOf(result)).toMatch(/left out/);
+    expect(textOf(result)).toMatch(/another folder with this name/i);
+  });
+});
+
+describe('folderName that is empty (#250)', () => {
+  it.each([[''], ['   ']])(
+    'refuses %j as empty, before any Graph call',
+    async (folderName) => {
+      const result = await run({ action: 'list', folderName });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/`folderName` is empty/);
+      expect(graph.callGraphAPI).not.toHaveBeenCalled();
+      expect(graph.callGraphAPIPaginated).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('manage-contact list errors name the problem, not the Graph body (#250)', () => {
+  it.each([
+    [400, 'ErrorInvalidIdMalformed'],
+    [404, 'ErrorItemNotFound'],
+  ])(
+    'a Graph %i on `folder` says there is no contact folder with that ID',
+    async (status, code) => {
+      graph.callGraphAPI.mockRejectedValue(graphFailure(status, code));
+
+      const result = await run({ action: 'list', folder: 'Family' });
+      const text = textOf(result);
+
+      expect(result.isError).toBe(true);
+      expect(text).toMatch(/No contact folder with that ID/);
+      expect(text).toMatch(/Next step: .*list-folders/);
+      expect(text).toMatch(/folderName/);
+      expect(text).not.toMatch(/raw body detail/);
+    }
+  );
+
+  it('a Graph 404 on a folder resolved from folderName says the same', async () => {
+    serveTree(TREE);
+    graph.callGraphAPI.mockRejectedValue(
+      graphFailure(404, 'ErrorItemNotFound')
+    );
+
+    const result = await run({ action: 'list', folderName: 'Cousins' });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/No contact folder with that ID/);
+    expect(textOf(result)).not.toMatch(/raw body detail/);
+  });
+
+  it('a Graph 400 with no folder is a plain failure, not "no folder"', async () => {
+    graph.callGraphAPI.mockRejectedValue(graphFailure(400, 'BadRequest'));
+
+    const result = await run({ action: 'list' });
+    const text = textOf(result);
+
+    expect(result.isError).toBe(true);
+    expect(text).not.toMatch(/No contact folder/);
+    expect(text).toMatch(/Error listing contacts \(400 BadRequest\)/);
+    expect(text).toMatch(/Next step:/);
+    expect(text).not.toMatch(/raw body detail/);
+  });
+
+  it('a 403 gets the access error with its next step', async () => {
+    graph.callGraphAPI.mockRejectedValue(
+      graphFailure(403, 'ErrorAccessDenied')
+    );
+
+    const result = await run({ action: 'list', folder: 'fam-id' });
+    const text = textOf(result);
+
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/refused/);
+    expect(text).toMatch(/403 ErrorAccessDenied/);
+    expect(text).toMatch(/action=about/);
+    expect(text).not.toMatch(/No contact folder/);
+  });
+
+  it('a 401 asks for sign-in', async () => {
+    graph.callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+    );
+
+    const result = await run({ action: 'list', folder: 'fam-id' });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/Authentication required/);
+  });
+
+  it('a 503 reports status and code only, with a next step', async () => {
+    graph.callGraphAPI.mockRejectedValue(
+      graphFailure(503, 'ServiceUnavailable')
+    );
+
+    const result = await run({ action: 'list', folder: 'fam-id' });
+    const text = textOf(result);
+
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/Error listing contacts \(503 ServiceUnavailable\)/);
+    expect(text).toMatch(/Next step:/);
+    expect(text).not.toMatch(/raw body detail/);
+  });
+});
+
+describe('manage-contact list-folders errors (#250)', () => {
+  it('a 503 reports status and code only, with a next step', async () => {
+    graph.callGraphAPIPaginated.mockRejectedValue(
+      graphFailure(503, 'ServiceUnavailable')
+    );
+
+    const result = await run({ action: 'list-folders' });
+    const text = textOf(result);
+
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(
+      /Error listing contact folders \(503 ServiceUnavailable\)/
+    );
+    expect(text).toMatch(/Next step:/);
+    expect(text).not.toMatch(/raw body detail/);
+  });
+
+  it('a 403 gets the access error', async () => {
+    graph.callGraphAPIPaginated.mockRejectedValue(
+      graphFailure(403, 'ErrorAccessDenied')
+    );
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/403 ErrorAccessDenied/);
+    expect(textOf(result)).toMatch(/action=about/);
+  });
+
+  it('a 401 asks for sign-in', async () => {
+    graph.callGraphAPIPaginated.mockRejectedValue(
+      Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+    );
+
+    const result = await run({ action: 'list-folders' });
+
+    expect(textOf(result)).toMatch(/Authentication required/);
+  });
 });

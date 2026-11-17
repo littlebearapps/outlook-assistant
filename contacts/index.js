@@ -12,8 +12,14 @@ const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
-const { log } = require('../utils/logger');
+const { log, redact } = require('../utils/logger');
 const {
+  accessError,
+  failureDetails,
+  failureLabel,
+} = require('../utils/graph-failure');
+const {
+  LIST_FOLDERS_HINT,
   folderIdProblem,
   badFolderIdError,
   resolveContactFolderName,
@@ -136,9 +142,10 @@ function formatContact(contact, verbosity = 'standard') {
 async function handleListContacts(args) {
   const count = Math.min(args.count || 50, 100);
   const verbosity = args.outputVerbosity || 'standard';
-  // null = default contacts folder; an empty string means not given
+  // null = default contacts folder; an empty string means not given. An
+  // empty or blank folderName is refused (resolveContactFolderName).
   let folder = args.folder || null;
-  const folderName = args.folderName || undefined;
+  const folderName = args.folderName ?? undefined;
 
   const skip = args.skip || 0;
 
@@ -162,6 +169,7 @@ async function handleListContacts(args) {
     const accessToken = await ensureAuthenticated();
 
     let folderLabel = null;
+    let folderNote = null;
     if (folderName !== undefined) {
       const resolved = await resolveContactFolderName(accessToken, folderName);
       if (resolved.error) return resolved.error;
@@ -169,6 +177,7 @@ async function handleListContacts(args) {
         folder = resolved.folder.id;
         folderLabel = resolved.folder.path;
       }
+      folderNote = resolved.note;
     }
 
     const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
@@ -184,13 +193,32 @@ async function handleListContacts(args) {
     };
     if (skip > 0) queryParams.$skip = skip;
 
-    const response = await callGraphAPI(
-      accessToken,
-      'GET',
-      endpoint,
-      null,
-      queryParams
-    );
+    let response;
+    try {
+      response = await callGraphAPI(
+        accessToken,
+        'GET',
+        endpoint,
+        null,
+        queryParams
+      );
+    } catch (error) {
+      // A 400/404 on a folder's contacts means the folder ID is wrong: the
+      // original #250 failure was a display name passed as `folder`.
+      const { status } = failureDetails(error);
+      if (folder && (status === 400 || status === 404)) {
+        log.debug(`Contact folder not found: ${redact(error.message)}`);
+        return toolError(
+          folderLabel
+            ? `No contact folder with that ID: "${folderLabel}" was found by name, but Graph couldn't open it (${failureLabel(error)}). It may have just been moved or deleted.`
+            : `No contact folder with that ID (${failureLabel(error)}).`,
+          {
+            nextStep: `${LIST_FOLDERS_HINT} Pass an ID from there as \`folder\`, or a folder's name as \`folderName\`.`,
+          }
+        );
+      }
+      throw error;
+    }
     const contacts = response.value || [];
     const totalAvailable = response['@odata.count'];
     const hasMore = Boolean(response['@odata.nextLink']);
@@ -198,6 +226,7 @@ async function handleListContacts(args) {
     const output = [];
     output.push(`# Contacts\n`);
     if (folderLabel) output.push(`**Folder**: ${folderLabel}`);
+    if (folderNote) output.push(`**Note**: ${folderNote}`);
     if (typeof totalAvailable === 'number') {
       output.push(
         `**Showing**: ${contacts.length} of ${totalAvailable}${skip > 0 ? ` (offset ${skip})` : ''}`
@@ -236,7 +265,15 @@ async function handleListContacts(args) {
     if (error.message === 'Authentication required') {
       return authRequiredError();
     }
-    return toolError(`Error listing contacts: ${error.message}`);
+    // 401/403 from Graph get the shared access error and next step
+    const denied = accessError(error, null, 'contact listing');
+    if (denied) return denied;
+    // Status and code only: the Graph body goes to the debug log
+    log.debug(`Contact listing failed: ${redact(error.message)}`);
+    return toolError(`Error listing contacts (${failureLabel(error)}).`, {
+      nextStep:
+        'Try again in a moment. If it keeps failing, run `auth` action=about to check the sign-in and granted scopes.',
+    });
   }
 }
 
@@ -251,7 +288,16 @@ async function handleListContactFolders() {
     if (error.message === 'Authentication required') {
       return authRequiredError();
     }
-    return toolError(`Error listing contact folders: ${error.message}`);
+    const denied = accessError(error, null, 'contact folder listing');
+    if (denied) return denied;
+    log.debug(`Contact folder listing failed: ${redact(error.message)}`);
+    return toolError(
+      `Error listing contact folders (${failureLabel(error)}).`,
+      {
+        nextStep:
+          'Try again in a moment. If it keeps failing, run `auth` action=about to check the sign-in and granted scopes.',
+      }
+    );
   }
 }
 

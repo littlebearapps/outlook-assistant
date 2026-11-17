@@ -630,12 +630,13 @@ function forwardFinder(text) {
  * before the body cap (#414), in one forward scan (linear time):
  * - comments, MSO conditional comments (`<!--[if mso]>…<![endif]-->`)
  *   included, so CSS hidden in them can't fill the body budget. A comment
- *   ends at the first `-->`, as in browsers; a `-->` straight after it
+ *   ends at the first `-->` or `--!>`, as in browsers; a `-->` straight after it
  *   (whitespace between) goes too, for a comment that comments out another.
  *   An unterminated comment ends at the next `>` (only the `<!--` goes when
  *   there is none), so it can't swallow the body;
  * - `<style>`, `<script>`, `<head>`, `<title>`, `<xml>` and `<template>`
- *   with their content. One with no closing tag loses only its opening tag;
+ *   with their content, a self-closing slash ignored (none is a void
+ *   element). One with no closing tag loses only its opening tag;
  *   a `<head>` with no `</head>` ends at `<body`.
  * Downlevel-revealed content (`<![if !mso]>…<![endif]>`,
  * `<!--[if !mso]><!-->…<!--<![endif]-->`) is shown by every other client,
@@ -660,12 +661,16 @@ function removeHiddenMarkup(html) {
     const start = lt + 4;
     if (lower[start] === '>') return start + 1; // <!-->
     if (lower.startsWith('->', start)) return start + 2; // <!--->
-    const close = find('-->', start);
+    // `--!>` also ends a comment in browsers; the earlier of the two wins.
+    const dash = find('-->', start);
+    const bang = find('--!>', start);
+    const useBang = bang !== -1 && (dash === -1 || bang < dash);
+    const close = useBang ? bang : dash;
     if (close === -1) {
       const gt = find('>', start);
       return gt === -1 ? start : gt + 1;
     }
-    let end = close + 3;
+    let end = close + (useBang ? 4 : 3);
     let k = end;
     while (k < lower.length && /\s/.test(lower[k])) k++;
     if (lower.startsWith('-->', k)) end = k + 3;
@@ -675,7 +680,8 @@ function removeHiddenMarkup(html) {
   const elementEnd = (lt, name) => {
     const gt = find('>', lt + 1 + name.length);
     if (gt === -1) return -1;
-    if (lower[gt - 1] === '/') return gt + 1; // self-closing
+    // None of these is a void element, so HTML ignores a self-closing
+    // slash (`<script src=…/>` still runs to `</script>`).
     const close = findTag(`</${name}`, gt + 1);
     if (name === 'head') {
       const body = findTag('<body', gt + 1);

@@ -744,6 +744,23 @@ describe('stripHtml drops non-content markup (#414)', () => {
     );
   });
 
+  it('a comment closed with "--!>" ends there, as in browsers', () => {
+    expect(
+      stripHtml('<p>One</p><!-- note --!><p>Two</p><!-- x --><p>Three</p>')
+    ).toBe('One\n\nTwo\n\nThree');
+  });
+
+  it('ignores the self-closing slash on <script/> and <style/> (#414 review)', () => {
+    expect(
+      stripHtml('<script src="a.js"/>var tracked = 1;</script><p>Body</p>')
+    ).toBe('Body');
+    expect(stripHtml('<style/>.a { color: red }</style><p>Body</p>')).toBe(
+      'Body'
+    );
+    // No closing tag: only the opening tag goes, as before.
+    expect(stripHtml('<script src="a.js" /><p>Body</p>')).toBe('Body');
+  });
+
   it('a <head> with no </head> ends at <body>', () => {
     expect(
       stripHtml('<html><head><meta charset="utf-8"><body><p>Body</p></body>')
@@ -755,32 +772,64 @@ describe('stripHtml drops non-content markup (#414)', () => {
     expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a  b and c ! d');
   });
 
+  /** Milliseconds one run of `fn` takes. */
+  const timed = (fn) => {
+    const started = performance.now();
+    fn();
+    return performance.now() - started;
+  };
+
+  /**
+   * Linear, not quadratic: 8 times the input takes about 8 times as long
+   * (64 times if quadratic). A ratio of the fastest of three runs, not a
+   * wall-clock limit, so a slow CI machine can't fail it. The first run of
+   * each size has a generous cap, so a quadratic regression fails in
+   * seconds rather than hanging the suite.
+   */
+  const expectLinear = (make, n) => {
+    const small = make(n);
+    const big = make(n * 8);
+    const fastest = (input, cap) => {
+      let best = timed(() => stripHtml(input));
+      expect(best).toBeLessThan(cap);
+      for (let run = 0; run < 2; run++) {
+        best = Math.min(
+          best,
+          timed(() => stripHtml(input))
+        );
+      }
+      return best;
+    };
+    const tSmall = Math.max(fastest(small, 1000), 1);
+    const tBig = fastest(big, 10000);
+    expect(tBig / tSmall).toBeLessThan(24);
+  };
+
   it('handles 1 MB of realistic marketing HTML in linear time', () => {
     const block = `<!--[if mso]><table><tr><td><![endif]--><style>@media (max-width:600px){.c{width:100%}}</style><!-- <style>${CSS_LINES}</style> --><table class="c"><tr><td><p>Deal of the day</p></td></tr></table><!--[if mso]></td></tr></table><![endif]-->`;
-    const html = `<html><head><title>x</title></head><body>${block.repeat(
-      Math.ceil(1_000_000 / block.length)
-    )}</body></html>`;
-    const started = Date.now();
-    const text = stripHtml(html);
-    expect(Date.now() - started).toBeLessThan(1000);
+    const page = (count) =>
+      `<html><head><title>x</title></head><body>${block.repeat(count)}</body></html>`;
+    const count = Math.ceil(1_000_000 / block.length);
+    const text = stripHtml(page(count));
     expect(text.startsWith('Deal of the day')).toBe(true);
     expect(text).not.toContain('{');
+    expectLinear(page, Math.ceil(count / 8));
   });
 
   it.each([
-    ['unterminated comments', '<!--'.repeat(250000)],
-    ['comments with no ">"', '<!-- -'.repeat(170000)],
-    ['unclosed style tags', '<style>'.repeat(150000)],
-    ['unclosed head tags', '<head>'.repeat(170000)],
-    ['look-alike close tags', `<style>${'</styles'.repeat(120000)}`],
-    ['downlevel-revealed openers', '<![if !mso]>'.repeat(85000)],
+    ['unterminated comments', (n) => '<!--'.repeat(n)],
+    ['comments with no ">"', (n) => '<!-- -'.repeat(n)],
+    ['comments with no end but "--!"', (n) => '<!-- --!'.repeat(n)],
+    ['unclosed style tags', (n) => '<style>'.repeat(n)],
+    ['unclosed self-closed script tags', (n) => '<script/>'.repeat(n)],
+    ['unclosed head tags', (n) => '<head>'.repeat(n)],
+    ['look-alike close tags', (n) => `<style>${'</styles'.repeat(n)}`],
+    ['downlevel-revealed openers', (n) => '<![if !mso]>'.repeat(n)],
     [
       'comment ends with whitespace runs',
-      `<!-- -->${' '.repeat(500000)}x`.repeat(2),
+      (n) => `<!-- -->${' '.repeat(n * 3)}x`.repeat(2),
     ],
-  ])('pathological input (%s) stays linear', (_label, html) => {
-    const started = Date.now();
-    stripHtml(html);
-    expect(Date.now() - started).toBeLessThan(500);
+  ])('pathological input (%s) stays linear', (_label, make) => {
+    expectLinear(make, 20000);
   });
 });

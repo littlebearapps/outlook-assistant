@@ -223,6 +223,62 @@ describe('manage-rules update reports the stored sequence (#372)', () => {
     expect(text).toMatch(/Exchange may renumber/);
   });
 
+  // #410: update with a new sequence names the rules Exchange renumbered,
+  // as reorder does, from the one read-back it already makes.
+  it('names each other rule Exchange renumbered, old to new', async () => {
+    graphWith({
+      reply: { id: 'r2', sequence: 1 },
+      after: [
+        { ...rules[1], sequence: 1 },
+        { ...rules[0], sequence: 2 },
+      ],
+    });
+
+    const text = (await handleUpdateRule({ ruleName: 'Second', sequence: 1 }))
+      .content[0].text;
+
+    expect(text).toMatch(/sequence: 2 → 1/);
+    expect(text).toMatch(/Renumbered by Exchange: "First" 1 → 2\./);
+    expect(text).not.toMatch(/"Second" 2 → 1/);
+    expect(methods()).toEqual(['GET', 'PATCH', 'GET']);
+  });
+
+  it('says no other rule was renumbered when none moved', async () => {
+    graphWith({
+      reply: { id: 'r2', sequence: 3 },
+      after: [rules[0], { ...rules[1], sequence: 3 }],
+    });
+
+    const text = (await handleUpdateRule({ ruleName: 'Second', sequence: 3 }))
+      .content[0].text;
+
+    expect(text).toMatch(/No other rule was renumbered/);
+    expect(text).not.toMatch(/Renumbered by Exchange/);
+  });
+
+  it("says other rules may have been renumbered when the list can't be read back", async () => {
+    graphWith({ reply: { id: 'r2', sequence: 1 }, after: unavailable() });
+
+    const result = await handleUpdateRule({ ruleName: 'Second', sequence: 1 });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeFalsy();
+    expect(text).toMatch(/other rules may have been renumbered/i);
+    expect(text).toMatch(/manage-rules.*action=`list`/);
+    // One read-back, not a second listing
+    expect(methods()).toEqual(['GET', 'PATCH', 'GET']);
+  });
+
+  it('adds no renumbering note when the sequence was not changed', async () => {
+    graphWith({ reply: { id: 'r1' }, after: rules });
+
+    const text = (
+      await handleUpdateRule({ ruleName: 'First', name: 'Renamed' })
+    ).content[0].text;
+
+    expect(text).not.toMatch(/renumbered/i);
+  });
+
   it("doesn't read the list back when the sequence wasn't changed", async () => {
     graphWith({ reply: { id: 'r1' }, after: rules });
 

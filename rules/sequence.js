@@ -58,13 +58,50 @@ function pickStoredSequence(listing, ruleId, reply) {
  * @returns {Promise<StoredSequence>}
  */
 async function readBackSequence(accessToken, ruleId, reply) {
-  let listing = null;
+  const listing = await readBackRules(accessToken);
+  return pickStoredSequence(listing, ruleId, reply);
+}
+
+/**
+ * Read the rule list after a write, or null when it can't be read (the
+ * failure goes to the debug log). A GET, so it never counts against the
+ * manage-rules session limit.
+ * @param {string} accessToken
+ * @returns {Promise<Array|null>}
+ */
+async function readBackRules(accessToken) {
   try {
-    listing = await getInboxRules(accessToken);
+    return await getInboxRules(accessToken);
   } catch (error) {
     log.debug(`Rule read-back failed: ${redact(error?.message)}`);
+    return null;
   }
-  return pickStoredSequence(listing, ruleId, reply);
+}
+
+const READ_BACK_FAILED_NOTE =
+  "Couldn't list the rules afterwards, so other rules may have been renumbered by Exchange. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
+
+/**
+ * Which other rules Exchange renumbered when one rule's sequence changed
+ * (#307, #410): each rule but `ruleId` whose number differs between the
+ * listings before and after the write. With no listing after the write, it
+ * says other rules may have moved and to run action=list (#323).
+ * @param {Array} before - Rules read before the write
+ * @param {Array|null} after - Rules read after the write (null: not read)
+ * @param {string} ruleId - The rule that was changed
+ * @returns {string} A sentence to append (no leading space)
+ */
+function renumberNote(before, after, ruleId) {
+  if (!after) return READ_BACK_FAILED_NOTE;
+  const was = new Map(before.map((r) => [r.id, r.sequence]));
+  const moved = after.filter(
+    (r) => r.id !== ruleId && was.has(r.id) && was.get(r.id) !== r.sequence
+  );
+  if (moved.length === 0) return 'No other rule was renumbered.';
+  const list = moved
+    .map((r) => `"${r.displayName}" ${was.get(r.id)} → ${r.sequence}`)
+    .join('; ');
+  return `Renumbered by Exchange: ${list}. Tell the user; deleting a rule later doesn't shift them back.`;
 }
 
 /**
@@ -98,6 +135,8 @@ module.exports = {
   storedSequence,
   pickStoredSequence,
   readBackSequence,
+  readBackRules,
+  renumberNote,
   describeSequence,
   RENUMBER_NOTE,
   CHECK_ORDER,

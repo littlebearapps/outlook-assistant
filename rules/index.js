@@ -14,7 +14,12 @@ const { graphFailureError } = require('../utils/graph-failure');
 /** A 404 on a rule: it was deleted or renamed since it was looked up. */
 const RULE_GONE_NEXT_STEP =
   'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
-const { pickStoredSequence, describeSequence } = require('./sequence');
+const {
+  pickStoredSequence,
+  describeSequence,
+  readBackRules,
+  renumberNote,
+} = require('./sequence');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
@@ -157,27 +162,16 @@ async function handleEditRuleSequence(args) {
     // The listing is read after the PATCH, so its number for this rule is
     // the one to report; the PATCH response is the fallback (#372).
     let order = '';
-    let after = null;
-    try {
-      after = await getInboxRules(accessToken);
-      const before = new Map(rules.map((r) => [r.id, r.sequence]));
+    const after = await readBackRules(accessToken);
+    if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${r.displayName}`);
-      const moved = after.filter(
-        (r) => r.id !== rule.id && before.get(r.id) !== r.sequence
-      );
-      const movedNote =
-        moved.length > 0
-          ? `\n\nRenumbered by Exchange: ${moved.map((r) => `"${r.displayName}" ${before.get(r.id)} → ${r.sequence}`).join('; ')}. Tell the user; deleting a rule later doesn't shift them back.`
-          : '\n\nNo other rule was renumbered.';
-      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}${movedNote}`;
-    } catch (_error) {
-      // The reorder succeeded, but say so plainly rather than dropping the
-      // renumbering check without a word (#323).
-      order =
-        "\n\nCouldn't list the rules afterwards, so other rules may have been renumbered by Exchange. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
+      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}`;
     }
+    // The reorder succeeded either way; a failed listing says so plainly
+    // rather than dropping the renumbering check without a word (#323).
+    order += `\n\n${renumberNote(rules, after, rule.id)}`;
 
     // Report what Exchange stored, never the number we asked for (#372).
     // A failed listing already says to run action=list.

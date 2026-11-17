@@ -297,7 +297,9 @@ describe('handleUpdateEvent', () => {
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][1]).toBe('GET');
-    expect(result.content[0].text).toMatch(/^Error updating event \(404\)\./);
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(404 NotFound\)\./
+    );
     expect(result.content[0].text).toContain('list-events');
     expect(result.content[0].text).not.toContain('not found');
   });

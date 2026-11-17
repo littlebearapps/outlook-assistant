@@ -26,6 +26,41 @@ describe('failureLabel', () => {
     expect(failureLabel(error)).toBe('503 ServiceUnavailable');
   });
 
+  // Fifth live pass P8: a 401 line read "- <id>...: 401".
+  it.each([
+    [401, '401 Unauthorized'],
+    [403, '403 Forbidden'],
+    [404, '404 NotFound'],
+    [429, '429 TooManyRequests'],
+    [500, '500 InternalServerError'],
+    [502, '502 BadGateway'],
+    [503, '503 ServiceUnavailable'],
+    [504, '504 GatewayTimeout'],
+    [418, '418'],
+  ])('names a status-only %i (P8)', (status, label) => {
+    expect(failureLabel(Object.assign(new Error('PRIVATE'), { status }))).toBe(
+      label
+    );
+  });
+
+  it('names the bare UNAUTHORIZED of the Graph client (P8)', () => {
+    const { failureReason } = require('../../utils/graph-failure');
+    const error = Object.assign(new Error('UNAUTHORIZED'), { status: 401 });
+    expect(failureLabel(error)).toBe('401 Unauthorized');
+    expect(failureReason(error)).toBe('401 Unauthorized');
+  });
+
+  it('keeps the Graph code when there is one (P8 control)', () => {
+    expect(
+      failureLabel(
+        Object.assign(new Error('x'), {
+          status: 404,
+          graphCode: 'ErrorItemNotFound',
+        })
+      )
+    ).toBe('404 ErrorItemNotFound');
+  });
+
   it('falls back to the network code', () => {
     expect(
       failureLabel(Object.assign(new Error('PRIVATE'), { code: 'ETIMEDOUT' }))

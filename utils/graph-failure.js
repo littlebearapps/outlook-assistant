@@ -75,10 +75,26 @@ function classifyFailure(error) {
   return 'failure';
 }
 
+/**
+ * Names for a status Graph answered without an error code (P8), so a line
+ * never reads a bare "401".
+ */
+const STATUS_NAMES = {
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'NotFound',
+  429: 'TooManyRequests',
+  500: 'InternalServerError',
+  502: 'BadGateway',
+  503: 'ServiceUnavailable',
+  504: 'GatewayTimeout',
+};
+
 /** "503 ServiceUnavailable": status and code only, never the response body. */
 function failureLabel(error) {
   const { status, code } = failureDetails(error);
-  return [status, code].filter(Boolean).join(' ') || 'no response';
+  const name = code || (status && STATUS_NAMES[status]);
+  return [status, name].filter(Boolean).join(' ') || 'no response';
 }
 
 /**

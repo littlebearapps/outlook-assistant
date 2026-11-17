@@ -436,7 +436,7 @@ describe('draft guard: update/send/delete only act on drafts', () => {
       expect(result.isError).toBe(true);
       expect(callGraphAPI).toHaveBeenCalledTimes(1);
       expect(result.content[0].text).toContain(
-        `Error sending draft (${status})`
+        `Error sending draft (${status}`
       );
       expect(result.content[0].text).not.toContain('Sent Items');
       expect(result.content[0].text).toContain('Next step:');
@@ -482,7 +482,9 @@ describe('draft guard: update/send/delete only act on drafts', () => {
 
     const result = await handleDraft({ action: 'delete', id: 'draft-123' });
 
-    expect(result.content[0].text).toContain('Error deleting draft (500).');
+    expect(result.content[0].text).toContain(
+      'Error deleting draft (500 InternalServerError).'
+    );
     expect(result.content[0].text).not.toContain('boom');
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
   });

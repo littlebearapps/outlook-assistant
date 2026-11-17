@@ -507,7 +507,9 @@ describe('handleReadEmail', () => {
 
       const result = await handleReadEmail({ id: 'mail-1' });
 
-      expect(result.content[0].text).toContain('Failed to read email (502).');
+      expect(result.content[0].text).toContain(
+        'Failed to read email (502 BadGateway).'
+      );
       expect(result.content[0].text).not.toContain('PRIVATE_PROXY_PAGE');
     });
 
@@ -955,7 +957,9 @@ describe('handleListEmailsDelta', () => {
     const result = await handleListEmailsDelta({ deltaToken: 'some-token' });
 
     expect(result.content[0].text).not.toContain('Delta Token Expired');
-    expect(result.content[0].text).toMatch(/^Delta sync failed \(500\)\./);
+    expect(result.content[0].text).toMatch(
+      /^Delta sync failed \(500 InternalServerError\)\./
+    );
   });
 
   it('should handle auth error', async () => {

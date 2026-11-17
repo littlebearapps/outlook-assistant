@@ -154,7 +154,9 @@ test('a MIME export failure without status properties is still labelled', async 
 
   const result = await handleGetMimeContent({ id: 'm1' });
 
-  expect(result.content[0].text).toContain('Failed to get MIME content (503).');
+  expect(result.content[0].text).toContain(
+    'Failed to get MIME content (503 ServiceUnavailable).'
+  );
   expect(result.content[0].text).not.toContain(BODY);
 });
 

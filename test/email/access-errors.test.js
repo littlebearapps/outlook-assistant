@@ -485,7 +485,7 @@ describe('a folder name that looks like a status is not one', () => {
     ],
     [
       'MIME export failed with status 403: Forbidden',
-      'Microsoft Graph refused this listing (403).',
+      'Microsoft Graph refused this listing (403 Forbidden).',
     ],
   ])(
     'the client’s own message without the properties still counts: %s',

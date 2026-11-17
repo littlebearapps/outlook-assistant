@@ -120,6 +120,46 @@ describe('create-event dryRun', () => {
     expect(result._meta.dryRun).toBe(true);
   });
 
+  test('shows a Z or offset time as local time in the named zone (#376)', async () => {
+    const result = await handleCreateEvent({
+      subject: 'Team sync',
+      start: {
+        dateTime: '2026-12-15T01:00:00Z',
+        timeZone: 'Australia/Melbourne',
+      },
+      end: {
+        dateTime: '2026-12-15T13:00:00+11:00',
+        timeZone: 'Australia/Melbourne',
+      },
+      dryRun: true,
+    });
+
+    const text = textOf(result);
+    expect(text).toContain(
+      "Creates 'Team sync' on 15 Dec 2026, 12:00 pm GMT+11:00 to 15 Dec 2026, 1:00 pm GMT+11:00 (Australia/Melbourne)"
+    );
+    expect(text).not.toContain('01:00:00Z');
+  });
+
+  test('a zone it cannot format keeps the self-describing instant, unlabelled (#376)', async () => {
+    const result = await handleCreateEvent({
+      subject: 'Team sync',
+      start: {
+        dateTime: '2026-12-15T01:00:00Z',
+        timeZone: 'AUS Eastern Standard Time',
+      },
+      end: {
+        dateTime: '2026-12-15T02:00:00Z',
+        timeZone: 'AUS Eastern Standard Time',
+      },
+      dryRun: true,
+    });
+
+    expect(textOf(result)).toContain(
+      "Creates 'Team sync' on 2026-12-15T01:00:00Z to 2026-12-15T02:00:00Z in your calendar"
+    );
+  });
+
   test('says nobody is invited when there are no attendees', async () => {
     const result = await handleCreateEvent({ ...args, attendees: undefined });
 

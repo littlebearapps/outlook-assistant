@@ -212,6 +212,37 @@ function fetchEvent(accessToken, eventId) {
   );
 }
 
+/** True when a dateTime names its own instant (`Z` or a ±hh:mm offset). */
+function hasOwnZone(dateTime) {
+  return /([zZ]|[+-]\d{2}:?\d{2})$/.test(String(dateTime).trim());
+}
+
+/**
+ * One end of a create-event time. A `Z` or offset time is an instant, shown
+ * as local time with its offset in the named zone (#376): "2026-12-15T01:00Z
+ * (Australia/Melbourne)" read as a contradiction. If the zone can't be
+ * formatted, the instant is shown as given, without a zone label. A time
+ * without a zone is wall-clock time in the named zone, shown as given.
+ * @returns {{text: string, zone: (string|null)}} zone: the label to add
+ */
+function createTime({ dateTime, timeZone }) {
+  if (!hasOwnZone(dateTime)) return { text: dateTime, zone: timeZone };
+  const local = formatLocal(String(dateTime).trim(), timeZone);
+  return local
+    ? { text: local, zone: timeZone }
+    : { text: dateTime, zone: null };
+}
+
+/** "on A to B (zone)", or each end with its own zone when they differ. */
+function createWhen(start, end) {
+  const from = createTime(start);
+  const to = createTime(end);
+  const label = (zone) => (zone ? ` (${zone})` : '');
+  return from.zone === to.zone
+    ? `on ${from.text} to ${to.text}${label(from.zone)}`
+    : `on ${from.text}${label(from.zone)} to ${to.text}${label(to.zone)}`;
+}
+
 /**
  * Preview create-event: who would be invited.
  * @param {object} event - The POST body create-event would send
@@ -225,10 +256,7 @@ async function previewCreateEvent(event) {
       : null;
   const summary = summariseAttendees(attendees, own);
 
-  const when =
-    start.timeZone === end.timeZone
-      ? `on ${start.dateTime} to ${end.dateTime} (${start.timeZone})`
-      : `on ${start.dateTime} (${start.timeZone}) to ${end.dateTime} (${end.timeZone})`;
+  const when = createWhen(start, end);
   const head = `Creates '${subject}' ${when} in your calendar`;
   const totals = emailedTotals(summary);
   let lines;

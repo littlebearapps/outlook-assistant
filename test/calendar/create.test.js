@@ -205,7 +205,14 @@ describe('handleCreateEvent', () => {
 
   test('should handle Graph API call error', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockRejectedValue(new Error('Graph API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
     const args = {
       subject: 'Test Event',
       start: '2024-03-10T10:00:00',
@@ -213,9 +220,10 @@ describe('handleCreateEvent', () => {
     };
 
     const result = await handleCreateEvent(args);
-    expect(result.content[0].text).toBe(
-      'Error creating event: Graph API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error creating event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
   // #280: Graph deduplicates event POSTs that share a transactionId, so a
   // retried create can't book (and invite people to) the meeting twice.

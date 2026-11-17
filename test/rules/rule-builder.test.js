@@ -1,3 +1,4 @@
+const { ownError } = require('../../utils/graph-failure');
 const {
   parseCommaSeparated,
   formatRecipientObjects,
@@ -296,7 +297,7 @@ describe('buildActions', () => {
 
   it('should warn and add no action when moveToFolder is not found', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "Triage/Nope" not found. Use `folders` action=list…')
+      ownError('Folder "Triage/Nope" not found. Use `folders` action=list…')
     );
 
     const { actions, warnings } = await buildActions(
@@ -328,7 +329,7 @@ describe('buildActions', () => {
 
   it('should report an invalid folder path as not found, with the reason', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Invalid folder path "Triage//Delete": empty path segment.')
+      ownError('Invalid folder path "Triage//Delete": empty path segment.')
     );
 
     const { actions, warnings } = await buildActions(
@@ -343,10 +344,10 @@ describe('buildActions', () => {
     expect(warnings[0]).toContain('`folders` action=list');
   });
 
-  it("should report a Graph 400 as not found, with Graph's message", async () => {
+  it('should report a Graph 400 as not found, by status and code only (#408)', async () => {
     resolveFolder.mockRejectedValue(
       new Error(
-        'API call failed with status 400: {"error":{"code":"ErrorInvalidIdMalformed"}}'
+        'API call failed with status 400: {"error":{"code":"ErrorInvalidIdMalformed","message":"secret body text"}}'
       )
     );
 
@@ -358,12 +359,28 @@ describe('buildActions', () => {
     expect(actions.copyToFolder).toBeUndefined();
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(`Copy-to folder "${FOLDER_ID}" not found`);
-    expect(warnings[0]).toContain('ErrorInvalidIdMalformed');
+    expect(warnings[0]).toContain('(400 ErrorInvalidIdMalformed)');
+    expect(warnings[0]).not.toContain('secret body text');
+  });
+
+  it('does not take "not found" in a Graph body for a folder warning (#408)', async () => {
+    resolveFolder.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"message":"Folder not found"}}'
+        ),
+        { status: 500 }
+      )
+    );
+
+    await expect(
+      buildActions({ moveToFolder: 'Archive' }, mockToken)
+    ).rejects.toThrow('status 500');
   });
 
   it("should keep the resolver's not-found guidance without repeating it", async () => {
     resolveFolder.mockRejectedValue(
-      new Error(
+      ownError(
         'Folder "Nope" not found. Use `folders` action=list to see folders (with IDs and full paths), pass a folder path like "Parent/Child", or a folderId.'
       )
     );
@@ -379,7 +396,7 @@ describe('buildActions', () => {
 
   it('should warn with the candidates when the folder name is ambiguous', async () => {
     resolveFolder.mockRejectedValue(
-      new Error(
+      ownError(
         'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)'
       )
     );

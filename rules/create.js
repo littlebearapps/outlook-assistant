@@ -13,7 +13,12 @@ const {
   hasAnyCondition,
   hasAnyAction,
 } = require('./rule-builder');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 on a rule write: Graph refused the rule's shape (#408). */
+const RULE_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
 const {
   readBackSequence,
   describeSequence,
@@ -160,11 +165,11 @@ async function handleCreateRule(args) {
       "Failed to create rule. The server didn't return a rule ID."
     );
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error creating rule: ${error.message}`);
+    // Status and code only: a 400 body is not echoed (#408).
+    return graphFailureError(error, 'Error creating rule', {
+      refused: 'rule creation',
+      byStatus: { 400: RULE_REFUSED_NEXT_STEP },
+    });
   }
 }
 

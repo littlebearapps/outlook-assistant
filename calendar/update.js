@@ -35,7 +35,13 @@ const {
   buildAttendees,
   checkAttendeeAllowlist,
 } = require('./attendees');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
+const EVENT_ID_NEXT_STEP =
+  'Take a current event ID from list-events, then retry.';
+const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { dryRunResult } = require('../utils/safety');
 const { describeUpdateRecipients, fetchEvent } = require('./preview');
 
@@ -284,11 +290,10 @@ async function handleUpdateEvent(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error updating event: ${error.message}`);
+    return graphFailureError(error, 'Error updating event', {
+      refused: 'event update',
+      byStatus: EVENT_ID_STEPS,
+    });
   }
 }
 

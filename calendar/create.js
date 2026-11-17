@@ -7,7 +7,12 @@ const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
 const { buildAttendees, checkAttendeeAllowlist } = require('./attendees');
 const { checkRateLimit } = require('../utils/safety');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A create may have gone through before a timeout or a server error. */
+const CREATE_RETRY_NEXT_STEP =
+  'A timeout or server error can come after the event was created: check list-events for it before retrying.';
 const { previewCreateEvent } = require('./preview');
 
 /**
@@ -109,11 +114,10 @@ async function handleCreateEvent(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error creating event: ${error.message}`);
+    return graphFailureError(error, 'Error creating event', {
+      refused: 'event creation',
+      nextStep: CREATE_RETRY_NEXT_STEP,
+    });
   }
 }
 

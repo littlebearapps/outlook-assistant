@@ -66,6 +66,30 @@ describe('the read cap stopped the search', () => {
   );
 });
 
+describe('nothing found within the read cap', () => {
+  test('the no-results note gives no advice to raise count', async () => {
+    // 400 invoices, all newer than the window: the `$search` read stops at
+    // its 250 cap without reaching it, whatever `count` is.
+    const box = Array.from({ length: 400 }, (_, i) =>
+      msg({ id: `v${i}`, date: day(2000 + i), subject: `Invoice ${i}` })
+    );
+    graph = makeGraph(box, { select: true, searchCap: 400 });
+    callGraphAPIPaginated.mockImplementation(graph);
+
+    const result = await handleSearchEmails({
+      query: 'invoice',
+      receivedBefore: '2020-01-01',
+      count: 10,
+    });
+    const text = result.content[0].text;
+
+    expect(text).toContain('No emails found');
+    expect(text).toContain('applied locally to the 250 messages');
+    expect(text).not.toMatch(RAISE);
+    expect(text).toContain('set an earlier `receivedBefore`');
+  });
+});
+
 describe('count is already 50', () => {
   test('plain listing: no advice to raise count', async () => {
     const result = await searchEmails({ folder: 'sent', count: 50 });

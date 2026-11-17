@@ -1069,6 +1069,7 @@ async function runSearchLadder(
           ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
           ...(scanState.narrowedOldestOnly &&
             !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
+          ...(scanState.narrowedCapped && { narrowedCapped: true }),
         }),
         // A step failed without answering (a 5xx, a timeout), so nothing
         // here proves the mailbox holds no match.
@@ -1608,13 +1609,16 @@ function hadMore(response) {
  * @param {boolean} [more] - Whether Graph had rows beyond those examined
  * @param {boolean} [bothEnds] - The newest and the oldest pages were both read
  * @param {boolean} [oldestOnly] - The page read was Graph's unsorted one
+ * @param {boolean} [capped] - The read stopped at NARROW_SCAN_LIMIT, which no
+ *   `count` raises (#368)
  */
 function recordNarrowingMiss(
   scanState,
   examined,
   more = true,
   bothEnds = false,
-  oldestOnly = false
+  oldestOnly = false,
+  capped = false
 ) {
   // With no further page, the pass saw every message the server-side filter
   // matched, so there is nothing "beyond that page" to warn about.
@@ -1624,6 +1628,7 @@ function recordNarrowingMiss(
   if (bothEnds) scanState.narrowedBothEnds = true;
   // Graph refused the sort, so the page read was its oldest matches.
   if (oldestOnly) scanState.narrowedOldestOnly = true;
+  if (capped) scanState.narrowedCapped = true;
   scanState.narrowedCandidates = Math.max(
     scanState.narrowedCandidates || 0,
     examined
@@ -1720,7 +1725,10 @@ async function narrowSearchPage(response, ctx) {
       recordNarrowingMiss(
         scanState,
         collected.scanned,
-        unreadBeyond(collected)
+        unreadBeyond(collected),
+        false,
+        false,
+        collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
     // Graph's `$search` stream is newest first and stops after a few hundred
@@ -1785,7 +1793,10 @@ async function narrowStructuredPage(response, ctx) {
       recordNarrowingMiss(
         scanState,
         collected.scanned,
-        unreadBeyond(collected)
+        unreadBeyond(collected),
+        false,
+        false,
+        collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
     log.debug(
@@ -2309,16 +2320,19 @@ function buildNoResultsSuggestions(
   // server-side filter returned — a much weaker basis for "none exists" than
   // the bounded client-side scan, so say so rather than implying otherwise.
   if (searchInfo.narrowedCandidates) {
+    // A read stopped at its cap reads no further for a higher `count`. (#368)
+    const raise =
+      countAtMax || searchInfo.narrowedCapped ? '' : 'raise `count`, or ';
     const examined = `${searchInfo.narrowedCandidates} message${searchInfo.narrowedCandidates === 1 ? '' : 's'}`;
     let narrowedNote;
     if (searchInfo.narrowedBothEnds) {
       narrowedNote = `The other filters were applied locally to ${examined} the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedOldestOnly) {
-      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${countAtMax ? '' : 'raise `count`, or '}set \`receivedAfter\``;
+      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${raise}set \`receivedAfter\``;
     }
     suggestions.push(
       narrowedNote ||
-        `The other filters were applied locally to the ${examined} the server-side filter returned, newest first, so an older match beyond that page would not have been seen — ${countAtMax ? '' : 'raise `count`, or '}${earlierBeforeAdvice(searchInfo.filterTerms)}`
+        `The other filters were applied locally to the ${examined} the server-side filter returned, newest first, so an older match beyond that page would not have been seen — ${raise}${earlierBeforeAdvice(searchInfo.filterTerms)}`
     );
   }
 

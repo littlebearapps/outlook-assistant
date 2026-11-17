@@ -346,6 +346,9 @@ async function handleSendDraft(args) {
     return toolError('Draft ID (id) is required for send.');
   }
 
+  // Only a failure of the send POST itself may have sent the draft; a failed
+  // lookup or check before it gets the ordinary retry step.
+  let sendAttempted = false;
   try {
     const accessToken = await ensureAuthenticated();
     // Fetch the recipients as they are now: the draft may have been edited
@@ -371,6 +374,7 @@ async function handleSendDraft(args) {
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
+    sendAttempted = true;
     await callGraphAPI(accessToken, 'POST', `me/messages/${id}/send`);
     return {
       content: [
@@ -381,7 +385,7 @@ async function handleSendDraft(args) {
       ],
     };
   } catch (error) {
-    return handleError('sending draft', error);
+    return handleError('sending draft', error, { sendAttempted });
   }
 }
 
@@ -604,8 +608,12 @@ async function handleForwardDraft(args) {
 
 /**
  * Standard error handler
+ * @param {string} actionLabel - What failed, e.g. "sending draft"
+ * @param {unknown} error - The caught failure
+ * @param {{sendAttempted?: boolean}} [options] - sendAttempted: the send POST
+ *   ran, so a timeout or server error may have sent the draft
  */
-function handleError(actionLabel, error) {
+function handleError(actionLabel, error, { sendAttempted = false } = {}) {
   if (error instanceof DraftGuardError) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
@@ -614,9 +622,7 @@ function handleError(actionLabel, error) {
   return graphFailureError(error, `Error ${actionLabel}`, {
     refused: 'draft request',
     byStatus: { 400: DRAFT_ID_NEXT_STEP, 404: DRAFT_ID_NEXT_STEP },
-    ...(actionLabel === 'sending draft' && {
-      uncertainNextStep: DRAFT_SEND_RETRY_NEXT_STEP,
-    }),
+    ...(sendAttempted && { uncertainNextStep: DRAFT_SEND_RETRY_NEXT_STEP }),
   });
 }
 

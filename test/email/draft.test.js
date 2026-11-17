@@ -418,6 +418,59 @@ describe('draft guard: update/send/delete only act on drafts', () => {
     }
   );
 
+  it.each([500, 503, 408])(
+    'draft send: a failed pre-send lookup (%i) gets the retry step, not "check Sent Items"',
+    async (status) => {
+      callGraphAPI.mockRejectedValueOnce(
+        Object.assign(new Error(`API call failed with status ${status}: {}`), {
+          status,
+        })
+      );
+
+      const result = await handleDraft({ action: 'send', id: 'draft-123' });
+
+      expect(result.isError).toBe(true);
+      expect(callGraphAPI).toHaveBeenCalledTimes(1);
+      expect(result.content[0].text).toContain(
+        `Error sending draft (${status})`
+      );
+      expect(result.content[0].text).not.toContain('Sent Items');
+      expect(result.content[0].text).toContain('Next step:');
+      expect(result.content[0].text).toMatch(/retry/i);
+    }
+  );
+
+  it('draft send: a network error on the lookup gets the retry step, not "check Sent Items"', async () => {
+    callGraphAPI.mockRejectedValueOnce(
+      new Error('Network error during API call: ECONNRESET')
+    );
+
+    const result = await handleDraft({ action: 'send', id: 'draft-123' });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).not.toContain('Sent Items');
+  });
+
+  it('draft send: the send POST failing 500 says to check Sent Items', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({
+        id: 'draft-123',
+        isDraft: true,
+        toRecipients: [],
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('API call failed with status 500: {}'), {
+          status: 500,
+        })
+      );
+
+    const result = await handleDraft({ action: 'send', id: 'draft-123' });
+
+    expect(result.isError).toBe(true);
+    expect(callGraphAPI).toHaveBeenCalledTimes(2);
+    expect(result.content[0].text).toContain('Sent Items');
+  });
+
   it('reports other lookup errors by status, without the body', async () => {
     callGraphAPI.mockRejectedValueOnce(
       new Error('API call failed with status 500: boom')

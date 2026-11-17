@@ -133,7 +133,25 @@ describe('handleMarkAsRead', () => {
 
   it('should require email ID', async () => {
     const result = await handleMarkAsRead({});
-    expect(result.content[0].text).toBe('Email ID is required.');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^Email ID is required\./);
+    // #376: say which parameter to use instead of stopping there.
+    expect(result.content[0].text).toMatch(/Next step: Pass `id`/);
+    expect(result.content[0].text).toMatch(/flag, unflag and complete/);
+  });
+
+  it('update-email mark-read with ids says mark-read takes one id (#376)', async () => {
+    const { TOOLS } = require('../../tools');
+    const tool = TOOLS.find((t) => t.name === 'update-email');
+    for (const action of ['mark-read', 'mark-unread']) {
+      const result = await tool.handler({ action, ids: ['a', 'b'] });
+      expect(result.isError).toBe(true);
+      const text = result.content[0].text;
+      expect(text).toContain(`${action} takes one message \`id\`, not \`ids\``);
+      expect(text).toMatch(/Next step: Pass `id`/);
+      expect(text).toMatch(/flag, unflag and complete/);
+    }
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should handle invalid mailbox error', async () => {

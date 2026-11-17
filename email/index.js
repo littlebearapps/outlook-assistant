@@ -441,10 +441,16 @@ const emailTools = [
       const sharedMailbox = args.sharedMailbox || args.email || null;
       switch (args.action) {
         case 'mark-read':
-          return handleMarkAsRead({ id: args.id, isRead: true, sharedMailbox });
+          return handleMarkAsRead({
+            id: args.id,
+            ids: args.ids,
+            isRead: true,
+            sharedMailbox,
+          });
         case 'mark-unread':
           return handleMarkAsRead({
             id: args.id,
+            ids: args.ids,
             isRead: false,
             sharedMailbox,
           });

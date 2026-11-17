@@ -442,9 +442,10 @@ const MAX_BATCH_LINES = 10;
  * @param {string} summary - What happened, e.g. "No message was flagged"
  * @param {Array<{label: string, error: unknown}>} failures - Each failed item
  * @param {object} [options] - As for `graphFailureError`
+ * @param {string} [note] - A paragraph after the item lines
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
  */
-function batchFailureError(summary, failures, options = {}) {
+function batchFailureError(summary, failures, options = {}, note = '') {
   const lines = failures
     .slice(0, MAX_BATCH_LINES)
     .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
@@ -455,7 +456,8 @@ function batchFailureError(summary, failures, options = {}) {
     failures.map((f) => f.error),
     options
   );
-  return toolError(`${summary}.\n${lines.join('\n')}`, {
+  const text = `${summary}.\n${lines.join('\n')}`;
+  return toolError(note ? `${text}\n\n${note}` : text, {
     nextStep: nextStep || undefined,
   });
 }

@@ -390,11 +390,12 @@ async function handleBatchExportEmails(args) {
 
       // Every message failed: nothing to write, an error (#420).
       if (emails.length === 0) {
-        return exportFailedError(failed, mailbox, {
-          outputDir,
-          format,
-          total: idsToExport.length,
-        });
+        return exportFailedError(
+          failed,
+          mailbox,
+          { outputDir, format, total: idsToExport.length },
+          emailIds.length
+        );
       }
 
       const csvContent = formatEmailsAsCSV(emails);
@@ -461,11 +462,12 @@ async function handleBatchExportEmails(args) {
     const failed = results.filter((r) => !r.success);
     // Every message failed: an error with the failures' next step (#420).
     if (successful.length === 0 && failed.length > 0) {
-      return exportFailedError(failed, mailbox, {
-        outputDir,
-        format,
-        total: results.length,
-      });
+      return exportFailedError(
+        failed,
+        mailbox,
+        { outputDir, format, total: results.length },
+        emailIds.length
+      );
     }
 
     let resultText = `## Batch Export Complete\n\n`;
@@ -608,17 +610,25 @@ function exportFailuresStep(failed, mailbox) {
  * @param {Array<{emailId: string, cause: unknown}>} failed
  * @param {string|null} mailbox
  * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
+ * @param {number} requested - IDs the caller passed; past the 100-message
+ *   cap the error says which were never tried (review)
  */
-function exportFailedError(failed, mailbox, meta) {
+function exportFailedError(failed, mailbox, meta, requested = 0) {
   const summary =
     failed.length === 1
-      ? "Couldn't export the message"
-      : `Couldn't export any of the ${failed.length} messages`;
+      ? "Couldn't export the message; no file was written"
+      : `Couldn't export any of the ${failed.length} messages; no file was written`;
+  const untried = requested - failed.length;
+  const note =
+    untried > 0
+      ? `Only the first ${failed.length} of ${requested} requested messages were tried (limit 100 per call); the remaining ${untried} IDs need another call.`
+      : '';
   return {
     ...batchFailureError(
       summary,
       failed.map((f) => ({ label: `ID \`${f.emailId}\``, error: f.cause })),
-      exportFailureOptions(mailbox)
+      exportFailureOptions(mailbox),
+      note
     ),
     _meta: { ...meta, successful: 0, failed: failed.length },
   };

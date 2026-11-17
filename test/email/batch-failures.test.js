@@ -343,3 +343,53 @@ describe('attachment and branch failures give the throttling wait (#419)', () =>
     expect(text).toContain(WAIT);
   });
 });
+
+// Review: an export where every message failed says no file was written,
+// and, past the 100-message cap, which IDs were never tried.
+describe('a batch export where every message failed (review)', () => {
+  test.each(['json', 'csv'])(
+    '%s: over 100 IDs, every one failing, names the cap and writes nothing',
+    async (format) => {
+      const ids = Array.from({ length: 150 }, (_, n) => `AAMkBAD${n}`);
+      failing = {
+        ids: new Set(ids),
+        make: () => graphError(500, 'InternalServerError'),
+      };
+      const result = await run('export', {
+        target: 'messages',
+        emailIds: ids,
+        format,
+        outputDir,
+      });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toMatch(
+        /^Couldn't export any of the 100 messages; no file was written\./
+      );
+      expect(text).toContain(
+        'Only the first 100 of 150 requested messages were tried (limit 100 per call); the remaining 50 IDs need another call.'
+      );
+      expect(countOf(text, 'Next step:')).toBe(1);
+      expect(fs.readdirSync(outputDir)).toEqual([]);
+    }
+  );
+
+  test('one message: says no file was written', async () => {
+    failing = {
+      ids: new Set(['AAMkBAD1']),
+      make: () => graphError(500, 'InternalServerError'),
+    };
+    const result = await run('export', {
+      target: 'messages',
+      emailIds: ['AAMkBAD1'],
+      format: 'json',
+      outputDir,
+    });
+
+    expect(result.content[0].text).toMatch(
+      /^Couldn't export the message; no file was written\.\n- ID `AAMkBAD1`: 500 InternalServerError/
+    );
+    expect(result.content[0].text).not.toContain('Only the first 100');
+  });
+});

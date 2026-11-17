@@ -4414,11 +4414,14 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
   );
 
   test('a failed server-side step softens the wording when a later one answers', async () => {
+    // A failure before any answer stops the ladder (#419), so one answers first.
     callGraphAPIPaginated
+      .mockResolvedValueOnce({ value: [] })
       .mockRejectedValueOnce(new Error('API call failed with status 503: x'))
       .mockResolvedValue({ value: [] });
 
     const result = await handleSearchEmails({
+      from: 'john',
       subject: 'zzzqqq',
       searchAllFolders: true,
     });
@@ -4430,13 +4433,16 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
   });
 
   test('results from a fallback after a failed step are marked incomplete', async () => {
-    callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) =>
-      params.$search
-        ? transient()
-        : Promise.resolve({
-            value: [mockEmail({ id: 's1', subject: 'Invoice' })],
-          })
-    );
+    // `$search` answers with nothing, the subject filter fails, the local
+    // scan finds the message. (A failure before any answer would stop the
+    // ladder, #419.)
+    callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
+      if (params.$search) return Promise.resolve({ value: [] });
+      if (params.$filter) return transient();
+      return Promise.resolve({
+        value: [mockEmail({ id: 's1', subject: 'Invoice' })],
+      });
+    });
 
     const result = await handleSearchEmails({
       query: 'invoice',
@@ -4444,7 +4450,7 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     });
 
     expect(result._meta.returned).toBe(1);
-    expect(result._meta.searchMetadata.finalStrategy).toBe('single-term-query');
+    expect(result._meta.searchMetadata.finalStrategy).toBe('client-side-query');
     expect(result._meta.searchMetadata.incomplete).toBe(true);
     expect(result._meta.searchMetadata.partialCoverage).toBe(true);
     expect(result.content[0].text).toContain(

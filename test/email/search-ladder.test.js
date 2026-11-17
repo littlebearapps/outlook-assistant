@@ -301,12 +301,13 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
     }
   );
 
-  // The same failure at each place a request is made.
+  // The same failure at each place a request is made, after an earlier
+  // request answered (a failure before any answer stops the ladder, #419).
   test.each([
     [
-      'the combined step',
-      { subject: 'zzzqqq' },
-      failAt(0, graphError(502, 'UnknownError')),
+      'the single-term step after the combined one answered',
+      { from: 'bob', subject: 'zzzqqq' },
+      failAt(1, graphError(502, 'UnknownError')),
     ],
     [
       'a single-term step',
@@ -322,7 +323,7 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
       'the oldest page',
       { subject: 'invoice', to: 'nobody-at-all', count: 25 },
       failWhen(
-        (p) => /^contains\(subject/.test(p.$filter || ''),
+        (p) => p.$orderby === 'receivedDateTime asc',
         graphError(502, 'UnknownError')
       ),
     ],
@@ -1101,10 +1102,10 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(meta.incomplete).toBeUndefined();
   });
 
-  test('a failed step followed by a successful empty one keeps the partial note', async () => {
+  test('a step that answered, then a failed one: the partial note', async () => {
     const { result, text, meta } = await run(
-      { subject: 'zzzqqq' },
-      failAt(0, graphError(503, 'ServiceUnavailable'))
+      { from: 'bob', subject: 'zzzqqq' },
+      failAt(1, graphError(503, 'ServiceUnavailable'))
     );
 
     expect(result.isError).toBeUndefined();
@@ -1127,5 +1128,100 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(meta.strategiesAttempted).toContain('client-side-to');
     expect(text).not.toContain('matched locally after');
     expect(text).toContain('A request to Microsoft Graph failed');
+  });
+});
+
+// #419 (v3.14.3 third live pass, F7): during an outage every ladder step was
+// tried, each after the client's own retries (12-16 requests, 7-12 s), before
+// the same error. The first outright failure before any answer stops it.
+describe('the ladder stops at its first outright failure (#419)', () => {
+  const OUTRIGHT = [
+    ['503', graphError(503, 'ServiceUnavailable')],
+    ['500', graphError(500, 'InternalServerError')],
+    ['429 (after the client retries)', graphError(429, 'TooManyRequests')],
+    [
+      'a network error',
+      Object.assign(new Error('Network error during API call: timed out'), {
+        code: 'ETIMEDOUT',
+      }),
+    ],
+  ];
+
+  test.each(OUTRIGHT)(
+    '%s on every request: one step, then the #413 error',
+    async (_n, error) => {
+      for (const args of [
+        { query: 'invoice' },
+        { query: 'invoice', receivedAfter: day(2000) },
+        { subject: 'invoice' },
+        { from: 'bob', to: 'empresio', subject: 'invoice' },
+        { searchExpression: 'from:bob@corp.com' },
+      ]) {
+        const { result, text, calls } = await run(args, { fail: () => error });
+
+        expect([args, calls.length]).toEqual([args, 1]);
+        expect(result.isError).toBe(true);
+        expect(text).toContain(
+          "Couldn't search the mailbox: no request to Microsoft Graph succeeded"
+        );
+        expect(text).toMatch(/Next step: This is often temporary/);
+      }
+    }
+  );
+
+  test('a first-request 503 with the rest answering is still an error, after one request', async () => {
+    const { result, text, calls } = await run(
+      { subject: 'invoice', count: 5 },
+      failAt(0, graphError(503, 'ServiceUnavailable'))
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(result.isError).toBe(true);
+    expect(text).toContain('(503 ServiceUnavailable)');
+  });
+
+  test('a refusal does not stop the ladder: the next step answers', async () => {
+    const { result, calls } = await run(
+      { subject: 'invoice', count: 5 },
+      failAt(0, graphError(400, 'InefficientFilter'))
+    );
+
+    expect(calls.length).toBeGreaterThan(1);
+    expect(result._meta.returned).toBe(5);
+  });
+
+  test('a 4xx other than a refusal (404) does not stop the ladder', async () => {
+    const { calls } = await run(
+      { subject: 'invoice', count: 5 },
+      failAt(0, graphError(404, 'ErrorItemNotFound'))
+    );
+
+    expect(calls.length).toBeGreaterThan(1);
+  });
+
+  test('a failure after a request answered keeps going, and is marked partial', async () => {
+    // The `to` scan answers, then the `subject` step fails: it is not an
+    // outage the ladder can see before it started, so later steps still run.
+    const { result, meta } = await run(
+      { subject: 'invoice', to: 'nobody-at-all', count: 25 },
+      failWhen(
+        (p) => /contains\(subject/.test(p.$filter || '') && p.$orderby,
+        graphError(503, 'ServiceUnavailable')
+      )
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+  });
+
+  test('a date or boolean filter alone keeps its own error on an outage', async () => {
+    const { result, text, calls } = await run(
+      { unreadOnly: true },
+      { fail: () => graphError(503, 'ServiceUnavailable') }
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(result.isError).toBe(true);
+    expect(text).toContain('`unreadOnly` could not be applied');
   });
 });

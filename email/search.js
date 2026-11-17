@@ -23,6 +23,7 @@ const {
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const {
   classifyFailure,
+  failureDetails,
   failureLabel,
   forbiddenError,
   graphFailureError,
@@ -54,8 +55,23 @@ const SEARCH_SHAPE_NEXT_STEP =
 const graphTally = new AsyncLocalStorage();
 
 /**
+ * A failure the next step would meet too: a 5xx, a 408, a 429 (the Graph
+ * client has already retried it), or a network error or timeout (the
+ * client's "Network error during …"). Not a 4xx, which may be about this
+ * request's shape only, nor an error we can't place.
+ */
+function isOutrightFailure(error) {
+  if (classifyFailure(error) !== 'failure') return false;
+  const { status, message } = failureDetails(error);
+  if (status) return status >= 500 || status === 408 || status === 429;
+  return /^Network error during/.test(message);
+}
+
+/**
  * `callGraphAPIPaginated`, counted in the current search's tally. Every
- * request the ladder makes goes through here.
+ * request the ladder makes goes through here. An outright failure before any
+ * request has succeeded stops the whole ladder: during an outage every later
+ * step fails the same way, each after the client's own retries (#419).
  */
 async function graphPage(...args) {
   const tally = graphTally.getStore();
@@ -64,9 +80,13 @@ async function graphPage(...args) {
     if (tally) tally.succeeded++;
     return response;
   } catch (error) {
+    if (error instanceof SearchAbort) throw error;
     const kind = tally ? classifyFailure(error) : null;
     if (kind === 'failure') tally.failure = error;
     if (kind === 'refusal') tally.refusal = error;
+    if (tally && tally.succeeded === 0 && isOutrightFailure(error)) {
+      throw new SearchAbort('unanswered', error);
+    }
     throw error;
   }
 }
@@ -241,6 +261,23 @@ async function handleSearchEmails(args) {
     if (kind === 'auth') return authRequiredError();
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
     if (kind === 'unfilterable') return unfilterableError(abort);
+    // The ladder stopped at its first outright failure (#419). With no
+    // search term, that was the one request applying the date or boolean
+    // filters (or a plain listing): report it as those paths always have.
+    const noSearchTerm = !(query || from || to || subject || kqlQuery);
+    if (kind === 'unanswered' && noSearchTerm) {
+      const filters = activeWindowFilters({
+        hasAttachments,
+        unreadOnly,
+        receivedAfter,
+        receivedBefore,
+      });
+      if (filters.length > 0) return unfilterableError({ cause, filters });
+      return graphFailureError(cause, 'Error searching emails', {
+        sharedMailbox,
+        refused: 'search',
+      });
+    }
     if (kind === 'unanswered') {
       // The client's own refusal sent nothing: it shows its own text, about
       // the folder ID. Graph failures get the next step for their status:

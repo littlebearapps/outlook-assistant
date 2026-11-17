@@ -306,6 +306,22 @@ describe('handleBatchExportEmails searchQuery request (#263)', () => {
     );
   });
 
+  // An `@` before a whole address is a domain, as in v3.14.2: the address
+  // without the `@` is matched, so the sender's mail is exported (#413 O1).
+  it('matches "@<address>" by the address without its @', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    await handleBatchExportEmails({
+      searchQuery: { from: '@alice@example.com', folder: 'archive' },
+      format: 'csv',
+      outputDir: tmpDir,
+    });
+
+    expect(searchParams().$filter).toContain(
+      "contains(from/emailAddress/address, 'alice@example.com')"
+    );
+  });
+
   it('escapes single quotes in the values', async () => {
     callGraphAPI.mockResolvedValue({ value: [] });
 

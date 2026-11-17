@@ -1590,9 +1590,11 @@ const ADDRESS_SHAPE = /^[^\s@]+@[^\s@]+$/;
  * @returns {'domain'|'email'|'name'} - The type of filter
  */
 function classifyEmailFilter(val) {
-  // A leading `@` says domain, as in v3.14.2 (`@examplecorp`,
-  // `@my_host.example.com`), unless whitespace or another `@` follows.
-  if (val.startsWith('@') && !/[\s@]/.test(val.slice(1))) return 'domain';
+  // A leading `@` says domain whatever follows, as in v3.14.2
+  // (`@examplecorp`, `@my_host.example.com`, `@alice@example.com`): the
+  // address is searched for the rest, so "@<address>" still finds that
+  // sender. As a name it kept the `@` and matched nothing (#413 O1).
+  if (val.startsWith('@')) return 'domain';
   if (HOSTNAME_SHAPE.test(val)) return 'domain';
   if (ADDRESS_SHAPE.test(val)) return 'email';
   return 'name';

@@ -113,8 +113,14 @@ describe('classifyEmailFilter', () => {
     ['münchen.de', 'domain'],
     ['@münchen.de', 'domain'],
     ['@my_host.example.com', 'domain'],
-    ["@d'angelo.com", 'domain'], // any `@` prefix without whitespace, as v3.14.2
-    ['@ Acme', 'name'],
+    ["@d'angelo.com", 'domain'], // any `@` prefix, as v3.14.2
+    // Whatever follows a leading `@`, as v3.14.2: the address is searched
+    // for the rest, so "@<address>" finds that sender (#413 O1).
+    ['@alice@example.com', 'domain'],
+    ['@@example.com', 'domain'],
+    ['@', 'domain'],
+    ['@ Acme', 'domain'],
+    ['@example.com ', 'domain'],
     ['Bob <bob@x.com>', 'name'],
     ['examplecorp', 'name'],
   ])('%s is a %s', (value, type) => {
@@ -1458,6 +1464,9 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
     ['local part', 'jsmith', ['initial'], ['initial']],
     ['plain name', 'smith', ['initial'], ['initial']],
     ['unicode name', 'josé garcía', ['uni'], ['uni']],
+    // `to` as v3.14.2 (a substring of either field) plus the address without
+    // the `@`; `from` as v3.14.2, the address without the `@` (#413 O1).
+    ['@ + full address', '@bob@x.com', ['bob', 'bbob'], ['bob', 'bbob']],
   ])('%s (%s)', (_class, value, to, from) => {
     expect(ids(filterToClientSide(rows, value))).toEqual(to);
     expect(ids(filterFromClientSide(rows, value))).toEqual(from);
@@ -1469,6 +1478,8 @@ describe('local to/from matching: every value class, never narrower than v3.14.2
     ['münchen.de', 'münchen.de'],
     ['@my_host.example.com', 'my_host.example.com'],
     ["@d'angelo.com", "d''angelo.com"],
+    ['@bob@x.com', 'bob@x.com'], // #413 O1
+    ['@@x.com', '@x.com'],
   ])('%s is a domain server-side too', (value, needle) => {
     expect(buildFromFilter(value)).toBe(
       `contains(from/emailAddress/address, '${needle}')`

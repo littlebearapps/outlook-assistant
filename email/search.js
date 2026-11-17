@@ -674,6 +674,7 @@ async function progressiveSearch(
       scanLimit: scan._searchInfo.scanLimit,
       truncated: scan._searchInfo.truncated,
       ...(scan._searchInfo.scanStopped && { scanStopped: true }),
+      ...(scan._searchInfo.scanWindowRead && { scanWindowRead: true }),
     });
   }
   // `$search` was read to its paging limit without reaching the date window,
@@ -2434,6 +2435,7 @@ async function runClientSideFallback(
       scanLimit: CLIENT_SCAN_LIMIT,
       truncated,
       ...(scanStopped && { scanStopped: true }),
+      ...(windowRead && { scanWindowRead: true }),
     },
   };
 }
@@ -2661,14 +2663,30 @@ function rerunAdvice(searchInfo) {
 
 /**
  * What to say when the local scan stopped at its limit (#368): older mail
- * was not checked, and only narrowing reaches it. A higher `count` doesn't;
+ * was not checked, and only narrowing reaches it (a folder only, when Graph
+ * refused the scan's date window). A higher `count` doesn't;
  * the limit is the server's `OUTLOOK_SEARCH_SCAN_LIMIT`, which the model
  * can't change, so it is named as the user's setting.
  * @returns {string} - Without a full stop
  */
 function scanLimitAdvice(searchInfo, searchAllFolders) {
+  const stopped = `the scan stopped at its limit of ${searchInfo.scanLimit}, so older mail was not checked`;
+  const setting =
+    'the user can raise the limit with the `OUTLOOK_SEARCH_SCAN_LIMIT` setting';
+  const dates = searchInfo.filterTerms || {};
+  // Graph refused the date window for this scan, which then read recent
+  // mail: another date filter would be refused the same way.
+  if (
+    (dates.receivedAfter || dates.receivedBefore) &&
+    !searchInfo.scanWindowRead
+  ) {
+    const folder = searchAllFolders
+      ? 'name a `folder` to narrow the search, or '
+      : '';
+    return `${stopped}. Graph refused the date window for this scan, so a date filter won’t reach it: ${folder}${setting}`;
+  }
   const folder = searchAllFolders ? ' or name a `folder`' : '';
-  return `the scan stopped at its limit of ${searchInfo.scanLimit}, so older mail was not checked. To reach it, narrow the search: ${earlierBeforeAdvice(searchInfo.filterTerms)}${folder} (the limit is the \`OUTLOOK_SEARCH_SCAN_LIMIT\` setting, which the user can raise)`;
+  return `${stopped}. To reach it, narrow the search: ${earlierBeforeAdvice(dates)}${folder} (the limit is the \`OUTLOOK_SEARCH_SCAN_LIMIT\` setting, which the user can raise)`;
 }
 
 /**

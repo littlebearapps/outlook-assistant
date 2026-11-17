@@ -2390,3 +2390,61 @@ describe('the local `to` match is never narrower than Graph’s (wave N review)'
     }
   );
 });
+
+describe('a refused windowed scan that stopped at its limit: no date advice (#368)', () => {
+  const ENV = '`OUTLOOK_SEARCH_SCAN_LIMIT`';
+  const box = BOX.slice(0, 700);
+
+  test('all folders: a folder, or the user raises the limit', async () => {
+    const { result, text } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(50), count: 5 },
+      { noSort: true },
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      'the scan stopped at its limit of 500, so older mail was not checked. Graph refused the date window for this scan, so a date filter won’t reach it: name a `folder` to narrow the search, or the user can raise the limit with the `OUTLOOK_SEARCH_SCAN_LIMIT` setting'
+    );
+    expect(text).not.toContain('set `receivedBefore`');
+    expect(text).not.toContain('set an earlier `receivedBefore`');
+  });
+
+  test('one folder: only the setting', async () => {
+    const { result, text } = await run(
+      {
+        to: 'nobody-at-all',
+        receivedAfter: day(50),
+        count: 5,
+        searchAllFolders: false,
+        folder: 'inbox',
+      },
+      { noSort: true },
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      'Graph refused the date window for this scan, so a date filter won’t reach it: the user can raise the limit with the `OUTLOOK_SEARCH_SCAN_LIMIT` setting'
+    );
+    expect(text).not.toContain('name a `folder`');
+    expect(text).not.toContain('set `receivedBefore`');
+  });
+
+  test('with matches: the partial-coverage note says the same', async () => {
+    const { result, text } = await run(
+      { to: 'me@live.com', receivedAfter: day(50), count: 5 },
+      { noSort: true },
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+    // The note, not the footer: more matches than `count` were found, and
+    // the footer's advice for those is its own.
+    const note = text.split('> **Partial coverage**')[1];
+    expect(note).toContain('Graph refused the date window for this scan');
+    expect(note).toContain(ENV);
+    expect(note).not.toContain('receivedBefore');
+  });
+});

@@ -255,6 +255,12 @@ passes found follow-ups to the same issues):
     "raise `count`" note beside it. A later page Graph refused with a 4xx
     says to narrow the search, since running it again won't help. A scan
     Graph itself cut short is marked partial too.
+  - After a failed page, a search that has fewer than `count` matches
+    keeps going with its other steps: the single-term reads, the local
+    `to` or `query` scan, and the date-only read. It merges what they find
+    with what it kept, newest first and at most `count`, so it returns at
+    least what v3.14.2 did. The failure's note stays, and the other steps
+    may add their own notes.
   - A search never says no message matches unless it checked: the
     definitive line ("every message in the date window was checked, so no
     message in that window matches these filters") appears only after a

@@ -9,6 +9,7 @@ const { ensureAuthenticated } = require('../auth');
 const { checkRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
+const { storedSequence, RENUMBER_NOTE, CHECK_ORDER } = require('./sequence');
 
 /**
  * Delete rule handler
@@ -99,7 +100,8 @@ async function handleEditRuleSequence(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    await callGraphAPI(
+    // Graph returns the updated rule
+    const patched = await callGraphAPI(
       accessToken,
       'PATCH',
       `me/mailFolders/inbox/messageRules/${rule.id}`,
@@ -108,9 +110,16 @@ async function handleEditRuleSequence(args) {
 
     // Exchange may renumber other rules to make room, and deleting a rule
     // later doesn't shift them back (#307), so show the resulting order.
+    // The listing is read after the PATCH, so its number for this rule is
+    // the one to report; the PATCH response is the fallback (#372).
     let order = '';
+    let listed = false;
+    let stored = storedSequence(patched);
     try {
       const after = await getInboxRules(accessToken);
+      const self = after.find((r) => r.id === rule.id);
+      stored = storedSequence(self) ?? stored;
+      listed = true;
       const before = new Map(rules.map((r) => [r.id, r.sequence]));
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
@@ -130,11 +139,22 @@ async function handleEditRuleSequence(args) {
         "\n\nCouldn't list the rules afterwards, so other rules may have been renumbered by Exchange. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
     }
 
+    // Report what Exchange stored, never the number we asked for (#372)
+    let summary;
+    if (stored === null) {
+      // A failed listing already says to run action=list
+      summary = `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number. ${RENUMBER_NOTE}${listed ? ` ${CHECK_ORDER}` : ''}`;
+    } else if (stored !== sequence) {
+      summary = `Successfully updated the sequence of rule "${ruleName}": Exchange stored it at sequence ${stored} (requested ${sequence}; Exchange renumbers rules).`;
+    } else {
+      summary = `Successfully updated the sequence of rule "${ruleName}" to ${stored}.`;
+    }
+
     return {
       content: [
         {
           type: 'text',
-          text: `Successfully updated the sequence of rule "${ruleName}" to ${sequence}.${order}`,
+          text: `${summary}${order}`,
         },
       ],
     };

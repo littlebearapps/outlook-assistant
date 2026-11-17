@@ -12,6 +12,12 @@ const {
   checkRuleRecipients,
 } = require('./rule-builder');
 const { toolError, authRequiredError } = require('../utils/tool-error');
+const {
+  storedSequence,
+  RENUMBER_NOTE,
+  CHECK_ORDER,
+  DRY_RUN_SEQUENCE_NOTE,
+} = require('./sequence');
 
 /**
  * Update rule handler — modify an existing rule by name or ID.
@@ -121,8 +127,11 @@ async function handleUpdateRule(args) {
       let text = `Update preview for "${currentRule.displayName}" (not applied):\n\n`;
       text += `CURRENT:\n${currentPreview}\n\n`;
       text += `AFTER UPDATE:\n${updatedPreview}`;
-      if (allWarnings.length > 0) {
-        text += `\n\nWarnings:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
+      const notes = patch.sequence
+        ? [...allWarnings, DRY_RUN_SEQUENCE_NOTE]
+        : allWarnings;
+      if (notes.length > 0) {
+        text += `\n\nWarnings:\n${notes.map((w) => `- ${w}`).join('\n')}`;
       }
       return {
         content: [{ type: 'text', text }],
@@ -133,8 +142,8 @@ async function handleUpdateRule(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    // Execute PATCH
-    await callGraphAPI(
+    // Execute PATCH; Graph returns the updated rule
+    const updated = await callGraphAPI(
       accessToken,
       'PATCH',
       `me/mailFolders/inbox/messageRules/${resolvedId}`,
@@ -154,7 +163,14 @@ async function handleUpdateRule(args) {
           return `isEnabled: ${currentRule.isEnabled} → ${patch.isEnabled}`;
         }
         if (k === 'sequence') {
-          return `sequence: ${currentRule.sequence} → ${patch.sequence}`;
+          // Report what Exchange stored, never the number we asked for (#372)
+          const stored = storedSequence(updated);
+          if (stored === null) {
+            return `sequence: ${currentRule.sequence} → not confirmed (requested ${patch.sequence})`;
+          }
+          return stored === patch.sequence
+            ? `sequence: ${currentRule.sequence} → ${stored}`
+            : `sequence: ${currentRule.sequence} → ${stored} (requested ${patch.sequence}; Exchange renumbers rules)`;
         }
         if (k === 'conditions') return 'conditions updated';
         if (k === 'actions') return 'actions updated';
@@ -164,6 +180,9 @@ async function handleUpdateRule(args) {
       .join(', ');
 
     let text = `Successfully updated rule "${currentRule.displayName}": ${changedFields}.`;
+    if (patch.sequence && storedSequence(updated) === null) {
+      text += ` ${RENUMBER_NOTE} ${CHECK_ORDER}`;
+    }
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
       (w) => !w.includes('replaced (not merged)')

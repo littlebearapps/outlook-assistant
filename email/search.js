@@ -1025,12 +1025,23 @@ async function runSearchLadder(
         searchAttempts,
         scanState,
       };
+      // A narrowing read a failed page cut short below `count` is held, as
+      // a single-term read is: the later steps run and are merged (#413).
+      const finishOrHold = (narrowed) => {
+        if (!(narrowed._readFailed && narrowed.value.length < maxCount)) {
+          return narrowed;
+        }
+        holdBack(scanState, narrowed, searchAttempts);
+        return null;
+      };
       if (params.$search) {
         const fromSearch = await narrowSearchPage(response, narrowCtx);
-        if (fromSearch) return fromSearch;
+        const done = fromSearch && finishOrHold(fromSearch);
+        if (done) return done;
       } else if (structuredQuery) {
         const fromFilter = await narrowStructuredPage(response, narrowCtx);
-        if (fromFilter) return fromFilter;
+        const done = fromFilter && finishOrHold(fromFilter);
+        if (done) return done;
       } else if (response.value && response.value.length > 0) {
         log.debug(
           `Combined search successful: found ${response.value.length} results`
@@ -2271,6 +2282,7 @@ async function narrowSearchPage(response, ctx) {
     searchPageSize: collected.scanned,
     searchPages: collected.pages,
   };
+  if (collected.failed) response._readFailed = true;
   return response;
 }
 
@@ -2319,6 +2331,7 @@ async function narrowStructuredPage(response, ctx) {
     clientSideTerms: ['query'],
     queryMatchedLocally: true,
   };
+  if (collected.failed) response._readFailed = true;
   return response;
 }
 

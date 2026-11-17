@@ -1709,15 +1709,16 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(text).not.toContain('between the two');
   };
 
-  test('a $search read whose first call stops part-way (count over 50): only the failure note', async () => {
+  test('a $search read whose first call stops part-way (count over 50): the subject step fills `count` (#413)', async () => {
     const { result, text, meta } = await run(
       { query: 'invoice', count: 100 },
       failPageWhen((p) => Boolean(p.$search), 1, graphError(500, 'X'))
     );
 
     expect(result.isError).toBeUndefined();
-    expect(result._meta.returned).toBe(50);
-    expect(result._meta.hasMore).toBe(false);
+    // The `$search` read's 50, then the single-term subject read, merged:
+    // v3.14.2 dropped the failed read and that step found 100.
+    expect(result._meta.returned).toBe(100);
     expect(meta.incomplete).toBe(true);
     onePartialNote(text);
   });
@@ -2085,30 +2086,21 @@ describe('a narrowing read stopped by a failed follow-up page reads as the failu
         isNextPage(_p, endpoint) && ++seen === k ? error : null,
     };
   };
-  const noMoreNotes = (text) => {
-    expect(text).toContain('A request to Microsoft Graph failed (500 X)');
-    expect(text).not.toContain('more were available');
-    expect(text).not.toContain('Raise `count`');
-    expect(text).not.toContain('raise `count`');
-    expect(text).not.toContain('More emails');
-    expect(text).not.toContain('may still exist');
-    expect(text).not.toContain('applied locally to the');
-  };
 
-  test('$search + receivedBefore, rows dropped by the window, page 2 fails: no hasMore', async () => {
+  test('$search + receivedBefore, rows dropped by the window, page 2 fails: the subject step fills `count` (#413)', async () => {
     const { result, text, meta } = await run(
       { query: 'invoice', receivedBefore: day(2900), count: 20 },
       failNextPage(1, graphError(500, 'X'))
     );
 
     expect(result.isError).toBeUndefined();
-    expect(result._meta.returned).toBeGreaterThan(0);
-    expect(result._meta.returned).toBeLessThan(20);
-    expect(result._meta.hasMore).toBe(false);
+    // Fewer than 20 kept before the failure, so the later steps ran, as in
+    // v3.14.2, and their matches are merged (#413).
+    expect(result._meta.returned).toBe(20);
     expect(meta.incomplete).toBe(true);
     expect(meta.narrowedCandidates).toBeUndefined();
     expect(text.match(/Partial coverage/g)).toHaveLength(1);
-    noMoreNotes(text);
+    expect(text).toContain('A request to Microsoft Graph failed (500 X)');
   });
 
   test('$search + receivedBefore, nothing kept before page 2 fails: the failure, not "raise count"', async () => {
@@ -2136,18 +2128,19 @@ describe('a narrowing read stopped by a failed follow-up page reads as the failu
     expect(text).not.toContain('beyond what `$search` paging can reach');
   });
 
-  test('query + from (structured read), page 2 fails: no hasMore', async () => {
+  test('query + from (structured read), page 2 fails: the single-term from step runs too (#413)', async () => {
     const { result, text, meta } = await run(
       { from: 'bob', query: 'invoice', count: 50 },
       failNextPage(1, graphError(500, 'X'))
     );
 
     expect(result.isError).toBeUndefined();
-    expect(result._meta.returned).toBeGreaterThan(0);
-    expect(result._meta.returned).toBeLessThan(50);
-    expect(result._meta.hasMore).toBe(false);
+    // The structured read's matches, merged with the from step's newest and
+    // oldest pages (v3.14.2 went on to that step after the failure).
+    expect(result._meta.returned).toBe(43);
     expect(meta.incomplete).toBe(true);
-    noMoreNotes(text);
+    expect(text).toContain('A request to Microsoft Graph failed (500 X)');
+    expect(text).toContain('the newest and the oldest');
   });
 });
 
@@ -3391,5 +3384,192 @@ describe('failed-page shapes find at least what v3.14.2 found (#413 eleventh pas
 
     expect(result.isError).toBe(true);
     expect(calls.length).toBeLessThanOrEqual(3);
+  });
+});
+
+// The same for the combined step's `$search` and structured `query` reads
+// (collectNarrowed): one a failed follow-up page cut short with fewer than
+// `count` kept is held while the later steps run, then merged, so `query`
+// with `from`, with `to` or with a window returns at least what v3.14.2's
+// later steps returned (#413 eleventh pass follow-up). The oracle ports
+// v3.14.2's later steps: the single-term `from` read (newest `count`, then
+// the oldest `count`), the `to` scan (the newest 500), and the single-term
+// subject read for `query` (its newest `count` in the window).
+describe('combined `query` reads cut short find at least what v3.14.2 found (#413)', () => {
+  // 600 days. "Invoice" in every third subject; Bob on even days; the
+  // recipient on every twentieth day below 400 and on 560 and 580.
+  const BOX600Q = Array.from({ length: 600 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: i % 3 === 0 ? `Invoice ${i}` : `Note ${i}`,
+      from: i % 2 === 0 ? 'bob@corp.com' : 'alice@example.com',
+      fromName: i % 2 === 0 ? 'Bob' : 'Alice',
+      to: i % 20 === 0 && (i < 400 || i >= 560) ? 'me@live.com' : 'x@other.org',
+    })
+  );
+  const t = (m) => Date.parse(m.receivedDateTime);
+  const newest = (list) => [...list].sort((a, b) => t(b) - t(a));
+  // v3.14.2's local matchers (main, email/search.js).
+  const v3142 = {
+    from: (m, v) =>
+      `${m.from.emailAddress.name}\u0000${m.from.emailAddress.address}`
+        .toLowerCase()
+        .includes(v.toLowerCase()),
+    to: (m, v) =>
+      m.toRecipients.some((r) =>
+        `${r.emailAddress.address}\u0000${r.emailAddress.name}`
+          .toLowerCase()
+          .includes(v.toLowerCase())
+      ),
+    query: (m, v) => {
+      const hay = [
+        m.subject,
+        m.bodyPreview,
+        m.from.emailAddress.address,
+        m.from.emailAddress.name,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return v
+        .toLowerCase()
+        .split(/\s+/)
+        .every((w) => hay.includes(w));
+    },
+    subject: (m, v) => m.subject.toLowerCase().includes(v.toLowerCase()),
+  };
+  const inWindow = (args) => (m) =>
+    (!args.receivedAfter || t(m) >= Date.parse(args.receivedAfter)) &&
+    (!args.receivedBefore || t(m) <= Date.parse(args.receivedBefore));
+  const all = (args) => (m) =>
+    ['from', 'to', 'query'].every((k) => !args[k] || v3142[k](m, args[k])) &&
+    inWindow(args)(m);
+  const uniq = (list) =>
+    newest([...new Map(list.map((m) => [m.id, m])).values()]);
+  const ORACLES = {
+    // The single-term `from` read, both ends, narrowed by `query`.
+    'query + from': (args) => {
+      const reads = newest(BOX600Q).filter(
+        (m) => v3142.from(m, args.from) && inWindow(args)(m)
+      );
+      let got = reads.slice(0, args.count).filter(all(args));
+      if (got.length < args.count && reads.length > args.count) {
+        got = uniq([
+          ...got,
+          ...[...reads].reverse().slice(0, args.count).filter(all(args)),
+        ]);
+      }
+      return got.slice(0, args.count);
+    },
+    // Where Graph takes the recipient filter (Microsoft 365), the combined
+    // read is structured; after it failed, v3.14.2's single-term `to` read
+    // (unsorted, so Graph's oldest `count`) narrowed by `query`.
+    'query + to': (args) =>
+      newest(
+        [...newest(BOX600Q)]
+          .reverse()
+          .filter((m) => v3142.to(m, args.to) && inWindow(args)(m))
+          .slice(0, args.count)
+          .filter(all(args))
+      ),
+    // The single-term subject read for `query`, in the window.
+    'query + window': (args) =>
+      newest(BOX600Q)
+        .filter((m) => v3142.subject(m, args.query) && inWindow(args)(m))
+        .slice(0, args.count),
+  };
+  const SHAPES = [
+    ['query + from', { query: 'invoice', from: 'bob' }, {}],
+    ['query + to', { query: 'invoice', to: 'me@live.com' }, { lambdaOk: true }],
+    ['query + window', { query: 'invoice', receivedAfter: day(100) }, {}],
+  ];
+  const CASES = [];
+  for (const [name, terms, graphOpts] of SHAPES) {
+    for (const count of [10, 50, 100]) {
+      CASES.push([name, count, terms, graphOpts]);
+    }
+  }
+  /** The first follow-up page fails, or (no follow-up) the scan's page 2. */
+  const failFirstLater = (count) => {
+    let done = false;
+    return {
+      fail: (_n, _p, endpoint) => {
+        if (done || !String(endpoint).startsWith('http')) return null;
+        done = true;
+        return graphError(500, 'InternalServerError');
+      },
+      failPage: (_n, params) => {
+        if (done || !isScan(params)) return null;
+        done = true;
+        return {
+          page: 1,
+          error: graphError(500, 'InternalServerError'),
+          size: Math.min(25, count / 2),
+        };
+      },
+    };
+  };
+
+  test.each(CASES)(
+    '%s, count %d, a later page fails',
+    async (name, count, terms, graphOpts) => {
+      const args = { ...terms, count };
+      const { result, ids } = await run(
+        args,
+        { ...graphOpts, ...failFirstLater(count) },
+        BOX600Q
+      );
+      const byId = new Map(BOX600Q.map((m) => [m.id, m]));
+      const expected = ORACLES[name](args).map((m) => m.id);
+
+      expect(result.isError).toBeUndefined();
+      expect(ids.every((id) => all(args)(byId.get(id)))).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.length).toBeLessThanOrEqual(count);
+      expect(ids.length).toBeGreaterThanOrEqual(
+        Math.min(count, expected.length)
+      );
+      if (ids.length < count) {
+        expect(expected.filter((id) => !ids.includes(id))).toEqual([]);
+      }
+    }
+  );
+
+  test('query + from, count 100: the structured read is held and the from step merged', async () => {
+    const args = { query: 'invoice', from: 'bob', count: 100 };
+    const { result, text, ids, calls } = await run(
+      args,
+      failFirstLater(100),
+      BOX600Q
+    );
+
+    expect(calls.some((c) => c.endpoint === 'NEXT')).toBe(true);
+    expect(result._meta.searchMetadata.incomplete).toBe(true);
+    expect(text).toContain(
+      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
+    );
+    expect(ids.length).toBeGreaterThan(17); // the structured read kept 17
+  });
+
+  test('query + window: every later request fails too, the kept rows come back alone', async () => {
+    let failing = false;
+    const { result, ids } = await run(
+      { query: 'invoice', receivedAfter: day(100), count: 100 },
+      {
+        fail: (_n, _p, endpoint) => {
+          if (failing) return graphError(500, 'InternalServerError');
+          if (String(endpoint).startsWith('http')) {
+            failing = true;
+            return graphError(500, 'InternalServerError');
+          }
+          return null;
+        },
+      },
+      BOX600Q
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids.length).toBeGreaterThan(0);
+    expect(result._meta.searchMetadata.incomplete).toBe(true);
   });
 });

@@ -430,3 +430,57 @@ describe('different steps, one line each (P9)', () => {
     }
   );
 });
+// Fifth live pass P3: attachments throttled for different times gave two
+// waits in one step.
+test('batch export: attachments throttled for different times give one step, the longest wait (P3)', async () => {
+  let n = 0;
+  callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+    if (endpoint.endsWith('/attachments')) {
+      return Promise.reject(
+        graphError(429, 'TooManyRequests', ++n === 1 ? 120 : 3600)
+      );
+    }
+    const id = /messages\/([^/]+)/.exec(endpoint)?.[1] || 'x';
+    return Promise.resolve({ ...MESSAGE(id), hasAttachments: true });
+  });
+  const result = await run('export', {
+    target: 'messages',
+    emailIds: ['AAMk1', 'AAMk2'],
+    format: 'json',
+    outputDir,
+    includeAttachments: true,
+  });
+  const text = result.content[0].text;
+
+  expect(result.isError).toBeUndefined();
+  expect(countOf(text, 'Next step:')).toBe(1);
+  expect(text).toContain(
+    'Next step: Microsoft Graph is throttling this account and asked to wait 3600 seconds (about an hour)'
+  );
+  expect(text).not.toContain('asked to wait 120 seconds');
+});
+
+test('batch export: a failed message and a throttled attachment share the longest wait (P3)', async () => {
+  callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+    if (endpoint.endsWith('/attachments')) {
+      return Promise.reject(graphError(429, 'TooManyRequests', 3600));
+    }
+    const id = /messages\/([^/]+)/.exec(endpoint)?.[1] || 'x';
+    if (id === 'AAMkBAD1') {
+      return Promise.reject(graphError(429, 'TooManyRequests', 120));
+    }
+    return Promise.resolve({ ...MESSAGE(id), hasAttachments: true });
+  });
+  const result = await run('export', {
+    target: 'messages',
+    emailIds: ['AAMk1', 'AAMkBAD1'],
+    format: 'json',
+    outputDir,
+    includeAttachments: true,
+  });
+  const text = result.content[0].text;
+
+  expect(countOf(text, 'Next step:')).toBe(1);
+  expect(text).toContain('asked to wait 3600 seconds');
+  expect(text).not.toContain('asked to wait 120 seconds');
+});

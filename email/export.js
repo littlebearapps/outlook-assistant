@@ -535,10 +535,17 @@ async function handleBatchExportEmails(args) {
         resultText += `- ... and ${failed.length - 10} more\n`;
       }
     }
-    resultText += batchNextStep([
-      exportFailuresStep(failed, mailbox),
-      ...successful.map((r) => r.attachmentNextStep),
-    ]);
+    // One step for the failed messages and attachments together, so
+    // throttles share the longest wait (P3).
+    resultText += batchNextStep(
+      batchNextSteps(
+        [
+          ...failed.map((f) => f.cause),
+          ...successful.flatMap((r) => r.attachmentCauses || []),
+        ],
+        exportFailureOptions(mailbox)
+      )
+    );
 
     return {
       content: [
@@ -826,8 +833,8 @@ async function exportSingleForBatch(
       ...(attachmentOutcome.error && {
         attachmentError: attachmentOutcome.error,
       }),
-      ...(attachmentOutcome.nextStep && {
-        attachmentNextStep: attachmentOutcome.nextStep,
+      ...(attachmentOutcome.causes && {
+        attachmentCauses: attachmentOutcome.causes,
       }),
     };
   } catch (error) {
@@ -883,6 +890,7 @@ async function saveAttachments(
       failed,
       error: failureReason(error),
       nextStep: attachmentNextStep(error),
+      causes: [error],
     };
   }
 
@@ -919,6 +927,7 @@ async function saveAttachments(
         filename: safeFilename,
         reason: failureReason(error),
         nextStep: attachmentNextStep(error),
+        cause: error,
       });
     }
   }
@@ -931,6 +940,7 @@ async function saveAttachments(
     failed,
     error: failed.map((f) => `\`${f.filename}\`: ${f.reason}`).join('; '),
     nextStep: steps.length > 0 ? steps : null,
+    causes: failed.map((f) => f.cause),
   };
 }
 

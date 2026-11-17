@@ -13,9 +13,17 @@ const { log } = require('./logger');
 const FIELD_PRESETS = {
   /**
    * Minimal fields for listing/scanning emails
-   * Use case: Quick folder scan, batch operations needing just IDs
+   * Use case: Quick folder scan, batch operations needing just IDs.
+   * `hasAttachments` drives the 📎 marker at standard verbosity. (#367)
    */
-  list: ['id', 'subject', 'from', 'receivedDateTime', 'isRead'],
+  list: [
+    'id',
+    'subject',
+    'from',
+    'receivedDateTime',
+    'isRead',
+    'hasAttachments',
+  ],
 
   /**
    * Minimal fields for reading a single email

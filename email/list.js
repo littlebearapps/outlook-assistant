@@ -27,7 +27,7 @@ const { accessError } = require('../utils/graph-failure');
 function getFieldPresetForVerbosity(verbosity) {
   switch (verbosity) {
     case VERBOSITY.MINIMAL:
-      return 'list'; // id, subject, from, receivedDateTime, isRead
+      return 'list'; // id, subject, from, receivedDateTime, isRead, hasAttachments
     case VERBOSITY.FULL:
       return 'search'; // Includes toRecipients, bodyPreview, hasAttachments, importance
     case VERBOSITY.STANDARD:

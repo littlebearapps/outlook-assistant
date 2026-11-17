@@ -936,12 +936,15 @@ const MARK = {
   // digit marks (ITEM_DIGIT + 0–9) make it "N. " in place of "- ".
   ITEM: '\u0008',
   ITEM_LEVEL: '\u000E',
+  // `</li>` or a list's end: a bullet still waiting for text is dropped, so
+  // an icon-only item lends it to nothing after it (review).
+  ITEM_END: '\u000F',
   ITEM_DIGIT: 0x10, // code point of the mark for digit 0 (to 0x19 for 9)
 };
 // The marks are control characters on purpose: never tab, line feed or
 // carriage return, and C0 references stay as text (decodeEntity).
 // eslint-disable-next-line no-control-regex
-const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E\u0010-\u0019]/g;
+const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u0019]/g;
 // eslint-disable-next-line no-control-regex
 const PRE_NEWLINE_RE = /\u0007/g;
 
@@ -1050,9 +1053,11 @@ function markLayout(html) {
         return MARK.BLOCK;
       }
       lists.pop();
-      return lists.length > 0 ? MARK.BLOCK : MARK.PARA;
+      return MARK.ITEM_END + (lists.length > 0 ? MARK.BLOCK : MARK.PARA);
     }
-    if (name === 'li' && !slash) return itemMarks(lists);
+    if (name === 'li') {
+      return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists);
+    }
     return layoutMark(tag, slash, rawName);
   });
 }
@@ -1068,8 +1073,7 @@ function isMark(ch) {
   return (
     (ch >= '\u0001' && ch <= '\u0006') ||
     ch === MARK.ITEM ||
-    ch === MARK.ITEM_LEVEL ||
-    (ch >= '\u0010' && ch <= '\u0019')
+    (ch >= MARK.ITEM_LEVEL && ch <= '\u0019')
   );
 }
 
@@ -1147,6 +1151,8 @@ function layoutText(text) {
         open = false;
       } else if (ch === MARK.CELL) {
         spaced = true;
+      } else if (ch === MARK.ITEM_END) {
+        item = null;
       } else if (ch === MARK.ITEM_LEVEL) {
         if (item) item.level++;
       } else if (ch.charCodeAt(0) >= MARK.ITEM_DIGIT) {

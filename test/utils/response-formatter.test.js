@@ -1259,6 +1259,29 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
     ).toBe('Hi Sam,\n\nThanks for that.');
   });
 
+  // Wave K review: an item with no text kept its bullet pending, so it
+  // landed on the next paragraph ("- Footer"), indent and all.
+  test('an item with no text (an icon) leaves no bullet for what follows', () => {
+    expect(
+      stripHtml('<ul><li>One</li><li><img src="x.png"></li></ul><p>Footer</p>')
+    ).toBe('- One\n\nFooter');
+    expect(
+      stripHtml(
+        '<table><tr><td><ul><li><a href="x"><img alt=""></a></li><li><img></li></ul></td></tr></table><p>© 2026 Shop</p>'
+      )
+    ).toBe('© 2026 Shop');
+  });
+
+  test('a nested list followed by a paragraph carries no indent or bullet', () => {
+    expect(
+      stripHtml(
+        '<ul><li>Top<ul><li>Sub</li><li><img></li></ul></li></ul><p>After</p>'
+      )
+    ).toBe('- Top\n  - Sub\n\nAfter');
+    // Unclosed items: the list's end clears the pending bullet too.
+    expect(stripHtml('<ol><li>One<li><img></ol>Next')).toBe('1. One\n\nNext');
+  });
+
   test('indentation stops at eight levels', () => {
     const text = stripHtml(`${'<ul><li>x'.repeat(12)}`);
     expect(text.split('\n').at(-1)).toBe(`${'  '.repeat(8)}- x`);

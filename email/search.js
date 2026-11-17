@@ -798,6 +798,10 @@ async function runSearchLadder(
   // step that would send exactly that request is refused the same way: a
   // `to` search on a personal account sent the recipient lambda twice (#376).
   let refusedCombinedRequest = null;
+  // The combined step's request when it failed outright after the client's
+  // own retries (503/504/429, a timeout). A single-term step that would send
+  // exactly that request goes on to its next shape instead (N6).
+  let failedCombinedRequest = null;
 
   // 1. Try combined search (most specific) — skip if only boolean filters
   if (
@@ -874,6 +878,9 @@ async function runSearchLadder(
       noteFailure(scanState, error);
       if (classifyFailure(error) === 'refusal' && combinedKey) {
         refusedCombinedRequest = combinedKey;
+      }
+      if (isOutrightFailure(error) && wasRetried(error) && combinedKey) {
+        failedCombinedRequest = combinedKey;
       }
       log.debug(`Combined search failed: ${error.message}`);
     }
@@ -955,21 +962,31 @@ async function runSearchLadder(
         !sortedParams &&
         refusedCombinedRequest !== null &&
         singleKey === refusedCombinedRequest;
-      if (sameAsCombined || sameAsRefused) {
+      // The request combined-search sent and the client already retried:
+      // not again. The unsorted shape is the next one this step has (N6).
+      const sameAsFailed =
+        failedCombinedRequest !== null && singleKey === failedCombinedRequest;
+      if (sameAsCombined || sameAsRefused || sameAsFailed) {
+        let outcome = 'with no results';
+        if (sameAsRefused) outcome = 'which Graph refused';
+        else if (sameAsFailed) outcome = 'which failed';
         log.debug(
-          `Search with only ${term} is the request combined-search already sent, ${sameAsRefused ? 'which Graph refused' : 'with no results'}; not sending it again`
+          `Search with only ${term} is the request combined-search already sent, ${outcome}; not sending it again`
         );
       }
-      const response =
-        sameAsCombined || sameAsRefused
-          ? { value: [] }
-          : await fetchSortedOrUnsorted(
-              accessToken,
-              endpoint,
-              sortedParams,
-              simplifiedParams,
-              maxCount
-            );
+      let response;
+      if (sameAsCombined || sameAsRefused || (sameAsFailed && !sortedParams)) {
+        response = { value: [] };
+      } else {
+        response = await fetchSortedOrUnsorted(
+          accessToken,
+          endpoint,
+          sameAsFailed ? null : sortedParams,
+          simplifiedParams,
+          maxCount
+        );
+        if (sameAsFailed) response = orderUnsortedPage(response);
+      }
       if (response.value && response.value.length > 0) {
         // This $filter carried only `term`. Apply every other supplied search
         // term locally before returning — otherwise we hand back the

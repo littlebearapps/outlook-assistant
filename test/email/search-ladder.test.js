@@ -1233,6 +1233,49 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
     }
   );
 
+  // N6 (fourth live pass): a `from` or `subject` search's single-term step
+  // resent the combined request after it failed outright, the identical URL,
+  // which the client had already retried.
+  const requestKeyOf = (c) =>
+    JSON.stringify(
+      Object.keys(c)
+        .sort()
+        .map((k) => [k, c[k]])
+    );
+  const RETRIED = OUTAGE.filter(([n]) => !/^50[02]$/.test(n));
+
+  test.each(RETRIED)(
+    '%s on every request: a from/subject search sends no request twice (N6)',
+    async (_n, error) => {
+      for (const args of [
+        { from: 'bob' },
+        { subject: 'invoice' },
+        { from: 'bob@corp.com' },
+        { subject: 'invoice', unreadOnly: true },
+        { from: 'bob', searchAllFolders: false },
+      ]) {
+        const { result, calls } = await run(args, { fail: () => error });
+        const keys = calls.map(requestKeyOf);
+
+        expect([args, keys.length]).toEqual([args, new Set(keys).size]);
+        expect([args, calls.length <= 3]).toEqual([args, true]);
+        expect(result.isError).toBe(true);
+      }
+    }
+  );
+
+  test('one 503 on the first request of a subject search: the next shape answers, unrepeated (N6)', async () => {
+    const { result, calls } = await run(
+      { subject: 'invoice', count: 5 },
+      failAt(0, graphError(503, 'ServiceUnavailable'))
+    );
+    const keys = calls.map(requestKeyOf);
+
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+  });
+
   test('one 500 on the first request, then later steps answer: results', async () => {
     const { result, meta, calls } = await run(
       { subject: 'invoice', count: 5 },

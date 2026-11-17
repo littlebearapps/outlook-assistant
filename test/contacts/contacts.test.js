@@ -141,11 +141,11 @@ describe('handleListContacts', () => {
 
     const result = await handleListContacts({});
 
-    // Status and code only; the error text goes to the debug log (#250)
+    // Status and code only (none here); the error text goes to the debug
+    // log (#250), and the next step is the shared retry step (#412)
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(
-      /^Error listing contacts \(no response\)\./
-    );
+    expect(result.content[0].text).toMatch(/^Error listing contacts\./);
+    expect(result.content[0].text).toMatch(/Next step: .*retry/);
     expect(result.content[0].text).not.toContain('Graph API Error');
   });
 });

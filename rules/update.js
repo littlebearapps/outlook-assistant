@@ -22,8 +22,11 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
 const {
-  readBackSequence,
+  readBackRules,
+  pickStoredSequence,
+  renumberNote,
   describeSequence,
+  describeUnlistedSequence,
   DRY_RUN_SEQUENCE_NOTE,
 } = require('./sequence');
 
@@ -168,12 +171,19 @@ async function handleUpdateRule(args) {
 
     // Report what Exchange stored, read back from the rule list, never the
     // number we asked for (#372). Only when the sequence was changed.
-    const sequenceReport = patch.sequence
-      ? describeSequence(
-          await readBackSequence(accessToken, resolvedId, updated),
-          patch.sequence
-        )
-      : null;
+    // The same listing names any other rule Exchange renumbered (#410).
+    // Without it, one note covers both the number and the other rules.
+    let sequenceReport = null;
+    if (patch.sequence) {
+      const after = await readBackRules(accessToken);
+      const stored = pickStoredSequence(after, resolvedId, updated);
+      if (after) {
+        sequenceReport = describeSequence(stored, patch.sequence);
+        sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
+      } else {
+        sequenceReport = describeUnlistedSequence(stored, patch.sequence);
+      }
+    }
 
     const changedFields = Object.keys(patch)
       .map((k) => {

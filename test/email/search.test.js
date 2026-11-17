@@ -525,10 +525,10 @@ describe('handleSearchEmails — kqlQuery silent-drop prevention (#169)', () => 
       kqlQuery: 'badly-formed:::query',
     });
 
-    expect(result._meta.returned).toBe(0);
-    // Final strategy should be the raw-kql-error marker, not a
-    // misleading "combined-search" line.
-    expect(result._meta.searchMetadata.finalStrategy).toBe('raw-kql-error');
+    // Its only request failed, so it is an error (#413), and nothing fell
+    // through to a broader search.
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Couldn't search the mailbox");
     expect(callGraphAPIPaginated).toHaveBeenCalledTimes(1);
   });
 });
@@ -1530,9 +1530,13 @@ describe('handleSearchEmails — field-scoped searchExpression (#217)', () => {
       searchExpression: 'invoice OR receipt',
     });
 
+    // Its only request failed (a 400 Graph gave no recognised reason for),
+    // so it is an error (#413).
     expect(callGraphAPIPaginated).toHaveBeenCalledTimes(1);
-    expect(result._meta.searchMetadata.finalStrategy).toBe('raw-kql-error');
-    expect(result._meta.returned).toBe(0);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      "Couldn't search the mailbox: no request to Microsoft Graph succeeded (400)."
+    );
   });
 
   test('should surface the original error when the translated retry finds nothing', async () => {
@@ -4392,14 +4396,34 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
       'an unreadable response',
       'Error parsing API response: Unexpected end of JSON input',
     ],
-  ])('%s on a server-side step softens the wording', async (_name, message) => {
-    callGraphAPIPaginated.mockRejectedValue(new Error(message));
+  ])(
+    '%s on every step is an error, not an empty result (#413)',
+    async (_name, message) => {
+      callGraphAPIPaginated.mockRejectedValue(new Error(message));
+
+      const result = await handleSearchEmails({
+        subject: 'zzzqqq',
+        searchAllFolders: true,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Couldn't search the mailbox");
+      expect(result.content[0].text).not.toContain(DEFINITIVE);
+      expect(result.content[0].text).not.toContain('No emails found');
+    }
+  );
+
+  test('a failed server-side step softens the wording when a later one answers', async () => {
+    callGraphAPIPaginated
+      .mockRejectedValueOnce(new Error('API call failed with status 503: x'))
+      .mockResolvedValue({ value: [] });
 
     const result = await handleSearchEmails({
       subject: 'zzzqqq',
       searchAllFolders: true,
     });
 
+    expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(0);
     expect(result.content[0].text).not.toContain(DEFINITIVE);
     expect(result.content[0].text).toContain('so a match may still exist');

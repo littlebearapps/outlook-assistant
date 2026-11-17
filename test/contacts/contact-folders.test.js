@@ -461,3 +461,110 @@ describe('manage-contact list-folders errors (#250)', () => {
     expect(textOf(result)).toMatch(/Authentication required/);
   });
 });
+
+// #412: list wording gaps found in the v3.14.3 live test (F7).
+describe('manage-contact list wording (#412)', () => {
+  const { RETRY_NEXT_STEP } = require('../../utils/graph-failure');
+  const alice = {
+    id: 'c1',
+    displayName: 'Alice',
+    emailAddresses: [{ address: 'alice@example.com' }],
+  };
+
+  /** Contacts listing returns `contacts`; the folder lookup `folder`. */
+  function serve({ contacts = [], folder }) {
+    graph.callGraphAPI.mockImplementation((_t, _m, path) => {
+      if (/\/contacts$/.test(path) || path === 'me/contacts') {
+        return Promise.resolve({
+          value: contacts,
+          '@odata.count': contacts.length,
+        });
+      }
+      if (folder instanceof Error) return Promise.reject(folder);
+      return Promise.resolve(folder);
+    });
+  }
+
+  it('names the folder when listing by folder ID, with one cheap lookup', async () => {
+    serve({
+      contacts: [alice],
+      folder: { id: 'fam-id', displayName: 'Family' },
+    });
+
+    const result = await run({ action: 'list', folder: 'fam-id' });
+    const text = textOf(result);
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toMatch(/\*\*Folder\*\*: Family\n/);
+    expect(text).toContain('Alice');
+    expect(graph.callGraphAPI).toHaveBeenCalledWith(
+      'token',
+      'GET',
+      'me/contactFolders/fam-id',
+      null,
+      { $select: 'displayName' }
+    );
+  });
+
+  it("still lists the contacts when the folder name can't be read", async () => {
+    serve({
+      contacts: [alice],
+      folder: graphFailure(503, 'ServiceUnavailable'),
+    });
+
+    const result = await run({ action: 'list', folder: 'fam-id' });
+    const text = textOf(result);
+
+    expect(result.isError).toBeUndefined();
+    expect(text).not.toMatch(/\*\*Folder\*\*/);
+    expect(text).toContain('Alice');
+    expect(text).not.toMatch(/503|raw body detail/);
+  });
+
+  it('says plainly that a named folder has no contacts', async () => {
+    serve({ contacts: [], folder: { id: 'fam-id', displayName: 'Family' } });
+
+    const text = textOf(await run({ action: 'list', folder: 'fam-id' }));
+
+    expect(text).toMatch(/No contacts in the folder "Family"\./);
+  });
+
+  it('says plainly that a folder whose name is unknown has no contacts', async () => {
+    serve({ contacts: [], folder: graphFailure(404, 'ErrorItemNotFound') });
+
+    const text = textOf(await run({ action: 'list', folder: 'fam-id' }));
+
+    expect(text).toMatch(/No contacts in the folder with ID `fam-id`\./);
+  });
+
+  it('says plainly that the default Contacts folder is empty', async () => {
+    serve({ contacts: [] });
+
+    const text = textOf(await run({ action: 'list' }));
+
+    expect(text).toMatch(/No contacts in the default Contacts folder\./);
+    // No folder lookup without a folder
+    expect(graph.callGraphAPI).toHaveBeenCalledTimes(1);
+  });
+
+  it('says a page past the end is empty, not the folder', async () => {
+    graph.callGraphAPI.mockResolvedValue({ value: [], '@odata.count': 3 });
+
+    const text = textOf(await run({ action: 'list', skip: 10 }));
+
+    expect(text).toMatch(/No contacts at offset 10: there are 3 in total\./);
+    expect(text).not.toMatch(/No contacts in/);
+  });
+
+  it.each([
+    ['list', () => graph.callGraphAPI],
+    ['list-folders', () => graph.callGraphAPIPaginated],
+  ])('%s failures use the shared retry next step', async (action, mock) => {
+    mock().mockRejectedValue(graphFailure(503, 'ServiceUnavailable'));
+
+    const text = textOf(await run({ action }));
+
+    expect(text).toContain(RETRY_NEXT_STEP);
+    expect(text).not.toMatch(/Try again in a moment/);
+  });
+});

@@ -58,13 +58,71 @@ function pickStoredSequence(listing, ruleId, reply) {
  * @returns {Promise<StoredSequence>}
  */
 async function readBackSequence(accessToken, ruleId, reply) {
-  let listing = null;
+  const listing = await readBackRules(accessToken);
+  return pickStoredSequence(listing, ruleId, reply);
+}
+
+/**
+ * Read the rule list after a write, or null when it can't be read (the
+ * failure goes to the debug log). A GET, so it never counts against the
+ * manage-rules session limit.
+ * @param {string} accessToken
+ * @returns {Promise<Array|null>}
+ */
+async function readBackRules(accessToken) {
   try {
-    listing = await getInboxRules(accessToken);
+    return await getInboxRules(accessToken);
   } catch (error) {
     log.debug(`Rule read-back failed: ${redact(error?.message)}`);
+    return null;
   }
-  return pickStoredSequence(listing, ruleId, reply);
+}
+
+const READ_BACK_FAILED_NOTE =
+  "Couldn't list the rules afterwards to confirm it: Exchange may renumber rules, so the stored sequence can differ from the one requested and other rules may have been renumbered. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
+
+/**
+ * Words for a sequence change whose rule list couldn't be read back after
+ * the write (#323, #410): the number from Graph's reply, if any, and one
+ * note covering both what that number means and the other rules.
+ * @param {StoredSequence} result - From `pickStoredSequence` with no listing
+ * @param {number} requested
+ * @returns {{number: string|null, note: string}} as `describeSequence`
+ */
+function describeUnlistedSequence(result, requested) {
+  if (result.stored === null) {
+    return { number: null, note: ` ${READ_BACK_FAILED_NOTE}` };
+  }
+  const number =
+    result.stored !== requested
+      ? `${result.stored} (requested ${requested}; Exchange renumbers rules)`
+      : `${result.stored}`;
+  return {
+    number,
+    note: ` That number comes from Graph's reply to the change. ${READ_BACK_FAILED_NOTE}`,
+  };
+}
+
+/**
+ * Which other rules Exchange renumbered when one rule's sequence changed
+ * (#307, #410): each rule but `ruleId` whose number differs between the
+ * listings before and after the write. Without a listing after the write,
+ * `describeUnlistedSequence` gives the one note instead.
+ * @param {Array} before - Rules read before the write
+ * @param {Array} after - Rules read after the write
+ * @param {string} ruleId - The rule that was changed
+ * @returns {string} A sentence to append (no leading space)
+ */
+function renumberNote(before, after, ruleId) {
+  const was = new Map(before.map((r) => [r.id, r.sequence]));
+  const moved = after.filter(
+    (r) => r.id !== ruleId && was.has(r.id) && was.get(r.id) !== r.sequence
+  );
+  if (moved.length === 0) return 'No other rule was renumbered.';
+  const list = moved
+    .map((r) => `"${r.displayName}" ${was.get(r.id)} → ${r.sequence}`)
+    .join('; ');
+  return `Renumbered by Exchange: ${list}. Tell the user; deleting a rule later doesn't shift them back.`;
 }
 
 /**
@@ -98,7 +156,10 @@ module.exports = {
   storedSequence,
   pickStoredSequence,
   readBackSequence,
+  readBackRules,
+  renumberNote,
   describeSequence,
+  describeUnlistedSequence,
   RENUMBER_NOTE,
   CHECK_ORDER,
   DRY_RUN_SEQUENCE_NOTE,

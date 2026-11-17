@@ -192,6 +192,25 @@ function shortLabel(error) {
   return status || code ? failureLabel(error) : '';
 }
 
+/** Messages the Graph client builds around a response or a socket error. */
+const CLIENT_MESSAGE =
+  /^(?:API call failed with status|MIME export failed with status|Network error during|Error parsing API response)/;
+
+/**
+ * Whether an error came from a Graph call (it has a status, or carries one
+ * of the client's messages, which can quote the response), so its message
+ * must not be shown (#408). Our own errors and validation messages don't.
+ * @param {unknown} error - The failure
+ * @returns {boolean}
+ */
+function isGraphFailure(error) {
+  if (isOwnError(error)) return false;
+  return (
+    Boolean(failureDetails(error).status) ||
+    CLIENT_MESSAGE.test(String(error?.message || ''))
+  );
+}
+
 /**
  * A short reason for one failed item in a batch result (#408): the Graph
  * client's own refusal, else status and code (or an errno code), else
@@ -287,6 +306,7 @@ module.exports = {
   isOwnError,
   shortLabel,
   failureReason,
+  isGraphFailure,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP,
 };

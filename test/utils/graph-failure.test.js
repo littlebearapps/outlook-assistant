@@ -209,3 +209,19 @@ describe('ownError (#408)', () => {
     expect(result.content[0].text).not.toContain('Foo');
   });
 });
+
+describe('isGraphFailure (#408)', () => {
+  const { isGraphFailure, ownError } = require('../../utils/graph-failure');
+
+  it.each([
+    [Object.assign(new Error('x'), { status: 500 }), true],
+    [new Error('API call failed with status 400: {"error":{}}'), true],
+    [new Error('MIME export failed with status 503: <html>'), true],
+    [new Error('Network error during API call: reset'), true],
+    [new Error('Error parsing API response: Unexpected token'), true],
+    [new Error('Shared mailbox access is off.'), false],
+    [ownError('Folder "x" not found.', { status: 404 }), false],
+  ])('%p → %p', (error, expected) => {
+    expect(isGraphFailure(error)).toBe(expected);
+  });
+});

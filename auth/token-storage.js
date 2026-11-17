@@ -398,9 +398,11 @@ class TokenStorage {
                 'Raw data:',
                 data
               );
+              // Never the raw response (it can hold tokens) or a parse
+              // message that quotes it (#408); the debug line above has it.
               reject(
                 new Error(
-                  `Error processing token response: ${e.message}. Response data: ${data}`
+                  `Error processing token response (${e.code || e.name || 'error'}).`
                 )
               );
             }

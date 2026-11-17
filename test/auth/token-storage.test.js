@@ -315,6 +315,25 @@ describe('TokenStorage', () => {
       );
     });
 
+    it('does not quote the raw token response when it cannot be parsed (#408)', async () => {
+      const exchangePromise = tokenStorage.exchangeCodeForTokens(mockAuthCode);
+      const mockRes = {
+        statusCode: 200,
+        on: (event, cb) => {
+          if (event === 'data') {
+            cb(Buffer.from('{"access_token":"secret body text"'));
+          }
+          if (event === 'end') cb();
+        },
+      };
+      mockHttpsRequest.callback(mockRes);
+
+      await expect(exchangePromise).rejects.toThrow(
+        'Error processing token response (SyntaxError).'
+      );
+      await expect(exchangePromise).rejects.not.toThrow('secret body text');
+    });
+
     it('should reject on token exchange API error', async () => {
       const errorResponse = {
         error: 'invalid_grant',

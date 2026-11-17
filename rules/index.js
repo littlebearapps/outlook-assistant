@@ -10,6 +10,8 @@ const { checkRateLimit, peekRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { pickStoredSequence, describeSequence } = require('./sequence');
+const { classifyFailure } = require('../utils/graph-failure');
+const { log } = require('../utils/logger');
 
 /**
  * Delete rule handler
@@ -31,11 +33,28 @@ async function handleDeleteRule(args) {
     const accessToken = await ensureAuthenticated();
 
     // Find the rule by ID or name, so the reply names it (#376) and an
-    // unknown rule uses up no slot (#279).
-    const rules = await getInboxRules(accessToken);
-    const rule = ruleId
-      ? rules.find((r) => r.id === ruleId)
-      : rules.find((r) => r.displayName === ruleName);
+    // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
+    // the list, so if listing fails (not for sign-in or access) the delete
+    // goes ahead by ID, as it did before.
+    let rules = null;
+    try {
+      rules = await getInboxRules(accessToken);
+    } catch (listError) {
+      if (
+        !ruleId ||
+        listError.message === 'Authentication required' ||
+        classifyFailure(listError) !== 'failure'
+      ) {
+        throw listError;
+      }
+      log.debug('Listing rules failed; deleting by ID without the name');
+    }
+    let rule = { id: ruleId };
+    if (rules) {
+      rule = ruleId
+        ? rules.find((r) => r.id === ruleId)
+        : rules.find((r) => r.displayName === ruleName);
+    }
     if (!rule) {
       return ruleId
         ? toolError(`Rule with ID "${ruleId}" not found.`, {
@@ -45,7 +64,9 @@ async function handleDeleteRule(args) {
         : toolError(`Rule with name "${ruleName}" not found.`);
     }
     const resolvedId = rule.id;
-    const displayName = rule.displayName || ruleName || ruleId;
+    const deletedLabel = rule.displayName
+      ? `rule "${rule.displayName}"`
+      : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
     // use up a slot (#279)
@@ -62,7 +83,7 @@ async function handleDeleteRule(args) {
       content: [
         {
           type: 'text',
-          text: `Successfully deleted rule "${displayName}".`,
+          text: `Successfully deleted ${deletedLabel}.`,
         },
       ],
     };

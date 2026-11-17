@@ -303,6 +303,22 @@ describe('manage-rules rate limit', () => {
     expect(writeCalls()).toHaveLength(1);
   });
 
+  it('a by-ID delete after a failed listing still counts against the limit (#376 review)', async () => {
+    const unavailable = () =>
+      new Error(
+        'API call failed with status 503: {"error":{"code":"ServiceUnavailable"}}'
+      );
+    callGraphAPI.mockRejectedValueOnce(unavailable()).mockResolvedValueOnce({});
+    const first = await handleDeleteRule({ ruleId: 'rule-1' });
+    expect(first.isError).toBeUndefined();
+
+    callGraphAPI.mockClear();
+    const second = await handleDeleteRule({ ruleId: 'rule-2' });
+    expect(second.isError).toBe(true);
+    expect(second.content[0].text).toMatch(/Rate limit reached/);
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
   it('a delete of an unknown rule does not use up a slot', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
     const unknown = await handleDeleteRule({ ruleName: 'No such rule' });

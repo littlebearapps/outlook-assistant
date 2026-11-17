@@ -754,6 +754,48 @@ describe('handleDeleteRule', () => {
     );
   });
 
+  it('deletes by ID straight away when the rule list fails (#376 review)', async () => {
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 503: {"error":{"code":"ServiceUnavailable"}}'
+      )
+    );
+    callGraphAPI.mockResolvedValueOnce({});
+
+    const result = await handleDeleteRule({ ruleId: 'rule-1' });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toBe(
+      'Successfully deleted the rule with ID "rule-1".'
+    );
+    expect(callGraphAPI).toHaveBeenLastCalledWith(
+      mockAccessToken,
+      'DELETE',
+      'me/mailFolders/inbox/messageRules/rule-1'
+    );
+  });
+
+  it('does not fall back when the list is refused for sign-in, or for a name (#376 review)', async () => {
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 401: {"error":{"code":"InvalidAuthenticationToken"}}'
+      )
+    );
+    const byId = await handleDeleteRule({ ruleId: 'rule-1' });
+    expect(byId.isError).toBe(true);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+
+    callGraphAPI.mockReset();
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 503: {"error":{"code":"ServiceUnavailable"}}'
+      )
+    );
+    const byName = await handleDeleteRule({ ruleName: 'Move newsletters' });
+    expect(byName.isError).toBe(true);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+  });
+
   it('should refuse an unknown rule ID without deleting (#376)', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
 

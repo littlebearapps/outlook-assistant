@@ -115,6 +115,10 @@ function buildConditions(args) {
   return { conditions, warnings };
 }
 
+/** Where to find a folder when the resolver gave no step of its own. */
+const FOLDER_HINT =
+  'Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.';
+
 /**
  * Resolve a rule's target folder (ID, well-known alias, nested path such as
  * "Triage/Delete", or bare name) to a folder ID with the shared resolver. (#248)
@@ -124,7 +128,7 @@ function buildConditions(args) {
  * @param {string} accessToken - Graph API access token
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
- * @returns {Promise<{ folderId?: string, warning?: string }>}
+ * @returns {Promise<{ folderId?: string, warning?: string, nextStep?: string }>}
  */
 async function resolveRuleFolder(accessToken, folder, label) {
   const spec = looksLikeFolderId(folder)
@@ -136,11 +140,13 @@ async function resolveRuleFolder(accessToken, folder, label) {
   } catch (error) {
     const own = isOwnError(error);
     const message = own ? error.message : '';
-    // The resolver's own next step (#416) follows its message.
-    const ownStep = own && error.nextStep ? ` ${error.nextStep}` : '';
+    // The resolver's own next step (#416), kept apart from the message so a
+    // refused rule can show one step of its own.
+    const nextStep = (own && error.nextStep) || FOLDER_HINT;
     if (own && message.includes('ambiguous')) {
       return {
-        warning: `${label} "${folder}" not found as a single folder. ${message}${ownStep}`,
+        warning: `${label} "${folder}" not found as a single folder. ${message}`,
+        nextStep,
       };
     }
     const { status } = failureDetails(error);
@@ -150,18 +156,13 @@ async function resolveRuleFolder(accessToken, folder, label) {
           message.startsWith('Invalid folder path'))) ||
       (!own && (status === 400 || status === 404))
     ) {
-      // The resolver's own reason follows (an empty path segment); a Graph
-      // 400/404 by status and code only, never its body (#408). The
-      // resolver's next step carries the action=list guidance (#416).
-      const reason = own ? message : `(${shortLabel(error)})`;
-      const hint =
-        ownStep ||
-        (message.includes('action=list')
-          ? ''
-          : ' Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.');
-      return {
-        warning: `${label} "${folder}" not found. ${reason}${hint}`,
-      };
+      // The resolver's own reason follows when it adds something (an empty
+      // path segment), not a second "not found"; a Graph 400/404 by status
+      // and code only, never its body (#408).
+      const plainNotFound = /^Folder ".*" not found\.$/s.test(message);
+      let reason = ` (${shortLabel(error)})`;
+      if (own) reason = plainNotFound ? '' : ` ${message}`;
+      return { warning: `${label} "${folder}" not found.${reason}`, nextStep };
     }
     throw error;
   }
@@ -177,6 +178,9 @@ async function resolveRuleFolder(accessToken, folder, label) {
 async function buildActions(args, accessToken) {
   const actions = {};
   const warnings = [];
+  // Folders that didn't resolve, without their next steps: a create/update
+  // left with no action shows these and RULE_FOLDER_NEXT_STEP (#416).
+  const folderErrors = [];
 
   // Folder-based actions (ID, alias, nested path or name → ID)
   const folderActions = [
@@ -185,7 +189,7 @@ async function buildActions(args, accessToken) {
   ];
   for (const [param, label] of folderActions) {
     if (args[param]) {
-      const { folderId, warning } = await resolveRuleFolder(
+      const { folderId, warning, nextStep } = await resolveRuleFolder(
         accessToken,
         args[param],
         label
@@ -193,7 +197,8 @@ async function buildActions(args, accessToken) {
       if (folderId) {
         actions[param] = folderId;
       } else {
-        warnings.push(warning);
+        folderErrors.push(warning);
+        warnings.push(`${warning} ${nextStep}`);
       }
     }
   }
@@ -256,7 +261,7 @@ async function buildActions(args, accessToken) {
     actions.assignCategories = parseCommaSeparated(args.assignCategories);
   }
 
-  return { actions, warnings };
+  return { actions, warnings, folderErrors };
 }
 
 /** Rule actions that send matching mail to other people. */
@@ -378,7 +383,7 @@ function hasAnyAction(args) {
  * refused before any write (#416).
  */
 const RULE_FOLDER_NEXT_STEP =
-  'Nothing was saved. Use `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or folderId.';
+  'Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or folderId.';
 
 module.exports = {
   RULE_FOLDER_NEXT_STEP,

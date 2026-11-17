@@ -75,10 +75,11 @@ async function handleCreateRule(args) {
 
     // Build rule components
     const { conditions, warnings: condWarnings } = buildConditions(args);
-    const { actions, warnings: actWarnings } = await buildActions(
-      args,
-      accessToken
-    );
+    const {
+      actions,
+      warnings: actWarnings,
+      folderErrors,
+    } = await buildActions(args, accessToken);
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
 
     const allWarnings = [...condWarnings, ...actWarnings, ...excWarnings];
@@ -86,10 +87,9 @@ async function handleCreateRule(args) {
     // Check for fatal warnings (folder not found = no valid action)
     const folderNotFound = actWarnings.some((w) => w.includes('not found'));
     if (folderNotFound && Object.keys(actions).length === 0) {
-      return toolError(
-        actWarnings.filter((w) => w.includes('not found')).join('\n'),
-        { nextStep: RULE_FOLDER_NEXT_STEP }
-      );
+      return toolError(folderErrors.join('\n'), {
+        nextStep: RULE_FOLDER_NEXT_STEP,
+      });
     }
 
     // Determine sequence

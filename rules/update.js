@@ -106,10 +106,11 @@ async function handleUpdateRule(args) {
     allWarnings.push(...condWarnings);
 
     // Build actions if any action param was provided
-    const { actions, warnings: actWarnings } = await buildActions(
-      args,
-      accessToken
-    );
+    const {
+      actions,
+      warnings: actWarnings,
+      folderErrors,
+    } = await buildActions(args, accessToken);
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
       allWarnings.push('Actions replaced (not merged).');
@@ -119,10 +120,9 @@ async function handleUpdateRule(args) {
     // Check for fatal folder-not-found
     const folderNotFound = actWarnings.some((w) => w.includes('not found'));
     if (folderNotFound && Object.keys(actions).length === 0) {
-      return toolError(
-        actWarnings.filter((w) => w.includes('not found')).join('\n'),
-        { nextStep: RULE_FOLDER_NEXT_STEP }
-      );
+      return toolError(folderErrors.join('\n'), {
+        nextStep: RULE_FOLDER_NEXT_STEP,
+      });
     }
 
     // Build exceptions if any except* param was provided

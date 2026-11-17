@@ -7,8 +7,8 @@
  * - every `ownError(...)` and `new DraftGuardError(...)` in the server source
  *   passes a next step;
  * - through the dispatcher, against a Graph that answers but holds no draft
- *   and no folder, every tool result that shows an `ownError` message (or a
- *   draft refusal) has a `Next step:` line.
+ *   and no folder, every tool result that shows an `ownError` (or a draft
+ *   refusal) carries that refusal's own next step.
  */
 const fs = require('fs');
 const path = require('path');
@@ -63,6 +63,7 @@ jest.mock('../../utils/graph-api', () => {
 
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
+const { RULE_FOLDER_NEXT_STEP } = require('../../rules/rule-builder');
 const { tokenStorage } = require('../../auth');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -224,10 +225,37 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe('own refusals reach the caller with a next step (dispatcher)', () => {
-  /** How many results showed an ownError message, across all cases. */
-  let shown = 0;
+/**
+ * Cases that must show one of our own refusals, so the sweep can't pass by
+ * reaching none of them. Checked per case, so `-t` filtering still works.
+ */
+const MUST_SHOW = new Set([
+  'search-emails, no IDs, folder "x"',
+  'search-emails, no IDs, folder "A//B"',
+  'draft action=update, IDs, folder "x"',
+  'draft action=send, IDs, folder "x"',
+  'draft action=delete, IDs, folder "x"',
+  ...['create', 'move', 'stats', 'delete'].flatMap((action) => [
+    `folders action=${action}, no IDs, folder "x"`,
+    `folders action=${action}, no IDs, folder "A//B"`,
+  ]),
+  'manage-rules action=create, no IDs, folder "x"',
+  'manage-rules action=create, no IDs, folder "A//B"',
+]);
 
+/** Steps a handler deliberately shows in place of the resolver's own. */
+const REPLACEMENT_STEPS = [RULE_FOLDER_NEXT_STEP];
+
+const NOT_A_DRAFT_STEP = 'Next step: To send a new message, use `send-email`.';
+
+test('MUST_SHOW names real cases', () => {
+  const labels = new Set(cases.map(([label]) => label));
+  for (const label of MUST_SHOW) {
+    expect({ label, real: labels.has(label) }).toEqual({ label, real: true });
+  }
+});
+
+describe('own refusals reach the caller with their next step (dispatcher)', () => {
   test.each(cases)('%s', async (label, tool, action, variant) => {
     const result = await call({
       method: 'tools/call',
@@ -235,31 +263,51 @@ describe('own refusals reach the caller with a next step (dispatcher)', () => {
       id: 1,
     });
     const text = (result.content || []).map((c) => c.text || '').join('\n');
-    const own = mockMade.filter((e) => text.includes(e.message.split('\n')[0]));
-    const draftRefusal = /is not a draft|Draft not found/.test(text);
-    if (own.length === 0 && !draftRefusal) return;
-    shown += 1;
-    if (result.isError) {
+    // An own refusal is shown by its message, or (as a rule warning) by
+    // its next step.
+    const surfaced = mockMade.filter(
+      (e) =>
+        text.includes(e.message.split('\n')[0]) ||
+        (e.nextStep && text.includes(e.nextStep))
+    );
+    const draftRefusal = text.includes('is not a draft');
+    expect({ label, shows: surfaced.length > 0 || draftRefusal }).toEqual({
+      label,
+      shows: MUST_SHOW.has(label) || surfaced.length > 0 || draftRefusal,
+    });
+    if (draftRefusal) {
+      expect({ label, isError: result.isError }).toEqual({
+        label,
+        isError: true,
+      });
       expect({ label, text }).toEqual({
         label,
-        text: expect.stringContaining('\n\nNext step: '),
+        text: expect.stringContaining(`\n\n${NOT_A_DRAFT_STEP}`),
       });
+      return;
+    }
+    if (surfaced.length === 0) return;
+    if (result.isError) {
+      // The refusal's own next step (or a documented replacement), not
+      // just any "Next step:" line.
+      const steps = [
+        ...surfaced.map((e) => e.nextStep),
+        ...REPLACEMENT_STEPS,
+      ].filter(Boolean);
+      const hasOwn = steps.some((step) =>
+        text.includes(`\n\nNext step: ${step}`)
+      );
+      expect({ label, text, hasOwn }).toEqual({ label, text, hasOwn: true });
     } else {
       // Shown as a warning in a result that went through (a rule created
       // without its folder action): the refusal's next step goes with it.
-      for (const error of own) {
+      for (const error of surfaced) {
         expect({ label, text }).toEqual({
           label,
           text: expect.stringContaining(error.nextStep),
         });
       }
     }
-  });
-
-  test('is not vacuous', () => {
-    // Folder refusals across search, folders, export, rules and more, plus
-    // the three draft refusals.
-    expect(shown).toBeGreaterThanOrEqual(15);
   });
 });
 

@@ -380,18 +380,23 @@ describe('buildActions', () => {
 
   it("should keep the resolver's not-found guidance without repeating it", async () => {
     resolveFolder.mockRejectedValue(
-      ownError(
-        'Folder "Nope" not found. Use `folders` action=list to see folders (with IDs and full paths), pass a folder path like "Parent/Child", or a folderId.'
-      )
+      ownError('Folder "Nope" not found.', {
+        nextStep:
+          'Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.',
+      })
     );
 
-    const { warnings } = await buildActions(
+    const { warnings, folderErrors } = await buildActions(
       { moveToFolder: 'Nope' },
       mockToken
     );
 
-    expect(warnings[0]).toContain('Target folder "Nope" not found');
-    expect(warnings[0].match(/action=list/g)).toHaveLength(1);
+    expect(warnings[0]).toBe(
+      'Target folder "Nope" not found. Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.'
+    );
+    expect(warnings[0].match(/not found/g)).toHaveLength(1);
+    // Without the step, for a refused rule's one message line (#416 review).
+    expect(folderErrors).toEqual(['Target folder "Nope" not found.']);
   });
 
   it('should warn with the candidates when the folder name is ambiguous', async () => {

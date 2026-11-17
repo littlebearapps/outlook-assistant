@@ -193,7 +193,7 @@ params:
 | List (no query) | 25 | 50 |
 | Search | 10 | 50 |
 
-There is no page cursor. When the result says more emails are available, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
+There is no page cursor. When the result says more emails are available, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
 

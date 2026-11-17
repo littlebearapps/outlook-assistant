@@ -1,0 +1,100 @@
+/**
+ * #368: the "more emails" footer must not tell the caller to raise `count`
+ * where that can't help: when the read cap stopped a locally filtered search,
+ * or when `count` is already at its maximum of 50. It says to narrow the
+ * search instead.
+ */
+const { TOOLS } = require('../../tools');
+const { handleSearchEmails } = require('../../email/search');
+const { callGraphAPIPaginated } = require('../../utils/graph-api');
+const { ensureAuthenticated } = require('../../auth');
+const { resolveFolderPath } = require('../../email/folder-utils');
+const { makeGraph, msg, day } = require('../helpers/fake-graph');
+
+jest.mock('../../utils/graph-api');
+jest.mock('../../auth');
+jest.mock('../../email/folder-utils');
+
+const searchEmails = TOOLS.find((t) => t.name === 'search-emails').handler;
+
+// 400 messages from one sender; only one has "receipt" in its subject.
+const BOX = Array.from({ length: 400 }, (_, i) =>
+  msg({
+    id: `p${i}`,
+    date: day(i),
+    subject: i === 390 ? 'Your receipt' : `Update ${i}`,
+    from: 'no_reply@apple.com',
+    fromName: 'Apple',
+  })
+);
+
+const RAISE = /raise `count`/i;
+const NARROW = 'narrow the search';
+
+let graph;
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  ensureAuthenticated.mockResolvedValue('token');
+  resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
+  graph = makeGraph(BOX, { select: true });
+  callGraphAPIPaginated.mockImplementation(graph);
+});
+afterEach(() => {
+  console.error.mockRestore();
+});
+
+const footer = (text) => (/\n---\n(_More emails[^\n]*_)/.exec(text) || [])[1];
+
+describe('the read cap stopped the search', () => {
+  test.each([10, 50])(
+    'query + from at count %i: no advice to raise count',
+    async (count) => {
+      const result = await handleSearchEmails({
+        query: 'receipt',
+        from: 'apple.com',
+        searchAllFolders: true,
+        count,
+      });
+      const text = result.content[0].text;
+
+      expect(result._meta.hasMore).toBe(true);
+      expect(text).toContain('A filtered search reads at most 250 messages');
+      expect(text).not.toMatch(RAISE);
+      expect(footer(text)).toContain(NARROW);
+    }
+  );
+});
+
+describe('count is already 50', () => {
+  test('plain listing: no advice to raise count', async () => {
+    const result = await searchEmails({ folder: 'sent', count: 50 });
+    const text = result.content[0].text;
+
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).not.toMatch(RAISE);
+    expect(footer(text)).toContain('`count` is already at its maximum of 50');
+    expect(footer(text)).toContain(NARROW);
+  });
+
+  test('search: no advice to raise count', async () => {
+    const result = await handleSearchEmails({ from: 'apple.com', count: 50 });
+    const text = result.content[0].text;
+
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).not.toMatch(RAISE);
+    expect(footer(text)).toContain(NARROW);
+  });
+});
+
+describe('controls: raising count still helps below the maximum', () => {
+  test('plain listing at count 10', async () => {
+    const result = await searchEmails({ folder: 'sent', count: 10 });
+    expect(footer(result.content[0].text)).toMatch(RAISE);
+  });
+
+  test('search at count 10', async () => {
+    const result = await handleSearchEmails({ from: 'apple.com', count: 10 });
+    expect(footer(result.content[0].text)).toMatch(RAISE);
+  });
+});

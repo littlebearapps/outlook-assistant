@@ -19,6 +19,9 @@ const { getEmailFields } = require('../utils/field-presets');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { accessError } = require('../utils/graph-failure');
 
+/** The documented maximum of `count`. */
+const MAX_COUNT = 50;
+
 /**
  * Maps verbosity level to field preset
  * @param {string} verbosity - minimal, standard, or full
@@ -108,11 +111,13 @@ async function handleListEmails(args) {
     };
 
     // Format results using response-formatter (returns Markdown)
+    // No advice to raise `count` once it is at its maximum. (#368)
     const formattedOutput = formatEmailList(
       response.value,
       folder,
       verbosity,
-      meta
+      meta,
+      { countAtMax: requestedCount >= MAX_COUNT }
     );
 
     return {

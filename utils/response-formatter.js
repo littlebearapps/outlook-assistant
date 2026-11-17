@@ -163,7 +163,9 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean}} [options] - countAtMax: `count` is already at its maximum
+ * @param {{countAtMax?: boolean, readCapped?: boolean}} [options] - countAtMax:
+ *   `count` is already at its maximum; readCapped: the search stopped at its read
+ *   limit, so a higher `count` would read no further (#368)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailList(
@@ -171,14 +173,15 @@ function formatEmailList(
   folder,
   verbosity = VERBOSITY.STANDARD,
   meta = {},
-  { countAtMax = false } = {}
+  { countAtMax = false, readCapped = false } = {}
 ) {
   if (!emails || emails.length === 0) {
     return `No emails found in ${folder}.`;
   }
 
-  // Raising `count` is only advice worth giving below its maximum.
-  const raise = countAtMax ? '' : 'raise `count` (up to 50) or ';
+  // Raising `count` is only advice worth giving below its maximum, and not
+  // when the read limit, not `count`, stopped the search. (#368)
+  const raise = countAtMax || readCapped ? '' : 'raise `count` (up to 50) or ';
   const count = emails.length;
   let output = `## Emails in ${folder} (${count}${meta.totalAvailable ? `/${meta.totalAvailable}` : ''})\n\n`;
 
@@ -207,6 +210,10 @@ function formatEmailList(
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)
     output += `\n\n---\n_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  } else if (meta.hasMore && readCapped) {
+    output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add a date range (\`receivedAfter\`/\`receivedBefore\`), a \`folder\` or a sender (\`from\`)._`;
+  } else if (meta.hasMore && countAtMax) {
+    output += `\n\n---\n_More emails available. \`count\` is already at its maximum of 50, so narrow the search to see them: for older mail, set \`receivedBefore\` to the oldest date shown, or add a date range (\`receivedAfter\`/\`receivedBefore\`), a \`folder\` or a sender (\`from\`)._`;
   } else if (meta.hasMore) {
     output += `\n\n---\n_More emails available. To see them, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\` (for older mail, set \`receivedBefore\` to the oldest date shown)._`;
   }

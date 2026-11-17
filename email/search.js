@@ -2558,7 +2558,8 @@ function formatSearchResults(
     `Search Results (${folder})`,
     verbosity,
     meta,
-    { countAtMax }
+    // A capped read stopped at its limit, not at `count`. (#368)
+    { countAtMax, readCapped: Boolean(response._partialNarrowing?.capped) }
   );
 
   return {

@@ -310,18 +310,6 @@ function failureNextStep(error) {
 }
 
 /**
- * The next step one failed item of a partial result carries (#419): our own
- * refusal's step, or the wait a long 429 asked for; null for anything else,
- * which the item's status and code describe well enough.
- * @param {unknown} error - The failure
- * @returns {string|null}
- */
-function itemNextStep(error) {
-  if (failureNextStep(error)) return failureNextStep(error);
-  return isLongThrottle(error) ? longThrottleNextStep(error.retryAfter) : null;
-}
-
-/**
  * The tool error for a caught failure around Microsoft Graph calls (#408).
  * The Graph client's message carries the response body, which must never
  * reach the model, so the error says what failed by status and Graph code
@@ -484,7 +472,6 @@ module.exports = {
   shortLabel,
   failureReason,
   failureNextStep,
-  itemNextStep,
   isGraphFailure,
   isLongThrottle,
   throttleWait,

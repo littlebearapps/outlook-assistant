@@ -255,19 +255,76 @@ describe('attachment and branch failures give the throttling wait (#419)', () =>
     expect(text).toContain(WAIT);
   });
 
-  test('a 500 on the attachment list keeps the attachments-tool advice only (control)', async () => {
-    failAttachments(() => graphError(500, 'InternalServerError'));
-    const result = await run('export', {
-      target: 'messages',
-      emailIds: ['AAMk1'],
-      format: 'json',
-      outputDir,
-      includeAttachments: true,
-    });
+  // Review: every failure carries its status's step (#408/#420), not only
+  // our own refusals and long 429s.
+  const STATUS_STEPS = [
+    [
+      '500',
+      () => graphError(500, 'InternalServerError'),
+      'Next step: This is often temporary',
+    ],
+    [
+      '503',
+      () => graphError(503, 'ServiceUnavailable'),
+      'Next step: This is often temporary',
+    ],
+    [
+      '403',
+      () => graphError(403, 'ErrorAccessDenied'),
+      'A 403 is a permission or policy decision',
+    ],
+    [
+      '401',
+      () => Object.assign(new Error('UNAUTHORIZED'), { status: 401 }),
+      'Next step: Sign in with the `auth` tool',
+    ],
+  ];
 
-    expect(result.content[0].text).toContain('500 InternalServerError');
-    expect(result.content[0].text).not.toContain('Next step:');
-  });
+  test.each(STATUS_STEPS)(
+    'batch and single export: a %s on the attachment list has its next step',
+    async (_n, make, step) => {
+      failAttachments(make);
+      const batch = await run('export', {
+        target: 'messages',
+        emailIds: ['AAMk1'],
+        format: 'json',
+        outputDir,
+        includeAttachments: true,
+      });
+      const single = await run('export', {
+        id: 'AAMk2',
+        format: 'json',
+        savePath: `${outputDir}/`,
+      });
+
+      for (const result of [batch, single]) {
+        const text = result.content[0].text;
+        expect(result.isError).toBeUndefined();
+        expect(countOf(text, 'Next step:')).toBe(1);
+        expect(text).toContain(step);
+        expect(JSON.stringify(result)).not.toContain(BODY);
+      }
+    }
+  );
+
+  test.each(STATUS_STEPS)(
+    'folders list: a %s on a branch has its next step',
+    async (_n, make, step) => {
+      callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+        if (endpoint.endsWith('/childFolders')) return Promise.reject(make());
+        return Promise.resolve({
+          value: [{ id: 'F1', displayName: 'Inbox', childFolderCount: 2 }],
+        });
+      });
+      const result = await run('folders', { action: 'list' });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBeUndefined();
+      expect(text).toContain('Partial listing');
+      expect(countOf(text, 'Next step:')).toBe(1);
+      expect(text).toContain(step);
+    }
+  );
 
   test('folders list: a long 429 on a branch says how long to wait', async () => {
     callGraphAPI.mockImplementation((_t, _m, endpoint) => {

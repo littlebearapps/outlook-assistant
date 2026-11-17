@@ -6,8 +6,7 @@ const { listChildFolders } = require('./resolve');
 const {
   graphFailureError,
   failureReason,
-  isLongThrottle,
-  itemNextStep,
+  batchNextStep,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
@@ -28,7 +27,7 @@ async function handleListFolders(args) {
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders
-    const { folders, warnings, throttled } = await getAllFoldersHierarchy(
+    const { folders, warnings, failures } = await getAllFoldersHierarchy(
       accessToken,
       includeItemCounts,
       sharedMailbox
@@ -39,9 +38,13 @@ async function handleListFolders(args) {
     // instead of presenting a partial tree as complete.
     if (warnings.length > 0) {
       heading += `\n\n**Partial listing — ${warnings.length} branch(es) incomplete:**\n${warnings.map((w) => `- ${w}`).join('\n')}`;
-      // A branch throttled for longer than the client waits: say how long
-      // (#419).
-      if (throttled) heading += `\n\nNext step: ${itemNextStep(throttled)}`;
+      // Branches Graph failed to list: one next step by their status
+      // (#408, #420), the long-429 wait included (#419).
+      const step = batchNextStep(failures, {
+        sharedMailbox,
+        refused: 'folder listing',
+      });
+      if (step) heading += `\n\nNext step: ${step}`;
     }
 
     const body = includeChildren
@@ -74,7 +77,7 @@ async function handleListFolders(args) {
  * @param {string} accessToken - Access token
  * @param {boolean} includeItemCounts - Include item counts in response
  * @param {string|null} [sharedMailbox] - Shared mailbox email, or null for the signed-in account
- * @returns {Promise<{folders: Array, warnings: Array<string>, throttled: Error|null}>} - Folders plus any reasons the tree is incomplete, and the longest long 429 among them
+ * @returns {Promise<{folders: Array, warnings: Array<string>, failures: Array<unknown>}>} - Folders plus any reasons the tree is incomplete, and the failed branches' errors
  */
 async function getAllFoldersHierarchy(
   accessToken,
@@ -96,8 +99,8 @@ async function getAllFoldersHierarchy(
   );
   const all = [];
   const warnings = [];
-  // The long 429 with the longest wait, if a branch had one.
-  let throttled = null;
+  // The errors of the branches that couldn't be listed.
+  const failures = [];
   const visited = new Set();
   const queue = top.map((folder) => ({
     folder,
@@ -138,12 +141,7 @@ async function getAllFoldersHierarchy(
         warnings.push(
           `Could not list subfolders of "${path}" [id: ${folder.id}]: ${failureReason(error)}`
         );
-        if (
-          isLongThrottle(error) &&
-          (!throttled || error.retryAfter > throttled.retryAfter)
-        ) {
-          throttled = error;
-        }
+        failures.push(error);
         continue;
       }
       for (const child of children) {
@@ -157,7 +155,7 @@ async function getAllFoldersHierarchy(
       }
     }
   }
-  return { folders: all, warnings, throttled };
+  return { folders: all, warnings, failures };
 }
 
 /**

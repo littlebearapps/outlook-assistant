@@ -35,7 +35,6 @@ const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
   failureReason,
-  itemNextStep,
   batchNextStep: failuresNextStep,
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -569,6 +568,17 @@ async function handleBatchExportEmails(args) {
   }
 }
 
+/**
+ * The next step for an attachment the export couldn't list or save (#408,
+ * #420): our own refusal's, else the one for its status (the long-429 wait,
+ * the 403 and sign-in steps), else the filesystem step for a write error.
+ * @param {unknown} error
+ * @returns {string|null}
+ */
+function attachmentNextStep(error) {
+  return failuresNextStep([error], exportFailureOptions(null));
+}
+
 /** Options for the failed messages' next step in a batch export. */
 const exportFailureOptions = (mailbox) => ({
   sharedMailbox: mailbox,
@@ -862,7 +872,7 @@ async function saveAttachments(
       skipped,
       failed,
       error: failureReason(error),
-      nextStep: itemNextStep(error),
+      nextStep: attachmentNextStep(error),
     };
   }
 
@@ -898,7 +908,7 @@ async function saveAttachments(
       failed.push({
         filename: safeFilename,
         reason: failureReason(error),
-        nextStep: itemNextStep(error),
+        nextStep: attachmentNextStep(error),
       });
     }
   }

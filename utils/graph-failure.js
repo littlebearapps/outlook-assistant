@@ -77,6 +77,26 @@ function failureLabel(error) {
 }
 
 /**
+ * The Graph client's own refusals (`utils/graph-api.js`), thrown before any
+ * request is sent: fixed text naming a bad ID or link, with nothing from a
+ * response in it.
+ */
+const LOCAL_REFUSAL =
+  /^(?:Invalid resource path: |Refusing to call non-Graph URL: )/;
+
+/**
+ * The message of one of the Graph client's own refusals, which a tool may show
+ * as it is, or null for anything else (a Graph failure, a network error, or
+ * an unrecognised error), which a tool reports by `failureLabel` only (#408).
+ * @param {unknown} error - The failure
+ * @returns {string|null}
+ */
+function localRefusal(error) {
+  if (!(error instanceof Error) || error.status) return null;
+  return LOCAL_REFUSAL.test(error.message) ? error.message : null;
+}
+
+/**
  * Graph answered 403: a permission or policy decision the caller has to see.
  * The search ladder used to absorb it and come back with "no emails found".
  * @param {Error} error - The failed call
@@ -117,6 +137,7 @@ module.exports = {
   failureDetails,
   classifyFailure,
   failureLabel,
+  localRefusal,
   forbiddenError,
   accessError,
 };

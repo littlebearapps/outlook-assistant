@@ -130,8 +130,9 @@ function formatEmailFull(email, index) {
   const date = formatDate(email.receivedDateTime);
   const readStatus = email.isRead ? 'Read' : '**UNREAD**';
   const importance = email.importance || 'normal';
-  const preview = email.bodyPreview
-    ? truncateText(email.bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
+  const bodyPreview = cleanBodyText(email.bodyPreview);
+  const preview = bodyPreview
+    ? truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
     : '';
 
   let output = `### ${index}. ${email.subject || '(no subject)'}
@@ -302,23 +303,25 @@ function formatEmailContent(
   output += '\n\n---\n\n';
 
   // Body content
+  // F-16, #370: invisible padding (tracking zero-widths, newsletter
+  // preheader runs) is removed before the cap, so it can't use up the body
+  // budget: stripHtml does it for HTML, cleanBodyText for plain text and
+  // bodyPreview. A body that was all padding gets the placeholder.
   let body;
+  let placeholder = 'No content';
   if (verbosity === VERBOSITY.MINIMAL) {
     // At minimal verbosity, show bodyPreview only
-    body = email.bodyPreview || '_(Body omitted at minimal verbosity)_';
+    body = cleanBodyText(email.bodyPreview);
+    placeholder = '_(Body omitted at minimal verbosity)_';
   } else if (email.body) {
     body =
       email.body.contentType === 'html'
         ? stripHtml(email.body.content)
-        : email.body.content;
+        : cleanBodyText(email.body.content);
   } else {
-    body = email.bodyPreview || 'No content';
+    body = cleanBodyText(email.bodyPreview);
   }
-
-  // F-16: strip tracking-pixel zero-width chars before returning. These
-  // serve no purpose for AI consumption and can run into the hundreds
-  // per message, bloating token usage.
-  body = stripZeroWidth(body);
+  if (!body) body = placeholder;
 
   // Truncate if needed: standard always, full only when a cap is given
   const maxChars =
@@ -530,8 +533,15 @@ const HTML_ENTITIES = {
   gt: '>',
   quot: '"',
   apos: "'",
-  '#39': "'",
+  // Invisible padding written as entities (#370), decoded with the rest.
+  zwj: '\u200D',
+  zwnj: '\u200C',
+  lrm: '\u200E',
+  rlm: '\u200F',
+  shy: '\u00AD',
 };
+const HTML_ENTITY_RE =
+  /&(?:(nbsp|amp|lt|gt|quot|apos|zwj|zwnj|lrm|rlm|shy)|#(?:[xX]([0-9a-fA-F]{1,6})|(\d{1,7})));/g;
 
 /**
  * Removes tags in one linear scan: `<…>` with no `<` inside is dropped
@@ -561,39 +571,126 @@ function removeTags(text) {
 }
 
 /**
- * Strips HTML tags (simple implementation), in linear time.
- * Entities are decoded after tag removal, in a single pass, so `&amp;lt;`
- * becomes `&lt;`, not `<`.
+ * One entity, decoded: the named ones in HTML_ENTITIES, `&#39;`, and numeric
+ * references to invisible padding characters or padding spaces (`&#847;`,
+ * `&#x200B;`, `&#8199;`, #370). Any other entity is left as it is.
  */
-function stripHtml(html) {
-  if (!html) return '';
-  return removeTags(
-    html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
-  )
-    .replace(/&(nbsp|amp|lt|gt|quot|apos|#39);/g, (_, e) => HTML_ENTITIES[e])
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+function decodeEntity(entity, name, hex, dec) {
+  if (name) return HTML_ENTITIES[name];
+  const cp = hex ? parseInt(hex, 16) : Number(dec);
+  if (cp === 39) return "'";
+  if (cp > 0x10ffff) return entity;
+  const ch = String.fromCodePoint(cp);
+  return INVISIBLE_ONE.test(ch) || PADDING_SPACE.has(cp) ? ch : entity;
 }
 
 /**
- * Strip zero-width characters and their HTML entity equivalents
- * (F-16). Mailers inject hundreds of these to defeat Gmail clipping
- * and threading; they bloat token usage and confuse AI consumers
- * without adding any signal. Removes:
+ * Strips HTML tags (simple implementation), in linear time.
+ * Entities are decoded after tag removal, in a single pass, so `&amp;lt;`
+ * becomes `&lt;`, not `<`, and `&amp;#8203;` stays the text `&#8203;`. Then
+ * invisible preheader padding is removed and blank runs tidied
+ * (`cleanBodyText`, #370) and, as HTML whitespace at the ends means nothing,
+ * the result is trimmed.
+ */
+function stripHtml(html) {
+  if (!html) return '';
+  return cleanBodyText(
+    removeTags(
+      html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
+    ).replace(HTML_ENTITY_RE, decodeEntity)
+  ).trim();
+}
+
+// Invisible characters mailers use as padding (F-16, #370): soft hyphen,
+// combining grapheme joiner, Mongolian vowel separator, zero-width space,
+// non-joiner and joiner, LRM/RLM, word joiner and invisible operators, BOM.
+// Patterns, not class contents: CGJ is a combining mark, so it sits outside
+// the class (eslint no-misleading-character-class).
+const INVISIBLE =
+  '(?:[\\u00AD\\u180E\\u200B-\\u200F\\u2060-\\u2064\\uFEFF]|\\u034F)';
+// The ones real text can need: a lone ZWNJ, ZWJ or CGJ between two letters,
+// marks or emoji (Persian and Indic words, emoji ZWJ sequences) is kept.
+const JOINER = '(?:[\\u200C\\u200D]|\\u034F)';
+// Horizontal spaces, including the no-break and figure spaces padding mixes in.
+const HSPACE = ' \\t\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000';
+// Code points of the padding spaces, decoded from entities with the rest.
+const PADDING_SPACE = new Set([0xa0, 0x202f, 0x205f, 0x3000]);
+for (let cp = 0x2000; cp <= 0x200a; cp++) PADDING_SPACE.add(cp);
+
+const INVISIBLE_ONE = new RegExp(`^${INVISIBLE}$`, 'u');
+// Two or more invisible characters, with any spaces between and after them.
+// The two sets are disjoint and a match can only start on an invisible
+// character, so this stays linear.
+const PADDING_RUN_RE = new RegExp(
+  `${INVISIBLE}(?:[${HSPACE}]*${INVISIBLE})+[${HSPACE}]*`,
+  'gu'
+);
+const HSPACE_ONE = new RegExp(`[${HSPACE}]`, 'u');
+const LINE_EDGE_ONE = new RegExp(`[${HSPACE}\\n\\r]`, 'u');
+const BLANK_LINE_RE = new RegExp(`^[${HSPACE}]+$`, 'gmu');
+const ALWAYS_INVISIBLE_RE =
+  /[\u00AD\u180E\u200B\u200E\u200F\u2060-\u2064\uFEFF]/g;
+// Letters, marks (which include the emoji variation selector U+FE0F and
+// viramas) and emoji; before a joiner, also a skin-tone modifier. A joiner
+// right after a mark is kept whatever follows (Malayalam chillu: consonant,
+// virama, ZWJ, then often a space).
+const JOINABLE = '\\p{L}\\p{M}\\p{Extended_Pictographic}';
+const STRAY_JOINER_RE = new RegExp(
+  `(?<![${JOINABLE}\\p{Emoji_Modifier}])${JOINER}|(?<!\\p{M})${JOINER}(?![${JOINABLE}])`,
+  'gu'
+);
+
+/**
+ * Removes invisible padding characters and their HTML entity forms (F-16,
+ * #370). Mailers inject hundreds of these (Gmail-clipping workarounds,
+ * newsletter preheader padding such as CGJ, space, ZWNJ, space, repeated):
+ * they say nothing and used to fill most of read-email's 2,000-character
+ * body budget.
  *
- *   - U+200B..U+200F (zero-width space, joiner, non-joiner, RTL/LTR
- *     marks)
- *   - U+FEFF (BOM)
- *   - U+2060 (word joiner)
- *   - HTML decimal entities: &#8203;..&#8207;, &#8288;, &#65279;
- *   - HTML named entities: &zwj;, &zwnj;, &lrm;, &rlm;
+ * - A run of two or more, with any spaces between, becomes one space where
+ *   it separated two words, otherwise nothing.
+ * - Soft hyphens, zero-width spaces, LRM/RLM, word joiners, invisible
+ *   operators and BOMs are removed wherever they are.
+ * - A lone ZWNJ, ZWJ or CGJ is kept between two letters, marks or emoji
+ *   (Persian and Indic words, emoji ZWJ sequences), and straight after a
+ *   combining mark whatever follows (a Malayalam chillu, a word-final virama
+ *   with ZWNJ); removed elsewhere.
+ *
+ * Characters only: entity forms are decoded by `stripHtml`, as plain text is
+ * not HTML.
+ * @param {string} text
+ * @returns {string}
  */
 function stripZeroWidth(text) {
   if (!text) return text;
   return text
-    .replace(/[\u200B-\u200F\u2060\uFEFF]+/g, '')
-    .replace(/&#(8203|8204|8205|8206|8207|8288|65279);/g, '')
-    .replace(/&(zwj|zwnj|lrm|rlm);/g, '');
+    .replace(PADDING_RUN_RE, (run, offset, whole) => {
+      if (!HSPACE_ONE.test(run)) return '';
+      const atEdge = (ch) => ch === undefined || LINE_EDGE_ONE.test(ch);
+      return atEdge(whole[offset - 1]) || atEdge(whole[offset + run.length])
+        ? ''
+        : ' ';
+    })
+    .replace(ALWAYS_INVISIBLE_RE, '')
+    .replace(STRAY_JOINER_RE, '');
+}
+
+/**
+ * Body text as read-email shows it, before the length cap: line endings made
+ * `\n`, invisible padding removed (`stripZeroWidth`), lines left holding only
+ * spaces emptied, no more than one blank line in a row, and blank lines at
+ * the start and whitespace at the end dropped. Spacing inside lines, the
+ * first line's indent included, is kept, so plain-text layout survives.
+ * @param {string} text
+ * @returns {string}
+ */
+function cleanBodyText(text) {
+  if (!text) return text;
+  return stripZeroWidth(text.replace(/\r\n?/g, '\n'))
+    .replace(BLANK_LINE_RE, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+/, '')
+    .trimEnd();
 }
 
 function escapeCSV(value) {

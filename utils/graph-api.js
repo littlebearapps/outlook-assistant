@@ -6,6 +6,9 @@ const config = require('../config');
 const mockData = require('./mock-data');
 const { log, graphPathShape } = require('./logger');
 
+/** A Graph error code as `failureDetails` also accepts it from a message. */
+const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
 /**
  * Guard for caller-supplied full URLs (nextLink/deltaLink continuations).
  * The bearer token is attached to every request, so only the configured
@@ -453,8 +456,12 @@ async function callGraphAPI(
   // Callers classify failures by these, not by the message text.
   failure.status = response.status;
   try {
+    // Tool errors show the code (failureLabel), so only a plain code
+    // shape is kept: anything else is body text by another name (#408).
     const code = JSON.parse(response.text)?.error?.code;
-    if (typeof code === 'string') failure.graphCode = code;
+    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
+      failure.graphCode = code;
+    }
   } catch {
     // Not Graph's JSON error shape: the status is all there is.
   }

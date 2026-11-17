@@ -321,6 +321,36 @@ describe('callGraphAPI', () => {
       expect(error.graphCode).toBe('ErrorAccessDenied');
     });
 
+    it.each([
+      ['a code with spaces and text', 'Access denied for alice@example.com'],
+      ['an over-long code', 'A'.repeat(101)],
+      ['an empty code', ''],
+      ['a code with markup', '<b>Code</b>'],
+    ])(
+      'drops %s from graphCode, which tool errors show (#408)',
+      async (_label, code) => {
+        mockHttpsRequest(400, JSON.stringify({ error: { code } }));
+
+        const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+          (e) => e
+        );
+
+        expect(error.status).toBe(400);
+        expect(error.graphCode).toBeUndefined();
+      }
+    );
+
+    it('keeps a 100-character code with dots, dashes and underscores', async () => {
+      const code = `Error.Item_Not-Found${'x'.repeat(80)}`;
+      mockHttpsRequest(404, JSON.stringify({ error: { code } }));
+
+      const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+        (e) => e
+      );
+
+      expect(error.graphCode).toBe(code);
+    });
+
     it('carries the status with no code when the body is not Graph JSON', async () => {
       mockHttpsRequest(502, '<html>Bad Gateway</html>');
 

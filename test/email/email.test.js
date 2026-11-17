@@ -323,6 +323,192 @@ describe('handleReadEmail', () => {
     const result = await handleReadEmail({ id: 'email-1' });
     expect(result.content[0].text).toContain('Failed to read email');
   });
+
+  // #408: every other Graph failure reports status and code only, never the
+  // response body, and says what to do next.
+  describe('other Graph failures (#408)', () => {
+    const graphFailure = (status, code) => {
+      const error = new Error(
+        `API call failed with status ${status}: {"error":{"code":"${code}","message":"PRIVATE_GRAPH_ERROR_BODY from alice@example.com"}}`
+      );
+      error.status = status;
+      error.graphCode = code;
+      return error;
+    };
+
+    it.each([
+      [503, 'ServiceUnavailable'],
+      [429, 'TooManyRequests'],
+      [500, 'InternalServerError'],
+      [504, 'GatewayTimeout'],
+    ])(
+      'reports Graph %i %s by status and code, with a retry step',
+      async (status, code) => {
+        callGraphAPI.mockRejectedValue(graphFailure(status, code));
+
+        const result = await handleReadEmail({ id: 'mail-1' });
+        const text = result.content[0].text;
+
+        expect(result.isError).toBe(true);
+        expect(text).toContain(`Failed to read email (${status} ${code}).`);
+        expect(text).toContain('Next step:');
+        expect(text).toMatch(/retry/i);
+        expect(text).not.toContain('PRIVATE_GRAPH_ERROR_BODY');
+        expect(text).not.toContain('alice@example.com');
+        expect(text).not.toContain('API call failed');
+      }
+    );
+
+    it('reads status and code from a client message without the properties', async () => {
+      callGraphAPI.mockRejectedValue(
+        new Error(
+          'API call failed with status 503: {"error":{"code":"ServiceUnavailable","message":"PRIVATE_GRAPH_ERROR_BODY"}}'
+        )
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+
+      expect(result.content[0].text).toContain(
+        'Failed to read email (503 ServiceUnavailable).'
+      );
+      expect(result.content[0].text).not.toContain('PRIVATE_GRAPH_ERROR_BODY');
+    });
+
+    it('points a 400 other than a malformed ID at search-emails for a fresh ID', async () => {
+      callGraphAPI.mockRejectedValue(graphFailure(400, 'ErrorInvalidRequest'));
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain('Failed to read email (400 ErrorInvalidRequest).');
+      expect(text).toContain('Next step:');
+      expect(text).toContain('search-emails');
+      expect(text).not.toContain('PRIVATE_GRAPH_ERROR_BODY');
+    });
+
+    it('reports a non-JSON Graph body by status alone', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(
+          new Error(
+            'API call failed with status 502: <html>PRIVATE_PROXY_PAGE</html>'
+          ),
+          { status: 502 }
+        )
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+
+      expect(result.content[0].text).toContain('Failed to read email (502).');
+      expect(result.content[0].text).not.toContain('PRIVATE_PROXY_PAGE');
+    });
+
+    it('reports a network error by its code, not its message', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(
+          new Error('Network error during API call: PRIVATE_SOCKET_DETAIL'),
+          { code: 'ETIMEDOUT' }
+        )
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain('Failed to read email (ETIMEDOUT).');
+      expect(text).toContain('Next step:');
+      expect(text).not.toContain('PRIVATE_SOCKET_DETAIL');
+    });
+
+    it('never echoes the message of an error with no status or code', async () => {
+      callGraphAPI.mockRejectedValue(new Error('PRIVATE_UNCLASSIFIED_DETAIL'));
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain('Failed to read email.');
+      expect(text).toContain('Next step:');
+      expect(text).not.toContain('PRIVATE_UNCLASSIFIED_DETAIL');
+    });
+
+    it("shows the Graph client's own refusal, sent before any request", async () => {
+      callGraphAPI.mockRejectedValue(
+        new Error(
+          'Invalid resource path: IDs must not contain "." or ".." path segments'
+        )
+      );
+
+      const result = await handleReadEmail({ id: '..' });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Invalid resource path');
+      expect(result.content[0].text).toContain('search-emails');
+    });
+
+    it('copes with a thrown value that is not an Error', async () => {
+      callGraphAPI.mockRejectedValue('PRIVATE_STRING_THROWN');
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Failed to read email.');
+      expect(result.content[0].text).not.toContain('PRIVATE_STRING_THROWN');
+    });
+
+    it('gives the foreign-mailbox ID refusal a next step', async () => {
+      callGraphAPI.mockRejectedValue(
+        new Error(
+          'API call failed with status 400: {"error":{"code":"ErrorInvalidMailboxItemId","message":"Item Id doesn\'t belong to the targeted mailbox."}}'
+        )
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Next step:');
+      expect(result.content[0].text).toContain('sharedMailbox');
+      expect(result.content[0].text).not.toContain('API call failed');
+    });
+
+    it('does not echo the message of a failure outside the Graph call', async () => {
+      ensureAuthenticated.mockRejectedValue(
+        Object.assign(
+          new Error(
+            "EACCES: permission denied, open '/home/PRIVATE_USER/.outlook-assistant-tokens.json'"
+          ),
+          { code: 'EACCES' }
+        )
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain('Failed to read email (EACCES).');
+      expect(text).toContain('Next step:');
+      expect(text).not.toContain('PRIVATE_USER');
+      expect(text).not.toContain('Error accessing email');
+    });
+
+    it('keeps the detail in the debug log, redacted', async () => {
+      const previous = process.env.OUTLOOK_DEBUG;
+      process.env.OUTLOOK_DEBUG = 'true';
+      try {
+        callGraphAPI.mockRejectedValue(graphFailure(503, 'ServiceUnavailable'));
+
+        await handleReadEmail({ id: 'mail-1' });
+
+        const logged = console.error.mock.calls.map((c) => c.join(' ')).join();
+        expect(logged).toContain('503');
+        expect(logged).toContain('PRIVATE_GRAPH_ERROR_BODY');
+        expect(logged).not.toContain('alice@example.com');
+      } finally {
+        if (previous === undefined) delete process.env.OUTLOOK_DEBUG;
+        else process.env.OUTLOOK_DEBUG = previous;
+      }
+    });
+  });
 });
 
 // ──────────────────────────────────────────────────

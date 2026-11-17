@@ -163,7 +163,9 @@ describe('delta initial sync — shared-mailbox routing', () => {
   });
 
   test('surfaces the resolver error instead of querying Graph', async () => {
-    resolveFolder.mockRejectedValue(new Error('Folder "Nope" not found.'));
+    resolveFolder.mockRejectedValue(
+      require('../../utils/graph-failure').ownError('Folder "Nope" not found.')
+    );
     const result = await handleListEmailsDelta({
       folder: 'Nope',
       sharedMailbox: MAILBOX,

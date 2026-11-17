@@ -31,9 +31,13 @@ const {
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { accessError } = require('../utils/graph-failure');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  failureReason,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
 const { readReceivedWindow } = require('../utils/date-filter');
 
 // Export format constants
@@ -253,11 +257,16 @@ async function handleExportEmail(args) {
     if (error instanceof OutputPathError) {
       return outputPathError(error);
     }
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Export failed: ${error.message}`);
+    // Graph (incl. MIME) failures by status and code; a file-write failure
+    // by its errno code, without the local path (#408).
+    return graphFailureError(error, 'Export failed', {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'export',
+      byStatus: {
+        400: FRESH_MESSAGE_ID_NEXT_STEP,
+        404: FRESH_MESSAGE_ID_NEXT_STEP,
+      },
+    });
   }
 }
 
@@ -372,7 +381,8 @@ async function handleBatchExportEmails(args) {
           );
           emails.push(email);
         } catch (error) {
-          failed.push({ emailId, error: error.message });
+          // Per-message reason by status and code only (#408).
+          failed.push({ emailId, error: failureReason(error) });
         }
       }
 
@@ -524,13 +534,13 @@ async function handleBatchExportEmails(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return outputPathError(error);
     }
-    const denied = accessError(error, mailbox, 'export');
-    if (denied) return denied;
-
-    return toolError(`Batch export failed: ${error.message}`);
+    return graphFailureError(error, 'Batch export failed', {
+      sharedMailbox: mailbox,
+      refused: 'export',
+    });
   }
 }
 
@@ -726,7 +736,7 @@ async function exportSingleForBatch(
     return {
       success: false,
       emailId: emailId,
-      error: error.message,
+      error: failureReason(error),
     };
   }
 }
@@ -789,8 +799,10 @@ async function saveAttachments(
       }
     }
   } catch (error) {
-    log.debug(`Failed to save attachments: ${error.message}`);
-    return { saved, skipped, error: error.message };
+    // A Graph failure or a write error (which names a local path): status
+    // or errno code only in the result, the detail in the debug log (#408).
+    log.debug(`Failed to save attachments: ${redact(error?.message)}`);
+    return { saved, skipped, error: failureReason(error) };
   }
 
   return { saved, skipped };

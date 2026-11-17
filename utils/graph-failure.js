@@ -142,6 +142,10 @@ const RETRY_NEXT_STEP =
 const BAD_REQUEST_NEXT_STEP =
   'Microsoft Graph refused the request as sent: check the IDs and values (take IDs from the matching list or search tool), then retry once. Run `auth` with action=about if it keeps failing.';
 
+/** Next step for a bad or stale message ID. */
+const FRESH_MESSAGE_ID_NEXT_STEP =
+  'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
+
 /** Next step for a 404. */
 const NOT_FOUND_NEXT_STEP =
   'It may have been moved or deleted: look up a current ID with the matching list or search tool, then retry.';
@@ -149,6 +153,28 @@ const NOT_FOUND_NEXT_STEP =
 /** Next step for a local filesystem failure (the error names a path). */
 const FILESYSTEM_NEXT_STEP =
   'Check that the output folder exists and is writable, then retry.';
+
+/**
+ * An error whose message is our own text, safe to show as it is (#408): it
+ * names only what the caller passed or what we decided, never a Graph
+ * response. `graphFailureError` shows it after the lead phrase.
+ * @param {string} message - The text to show
+ * @param {{nextStep?: string, cause?: unknown, status?: number, graphCode?: string}} [options]
+ * @returns {Error}
+ */
+function ownError(message, { nextStep, cause, status, graphCode } = {}) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.ownMessage = true;
+  if (nextStep) error.nextStep = nextStep;
+  if (status) error.status = status;
+  if (graphCode) error.graphCode = graphCode;
+  return error;
+}
+
+/** Whether `error` came from `ownError`. */
+function isOwnError(error) {
+  return error instanceof Error && error.ownMessage === true;
+}
 
 /** The next step for a failure no caller-specific step covers. */
 function defaultNextStep(status, error) {
@@ -167,20 +193,34 @@ function shortLabel(error) {
 }
 
 /**
+ * A short reason for one failed item in a batch result (#408): the Graph
+ * client's own refusal, else status and code (or an errno code), else
+ * "failed". Never the message of a Graph failure or a filesystem error.
+ * @param {unknown} error - The failure
+ * @returns {string}
+ */
+function failureReason(error) {
+  return localRefusal(error) || shortLabel(error) || 'failed';
+}
+
+/**
  * The tool error for a caught failure around Microsoft Graph calls (#408).
  * The Graph client's message carries the response body, which must never
  * reach the model, so the error says what failed by status and Graph code
  * (or a network/filesystem errno code) only; the detail goes to the debug
  * log, redacted. In order:
  * - signed out (`ensureAuthenticated`) → the sign-in error;
- * - the Graph client's own pre-request refusal (`localRefusal`) → shown as it is;
+ * - the Graph client's own pre-request refusal (`localRefusal`), or an
+ *   error made by `ownError` (our own text, e.g. "Folder … not found") →
+ *   "<what>: <message>";
  * - 401/403 → `accessError` (403 names `refused` and the shared mailbox);
  * - everything else → "<what> (<label>)." plus a next step: `byCode[code]`,
  *   then `byStatus[status]`, then `nextStep`, then a default by status.
  *
  * Callers keep their own messages for errors they raise themselves
  * (validation, `OutputPathError`, `DraftGuardError`): those never carry a
- * Graph body, and this helper never echoes a message other than a refusal.
+ * Graph body. This helper echoes no message except a refusal or an
+ * `ownError`.
  * @param {unknown} error - The caught failure
  * @param {string} what - Lead phrase, e.g. "Failed to update rule"
  * @param {object} [options]
@@ -221,6 +261,14 @@ function graphFailureError(
   if (denied) return denied;
 
   let step = (code && byCode[code]) || (status && byStatus[status]) || nextStep;
+  if (isOwnError(error)) {
+    return toolError(`${what}: ${error.message}`, {
+      nextStep:
+        error.nextStep ||
+        step ||
+        (status ? defaultNextStep(status, error) : undefined),
+    });
+  }
   if (!step) step = defaultNextStep(status, error);
   return toolError(`${what}${label ? ` (${label})` : ''}.`, {
     nextStep: step,
@@ -235,6 +283,10 @@ module.exports = {
   forbiddenError,
   accessError,
   graphFailureError,
+  ownError,
+  isOwnError,
   shortLabel,
+  failureReason,
   RETRY_NEXT_STEP,
+  FRESH_MESSAGE_ID_NEXT_STEP,
 };

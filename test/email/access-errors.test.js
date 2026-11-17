@@ -140,7 +140,7 @@ describe('resolveFolderPath', () => {
     callGraphAPI.mockRejectedValue(serverError());
 
     await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
-      'Error resolving folder "Projects": API call failed with status 500'
+      'Error resolving folder "Projects" (500 InternalServerError).'
     );
     await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
       'Use the folders tool (action=list) to see available folders.'
@@ -178,15 +178,16 @@ describe('search-emails: a plain listing', () => {
     expect(result.content[0].text).toContain(ABOUT);
   });
 
-  test('any other failure keeps its text (control)', async () => {
+  test('any other failure gives status and code, not the body (control, #408)', async () => {
     failEverything(serverError);
 
     const result = await searchEmails({});
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(
-      'Error listing emails: API call failed with status 500: {"error":{"code":"InternalServerError","message":"x"}}'
+    expect(result.content[0].text).toMatch(
+      /^Error listing emails \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('API call failed');
   });
 
   test('a listing that succeeds is unchanged (control)', async () => {
@@ -301,14 +302,15 @@ describe('export: the search behind a batch export', () => {
     expect(fs.readdirSync(outputDir)).toEqual([]);
   });
 
-  test('any other failure keeps its text (control)', async () => {
+  test('any other failure gives status and code, not the body (control, #408)', async () => {
     failEverything(serverError);
 
     const result = await exportFrom();
 
     expect(result.content[0].text).toMatch(
-      /^Batch export failed: API call failed with status 500/
+      /^Batch export failed \(500 InternalServerError\)\./
     );
+    expect(result.content[0].text).not.toContain('API call failed');
   });
 });
 
@@ -403,7 +405,7 @@ describe('a folder name that looks like a status is not one', () => {
     const result = await searchEmails({ folder: 'status 403' });
 
     expect(result.content[0].text).toContain(
-      'Error resolving folder "status 403": API call failed with status 500'
+      'Error resolving folder "status 403" (500 InternalServerError).'
     );
     expect(result.content[0].text).not.toContain('refused');
   });

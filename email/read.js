@@ -20,11 +20,9 @@ const {
   accessError,
   graphFailureError,
   RETRY_NEXT_STEP,
+  FRESH_MESSAGE_ID_NEXT_STEP: FRESH_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
-
-const FRESH_ID_NEXT_STEP =
-  'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
 
 function messageNotFoundError() {
   return toolError(

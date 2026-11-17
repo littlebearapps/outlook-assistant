@@ -187,3 +187,25 @@ describe('graphFailureError (#408)', () => {
     }
   });
 });
+
+describe('ownError (#408)', () => {
+  const { graphFailureError, ownError } = require('../../utils/graph-failure');
+
+  it('is shown after the lead, with its own next step', () => {
+    const result = graphFailureError(
+      ownError('Folder "Foo" not found.', { nextStep: 'List folders.' }),
+      'Error listing emails'
+    );
+    expect(result.content[0].text).toBe(
+      'Error listing emails: Folder "Foo" not found.\n\nNext step: List folders.'
+    );
+  });
+
+  it('a plain error with the same text is not shown', () => {
+    const result = graphFailureError(
+      new Error('Folder "Foo" not found.'),
+      'Error listing emails'
+    );
+    expect(result.content[0].text).not.toContain('Foo');
+  });
+});

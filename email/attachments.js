@@ -15,7 +15,24 @@ const {
   confineOutputPath,
   OutputPathError,
 } = require('../utils/safe-write');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an attachment: the message or attachment ID is stale. */
+const ATTACHMENT_ID_NEXT_STEP =
+  'Take current IDs from `search-emails` (message) and `attachments` action=list (attachment), then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
+
+/**
+ * Any failure by status and code only (#408); a file-write failure by its
+ * errno code, without the local path.
+ */
+function attachmentFailedError(error, args, what) {
+  return graphFailureError(error, what, {
+    sharedMailbox: args.sharedMailbox || args.email || null,
+    refused: 'attachment request',
+    byStatus: { 400: ATTACHMENT_ID_NEXT_STEP, 404: ATTACHMENT_ID_NEXT_STEP },
+  });
+}
 const { log } = require('../utils/logger');
 
 const MAX_FILENAME_LENGTH = 200;
@@ -108,14 +125,7 @@ async function handleListAttachments(args) {
       ],
     };
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing attachments: ${error.message}`);
+    return attachmentFailedError(error, args, 'Error listing attachments');
   }
 }
 
@@ -230,14 +240,10 @@ async function handleDownloadAttachment(args) {
       return toolError(`Unknown attachment type: ${metadata['@odata.type']}`);
     }
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return toolError(error.message, { nextStep: error.nextStep });
     }
-
-    return toolError(`Error downloading attachment: ${error.message}`);
+    return attachmentFailedError(error, args, 'Error downloading attachment');
   }
 }
 
@@ -318,14 +324,11 @@ async function handleGetAttachmentContent(args) {
       ],
     };
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
-    }
-
-    return toolError(`Error getting attachment content: ${error.message}`);
+    return attachmentFailedError(
+      error,
+      args,
+      'Error getting attachment content'
+    );
   }
 }
 

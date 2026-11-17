@@ -25,6 +25,7 @@ const {
   classifyFailure,
   failureLabel,
   forbiddenError,
+  graphFailureError,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
@@ -177,8 +178,11 @@ async function handleSearchEmails(args) {
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
     if (kind === 'unfilterable') return unfilterableError(abort);
 
-    // General error response
-    return toolError(`Error searching emails: ${error.message}`);
+    // Anything else by status and code only (#408).
+    return graphFailureError(cause, 'Error searching emails', {
+      sharedMailbox,
+      refused: 'search',
+    });
   }
 }
 
@@ -2706,11 +2710,10 @@ async function handleSearchByMessageId(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error searching by Message-ID: ${error.message}`);
+    return graphFailureError(error, 'Error searching by Message-ID', {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'search',
+    });
   }
 }
 

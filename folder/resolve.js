@@ -25,6 +25,7 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { buildMailboxPrefix } = require('../utils/mailbox');
+const { ownError } = require('../utils/graph-failure');
 
 // Alias → Graph well-known folder name (usable directly as a path segment).
 const WELL_KNOWN = {
@@ -54,7 +55,7 @@ const MAX_TREE_DEPTH = 20;
 const MAX_TREE_REQUESTS = 200;
 
 function notFoundError(spec) {
-  return new Error(
+  return ownError(
     `Folder "${spec}" not found. Use \`folders\` action=list to see folders ` +
       `(with IDs and full paths), pass a folder path like "Parent/Child", or a folderId.`
   );
@@ -69,7 +70,7 @@ function ambiguousError(spec, candidates) {
     candidates.length > shown.length
       ? `\n  … and ${candidates.length - shown.length} more`
       : '';
-  return new Error(
+  return ownError(
     `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}\n` +
       `Disambiguate with a folder path (e.g. "Parent/Child") or a folderId.`
   );
@@ -97,7 +98,7 @@ async function listChildFolders(
   const seen = new Set();
   while (path) {
     if (seen.has(path)) {
-      throw new Error(
+      throw ownError(
         'Graph returned a repeated folder pagination link — aborting to avoid a loop.'
       );
     }
@@ -170,13 +171,13 @@ async function buildTree(accessToken, topLevel, mailbox = null) {
       // Refuse to return a "unique" bare-name result from a truncated scan —
       // a match could exist in the unexplored remainder. Ask for a path/ID.
       if (depth >= MAX_TREE_DEPTH) {
-        throw new Error(
+        throw ownError(
           `Folder tree exceeds the ${MAX_TREE_DEPTH}-level resolution limit — ` +
             'use an explicit folder path or folderId.'
         );
       }
       if (++requests > MAX_TREE_REQUESTS) {
-        throw new Error(
+        throw ownError(
           'Folder tree is too large to search by bare name — ' +
             'use an explicit folder path or folderId.'
         );
@@ -319,7 +320,7 @@ async function resolveFolder(accessToken, spec = {}) {
   }
   const name = (spec.name || '').trim();
   if (!name) {
-    throw new Error('A folder name, path, or folderId is required.');
+    throw ownError('A folder name, path, or folderId is required.');
   }
   if (name.includes('/')) {
     // Trim each segment and drop leading/trailing empties ("/Inbox/" is fine),
@@ -333,12 +334,10 @@ async function resolveFolder(accessToken, spec = {}) {
       segments.pop();
     }
     if (segments.length === 0) {
-      throw new Error(`Invalid folder path "${spec.name}".`);
+      throw ownError(`Invalid folder path "${spec.name}".`);
     }
     if (segments.some((s) => s === '')) {
-      throw new Error(
-        `Invalid folder path "${spec.name}": empty path segment.`
-      );
+      throw ownError(`Invalid folder path "${spec.name}": empty path segment.`);
     }
     if (segments.length === 1) {
       return resolveFolder(accessToken, { name: segments[0], mailbox });

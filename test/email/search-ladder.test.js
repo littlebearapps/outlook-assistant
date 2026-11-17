@@ -2720,3 +2720,68 @@ describe('a windowed scan that a failure or Graph stopped: no date-only re-read 
     );
   });
 });
+
+describe('a scan Graph cut short says so, with matches or with none read (#413 ninth pass, N3)', () => {
+  /** The scan's read stops at `keep` rows with Graph saying there is more. */
+  async function runCutShort(args, keep) {
+    const inner = makeGraph(BOX);
+    callGraphAPIPaginated.mockImplementation(async (...a) => {
+      const p = a[3] || {};
+      const out = await inner(...a);
+      if (isScan(p) && Number(p.$top) === 50) {
+        return { value: out.value.slice(0, keep), hasMore: true };
+      }
+      return out;
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      ...args,
+    });
+    return { result, text: result.content[0].text };
+  }
+
+  test('the live repro: matches from a cut-short windowed scan are marked partial', async () => {
+    const { result, text } = await runCutShort(
+      { to: 'me@live.com', receivedAfter: day(2900), count: 50 },
+      38
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(38);
+    expect(result._meta.searchMetadata.partialCoverage).toBe(true);
+    expect(text).toContain(
+      '> **Partial coverage**: matched locally within the 38 most recent messages in the date window, where Graph stopped returning pages, so older matches were not seen; to reach them, set `receivedBefore`, or run the search again.'
+    );
+  });
+
+  test('no window: the same note, without "in the date window"', async () => {
+    const { text } = await runCutShort({ to: 'me@live.com', count: 5 }, 20);
+
+    expect(text).toContain(
+      'matched locally within the 20 most recent messages, where Graph stopped returning pages'
+    );
+  });
+
+  test('one folder, nothing read before Graph stopped: says a match may still exist', async () => {
+    const { result, text } = await runCutShort(
+      { to: 'nobody-at-all', searchAllFolders: false, count: 5 },
+      0
+    );
+
+    expect(result._meta.returned).toBe(0);
+    expect(result._meta.searchMetadata.partialCoverage).toBe(true);
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — Graph stopped returning pages before any message was read, so a match may still exist'
+    );
+  });
+
+  test('control: a complete scan with matches gets no partial-coverage note', async () => {
+    const { result, text } = await run(
+      { to: 'me@live.com', receivedAfter: day(2990), count: 50 },
+      {}
+    );
+
+    expect(result._meta.returned).toBeGreaterThan(0);
+    expect(text).not.toContain('Partial coverage');
+  });
+});

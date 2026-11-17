@@ -674,6 +674,7 @@ async function progressiveSearch(
       scanLimit: scan._searchInfo.scanLimit,
       truncated: scan._searchInfo.truncated,
       ...(scan._searchInfo.scanStopped && { scanStopped: true }),
+      ...(scan._searchInfo.scanCutShort && { scanCutShort: true }),
       ...(scan._searchInfo.scanWindowRead && { scanWindowRead: true }),
     });
   }
@@ -2455,6 +2456,9 @@ async function runClientSideFallback(
       scanLimit: CLIENT_SCAN_LIMIT,
       truncated,
       ...(scanStopped && { scanStopped: true }),
+      // Graph stopped returning pages (a repeated nextLink): the matches
+      // come from part of the scope only (N3).
+      ...(cutShort && { scanCutShort: true }),
       ...(windowRead && { scanWindowRead: true }),
     },
   };
@@ -2874,6 +2878,9 @@ function buildNoResultsSuggestions(
     } else if (searchInfo.scanComplete) {
       // Every message in scope was read: say so, not "recent messages" (S1).
       note += ` — ${what} were checked${queryAside}, and ${none}`;
+    } else if (searchInfo.scanCutShort && !searchInfo.candidatesScanned) {
+      note +=
+        ' — Graph stopped returning pages before any message was read, so a match may still exist';
     } else if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
       if (searchInfo.scanCutShort) {
@@ -3168,6 +3175,16 @@ function formatSearchResults(
       searchNote += response._partialNarrowing.bothEnds
         ? `\n\n> **Partial coverage**: these were filtered locally from ${examined} messages matching the server-side filter, the newest and the oldest. Other matches may exist between the two; set \`receivedAfter\` and \`receivedBefore\` around the dates you expect.`
         : `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and more were available beyond them, so other matches may exist. ${next}`;
+    }
+    if (response._searchInfo.scanCutShort && !response._searchInfo.truncated) {
+      // Graph stopped returning pages before the scan's limit (N3).
+      const info = response._searchInfo;
+      const dates = info.filterTerms || {};
+      const where =
+        info.scanWindowRead && (dates.receivedAfter || dates.receivedBefore)
+          ? ' in the date window'
+          : '';
+      searchNote += `\n\n> **Partial coverage**: matched locally within the ${info.candidatesScanned} most recent messages${where}, where Graph stopped returning pages, so older matches were not seen; to reach them, ${earlierBeforeAdvice(dates)}, or run the search again.`;
     }
     if (response._searchInfo.truncated) {
       const scanned = response._searchInfo.candidatesScanned;

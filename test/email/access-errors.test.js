@@ -142,9 +142,10 @@ describe('resolveFolderPath', () => {
     await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
       'Error resolving folder "Projects" (500 InternalServerError).'
     );
-    await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
-      'Use the folders tool (action=list) to see available folders.'
-    );
+    // A 500 may pass: retry, not the folders advice (#416).
+    await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+      nextStep: expect.stringContaining('wait a minute'),
+    });
   });
 });
 

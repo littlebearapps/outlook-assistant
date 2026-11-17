@@ -136,9 +136,11 @@ async function resolveRuleFolder(accessToken, folder, label) {
   } catch (error) {
     const own = isOwnError(error);
     const message = own ? error.message : '';
+    // The resolver's own next step (#416) follows its message.
+    const ownStep = own && error.nextStep ? ` ${error.nextStep}` : '';
     if (own && message.includes('ambiguous')) {
       return {
-        warning: `${label} "${folder}" not found as a single folder. ${message}`,
+        warning: `${label} "${folder}" not found as a single folder. ${message}${ownStep}`,
       };
     }
     const { status } = failureDetails(error);
@@ -150,11 +152,13 @@ async function resolveRuleFolder(accessToken, folder, label) {
     ) {
       // The resolver's own reason follows (an empty path segment); a Graph
       // 400/404 by status and code only, never its body (#408). The
-      // resolver's not-found message already carries the action=list guidance.
+      // resolver's next step carries the action=list guidance (#416).
       const reason = own ? message : `(${shortLabel(error)})`;
-      const hint = message.includes('action=list')
-        ? ''
-        : ' Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.';
+      const hint =
+        ownStep ||
+        (message.includes('action=list')
+          ? ''
+          : ' Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.');
       return {
         warning: `${label} "${folder}" not found. ${reason}${hint}`,
       };
@@ -369,7 +373,15 @@ function hasAnyAction(args) {
   );
 }
 
+/**
+ * A create/update whose folder action couldn't resolve, leaving no action:
+ * refused before any write (#416).
+ */
+const RULE_FOLDER_NEXT_STEP =
+  'Nothing was saved. Use `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or folderId.';
+
 module.exports = {
+  RULE_FOLDER_NEXT_STEP,
   VALID_IMPORTANCE,
   VALID_SENSITIVITY,
   parseCommaSeparated,

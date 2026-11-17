@@ -14,6 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  RULE_FOLDER_NEXT_STEP,
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -119,7 +120,8 @@ async function handleUpdateRule(args) {
     const folderNotFound = actWarnings.some((w) => w.includes('not found'));
     if (folderNotFound && Object.keys(actions).length === 0) {
       return toolError(
-        actWarnings.filter((w) => w.includes('not found')).join('\n')
+        actWarnings.filter((w) => w.includes('not found')).join('\n'),
+        { nextStep: RULE_FOLDER_NEXT_STEP }
       );
     }
 

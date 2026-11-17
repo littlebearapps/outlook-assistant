@@ -160,7 +160,9 @@ async function handleDeleteFolder(args) {
     } catch (resolveError) {
       // A Graph failure is reported by status below (#408).
       if (!isOwnError(resolveError)) throw resolveError;
-      return toolError(resolveError.message);
+      return toolError(resolveError.message, {
+        nextStep: resolveError.nextStep,
+      });
     }
 
     // dryRun: say what would be lost; delete nothing.

@@ -342,6 +342,10 @@ describe('draft guard: update/send/delete only act on drafts', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain('is not a draft');
       expect(result.content[0].text).toContain('Weekly newsletter');
+      // #416: the refusal says what to do instead.
+      expect(result.content[0].text).toMatch(
+        /\n\nNext step: .*`send-email`.*action=reply, reply-all or forward.*`search-emails` with folder=drafts/
+      );
       expect(callGraphAPI).toHaveBeenCalledTimes(1);
       expect(callGraphAPI).toHaveBeenCalledWith(
         mockAccessToken,

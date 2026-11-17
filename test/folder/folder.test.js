@@ -395,6 +395,25 @@ describe('handleMoveEmails', () => {
     });
 
     expect(result.content[0].text).toContain('not found');
+    // #416: nothing was moved, so it is an error with the resolver's step.
+    expect(result.isError).toBe(true);
+  });
+
+  it("passes the resolver's next step on when the target isn't found (#416)", async () => {
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Nope" not found.', { nextStep: 'List folders first.' })
+    );
+
+    const result = await handleMoveEmails({
+      emailIds: 'msg-1',
+      targetFolder: 'Nope',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(
+      'Folder "Nope" not found.\n\nNext step: List folders first.'
+    );
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should surface an ambiguity error from the resolver', async () => {

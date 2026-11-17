@@ -59,6 +59,11 @@ async function handleMoveEmails(args) {
       sourceFolder
     );
 
+    // The target folder didn't resolve: nothing was moved (#416).
+    if (!result.results) {
+      return toolError(result.message, { nextStep: result.nextStep });
+    }
+
     return {
       content: [
         {
@@ -105,7 +110,11 @@ async function moveEmailsToFolder(
     } catch (resolveError) {
       // A Graph failure goes to the handler, reported by status (#408).
       if (!isOwnError(resolveError)) throw resolveError;
-      return { success: false, message: resolveError.message };
+      return {
+        success: false,
+        message: resolveError.message,
+        nextStep: resolveError.nextStep,
+      };
     }
     const targetFolderId = target.id;
     const targetLabel = target.path;

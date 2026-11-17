@@ -328,7 +328,10 @@ function candidatePath(root, base, ext, suffix) {
   const name = suffix === 0 ? `${base}${ext}` : `${base}-${suffix}${ext}`;
   const candidate = path.join(root, name);
   if (path.dirname(candidate) !== root) {
-    throw ownError('Refusing to write file outside outputDir.');
+    throw ownError('Refusing to write file outside outputDir.', {
+      nextStep:
+        'Retry with a plain file name and an output folder inside an allowed directory.',
+    });
   }
   return candidate;
 }

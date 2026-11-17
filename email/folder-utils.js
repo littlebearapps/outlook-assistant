@@ -9,6 +9,8 @@ const {
   isOwnError,
   shortLabel,
   ownError,
+  failureDetails,
+  RETRY_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
@@ -116,10 +118,22 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
       throw error;
     }
     // Status and code only: the message can carry a Graph body (#408).
+    // The next step by status: a refused request (4xx) is a folder
+    // problem; a timeout, throttling or an outage may pass (#416).
     const label = shortLabel(error);
+    const { status } = failureDetails(error);
+    const refused =
+      status >= 400 && status < 500 && status !== 408 && status !== 429;
     throw ownError(
-      `Error resolving folder "${folderName}"${label ? ` (${label})` : ''}. Use the folders tool (action=list) to see available folders.`,
-      { cause: error, status: error?.status, graphCode: error?.graphCode }
+      `Error resolving folder "${folderName}"${label ? ` (${label})` : ''}.`,
+      {
+        nextStep: refused
+          ? 'Use the `folders` tool (action=list) to see available folders, then retry with an exact name, a path like "Parent/Child", or a folderId.'
+          : RETRY_NEXT_STEP,
+        cause: error,
+        status: error?.status,
+        graphCode: error?.graphCode,
+      }
     );
   }
 }

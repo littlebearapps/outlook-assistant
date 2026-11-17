@@ -54,11 +54,18 @@ const FOLDER_SELECT = 'id,displayName,parentFolderId,childFolderCount';
 const MAX_TREE_DEPTH = 20;
 const MAX_TREE_REQUESTS = 200;
 
+/** Where to find a folder's exact path or ID (#416: a separate next step). */
+const FOLDER_LIST_NEXT_STEP =
+  'Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.';
+
+/** For a name or path the resolver can't use as given. */
+const PATH_OR_ID_NEXT_STEP =
+  'Retry with the full folder path (e.g. "Parent/Child") or a folderId; `folders` action=list shows both.';
+
 function notFoundError(spec) {
-  return ownError(
-    `Folder "${spec}" not found. Use \`folders\` action=list to see folders ` +
-      `(with IDs and full paths), pass a folder path like "Parent/Child", or a folderId.`
-  );
+  return ownError(`Folder "${spec}" not found.`, {
+    nextStep: FOLDER_LIST_NEXT_STEP,
+  });
 }
 
 function ambiguousError(spec, candidates) {
@@ -71,8 +78,11 @@ function ambiguousError(spec, candidates) {
       ? `\n  … and ${candidates.length - shown.length} more`
       : '';
   return ownError(
-    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}\n` +
-      `Disambiguate with a folder path (e.g. "Parent/Child") or a folderId.`
+    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}`,
+    {
+      nextStep:
+        'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
+    }
   );
 }
 
@@ -99,7 +109,11 @@ async function listChildFolders(
   while (path) {
     if (seen.has(path)) {
       throw ownError(
-        'Graph returned a repeated folder pagination link — aborting to avoid a loop.'
+        'Graph returned a repeated folder pagination link — aborting to avoid a loop.',
+        {
+          nextStep:
+            'Retry once. If it happens again, retry with the folderId (take it from Outlook or an earlier listing), which needs no folder walk.',
+        }
       );
     }
     seen.add(path);
@@ -172,15 +186,14 @@ async function buildTree(accessToken, topLevel, mailbox = null) {
       // a match could exist in the unexplored remainder. Ask for a path/ID.
       if (depth >= MAX_TREE_DEPTH) {
         throw ownError(
-          `Folder tree exceeds the ${MAX_TREE_DEPTH}-level resolution limit — ` +
-            'use an explicit folder path or folderId.'
+          `Folder tree exceeds the ${MAX_TREE_DEPTH}-level resolution limit for a bare folder name.`,
+          { nextStep: PATH_OR_ID_NEXT_STEP }
         );
       }
       if (++requests > MAX_TREE_REQUESTS) {
-        throw ownError(
-          'Folder tree is too large to search by bare name — ' +
-            'use an explicit folder path or folderId.'
-        );
+        throw ownError('Folder tree is too large to search by bare name.', {
+          nextStep: PATH_OR_ID_NEXT_STEP,
+        });
       }
       const children = await listChildFolders(
         accessToken,
@@ -320,7 +333,9 @@ async function resolveFolder(accessToken, spec = {}) {
   }
   const name = (spec.name || '').trim();
   if (!name) {
-    throw ownError('A folder name, path, or folderId is required.');
+    throw ownError('A folder name, path, or folderId is required.', {
+      nextStep: FOLDER_LIST_NEXT_STEP,
+    });
   }
   if (name.includes('/')) {
     // Trim each segment and drop leading/trailing empties ("/Inbox/" is fine),
@@ -334,10 +349,17 @@ async function resolveFolder(accessToken, spec = {}) {
       segments.pop();
     }
     if (segments.length === 0) {
-      throw ownError(`Invalid folder path "${spec.name}".`);
+      throw ownError(`Invalid folder path "${spec.name}".`, {
+        nextStep: PATH_OR_ID_NEXT_STEP,
+      });
     }
     if (segments.some((s) => s === '')) {
-      throw ownError(`Invalid folder path "${spec.name}": empty path segment.`);
+      throw ownError(
+        `Invalid folder path "${spec.name}": empty path segment.`,
+        {
+          nextStep: PATH_OR_ID_NEXT_STEP,
+        }
+      );
     }
     if (segments.length === 1) {
       return resolveFolder(accessToken, { name: segments[0], mailbox });

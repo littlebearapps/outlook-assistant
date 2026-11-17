@@ -405,6 +405,11 @@ describe('handleCreateRule', () => {
     });
 
     expect(result.content[0].text).toContain('not found');
+    // #416: the refusal has its own next step.
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      '\n\nNext step: Nothing was saved.'
+    );
   });
 
   it('should move to a nested folder path (#248)', async () => {
@@ -438,6 +443,7 @@ describe('handleCreateRule', () => {
 
     expect(result.content[0].text).toContain('not found');
     expect(result.content[0].text).toContain('ambiguous');
+    expect(result.content[0].text).toContain('\n\nNext step: ');
     expect(callGraphAPI).not.toHaveBeenCalledWith(
       mockAccessToken,
       'POST',
@@ -486,6 +492,25 @@ describe('handleCreateRule', () => {
 });
 
 describe('handleUpdateRule', () => {
+  it('refuses a folder it cannot find, with a next step and no PATCH (#416)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Nope" not found.', { nextStep: 'List folders.' })
+    );
+
+    const result = await handleUpdateRule({
+      ruleName: 'Move newsletters',
+      moveToFolder: 'Nope',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('not found');
+    expect(result.content[0].text).toContain(
+      '\n\nNext step: Nothing was saved.'
+    );
+    expect(callGraphAPI.mock.calls.some((c) => c[1] === 'PATCH')).toBe(false);
+  });
+
   it('should update rule name', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
     callGraphAPI.mockResolvedValueOnce({});

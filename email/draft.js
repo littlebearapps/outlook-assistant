@@ -26,6 +26,13 @@ const {
 const DRAFT_ID_NEXT_STEP =
   'The draft or message may have been sent, moved or deleted: find a current ID with `search-emails` (folder=drafts for a draft), then retry.';
 
+/**
+ * A non-draft ID given to draft update/send/delete (#416): what to use
+ * instead, by what the caller was after.
+ */
+const NOT_A_DRAFT_NEXT_STEP =
+  'To send a new message, use `send-email`. To reply to or forward this message, run `draft` with action=reply, reply-all or forward and its ID, then use the draft ID that returns. Find other drafts with `search-emails` with folder=drafts.';
+
 /** A draft send may have gone through before a timeout or server error. */
 const DRAFT_SEND_RETRY_NEXT_STEP =
   'A timeout or server error can come after the draft was sent: check Sent Items (`search-emails` with folder=sent) before retrying.';
@@ -128,7 +135,16 @@ function formatDraftResponse(draft, actionLabel) {
  * unsent draft. Carries the user-facing message; handleError turns it into
  * a tool error without the generic "Error ..." prefix.
  */
-class DraftGuardError extends Error {}
+class DraftGuardError extends Error {
+  /**
+   * @param {string} message - What was refused, shown as it is
+   * @param {string} nextStep - What to do instead (#416)
+   */
+  constructor(message, nextStep) {
+    super(message);
+    this.nextStep = nextStep;
+  }
+}
 
 /**
  * Refuse to mutate anything that is not an unsent draft. Graph's PATCH,
@@ -157,11 +173,10 @@ async function assertIsDraft(accessToken, id, action, extraFields = []) {
     // By the Graph status and code, never by text in the message (#408).
     const { status, code } = failureDetails(error);
     if (status === 404 || code === 'ErrorItemNotFound') {
-      const notFound = new DraftGuardError(
-        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong.`
+      throw new DraftGuardError(
+        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong.`,
+        DRAFT_ID_NEXT_STEP
       );
-      notFound.nextStep = DRAFT_ID_NEXT_STEP;
-      throw notFound;
     }
     throw error;
   }
@@ -169,7 +184,8 @@ async function assertIsDraft(accessToken, id, action, extraFields = []) {
   if (message?.isDraft !== true) {
     const subject = message?.subject ? ` ("${message.subject}")` : '';
     throw new DraftGuardError(
-      `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`
+      `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`,
+      NOT_A_DRAFT_NEXT_STEP
     );
   }
   return message;

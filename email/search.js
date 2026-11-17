@@ -1245,9 +1245,14 @@ async function runSearchLadder(
     // success-path fallback would otherwise cause. (#169)
     // The `query` scan would read the same candidates as a `to` scan that
     // already ran and apply the same tests to them (each applies the other
-    // term locally), so it can't find anything new: skip it.
+    // term locally), so it can't find anything new: skip it. Not after a
+    // `to` scan a failed page stopped: as in v3.14.2, where that scan left
+    // nothing recorded, the `query` scan reads again, and what both found is
+    // merged (wave P review). An outage still ends the search (#419).
     const scannedAlready =
-      term === 'query' && scanState.candidatesScanned !== undefined;
+      term === 'query' &&
+      scanState.candidatesScanned !== undefined &&
+      !scanState.scanStopped;
     if ((term === 'to' || term === 'query') && !scannedAlready) {
       log.debug(
         `${term} unsatisfied server-side, trying client-side filtering`
@@ -1287,8 +1292,11 @@ async function runSearchLadder(
           if (!(partial && moreSelectiveStepLeft) && !tooFewAfterStop) {
             return fallback;
           }
+          // A second scan's held-back matches join the first's.
+          const held = scanState.pendingScan?.value || [];
           scanState.pendingScan = {
             ...fallback,
+            value: newestFirstUnique([...(fallback.value || []), ...held]),
             _searchInfo: {
               ...fallback._searchInfo,
               strategies: [...searchAttempts],

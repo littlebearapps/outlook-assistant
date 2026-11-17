@@ -3077,3 +3077,101 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     expect(calls).toHaveLength(2);
   });
 });
+
+// Wave P review: with `to` and `query`, a `to` scan a failed page stopped
+// counted as "scanned already", so the `query` scan never read again. In
+// v3.14.2 the thrown scan left nothing recorded and the `query` scan read the
+// mailbox once more, recovering from a transient failure. It now reads again
+// after a stopped scan, merged with what the first one kept; #419's outage
+// rule still ends the search early.
+describe('to + query after a stopped `to` scan: the `query` scan reads again (#413)', () => {
+  const TARGET = 'target@empresio.com';
+  const box = (targets) =>
+    Array.from({ length: 300 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: `Note ${i}`,
+        to: targets.includes(i) ? TARGET : 'me@live.com',
+      })
+    );
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
+  const desc = (list) => [...list].sort((x, y) => y - x).map((n) => `d${n}`);
+  const err500 = () => graphError(500, 'InternalServerError');
+  /** Fail page 2 of the first scan (the `to` scan) only. */
+  const firstScanPage2 = (more = {}) => {
+    let scans = 0;
+    return {
+      failPage: (_n, params) =>
+        isScan(params) && scans++ === 0 ? { page: 1, error: err500() } : null,
+      ...more,
+    };
+  };
+  // `query` "alice" is the sender's name: `$search` and the subject filter
+  // miss it, so only a local scan answers it.
+  const ARGS = { to: 'empresio', query: 'alice', count: 100 };
+  const scanCalls = (calls) => calls.filter(isScan);
+
+  test('no match in the rows the `to` scan read: the `query` scan finds the rest', async () => {
+    const { result, text, ids, calls } = await run(
+      ARGS,
+      firstScanPage2(),
+      box(range(200, 249))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(scanCalls(calls)).toHaveLength(2);
+    expect(ids).toEqual(desc(range(200, 249)));
+    expect(text).toContain('Partial coverage');
+  });
+
+  test('matches kept from the `to` scan are merged once, newest first', async () => {
+    const targets = [...range(295, 299), ...range(200, 249)];
+    const { result, ids } = await run(ARGS, firstScanPage2(), box(targets));
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(targets));
+  });
+
+  test('every later request fails: the `to` scan’s matches, in a few requests', async () => {
+    // Every request after the `to` scan fails, the `query` scan included.
+    let scanned = false;
+    const { result, text, ids, calls } = await run(
+      ARGS,
+      firstScanPage2({
+        fail: (_n, params) => {
+          if (scanned) return err500();
+          if (isScan(params)) scanned = true;
+          return null;
+        },
+      }),
+      box([...range(295, 299), ...range(200, 249)])
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(range(295, 299)));
+    expect(text).toContain('500 InternalServerError');
+    expect(calls.length).toBeLessThanOrEqual(8);
+  });
+
+  test('an outage from the first request still ends early', async () => {
+    const { result, text, calls } = await run(
+      ARGS,
+      { fail: () => err500() },
+      box(range(200, 249))
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('no request to Microsoft Graph succeeded');
+    // The same requests as before this change (the `to` filter three
+    // times, then the scan, which ends it): no second scan.
+    expect(calls.length).toBeLessThanOrEqual(4);
+    expect(scanCalls(calls)).toHaveLength(1);
+  });
+
+  test('control: a `to` scan that read everything is not read again', async () => {
+    const { calls } = await run(ARGS, {}, box(range(200, 249)));
+
+    expect(scanCalls(calls)).toHaveLength(1);
+  });
+});

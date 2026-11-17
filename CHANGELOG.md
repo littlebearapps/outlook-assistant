@@ -316,7 +316,8 @@ passes found follow-ups to the same issues):
     live test): two outright failures on different request shapes, two
     failures the client had already retried, or a `429` asking for more
     than 60 seconds end it with the error, within three requests for a
-    total outage. One failed request shape still lets the next step try.
+    total outage (four for a `to` search combined with `query`). One
+    failed request shape still lets the next step try.
     A `from` or `subject` search resends its newest-first request once
     after a failure, so it doesn't fall back to the oldest matches.
   - When Graph throttles for longer than the client waits, every tool

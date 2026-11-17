@@ -35,6 +35,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
   failureReason,
+  failureNextStep,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
@@ -382,7 +383,11 @@ async function handleBatchExportEmails(args) {
           emails.push(email);
         } catch (error) {
           // Per-message reason by status and code only (#408).
-          failed.push({ emailId, error: failureReason(error) });
+          failed.push({
+            emailId,
+            error: failureReason(error),
+            nextStep: failureNextStep(error),
+          });
         }
       }
 
@@ -419,6 +424,7 @@ async function handleBatchExportEmails(args) {
           resultText += `- ... and ${failed.length - 10} more\n`;
         }
       }
+      resultText += batchNextStep(failed.map((f) => f.nextStep));
 
       return {
         content: [{ type: 'text', text: resultText }],
@@ -513,6 +519,10 @@ async function handleBatchExportEmails(args) {
         resultText += `- ... and ${failed.length - 10} more\n`;
       }
     }
+    resultText += batchNextStep([
+      ...failed.map((f) => f.nextStep),
+      ...successful.map((r) => r.attachmentNextStep),
+    ]);
 
     return {
       content: [
@@ -731,12 +741,16 @@ async function exportSingleForBatch(
       ...(attachmentOutcome.error && {
         attachmentError: attachmentOutcome.error,
       }),
+      ...(attachmentOutcome.nextStep && {
+        attachmentNextStep: attachmentOutcome.nextStep,
+      }),
     };
   } catch (error) {
     return {
       success: false,
       emailId: emailId,
       error: failureReason(error),
+      nextStep: failureNextStep(error),
     };
   }
 }
@@ -747,10 +761,10 @@ async function exportSingleForBatch(
  * @param {string} emailId
  * @param {string} outputDir
  * @param {string} [prefix] - Mailbox resource prefix (`me` or `users/{email}`)
- * @returns {Promise<{saved: object[], skipped: string[], error?: string}>}
+ * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string|null}>}
  *   `skipped` names attachments that aren't files (forwarded items, cloud
  *   links); `error` is set when the list couldn't be read or a file couldn't
- *   be written (#365)
+ *   be written (#365), and `nextStep` when our own code refused it
  */
 async function saveAttachments(
   accessToken,
@@ -802,21 +816,38 @@ async function saveAttachments(
     // A Graph failure or a write error (which names a local path): status
     // or errno code only in the result, the detail in the debug log (#408).
     log.debug(`Failed to save attachments: ${redact(error?.message)}`);
-    return { saved, skipped, error: failureReason(error) };
+    return {
+      saved,
+      skipped,
+      error: failureReason(error),
+      nextStep: failureNextStep(error),
+    };
   }
 
   return { saved, skipped };
 }
 
 /**
+ * The next steps of a batch's own refusals, each once (#416 review), as a
+ * closing `Next step:` line; '' when there are none.
+ * @param {Array<string|null|undefined>} steps
+ * @returns {string}
+ */
+function batchNextStep(steps) {
+  const unique = [...new Set(steps.filter(Boolean))];
+  return unique.length > 0 ? `\nNext step: ${unique.join(' ')}\n` : '';
+}
+
+/**
  * Markdown lines saying which attachments are missing from an export (#365).
- * @param {{skipped: string[], error?: string}} outcome
+ * @param {{skipped: string[], error?: string, nextStep?: string|null}} outcome
  * @returns {string} '' when every attachment was saved
  */
-function attachmentProblemsText({ skipped = [], error } = {}) {
+function attachmentProblemsText({ skipped = [], error, nextStep } = {}) {
   let text = '';
   if (error) {
     text += `\n> Some or all attachments were not saved: ${error}. The message itself was exported. To get them, use the \`attachments\` tool.\n`;
+    if (nextStep) text += `\nNext step: ${nextStep}\n`;
   }
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;

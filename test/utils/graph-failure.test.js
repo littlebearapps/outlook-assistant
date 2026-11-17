@@ -253,3 +253,54 @@ describe('graphFailureError uncertainNextStep (#408)', () => {
     expect(step(withStatus(status))).not.toContain('CHECK FIRST');
   });
 });
+
+describe('failureReason and failureNextStep (#416 review)', () => {
+  const {
+    failureReason,
+    failureNextStep,
+    ownError,
+  } = require('../../utils/graph-failure');
+
+  test('an ownError gives its own message, first line only, kept short', () => {
+    expect(
+      failureReason(
+        ownError('Too many files named a.json in /tmp/x', {
+          nextStep: 'Clear it.',
+        })
+      )
+    ).toBe('Too many files named a.json in /tmp/x');
+    expect(failureReason(ownError('First line.\nSecond line.'))).toBe(
+      'First line.'
+    );
+    const long = failureReason(ownError('x'.repeat(500)));
+    expect(long.length).toBeLessThanOrEqual(200);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  test('an ownError with a status still shows its message', () => {
+    expect(
+      failureReason(
+        ownError('Error resolving folder "A" (404).', { status: 404 })
+      )
+    ).toBe('Error resolving folder "A" (404).');
+  });
+
+  test('a Graph failure gives status and code, never its message', () => {
+    const error = Object.assign(
+      new Error('API call failed with status 503: secret'),
+      { status: 503, graphCode: 'ServiceUnavailable' }
+    );
+    expect(failureReason(error)).toBe('503 ServiceUnavailable');
+    expect(failureReason(new Error('anything'))).toBe('failed');
+  });
+
+  test("failureNextStep is the ownError's own step, else null", () => {
+    expect(failureNextStep(ownError('No.', { nextStep: 'Do this.' }))).toBe(
+      'Do this.'
+    );
+    expect(failureNextStep(ownError('No.'))).toBeNull();
+    expect(
+      failureNextStep(Object.assign(new Error('x'), { nextStep: 'Leak?' }))
+    ).toBeNull();
+  });
+});

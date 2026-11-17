@@ -222,15 +222,35 @@ function isGraphFailure(error) {
   );
 }
 
+/** Longest own message a batch item line shows. */
+const MAX_REASON_CHARS = 200;
+
 /**
- * A short reason for one failed item in a batch result (#408): the Graph
- * client's own refusal, else status and code (or an errno code), else
- * "failed". Never the message of a Graph failure or a filesystem error.
+ * A short reason for one failed item in a batch result (#408): our own
+ * refusal's message (`ownError`, first line, at most 200 characters), else
+ * the Graph client's own refusal, else status and code (or an errno code),
+ * else "failed". Never the message of a Graph failure or a filesystem error.
  * @param {unknown} error - The failure
  * @returns {string}
  */
 function failureReason(error) {
+  if (isOwnError(error)) {
+    const line = error.message.split('\n')[0];
+    return line.length > MAX_REASON_CHARS
+      ? `${line.slice(0, MAX_REASON_CHARS - 1)}…`
+      : line;
+  }
   return localRefusal(error) || shortLabel(error) || 'failed';
+}
+
+/**
+ * The next step our own refusal (`ownError`) carries, or null. A batch shows
+ * it once for all its items (#416 review).
+ * @param {unknown} error - The failure
+ * @returns {string|null}
+ */
+function failureNextStep(error) {
+  return isOwnError(error) && error.nextStep ? error.nextStep : null;
 }
 
 /**
@@ -326,6 +346,7 @@ module.exports = {
   isOwnError,
   shortLabel,
   failureReason,
+  failureNextStep,
   isGraphFailure,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP,

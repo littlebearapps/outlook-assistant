@@ -19,6 +19,7 @@ const {
   describeSequence,
   readBackRules,
   renumberNote,
+  describeUnlistedSequence,
 } = require('./sequence');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -161,25 +162,22 @@ async function handleEditRuleSequence(args) {
     // later doesn't shift them back (#307), so show the resulting order.
     // The listing is read after the PATCH, so its number for this rule is
     // the one to report; the PATCH response is the fallback (#372).
-    let order = '';
     const after = await readBackRules(accessToken);
+    let order = '';
     if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${r.displayName}`);
-      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}`;
+      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}\n\n${renumberNote(rules, after, rule.id)}`;
     }
-    // The reorder succeeded either way; a failed listing says so plainly
-    // rather than dropping the renumbering check without a word (#323).
-    order += `\n\n${renumberNote(rules, after, rule.id)}`;
 
     // Report what Exchange stored, never the number we asked for (#372).
-    // A failed listing already says to run action=list.
-    const { number, note } = describeSequence(
-      pickStoredSequence(after, rule.id, patched),
-      sequence,
-      { checkOrder: after !== null }
-    );
+    // The reorder succeeded either way; a failed listing says so plainly in
+    // one note rather than dropping the renumbering check (#323, #410).
+    const stored = pickStoredSequence(after, rule.id, patched);
+    const { number, note } = after
+      ? describeSequence(stored, sequence)
+      : describeUnlistedSequence(stored, sequence);
     const summary = number
       ? `Successfully updated the sequence of rule "${ruleName}" to ${number}.${note}`
       : `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;

@@ -311,3 +311,34 @@ describe('manage-rules update reports the stored sequence (#372)', () => {
     expect(text).not.toMatch(/Exchange may/);
   });
 });
+
+// #410 follow-up: a failed read-back gave two overlapping notes ("Exchange
+// may renumber rules…" and "other rules may have been renumbered…"). One
+// clear note now, for update and reorder, with or without a number from
+// Graph's reply.
+describe('a failed read-back gives one note, not two (#410)', () => {
+  const once = (text, pattern) =>
+    (text.match(new RegExp(pattern, 'gi')) || []).length;
+
+  it.each([
+    ['update', 'a number in the reply', { id: 'r2', sequence: 1 }],
+    ['update', 'no number in the reply', {}],
+    ['reorder', 'a number in the reply', { id: 'r2', sequence: 1 }],
+    ['reorder', 'no number in the reply', {}],
+  ])('%s with %s', async (action, _n, reply) => {
+    graphWith({ reply, after: unavailable() });
+
+    const handler =
+      action === 'update' ? handleUpdateRule : handleEditRuleSequence;
+    const result = await handler({ ruleName: 'Second', sequence: 1 });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeFalsy();
+    expect(once(text, "couldn't list the rules afterwards")).toBe(1);
+    expect(once(text, 'Exchange may renumber')).toBe(1);
+    expect(once(text, 'other rules may have been renumbered')).toBe(1);
+    expect(once(text, 'action=`list`')).toBe(1);
+    expect(text).not.toMatch(/couldn't be read back/);
+    if (reply.sequence) expect(text).toMatch(/Graph's reply/);
+  });
+});

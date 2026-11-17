@@ -26,6 +26,7 @@ const {
   pickStoredSequence,
   renumberNote,
   describeSequence,
+  describeUnlistedSequence,
   DRY_RUN_SEQUENCE_NOTE,
 } = require('./sequence');
 
@@ -170,17 +171,18 @@ async function handleUpdateRule(args) {
 
     // Report what Exchange stored, read back from the rule list, never the
     // number we asked for (#372). Only when the sequence was changed.
-    // The same listing names any other rule Exchange renumbered (#410). A
-    // failed read-back already says to run action=list.
+    // The same listing names any other rule Exchange renumbered (#410).
+    // Without it, one note covers both the number and the other rules.
     let sequenceReport = null;
     if (patch.sequence) {
       const after = await readBackRules(accessToken);
-      sequenceReport = describeSequence(
-        pickStoredSequence(after, resolvedId, updated),
-        patch.sequence,
-        { checkOrder: after !== null }
-      );
-      sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
+      const stored = pickStoredSequence(after, resolvedId, updated);
+      if (after) {
+        sequenceReport = describeSequence(stored, patch.sequence);
+        sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
+      } else {
+        sequenceReport = describeUnlistedSequence(stored, patch.sequence);
+      }
     }
 
     const changedFields = Object.keys(patch)

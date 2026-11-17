@@ -1173,6 +1173,13 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(text).toContain(
       'a request to Microsoft Graph failed (503 ServiceUnavailable)'
     );
+    // The failure is the only gap: the lead says so, and no scope line
+    // calls it a filter limit (or says nothing matches).
+    expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
+      '- Run the search again',
+      '- `subject` is a substring match — try a shorter, more distinctive fragment',
+      '- All 2 filters must match the same message — try removing one',
+    ]);
   });
 
   test('a local scan that failed is not reported as a local match', async () => {
@@ -1413,9 +1420,16 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
       /^Search incomplete: a request to Microsoft Graph failed \(500 InternalServerError\), so an email matching your filters may exist that was not checked\./
     );
     expect(text).not.toMatch(/^No emails found/);
-    // Said once: the suggestions keep only what to do about it (I6).
+    // Said once: the suggestions keep only what to do about it (I6). The
+    // scope line is for the local narrowing, which the next line explains.
     expect(text.match(/Microsoft Graph failed/g)).toHaveLength(1);
-    expect(text).toContain('- Run the search again');
+    expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
+      '- All folders were searched, but some filters could only be checked against part of the mailbox (see below), so a match may still exist',
+      '- The other filters were applied locally to 10 messages the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set `receivedAfter` and `receivedBefore` around the dates you expect',
+      '- Run the search again',
+      '- `subject` is a substring match — try a shorter, more distinctive fragment',
+      '- All 2 filters must match the same message — try removing one',
+    ]);
   });
 
   test('a field-scoped searchExpression whose $search fails (5xx) is still translated', async () => {

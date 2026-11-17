@@ -4377,10 +4377,11 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     const text = result.content[0].text;
     expect(result._meta.returned).toBe(0);
     expect(text).not.toContain(DEFINITIVE);
-    expect(text).toContain('so a match may still exist');
-    expect(text).toContain(
-      'a request to Microsoft Graph failed (502 UnknownError)'
+    // The lead says it; no scope line repeats it as a filter limit.
+    expect(text).toMatch(
+      /^Search incomplete: a request to Microsoft Graph failed \(502 UnknownError\), so an email matching your filters may exist/
     );
+    expect(text).not.toContain('some filters could only be checked');
     expect(result._meta.searchMetadata.incomplete).toBe(true);
   });
 
@@ -4429,7 +4430,9 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(0);
     expect(result.content[0].text).not.toContain(DEFINITIVE);
-    expect(result.content[0].text).toContain('so a match may still exist');
+    expect(result.content[0].text).toContain(
+      'so an email matching your filters may exist that was not checked'
+    );
   });
 
   test('results from a fallback after a failed step are marked incomplete', async () => {

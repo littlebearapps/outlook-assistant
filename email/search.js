@@ -2571,11 +2571,12 @@ function buildNoResultsSuggestions(
   // Scope — only worth suggesting when it isn't already what we just did.
   // Say nothing in the mailbox matches only when every filter was checked
   // server-side; a local pass over a bounded scan or one page is not proof
-  // of absence, and the notes below say how much was examined. (#328)
+  // of absence, and the notes below say how much was examined. (#328) A
+  // failed request is not a filter limit: the "Search incomplete" lead
+  // (`incompleteLead`) already says a match may exist, so it adds no scope
+  // line of its own.
   const partialCoverage = Boolean(
-    searchInfo.truncated ||
-    searchInfo.narrowedCandidates ||
-    searchInfo.incomplete
+    searchInfo.truncated || searchInfo.narrowedCandidates
   );
   // A `searchExpression` answered by `$search` alone never reached Deleted
   // Items or Junk Email, so it is not proof of absence either. (#333)
@@ -2593,6 +2594,8 @@ function buildNoResultsSuggestions(
     suggestions.push(
       'All folders were searched, but some filters could only be checked against part of the mailbox (see below), so a match may still exist'
     );
+  } else if (searchAllFolders && searchInfo.incomplete) {
+    // Nothing to add to the lead: all folders were tried.
   } else if (searchAllFolders && answeredBySearchOnly) {
     suggestions.push(
       'Graph `$search` across all folders leaves out Deleted Items and Junk Email, so a match may still exist there (name the folder to search inside one)'

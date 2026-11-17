@@ -254,8 +254,12 @@ async function handleSendEmail(args) {
     return graphFailureError(error, 'Error sending email', {
       refused: 'send',
       byCode: SEND_HINTS,
-      byStatus: { 400: SEND_REFUSED_NEXT_STEP },
-      nextStep: SEND_RETRY_NEXT_STEP,
+      byStatus: {
+        400: SEND_REFUSED_NEXT_STEP,
+        404: SEND_REFUSED_NEXT_STEP,
+        413: SEND_HINTS.ErrorMessageSizeExceeded,
+      },
+      uncertainNextStep: SEND_RETRY_NEXT_STEP,
     });
   }
 }

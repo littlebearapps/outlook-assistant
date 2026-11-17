@@ -10,6 +10,10 @@ const { checkRateLimit } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 
+/** A 400 on create: Graph refused the event as sent. */
+const CREATE_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the event as sent: check the start and end (ISO 8601), the time zone and the attendee addresses, preview with dryRun: true, then retry.';
+
 /** A create may have gone through before a timeout or a server error. */
 const CREATE_RETRY_NEXT_STEP =
   'A timeout or server error can come after the event was created: check list-events for it before retrying.';
@@ -116,7 +120,8 @@ async function handleCreateEvent(args) {
   } catch (error) {
     return graphFailureError(error, 'Error creating event', {
       refused: 'event creation',
-      nextStep: CREATE_RETRY_NEXT_STEP,
+      byStatus: { 400: CREATE_REFUSED_NEXT_STEP },
+      uncertainNextStep: CREATE_RETRY_NEXT_STEP,
     });
   }
 }

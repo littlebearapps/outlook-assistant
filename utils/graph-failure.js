@@ -186,6 +186,17 @@ function defaultNextStep(status, error) {
   return RETRY_NEXT_STEP;
 }
 
+/**
+ * Whether the request may have taken effect despite the error: a server
+ * error, a timeout, a network failure (no status) or an unreadable 2xx
+ * answer. Writes that notify people (send, book) must say to check before a
+ * retry only in these cases.
+ */
+function mayHaveHappened(status, error) {
+  if (status) return status >= 500 || status === 408;
+  return !error?.path;
+}
+
 /** A short reason for a failure, or '' when there is nothing safe to show. */
 function shortLabel(error) {
   const { status, code } = failureDetails(error);
@@ -246,6 +257,8 @@ function failureReason(error) {
  * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 text)
  * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
  * @param {string} [options.nextStep] - Next step for an unclassified failure
+ * @param {string} [options.uncertainNextStep] - Next step when the request
+ *   may have taken effect (5xx, 408, network error, unreadable answer)
  * @param {Object<number, string>} [options.byStatus] - Next step per HTTP status
  * @param {Object<string, string>} [options.byCode] - Next step per Graph code
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
@@ -257,6 +270,7 @@ function graphFailureError(
     sharedMailbox = null,
     refused = 'request',
     nextStep,
+    uncertainNextStep,
     byStatus = {},
     byCode = {},
   } = {}
@@ -279,7 +293,13 @@ function graphFailureError(
   const denied = accessError(error, sharedMailbox, refused);
   if (denied) return denied;
 
-  let step = (code && byCode[code]) || (status && byStatus[status]) || nextStep;
+  let step =
+    (code && byCode[code]) ||
+    (status && byStatus[status]) ||
+    (uncertainNextStep && mayHaveHappened(status, error)
+      ? uncertainNextStep
+      : null) ||
+    nextStep;
   if (isOwnError(error)) {
     return toolError(`${what}: ${error.message}`, {
       nextStep:

@@ -225,3 +225,31 @@ describe('isGraphFailure (#408)', () => {
     expect(isGraphFailure(error)).toBe(expected);
   });
 });
+
+describe('graphFailureError uncertainNextStep (#408)', () => {
+  const { graphFailureError } = require('../../utils/graph-failure');
+  const step = (error) =>
+    graphFailureError(error, 'X', { uncertainNextStep: 'CHECK FIRST' })
+      .content[0].text;
+  const withStatus = (status) =>
+    Object.assign(new Error(`API call failed with status ${status}: {}`), {
+      status,
+    });
+
+  it.each([500, 503, 408])('is used for %i', (status) => {
+    expect(step(withStatus(status))).toContain('Next step: CHECK FIRST');
+  });
+
+  it('is used for a network error or an unreadable answer', () => {
+    expect(
+      step(Object.assign(new Error('Network error'), { code: 'ECONNRESET' }))
+    ).toContain('CHECK FIRST');
+    expect(step(new Error('Error parsing API response: x'))).toContain(
+      'CHECK FIRST'
+    );
+  });
+
+  it.each([400, 404, 413, 429])('is not used for %i', (status) => {
+    expect(step(withStatus(status))).not.toContain('CHECK FIRST');
+  });
+});

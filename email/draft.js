@@ -615,7 +615,7 @@ function handleError(actionLabel, error) {
     refused: 'draft request',
     byStatus: { 400: DRAFT_ID_NEXT_STEP, 404: DRAFT_ID_NEXT_STEP },
     ...(actionLabel === 'sending draft' && {
-      nextStep: DRAFT_SEND_RETRY_NEXT_STEP,
+      uncertainNextStep: DRAFT_SEND_RETRY_NEXT_STEP,
     }),
   });
 }

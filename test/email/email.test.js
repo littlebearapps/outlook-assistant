@@ -121,6 +121,50 @@ describe('handleSendEmail', () => {
     expect(text).not.toContain('secret body text');
   });
 
+  // #408: "check Sent Items" only where the mail may have gone out.
+  it.each([
+    [502, 'BadGateway', /check Sent Items/],
+    [408, 'RequestTimeout', /check Sent Items/],
+    [429, 'TooManyRequests', /wait a minute/],
+    [404, 'ErrorItemNotFound', /check the recipients/],
+    [413, 'RequestEntityTooLarge', /size limit/],
+    [400, 'ErrorSomethingElse', /policy \(DLP\) block is final/],
+  ])('send %i: the next step fits the failure', async (status, code, step) => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}: {}`), {
+        status,
+        graphCode: code,
+      })
+    );
+
+    const result = await handleSendEmail({
+      to: 'a@b.com',
+      subject: 'Test',
+      body: 'Test',
+    });
+
+    expect(result.content[0].text).toMatch(step);
+    if (status !== 502 && status !== 408) {
+      expect(result.content[0].text).not.toContain('Sent Items');
+    }
+  });
+
+  it('send: a network error says to check Sent Items', async () => {
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('Network error during API call: reset'), {
+        code: 'ETIMEDOUT',
+      })
+    );
+
+    const result = await handleSendEmail({
+      to: 'a@b.com',
+      subject: 'Test',
+      body: 'Test',
+    });
+
+    expect(result.content[0].text).toMatch(/check Sent Items/);
+  });
+
   it('gives a curated next step for a known sendMail refusal, without the body', async () => {
     callGraphAPI.mockRejectedValue(
       Object.assign(

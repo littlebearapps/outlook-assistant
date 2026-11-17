@@ -40,12 +40,16 @@ const STALE_ID_NEXT_STEP =
 const SEARCH_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the search as sent: check the search parameters (the `searchExpression` KQL, the `from`/`to`/`subject` values and the dates), then retry once. Run `auth` with action=about if it keeps failing.';
 
+/** Every request was refused as a shape Graph doesn't support: try another. */
+const SEARCH_SHAPE_NEXT_STEP =
+  "Don't report that no message matches: nothing was checked. Change the search and retry: put the words in `query` or a plain `searchExpression` (a full-text search Graph runs without a filter), or search one `folder` with a `receivedAfter`/`receivedBefore` window.";
+
 /**
  * Per search, across every step and the translated retry: how many requests
- * to Graph succeeded, and the last one that failed (not a refusal). A search
- * where none succeeded checked nothing, so it is an error, not "No emails
- * found" (#413).
- * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null}>}
+ * to Graph succeeded, the last one that failed (not a refusal) and the last
+ * one Graph refused. A search where none succeeded checked nothing, so it is
+ * an error, not "No emails found" (#413).
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null}>}
  */
 const graphTally = new AsyncLocalStorage();
 
@@ -60,7 +64,9 @@ async function graphPage(...args) {
     if (tally) tally.succeeded++;
     return response;
   } catch (error) {
-    if (tally && classifyFailure(error) === 'failure') tally.failure = error;
+    const kind = tally ? classifyFailure(error) : null;
+    if (kind === 'failure') tally.failure = error;
+    if (kind === 'refusal') tally.refusal = error;
     throw error;
   }
 }
@@ -173,7 +179,7 @@ async function handleSearchEmails(args) {
     }
 
     // Execute progressive search with pagination
-    const tally = { succeeded: 0, failure: null };
+    const tally = { succeeded: 0, failure: null, refusal: null };
     const response = await graphTally.run(tally, () =>
       progressiveSearch(
         endpoint,
@@ -187,12 +193,20 @@ async function handleSearchEmails(args) {
     // Every request failed (refusals aside): nothing was searched, so say
     // so as an error rather than "No emails found" (#413). One success, even
     // an empty answer, keeps the result and its partial-coverage note.
-    if (
-      tally.succeeded === 0 &&
-      tally.failure &&
-      !(response?.value?.length > 0)
-    ) {
+    const unanswered = tally.succeeded === 0 && !(response?.value?.length > 0);
+    if (unanswered && tally.failure) {
       throw new SearchAbort('unanswered', tally.failure);
+    }
+    // Every request was refused as a shape Graph doesn't support, and no
+    // local scan ran: nothing was searched either (#413, live F1). A
+    // `searchExpression` Graph rejected as bad KQL keeps its own message,
+    // which already says nothing was searched (#340).
+    if (
+      unanswered &&
+      tally.refusal &&
+      response?._searchInfo?.kqlRejected === undefined
+    ) {
+      throw new SearchAbort('refused', tally.refusal);
     }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
@@ -245,6 +259,13 @@ async function handleSearchEmails(args) {
           refused: 'search',
           byStatus: { 400: SEARCH_REFUSED_NEXT_STEP, 404: STALE_ID_NEXT_STEP },
         }
+      );
+    }
+
+    if (kind === 'refused') {
+      return toolError(
+        `Couldn't search the mailbox: Microsoft Graph refused every form of this search (${failureLabel(cause)}), so nothing was searched.`,
+        { nextStep: SEARCH_SHAPE_NEXT_STEP }
       );
     }
 
@@ -1636,7 +1657,7 @@ function graphErrorMessage(error) {
 /** A failure the ladder must not absorb: the handler turns it into a tool error. */
 class SearchAbort extends Error {
   /**
-   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'} kind
+   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'|'refused'} kind
    * @param {Error} [cause]
    * @param {string[]} [filters] - for `unfilterable`: the filters left unapplied
    */

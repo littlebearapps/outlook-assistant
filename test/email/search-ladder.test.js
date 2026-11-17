@@ -250,12 +250,29 @@ function expectedNextStep(error) {
 }
 
 describe('a refusal is an answer; anything else leaves the search incomplete', () => {
+  // Refused at every step with no local scan: Graph answered, but nothing
+  // was searched, so it is an error too (#413, live F1).
   test.each(REFUSALS)(
-    '%s on every filter request: the definitive wording stands',
+    '%s on every filter request: nothing was searched, so an error',
+    async (_n, error) => {
+      const { text, result } = await run(
+        { subject: 'zzzqqq' },
+        failWhen((p) => Boolean(p.$filter), error)
+      );
+
+      expect(result.isError).toBe(true);
+      expect(text).toContain('refused every form of this search');
+      expect(text).not.toContain(DEFINITIVE);
+      expect(text).not.toContain('No emails found');
+    }
+  );
+
+  test.each(REFUSALS)(
+    '%s, then a request that answers with nothing: the definitive wording stands',
     async (_n, error) => {
       const { text, meta, result } = await run(
         { subject: 'zzzqqq' },
-        failWhen((p) => Boolean(p.$filter), error)
+        failAt(0, error)
       );
 
       expect(result.isError).toBeUndefined();
@@ -1006,6 +1023,62 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(text).toContain(`${NONE_SUCCEEDED}`);
     expect(text).toContain('502 UnknownError');
     expect(text).not.toContain('matched locally');
+  });
+
+  // Live F1: every `$filter`/`$search` shape refused (InefficientFilter on a
+  // large mailbox), no local scan. It said "no message in this mailbox
+  // matches" with no incomplete flag, though nothing was searched.
+  test.each([
+    [{ from: 'substack.com', searchAllFolders: true, count: 5 }],
+    [{ subject: 'invoice', searchAllFolders: false }],
+    [{ from: 'bob', subject: 'invoice', searchAllFolders: false }],
+    [{ from: 'bob', searchAllFolders: false }],
+  ])(
+    '%j with every request refused (400 InefficientFilter) is an error (F1)',
+    async (args) => {
+      const { result, text, calls } = await run(args, {
+        fail: () => graphError(400, 'InefficientFilter', 'secret detail'),
+      });
+
+      expect(calls.length).toBeGreaterThan(0);
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        "Couldn't search the mailbox: Microsoft Graph refused every form of this search (400 InefficientFilter), so nothing was searched."
+      );
+      expect(text).toMatch(/Next step: Don't report that no message matches/);
+      expect(text).toContain('`query`');
+      expect(text).not.toContain('No emails found');
+      expect(text).not.toContain(DEFINITIVE);
+      expect(text).not.toContain('secret detail');
+    }
+  );
+
+  test('every request refused with ErrorInvalidUrlQueryFilter names that code', async () => {
+    const { result, text } = await run(
+      { subject: 'invoice' },
+      { fail: () => graphError(400, 'ErrorInvalidUrlQueryFilter') }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('(400 ErrorInvalidUrlQueryFilter)');
+  });
+
+  test('a searchExpression Graph rejects as bad KQL keeps the #340 message', async () => {
+    const { result, text } = await run(
+      { searchExpression: 'invoice AND (receipt' },
+      {
+        fail: () =>
+          graphError(
+            400,
+            'BadRequest',
+            "Syntax error: character '(' is not valid at position 12"
+          ),
+      }
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain('rejected the `searchExpression`');
+    expect(text).not.toContain('refused every form');
   });
 
   test('refusals, then a scan that succeeds with nothing: an answer, not an error', async () => {

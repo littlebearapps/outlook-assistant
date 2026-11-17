@@ -4359,7 +4359,7 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
 
       const text = result.content[0].text;
       expect(result._meta.returned).toBe(0);
-      expect(text).toContain('hitting the 500 scan limit');
+      expect(text).toContain('the scan stopped at its limit of 500');
       expect(text).toContain(advice);
       expect(text).not.toContain('narrow with `receivedAfter`');
     }

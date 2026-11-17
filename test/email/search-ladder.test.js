@@ -1875,7 +1875,7 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
     failureNoteOnly(text);
     // The failure and the scan's own limit (it really stopped at 500).
     expect(text.match(/Partial coverage/g)).toHaveLength(2);
-    expect(text).toContain('hitting the 500 scan limit');
+    expect(text).toContain('the scan stopped at its limit of 500');
   });
 
   test('control: a second page read without a failure still says what was not read', async () => {
@@ -2059,7 +2059,7 @@ describe('a scan that read every message in scope ends the search (#413 eighth p
     });
 
     expect(result.isError).toBeUndefined();
-    expect(text).toContain('hitting the 500 scan limit');
+    expect(text).toContain('the scan stopped at its limit of 500');
     expect(text).toContain('may still exist');
     expect(text).not.toContain('none matched');
   });
@@ -2270,5 +2270,96 @@ describe('a complete scan settles only the filters it matches exactly (#413 wave
     expect(text).not.toContain(WINDOW_NONE);
     expect(text).not.toContain('none matched');
     expect(text).toContain('may still exist');
+  });
+});
+
+describe('a scan that stopped at its limit: narrowing advice, not "raise count" (#368)', () => {
+  const isDateOnly = (p) =>
+    p.$orderby &&
+    /^receivedDateTime ge \S+$/.test(p.$filter || '') &&
+    Number(p.$top) < 50;
+  const ENV =
+    '(the limit is the `OUTLOOK_SEARCH_SCAN_LIMIT` setting, which the user can raise)';
+
+  test('all folders + window: no date-only re-read, narrow with a window or a folder', async () => {
+    const { result, text, calls } = await run({
+      to: 'nobody-at-all',
+      receivedAfter: day(2000),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(calls.some(isDateOnly)).toBe(false);
+    expect(result._meta.searchMetadata.strategiesAttempted).not.toContain(
+      'boolean-filters-only'
+    );
+    expect(text).toContain(
+      `\`to\` was matched locally after the server-side filter came back empty — 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` or name a \`folder\` ${
+        ENV
+      }`
+    );
+    expect(text).toContain('may still exist');
+    expect(text).not.toMatch(/raise `count`|Raise `count`/);
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('one folder, no window: narrow with a window; no folder advice', async () => {
+    const { result, text } = await run({
+      to: 'nobody-at-all',
+      searchAllFolders: false,
+      folder: 'inbox',
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      `— 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` ${
+        ENV
+      }`
+    );
+    expect(text).toContain('Try `searchAllFolders: true`');
+    expect(text).not.toMatch(/raise `count`|Raise `count`/);
+    expect(text).not.toContain('name a `folder`');
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('one folder + window: no date-only re-read either', async () => {
+    const { result, text, calls } = await run({
+      to: 'nobody-at-all',
+      searchAllFolders: false,
+      folder: 'inbox',
+      receivedAfter: day(2000),
+      count: 5,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(calls.some(isDateOnly)).toBe(false);
+    expect(text).not.toMatch(/raise `count`|Raise `count`/);
+    expect(text).toContain(ENV);
+  });
+
+  test('with matches: the partial-coverage note gives the same advice', async () => {
+    const { result, text } = await run({ to: 'me@live.com', count: 5 });
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+    expect(text).toContain(
+      `> **Partial coverage**: matched locally within the 500 most recent messages; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` or name a \`folder\` ${
+        ENV
+      }.`
+    );
+  });
+
+  test('control: with a boolean filter the date step reads a narrower set, so it still runs', async () => {
+    const { result } = await run({
+      to: 'nobody-at-all',
+      receivedAfter: day(2000),
+      unreadOnly: true,
+      count: 5,
+    });
+
+    expect(result._meta.searchMetadata.strategiesAttempted).toContain(
+      'boolean-filters-only'
+    );
   });
 });

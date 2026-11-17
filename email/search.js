@@ -1264,7 +1264,20 @@ async function runSearchLadder(
     filterTerms.hasAttachments === true || filterTerms.unreadOnly === true;
   const hasDateFilters =
     filterTerms.receivedAfter || filterTerms.receivedBefore;
-  if ((hasBooleanFilters || hasDateFilters) && !scanState.scanComplete) {
+  // A scan that read the date window server-side and stopped at its limit
+  // already covered the newest `count` messages of that window: this step
+  // would re-read them and advise raising `count`, which can't reach older
+  // mail (#368). With a boolean filter it reads a narrower set, so it runs.
+  const windowScanCovers =
+    scanState.truncated &&
+    scanState.scanWindowRead &&
+    !hasBooleanFilters &&
+    scanState.candidatesScanned >= maxCount;
+  if (
+    (hasBooleanFilters || hasDateFilters) &&
+    !scanState.scanComplete &&
+    !windowScanCovers
+  ) {
     try {
       log.debug('Attempting search with only boolean/date filters');
       searchAttempts.push('boolean-filters-only');
@@ -2637,6 +2650,18 @@ function rerunAdvice(searchInfo) {
 }
 
 /**
+ * What to say when the local scan stopped at its limit (#368): older mail
+ * was not checked, and only narrowing reaches it. A higher `count` doesn't;
+ * the limit is the server's `OUTLOOK_SEARCH_SCAN_LIMIT`, which the model
+ * can't change, so it is named as the user's setting.
+ * @returns {string} - Without a full stop
+ */
+function scanLimitAdvice(searchInfo, searchAllFolders) {
+  const folder = searchAllFolders ? ' or name a `folder`' : '';
+  return `the scan stopped at its limit of ${searchInfo.scanLimit}, so older mail was not checked. To reach it, narrow the search: ${earlierBeforeAdvice(searchInfo.filterTerms)}${folder} (the limit is the \`OUTLOOK_SEARCH_SCAN_LIMIT\` setting, which the user can raise)`;
+}
+
+/**
  * Candidates are read newest first, so what a bounded read misses is older
  * mail: the way to reach it is an earlier upper bound, not a lower one.
  */
@@ -2794,7 +2819,7 @@ function buildNoResultsSuggestions(
       } else if (searchInfo.scanStopped) {
         note += ' before a failed request stopped the scan';
       } else if (searchInfo.truncated) {
-        note += `, hitting the ${searchInfo.scanLimit} scan limit, so older matches were not seen (${earlierBeforeAdvice(searchInfo.filterTerms)} to reach them)`;
+        note += `; ${scanLimitAdvice(searchInfo, searchAllFolders)}`;
       }
     }
     suggestions.push(note);
@@ -3083,8 +3108,7 @@ function formatSearchResults(
     }
     if (response._searchInfo.truncated) {
       const scanned = response._searchInfo.candidatesScanned;
-      const limit = response._searchInfo.scanLimit;
-      searchNote += `\n\n> **Partial coverage**: matched locally within the ${scanned} most recent messages, hitting the ${limit} scan limit — older matches were not seen. Narrow with \`receivedAfter\`/\`receivedBefore\` to search further back.`;
+      searchNote += `\n\n> **Partial coverage**: matched locally within the ${scanned} most recent messages; ${scanLimitAdvice(response._searchInfo, searchAllFolders)}.`;
     }
   }
 

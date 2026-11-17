@@ -3573,3 +3573,60 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
     expect(result._meta.searchMetadata.incomplete).toBe(true);
   });
 });
+
+// Wave P review: a combined read cut short was held even when the next step
+// would send the identical request (a date window alone: the date step; one
+// `from` or `subject`: its single-term step). In a continuing outage that
+// resend failed too, and with no search term the ladder ended in the
+// "`receivedAfter` could not be applied" error, losing the rows read. Such a
+// read is no longer held: its rows come back with the failure note.
+describe('a combined read cut short is not held when the next step repeats it (#413)', () => {
+  const err500 = () => graphError(500, 'InternalServerError');
+  /** Page 2 of the first read fails; every later request fails outright. */
+  const continuingOutage = () => {
+    let first = true;
+    return {
+      failPage: () => {
+        if (!first) return null;
+        first = false;
+        return { page: 1, error: err500() };
+      },
+      fail: (n) => (n > 0 ? err500() : null),
+    };
+  };
+
+  test.each([
+    ['a date window alone', { receivedAfter: day(2800) }],
+    ['one `from`', { from: 'bob', receivedAfter: day(2000) }],
+    ['one `subject`', { subject: 'invoice', receivedAfter: day(2000) }],
+    ['one `from`, no window', { from: 'bob' }],
+  ])(
+    '%s, count 100: the 50 rows read, the failure note, no resend',
+    async (_n, args) => {
+      const { result, text, calls } = await run(
+        { ...args, count: 100 },
+        continuingOutage()
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result._meta.returned).toBe(50);
+      expect(result._meta.searchMetadata.incomplete).toBe(true);
+      expect(text).toContain(
+        '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
+      );
+      expect(text).not.toContain('could not be applied');
+      expect(calls).toHaveLength(1);
+    }
+  );
+
+  test('control: with two terms the read is still held and the single-term step runs', async () => {
+    const { result, calls } = await run(
+      { from: 'bob', subject: 'invoice', count: 100 },
+      continuingOutage()
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBeGreaterThan(0);
+    expect(calls.length).toBeGreaterThan(1);
+  });
+});

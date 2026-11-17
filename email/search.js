@@ -775,6 +775,22 @@ function holdBack(scanState, result, searchAttempts) {
   };
 }
 
+/**
+ * Whether the step after the plain combined read would send the same
+ * request: with no search term the date step reads the same window, and
+ * with one `from` or `subject` its single-term step sends the combined
+ * filter again. Holding a read for that step can't add anything.
+ * @param {object} searchTerms - Search terms
+ * @returns {boolean}
+ */
+function nextStepRepeatsCombined(searchTerms) {
+  const terms = SEARCH_TERM_KEYS.filter((t) => searchTerms[t]);
+  return (
+    terms.length === 0 ||
+    (terms.length === 1 && (terms[0] === 'from' || terms[0] === 'subject'))
+  );
+}
+
 /** The ladder itself; see progressiveSearch. */
 async function runSearchLadder(
   endpoint,
@@ -1056,7 +1072,13 @@ async function runSearchLadder(
         };
         // Cut short by a failed page with fewer than `count`: v3.14.2 went
         // on to the single-term steps, so hold these and merge (#413 P1).
-        if (!(response._pageFailure && response.value.length < maxCount)) {
+        // Not when the next step would send this same request again (a
+        // date window alone, or one `from` or `subject`): in an outage that
+        // fails too, and it can't find more (wave P review).
+        if (
+          !(response._pageFailure && response.value.length < maxCount) ||
+          nextStepRepeatsCombined(searchTerms)
+        ) {
           return response;
         }
         holdBack(scanState, response, searchAttempts);
@@ -1558,6 +1580,10 @@ async function runSearchLadder(
       },
     };
   }
+
+  // Rows held back from a read a failed page cut short are an answer:
+  // progressiveSearch returns them, marked incomplete (wave P review).
+  if (scanState.pendingScan?.value?.length > 0) return { value: [] };
 
   // Only date or boolean filters were given, and the step that applies them
   // did not answer (it returns even when empty). Recent mail without them

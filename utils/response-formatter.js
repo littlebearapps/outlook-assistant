@@ -638,6 +638,8 @@ function forwardFinder(text) {
  *   with their content, a self-closing slash ignored (none is a void
  *   element). One with no closing tag loses only its opening tag;
  *   a `<head>` with no `</head>` ends at `<body`.
+ * A removed block with a tag on either side leaves a line break, so the
+ * text around it doesn't join.
  * Downlevel-revealed content (`<![if !mso]>…<![endif]>`,
  * `<!--[if !mso]><!-->…<!--<![endif]-->`) is shown by every other client,
  * so it is kept: its markers are ordinary tags to `removeTags`.
@@ -693,6 +695,7 @@ function removeHiddenMarkup(html) {
   };
 
   let out = '';
+  let last = ''; // the last character of `out`
   let copied = 0;
   let pos = 0;
   for (;;) {
@@ -713,6 +716,20 @@ function removeHiddenMarkup(html) {
       continue;
     }
     out += html.slice(copied, lt);
+    if (lt > copied) last = html[lt - 1];
+    // A block that sat between tags (`</td><style>…</style><table>`) was
+    // the only thing parting the text either side of it: leave a line
+    // break, which the whitespace tidy collapses (live F3). Between two
+    // runs of text (`Hel<!-- x -->lo`), or next to whitespace or either end,
+    // nothing is added.
+    // (`last` is tracked, not read back from `out`: indexing a string built
+    // by `+=` flattens it each time, which would make the scan quadratic.)
+    const next = html[end];
+    const touchesTag = last === '>' || next === '<';
+    if (touchesTag && last && next && !/\s/.test(last) && !/\s/.test(next)) {
+      out += '\n';
+      last = '\n';
+    }
     copied = pos = end;
   }
   return out + html.slice(copied);

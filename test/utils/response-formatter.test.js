@@ -744,6 +744,31 @@ describe('stripHtml drops non-content markup (#414)', () => {
     );
   });
 
+  // Live F3: a <style> block between a </td> and the next table took
+  // the only separator with it, joining "Contact Support" and the text after.
+  it('a removed block between tags leaves a line break, not glued text', () => {
+    expect(
+      stripHtml(
+        '<table><tr><td>Contact Support</td></tr></table><style>.x{display:none}</style><table><tr><td><span>xid880bf970</span></td></tr></table>'
+      )
+    ).toBe('Contact Support\nxid880bf970');
+    expect(stripHtml('<td>Total</td><!-- spacer --><td>$12.50</td>')).toBe(
+      'Total\n$12.50'
+    );
+    expect(stripHtml('<b>Order</b><script>t()</script>42')).toBe('Order\n42');
+    expect(stripHtml('Order<head><title>x</title></head><p>42</p>')).toBe(
+      'Order\n42'
+    );
+  });
+
+  it('a removed block between two runs of text keeps them together, as browsers do', () => {
+    expect(stripHtml('Hel<!-- x -->lo <span>a</span>')).toBe('Hello a');
+    // Whitespace already there: no extra line.
+    expect(stripHtml('<p>One</p>\n<style>.a{}</style>\n<p>Two</p>')).toBe(
+      'One\n\nTwo'
+    );
+  });
+
   it('a comment closed with "--!>" ends there, as in browsers', () => {
     expect(
       stripHtml('<p>One</p><!-- note --!><p>Two</p><!-- x --><p>Three</p>')

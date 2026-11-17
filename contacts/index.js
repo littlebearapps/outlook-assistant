@@ -13,6 +13,12 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { log } = require('../utils/logger');
+const {
+  folderIdProblem,
+  badFolderIdError,
+  resolveContactFolderName,
+  listContactFolders,
+} = require('./folders');
 
 /**
  * Contact field presets for different use cases
@@ -130,12 +136,40 @@ function formatContact(contact, verbosity = 'standard') {
 async function handleListContacts(args) {
   const count = Math.min(args.count || 50, 100);
   const verbosity = args.outputVerbosity || 'standard';
-  const folder = args.folder || null; // null = default contacts folder
+  // null = default contacts folder; an empty string means not given
+  let folder = args.folder || null;
+  const folderName = args.folderName || undefined;
 
   const skip = args.skip || 0;
 
+  // One way to pick the folder (#250)
+  if (folder !== null && folderName !== undefined) {
+    return toolError(
+      'Pass `folder` (a contact folder ID) or `folderName`, not both.',
+      {
+        nextStep:
+          'Keep `folder` if you have the ID from action=`list-folders`; otherwise keep `folderName`.',
+      }
+    );
+  }
+  if (folder !== null) {
+    // The ID goes into the path as one segment (#250)
+    const problem = folderIdProblem(folder);
+    if (problem) return badFolderIdError(problem);
+  }
+
   try {
     const accessToken = await ensureAuthenticated();
+
+    let folderLabel = null;
+    if (folderName !== undefined) {
+      const resolved = await resolveContactFolderName(accessToken, folderName);
+      if (resolved.error) return resolved.error;
+      if (resolved.folder) {
+        folder = resolved.folder.id;
+        folderLabel = resolved.folder.path;
+      }
+    }
 
     const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
     const endpoint = folder
@@ -163,6 +197,7 @@ async function handleListContacts(args) {
 
     const output = [];
     output.push(`# Contacts\n`);
+    if (folderLabel) output.push(`**Folder**: ${folderLabel}`);
     if (typeof totalAvailable === 'number') {
       output.push(
         `**Showing**: ${contacts.length} of ${totalAvailable}${skip > 0 ? ` (offset ${skip})` : ''}`
@@ -202,6 +237,21 @@ async function handleListContacts(args) {
       return authRequiredError();
     }
     return toolError(`Error listing contacts: ${error.message}`);
+  }
+}
+
+/**
+ * List contact folders handler (#250)
+ */
+async function handleListContactFolders() {
+  try {
+    const accessToken = await ensureAuthenticated();
+    return await listContactFolders(accessToken);
+  } catch (error) {
+    if (error.message === 'Authentication required') {
+      return authRequiredError();
+    }
+    return toolError(`Error listing contact folders: ${error.message}`);
   }
 }
 
@@ -675,14 +725,22 @@ const contactsTools = [
   {
     name: 'manage-contact',
     description:
-      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete` action). action=`list` (default) returns contacts with pagination via `skip`/`count` (default 50). action=`search` returns contacts matching `query` against name/email (default 25). action=`get` returns full contact detail by `id`. action=`create` adds a new contact and returns its `id`. action=`update` patches the given fields by `id` (only fields passed are changed). action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. Use `outputVerbosity` (minimal/standard/full) on list/search to control field count. Searches only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
+      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id`. action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
     ...toolMetadata('manage-contact', 'Contacts'),
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'search', 'get', 'create', 'update', 'delete'],
+          enum: [
+            'list',
+            'list-folders',
+            'search',
+            'get',
+            'create',
+            'update',
+            'delete',
+          ],
           description: 'Action to perform (default: list)',
         },
         // list params
@@ -698,7 +756,13 @@ const contactsTools = [
         },
         folder: {
           type: 'string',
-          description: 'Contact folder ID (action=list)',
+          description:
+            'Contact folder ID from action=`list-folders` (action=list; default: the default Contacts folder). Not with `folderName`.',
+        },
+        folderName: {
+          type: 'string',
+          description:
+            'Contact folder display name, matched exactly at any level, ignoring case (action=list). A name two folders share is refused with both IDs. "Contacts" with no folder of that name is the default folder. Not with `folder`.',
         },
         outputVerbosity: {
           type: 'string',
@@ -785,9 +849,11 @@ const contactsTools = [
           return handleDeleteContact(args);
         case 'list':
           return handleListContacts(args);
+        case 'list-folders':
+          return handleListContactFolders(args);
         default:
           return toolError(
-            `Unknown action '${action}'. Valid actions: list, search, get, create, update, delete.`
+            `Unknown action '${action}'. Valid actions: list, list-folders, search, get, create, update, delete.`
           );
       }
     },
@@ -819,6 +885,7 @@ const contactsTools = [
 module.exports = {
   contactsTools,
   handleListContacts,
+  handleListContactFolders,
   handleSearchContacts,
   handleGetContact,
   handleCreateContact,

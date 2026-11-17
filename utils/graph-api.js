@@ -455,6 +455,10 @@ async function callGraphAPI(
   );
   // Callers classify failures by these, not by the message text.
   failure.status = response.status;
+  // The wait Graph asked for when it was too long to retry (#419): a
+  // number, never header text.
+  const retryAfter = parseRetryAfterSeconds(response.headers || {});
+  if (retryAfter !== null) failure.retryAfter = retryAfter;
   try {
     // Tool errors show the code (failureLabel), so only a plain code
     // shape is kept: anything else is body text by another name (#408).

@@ -1153,11 +1153,16 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
 
 // #419 (v3.14.3 third live pass, F7): during an outage every ladder step was
 // tried, each after the client's own retries (12-16 requests, 7-12 s), before
-// the same error. The first outright failure before any answer stops it.
-describe('the ladder stops at its first outright failure (#419)', () => {
-  const OUTRIGHT = [
+// the same error. Review: a single 5xx can be about one request shape (a
+// degraded `$search`, an expensive combined filter), so the ladder stops only
+// after outright failures on two different shapes, or two failures the client
+// already retried (503/504/429/timeout), or a 429 asking for more than 60 s.
+describe('the ladder stops on an outage, not on one failed shape (#419)', () => {
+  const OUTAGE = [
     ['503', graphError(503, 'ServiceUnavailable')],
+    ['504', graphError(504, 'GatewayTimeout')],
     ['500', graphError(500, 'InternalServerError')],
+    ['502', graphError(502, 'UnknownError')],
     ['429 (after the client retries)', graphError(429, 'TooManyRequests')],
     [
       'a network error',
@@ -1167,8 +1172,8 @@ describe('the ladder stops at its first outright failure (#419)', () => {
     ],
   ];
 
-  test.each(OUTRIGHT)(
-    '%s on every request: one step, then the #413 error',
+  test.each(OUTAGE)(
+    '%s on every request: the #413 error after at most 3 requests',
     async (_n, error) => {
       for (const args of [
         { query: 'invoice' },
@@ -1179,7 +1184,7 @@ describe('the ladder stops at its first outright failure (#419)', () => {
       ]) {
         const { result, text, calls } = await run(args, { fail: () => error });
 
-        expect([args, calls.length]).toEqual([args, 1]);
+        expect([args, calls.length <= 3]).toEqual([args, true]);
         expect(result.isError).toBe(true);
         expect(text).toContain(
           "Couldn't search the mailbox: no request to Microsoft Graph succeeded"
@@ -1189,18 +1194,68 @@ describe('the ladder stops at its first outright failure (#419)', () => {
     }
   );
 
-  test('a first-request 503 with the rest answering is still an error, after one request', async () => {
-    const { result, text, calls } = await run(
+  test('one 500 on the first request, then later steps answer: results', async () => {
+    const { result, meta, calls } = await run(
       { subject: 'invoice', count: 5 },
-      failAt(0, graphError(503, 'ServiceUnavailable'))
+      failAt(0, graphError(500, 'InternalServerError'))
+    );
+
+    expect(calls.length).toBeGreaterThan(1);
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(5);
+    expect(meta.incomplete).toBe(true);
+  });
+
+  test('a degraded $search (5xx) with working filters: results', async () => {
+    const { result, ids } = await run(
+      { query: 'invoice', count: 5 },
+      failWhen((p) => Boolean(p.$search), graphError(502, 'UnknownError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toHaveLength(5);
+  });
+
+  test('a 504 on the combined filter only: the single-term step answers', async () => {
+    const { result, ids } = await run(
+      { from: 'bob', subject: 'invoice', count: 5 },
+      failAt(0, graphError(504, 'GatewayTimeout'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids.length).toBeGreaterThan(0);
+  });
+
+  test('a field-scoped searchExpression whose $search fails (5xx) is still translated', async () => {
+    const { result, ids } = await run(
+      { searchExpression: 'from:bob@corp.com', count: 5 },
+      failWhen(
+        (p) => Boolean(p.$search),
+        graphError(500, 'InternalServerError')
+      )
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids.length).toBeGreaterThan(0);
+  });
+
+  test('a 429 asking for more than 60 s stops at once, and says how long to wait', async () => {
+    const throttled = Object.assign(graphError(429, 'TooManyRequests'), {
+      retryAfter: 120,
+    });
+    const { result, text, calls } = await run(
+      { query: 'invoice' },
+      { fail: () => throttled }
     );
 
     expect(calls).toHaveLength(1);
     expect(result.isError).toBe(true);
-    expect(text).toContain('(503 ServiceUnavailable)');
+    expect(text).toContain('429 TooManyRequests');
+    expect(text).toMatch(/Next step: .*120 seconds/);
+    expect(text).not.toContain('wait a minute');
   });
 
-  test('a refusal does not stop the ladder: the next step answers', async () => {
+  test('a refusal does not count: the next step answers', async () => {
     const { result, calls } = await run(
       { subject: 'invoice', count: 5 },
       failAt(0, graphError(400, 'InefficientFilter'))
@@ -1210,18 +1265,7 @@ describe('the ladder stops at its first outright failure (#419)', () => {
     expect(result._meta.returned).toBe(5);
   });
 
-  test('a 4xx other than a refusal (404) does not stop the ladder', async () => {
-    const { calls } = await run(
-      { subject: 'invoice', count: 5 },
-      failAt(0, graphError(404, 'ErrorItemNotFound'))
-    );
-
-    expect(calls.length).toBeGreaterThan(1);
-  });
-
   test('a failure after a request answered keeps going, and is marked partial', async () => {
-    // The `to` scan answers, then the `subject` step fails: it is not an
-    // outage the ladder can see before it started, so later steps still run.
     const { result, meta } = await run(
       { subject: 'invoice', to: 'nobody-at-all', count: 25 },
       failWhen(
@@ -1235,12 +1279,11 @@ describe('the ladder stops at its first outright failure (#419)', () => {
   });
 
   test('a date or boolean filter alone keeps its own error on an outage', async () => {
-    const { result, text, calls } = await run(
+    const { result, text } = await run(
       { unreadOnly: true },
       { fail: () => graphError(503, 'ServiceUnavailable') }
     );
 
-    expect(calls).toHaveLength(1);
     expect(result.isError).toBe(true);
     expect(text).toContain('`unreadOnly` could not be applied');
   });

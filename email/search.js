@@ -25,6 +25,7 @@ const {
   classifyFailure,
   failureDetails,
   failureLabel,
+  isLongThrottle,
   forbiddenError,
   graphFailureError,
   localRefusal,
@@ -50,15 +51,15 @@ const SEARCH_SHAPE_NEXT_STEP =
  * to Graph succeeded, the last one that failed (not a refusal) and the last
  * one Graph refused. A search where none succeeded checked nothing, so it is
  * an error, not "No emails found" (#413).
- * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null}>}
+ * `outright` lists the outright failures before any success (#419).
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>}>}
  */
 const graphTally = new AsyncLocalStorage();
 
 /**
- * A failure the next step would meet too: a 5xx, a 408, a 429 (the Graph
- * client has already retried it), or a network error or timeout (the
- * client's "Network error during …"). Not a 4xx, which may be about this
- * request's shape only, nor an error we can't place.
+ * A failure that may be the whole service, not this request: a 5xx, a 408, a
+ * 429, or a network error or timeout (the client's "Network error during
+ * …"). Not a 4xx, which is about this request, nor an error we can't place.
  */
 function isOutrightFailure(error) {
   if (classifyFailure(error) !== 'failure') return false;
@@ -68,10 +69,43 @@ function isOutrightFailure(error) {
 }
 
 /**
+ * A failure the Graph client had already retried before giving up
+ * (utils/graph-api.js): 429, 503, 504, or a timeout or dropped connection.
+ */
+function wasRetried(error) {
+  const { status } = failureDetails(error);
+  if (status) return status === 429 || status === 503 || status === 504;
+  return error?.code === 'ETIMEDOUT' || error?.code === 'ECONNRESET';
+}
+
+/** One request's shape: where it went and what it asked. */
+function requestShape(endpoint, params) {
+  return `${endpoint} ${requestKey(params || {})}`;
+}
+
+/**
+ * Whether the search should stop at this outright failure (#419): nothing
+ * has succeeded, and either Graph asked for a longer wait than the client
+ * gives (429), or there were outright failures on two different request
+ * shapes, or two the client had already retried. A single 5xx can be about
+ * one shape (a degraded `$search`, an expensive combined filter), so it
+ * alone lets the next step try; an outage still ends after two or three
+ * requests rather than every step's retries.
+ */
+function isOutage(tally, error, shape) {
+  if (tally.succeeded > 0 || !isOutrightFailure(error)) return false;
+  if (isLongThrottle(error)) return true;
+  const retried = wasRetried(error);
+  const earlier = tally.outright;
+  tally.outright = [...earlier, { shape, retried }];
+  return earlier.some((e) => e.shape !== shape || (e.retried && retried));
+}
+
+/**
  * `callGraphAPIPaginated`, counted in the current search's tally. Every
- * request the ladder makes goes through here. An outright failure before any
- * request has succeeded stops the whole ladder: during an outage every later
- * step fails the same way, each after the client's own retries (#419).
+ * request the ladder makes goes through here. On an outage (isOutage) the
+ * whole ladder stops: every later step would fail the same way, each after
+ * the client's own retries (#419).
  */
 async function graphPage(...args) {
   const tally = graphTally.getStore();
@@ -84,7 +118,7 @@ async function graphPage(...args) {
     const kind = tally ? classifyFailure(error) : null;
     if (kind === 'failure') tally.failure = error;
     if (kind === 'refusal') tally.refusal = error;
-    if (tally && tally.succeeded === 0 && isOutrightFailure(error)) {
+    if (tally && isOutage(tally, error, requestShape(args[2], args[3]))) {
       throw new SearchAbort('unanswered', error);
     }
     throw error;
@@ -199,7 +233,7 @@ async function handleSearchEmails(args) {
     }
 
     // Execute progressive search with pagination
-    const tally = { succeeded: 0, failure: null, refusal: null };
+    const tally = { succeeded: 0, failure: null, refusal: null, outright: [] };
     const response = await graphTally.run(tally, () =>
       progressiveSearch(
         endpoint,

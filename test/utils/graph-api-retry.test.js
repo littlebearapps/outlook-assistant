@@ -256,6 +256,15 @@ describe('callGraphAPI retries', () => {
     expect(https.request).toHaveBeenCalledTimes(1);
   });
 
+  it('carries the Retry-After it gave up on, as seconds (#419)', async () => {
+    script({ status: 429, headers: { 'retry-after': '120' }, body: THROTTLED });
+    const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+      (e) => e
+    );
+    expect(error.status).toBe(429);
+    expect(error.retryAfter).toBe(120);
+  });
+
   it('never retries 401 (stays UNAUTHORIZED)', async () => {
     script({ status: 401, body: 'nope' }, { status: 200, body: {} });
     await expect(callGraphAPI('token', 'GET', 'me/messages')).rejects.toThrow(

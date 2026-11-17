@@ -176,9 +176,31 @@ function isOwnError(error) {
   return error instanceof Error && error.ownMessage === true;
 }
 
+/** Longest Retry-After the Graph client waits out itself (utils/graph-api.js). */
+const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
+
+/**
+ * Throttled for longer than the client waits (#419): wait for the time Graph
+ * gave, not "a minute".
+ * @param {number} seconds - Graph's Retry-After
+ */
+function longThrottleNextStep(seconds) {
+  const minutes = Math.ceil(seconds / 60);
+  return `Microsoft Graph is throttling this account and asked to wait ${seconds} seconds (about ${minutes} minutes): wait at least that long, then retry. Retrying sooner is refused the same way.`;
+}
+
+/** Whether a failure is a 429 asking for a longer wait than the client gives. */
+function isLongThrottle(error) {
+  return (
+    failureDetails(error).status === 429 &&
+    Number(error?.retryAfter) > CLIENT_MAX_RETRY_AFTER_SECONDS
+  );
+}
+
 /** The next step for a failure no caller-specific step covers. */
 function defaultNextStep(status, error) {
   if (status === 404) return NOT_FOUND_NEXT_STEP;
+  if (isLongThrottle(error)) return longThrottleNextStep(error.retryAfter);
   const clientError =
     status >= 400 && status < 500 && status !== 408 && status !== 429;
   if (clientError) return BAD_REQUEST_NEXT_STEP;
@@ -348,6 +370,7 @@ module.exports = {
   failureReason,
   failureNextStep,
   isGraphFailure,
+  isLongThrottle,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP,
 };

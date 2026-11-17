@@ -2228,8 +2228,9 @@ describe('a complete scan settles only the filters it matches exactly (#413 wave
     expect(result.isError).toBeUndefined();
     expect(text).not.toContain(WINDOW_NONE);
     expect(text).toContain('may still exist');
+    // The subject/preview/sender limit is `query`'s, not the `to` check's (N2).
     expect(text).toContain(
-      'the subject, preview and sender of all 31 messages'
+      'all 31 messages in the date window were checked (`query` only against their subject, preview and sender)'
     );
   });
 
@@ -2535,5 +2536,92 @@ describe('a display name with a dot is a name, not a domain (#413 ninth pass, N1
 
     expect(result._meta.returned).toBe(0);
     expect(text).toContain(WINDOW_NONE);
+  });
+});
+
+describe('the local-scan note credits the result to every filter, not just `to` (#413 ninth pass, N2)', () => {
+  test('to + subject, every message matches `to`: "none matched every filter"', async () => {
+    const { result, text } = await run(
+      {
+        to: 'me@live.com',
+        subject: 'zzqqxx',
+        searchAllFolders: false,
+        count: 3,
+      },
+      {},
+      BOX.slice(0, 120)
+    );
+
+    expect(result._meta.returned).toBe(0);
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — all 120 messages were checked, and none matched every filter'
+    );
+  });
+
+  test('to + unreadOnly: "none matched every filter"', async () => {
+    const { text } = await run(
+      { to: 'nobody-at-all', unreadOnly: true, count: 5 },
+      {},
+      BOX.slice(0, 120)
+    );
+
+    expect(text).toContain(
+      'all 120 messages were checked, and none matched every filter'
+    );
+  });
+
+  test('to alone: plain "none matched"', async () => {
+    const { text } = await run(
+      { to: 'nobody-at-all', receivedAfter: day(2700), count: 5 },
+      {}
+    );
+
+    expect(text).toContain(
+      'all 300 messages in the date window were checked, and none matched'
+    );
+    expect(text).not.toContain('none matched every filter');
+  });
+
+  test('to + query: the subject/preview/sender limit is `query`’s, not the `to` check’s', async () => {
+    const ZEBRA = Array.from({ length: 600 }, (_, i) =>
+      msg({ id: `z${i}`, date: day(i), body: i >= 300 ? 'zebra' : 'nothing' })
+    );
+    const { text } = await run(
+      {
+        to: 'nobody-at-all',
+        query: 'zebra',
+        receivedAfter: day(100),
+        receivedBefore: day(130),
+        count: 5,
+      },
+      {},
+      ZEBRA
+    );
+
+    expect(text).toContain(
+      '`to` was matched locally after the server-side filter came back empty — all 31 messages in the date window were checked (`query` only against their subject, preview and sender), and none matched every filter'
+    );
+    expect(text).not.toContain('the subject, preview and sender of all 31');
+  });
+
+  test('query alone keeps its own wording', async () => {
+    const ZEBRA = Array.from({ length: 600 }, (_, i) =>
+      msg({ id: `z${i}`, date: day(i), body: i >= 300 ? 'zebra' : 'nothing' })
+    );
+    const { text } = await run(
+      {
+        query: 'zebra',
+        receivedAfter: day(100),
+        receivedBefore: day(130),
+        count: 5,
+      },
+      {},
+      ZEBRA
+    );
+
+    expect(text).toContain(
+      '`query` was matched locally after the server-side filter came back empty — the subject, preview and sender of all 31 messages in the date window were checked, and none matched'
+    );
+    expect(text).not.toContain('none matched every filter');
   });
 });

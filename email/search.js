@@ -2847,14 +2847,29 @@ function buildNoResultsSuggestions(
       searchInfo.scanWindowRead && (dates.receivedAfter || dates.receivedBefore)
         ? ' in the date window'
         : '';
-    const what = bodyUnchecked
-      ? `the subject, preview and sender of all ${searchInfo.candidatesScanned} messages${where}`
-      : `all ${searchInfo.candidatesScanned} messages${where}`;
+    // The subject/preview/sender limit is `query`'s: said of the scanned
+    // term when it is `query`, as an aside when `query` only narrowed (N2).
+    const queryScanned = localTerms.includes('query');
+    const what =
+      bodyUnchecked && queryScanned
+        ? `the subject, preview and sender of all ${searchInfo.candidatesScanned} messages${where}`
+        : `all ${searchInfo.candidatesScanned} messages${where}`;
+    const queryAside =
+      bodyUnchecked && !queryScanned
+        ? ' (`query` only against their subject, preview and sender)'
+        : '';
+    // The scan matched none against every filter together, not the scanned
+    // term alone: most of them may match `to` (N2).
+    const otherFilters =
+      SEARCH_TERM_KEYS.some((k) => filters[k] && !localTerms.includes(k)) ||
+      dates.hasAttachments === true ||
+      dates.unreadOnly === true;
+    const none = otherFilters ? 'none matched every filter' : 'none matched';
     if (searchInfo.scanComplete && !searchInfo.candidatesScanned) {
       note += ` — there were no messages${where} to check`;
     } else if (searchInfo.scanComplete) {
       // Every message in scope was read: say so, not "recent messages" (S1).
-      note += ` — ${what} were checked, and none matched`;
+      note += ` — ${what} were checked${queryAside}, and ${none}`;
     } else if (searchInfo.candidatesScanned) {
       note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
       if (searchInfo.scanCutShort) {

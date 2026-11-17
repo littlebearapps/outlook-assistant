@@ -1810,7 +1810,8 @@ const NARROW_SCAN_LIMIT = 250;
  * `maxCount` are kept, Graph has no more, NARROW_SCAN_LIMIT rows have been
  * read, or (for newest-first `$search` results) a page ends before
  * `stopBefore`, past which nothing can match. A failed follow-up page keeps
- * what was found and reports that more may exist.
+ * what was found; the failure's note covers what is unread, so `more` is
+ * false then (#413).
  *
  * @returns {Promise<{kept: Array, scanned: number, pages: number, more: boolean}>}
  */
@@ -1852,6 +1853,9 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
       const tally = graphTally.getStore();
       if (tally) tally.pageFailure = error;
       failed = true;
+      // What is unread is the failure's, not "more were available": no
+      // `hasMore`, no "raise count" (wave N review).
+      more = false;
       log.debug(`Narrowing stopped on a failed page: ${error.message}`);
       break;
     }

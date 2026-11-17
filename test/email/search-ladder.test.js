@@ -2064,3 +2064,78 @@ describe('a scan that read every message in scope ends the search (#413 eighth p
     expect(text).not.toContain('none matched');
   });
 });
+
+describe('a narrowing read stopped by a failed follow-up page reads as the failure only (#413 wave N review)', () => {
+  /** Fail the `k`th follow-up (nextLink) request (1-based) with `error`. */
+  const failNextPage = (k, error) => {
+    let seen = 0;
+    return {
+      fail: (_i, _p, endpoint) =>
+        isNextPage(_p, endpoint) && ++seen === k ? error : null,
+    };
+  };
+  const noMoreNotes = (text) => {
+    expect(text).toContain('A request to Microsoft Graph failed (500 X)');
+    expect(text).not.toContain('more were available');
+    expect(text).not.toContain('Raise `count`');
+    expect(text).not.toContain('raise `count`');
+    expect(text).not.toContain('More emails');
+    expect(text).not.toContain('may still exist');
+    expect(text).not.toContain('applied locally to the');
+  };
+
+  test('$search + receivedBefore, rows dropped by the window, page 2 fails: no hasMore', async () => {
+    const { result, text, meta } = await run(
+      { query: 'invoice', receivedBefore: day(2900), count: 20 },
+      failNextPage(1, graphError(500, 'X'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBeGreaterThan(0);
+    expect(result._meta.returned).toBeLessThan(20);
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.incomplete).toBe(true);
+    expect(meta.narrowedCandidates).toBeUndefined();
+    expect(text.match(/Partial coverage/g)).toHaveLength(1);
+    noMoreNotes(text);
+  });
+
+  test('$search + receivedBefore, nothing kept before page 2 fails: the failure, not "raise count"', async () => {
+    // "zebra" in every body but in no subject or preview: only `$search`
+    // finds it, so no later step matches anything.
+    // The window holds 701 messages, more than the local scan reads.
+    const box = Array.from({ length: 1200 }, (_, i) =>
+      Object.assign(msg({ id: `z${i}`, date: day(i), body: 'zebra' }), {
+        bodyPreview: 'nothing',
+      })
+    );
+    const { result, text, meta } = await run(
+      { query: 'zebra', receivedBefore: day(700), count: 20 },
+      failNextPage(1, graphError(500, 'X')),
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(0);
+    expect(meta.incomplete).toBe(true);
+    expect(text).toMatch(/^Search incomplete: .*\(500 X\)/);
+    expect(text).toContain('- Run the search again');
+    // The `$search` read the failure stopped: not "more beyond that page".
+    expect(text).not.toContain('applied locally to the 50 messages');
+    expect(text).not.toContain('beyond what `$search` paging can reach');
+  });
+
+  test('query + from (structured read), page 2 fails: no hasMore', async () => {
+    const { result, text, meta } = await run(
+      { from: 'bob', query: 'invoice', count: 50 },
+      failNextPage(1, graphError(500, 'X'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBeGreaterThan(0);
+    expect(result._meta.returned).toBeLessThan(50);
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.incomplete).toBe(true);
+    noMoreNotes(text);
+  });
+});

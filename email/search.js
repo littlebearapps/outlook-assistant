@@ -26,11 +26,19 @@ const {
   failureLabel,
   forbiddenError,
   graphFailureError,
-  RETRY_NEXT_STEP,
+  localRefusal,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 const { AsyncLocalStorage } = require('async_hooks');
+
+/** A 404 on every search request: the folder (or an ID in it) is stale. */
+const STALE_ID_NEXT_STEP =
+  'The folder or message ID may be stale or malformed: run `folders` action=list for current folder names and IDs (or pass the folder by name), then retry.';
+
+/** A 400 Graph gave no recognised refusal code for: check what was sent. */
+const SEARCH_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the search as sent: check the search parameters (the `searchExpression` KQL, the `from`/`to`/`subject` values and the dates), then retry once. Run `auth` with action=about if it keeps failing.';
 
 /**
  * Per search, across every step and the translated retry: how many requests
@@ -220,10 +228,23 @@ async function handleSearchEmails(args) {
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
     if (kind === 'unfilterable') return unfilterableError(abort);
     if (kind === 'unanswered') {
+      // The client's own refusal sent nothing: it shows its own text, about
+      // the folder ID. Graph failures get the next step for their status:
+      // retry advice only for what may pass (5xx, 429, a timeout), never for
+      // a 400 or 404.
+      if (localRefusal(cause)) {
+        return graphFailureError(cause, 'Error searching emails', {
+          nextStep: STALE_ID_NEXT_STEP,
+        });
+      }
       return graphFailureError(
         cause,
         "Couldn't search the mailbox: no request to Microsoft Graph succeeded",
-        { sharedMailbox, refused: 'search', nextStep: RETRY_NEXT_STEP }
+        {
+          sharedMailbox,
+          refused: 'search',
+          byStatus: { 400: SEARCH_REFUSED_NEXT_STEP, 404: STALE_ID_NEXT_STEP },
+        }
       );
     }
 

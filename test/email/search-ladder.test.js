@@ -239,6 +239,16 @@ const FAILURES = [
   ['an error nobody has seen before', new Error('something entirely new')],
 ];
 
+/**
+ * The next step a search where nothing succeeded should give, by the
+ * failure's status (#413 follow-up): retry advice only for what may pass.
+ */
+function expectedNextStep(error) {
+  if (error.status === 400) return /check the search parameters/;
+  if (error.status === 404) return /`folders` action=list/;
+  return /often temporary/;
+}
+
 describe('a refusal is an answer; anything else leaves the search incomplete', () => {
   test.each(REFUSALS)(
     '%s on every filter request: the definitive wording stands',
@@ -268,6 +278,7 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
 
       expect(result.isError).toBe(true);
       expect(text).toContain("Couldn't search the mailbox");
+      expect(text).toMatch(expectedNextStep(error));
       expect(text).not.toContain(DEFINITIVE);
       expect(text).not.toContain('No emails found');
     }
@@ -422,6 +433,7 @@ describe('searchExpression failures', () => {
 
       expect(result.isError).toBe(true);
       expect(text).toContain("Couldn't search the mailbox");
+      expect(text).toMatch(expectedNextStep(error));
       expect(text).not.toContain(DEFINITIVE);
       expect(text).not.toContain('No emails found');
     }
@@ -924,7 +936,9 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
     expect(result.isError).toBe(true);
     expect(text).toContain(NONE_SUCCEEDED);
     expect(text).toContain('400 ErrorSomethingNew');
-    expect(text).toMatch(/Next step: .*retry/);
+    // A 400 is not temporary: check what was sent (#413 follow-up).
+    expect(text).toMatch(/Next step: .*check the search parameters/);
+    expect(text).not.toContain('often temporary');
     expect(text).toContain('`auth` with action=about');
     expect(text).not.toContain('No emails found');
     expect(text).not.toContain('matched locally');
@@ -945,8 +959,39 @@ describe('a search where no Graph request succeeded is an error (#413)', () => {
 
       expect([name, result.isError]).toEqual([name, true]);
       expect(text).toContain(NONE_SUCCEEDED);
+      expect([name, text]).toEqual([
+        name,
+        expect.stringMatching(expectedNextStep(error)),
+      ]);
       expect(text).not.toContain('No emails found');
     }
+  });
+
+  test('a stale folder ID (every request 404) says to look the folder up, not to wait', async () => {
+    const { result, text } = await run(
+      { subject: 'invoice', searchAllFolders: false, folder: 'AAMkStale=' },
+      { fail: () => graphError(404, 'ErrorItemNotFound') }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('404 ErrorItemNotFound');
+    expect(text).toMatch(/Next step: .*`folders` action=list/);
+    expect(text).not.toContain('often temporary');
+  });
+
+  test("the client's own pre-request refusal shows its own text, not retry advice", async () => {
+    const refusal =
+      'Invalid resource path: IDs must not contain "." or ".." path segments';
+    const { result, text } = await run(
+      { subject: 'invoice' },
+      { fail: () => new Error(refusal) }
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain(refusal);
+    expect(text).not.toContain('no request to Microsoft Graph succeeded');
+    expect(text).toMatch(/Next step: .*`folders` action=list/);
+    expect(text).not.toContain('often temporary');
   });
 
   test('refusals, then failures of everything else: still an error', async () => {

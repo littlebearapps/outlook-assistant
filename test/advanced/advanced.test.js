@@ -371,6 +371,7 @@ describe('handleAccessSharedMailbox', () => {
 
     expect(result.isError).toBe(true);
     expect(text).toContain('(404 ErrorItemNotFound)');
+    expect(text).toContain('Next step: List its folders first');
     expect(text).toContain('listFolders: true');
     expect(text).not.toContain('verify the email address');
     expect(text).not.toContain('secret body text');

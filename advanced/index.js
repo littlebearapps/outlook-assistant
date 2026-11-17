@@ -141,12 +141,11 @@ async function handleAccessSharedMailbox(args) {
       const reason = folderGone
         ? `Folder "${folderId || mailFolder}" not found (${failureLabel(resolveError)}).`
         : resolveError.message;
-      return toolError(
-        `${reason}\n\n` +
-          `Searched in ${sharedMailbox}. List its folders first to get exact names/IDs:\n` +
-          '- `access-shared-mailbox` with `listFolders: true`, or\n' +
-          `- \`folders\` tool with \`action: list\`, \`sharedMailbox: "${sharedMailbox}"\``
-      );
+      return toolError(`${reason}\n\nSearched in ${sharedMailbox}.`, {
+        nextStep:
+          'List its folders first to get exact names/IDs: `access-shared-mailbox` with `listFolders: true`, or the ' +
+          `\`folders\` tool with \`action: list\`, \`sharedMailbox: "${sharedMailbox}"\`.`,
+      });
     }
 
     // Build endpoint for shared mailbox

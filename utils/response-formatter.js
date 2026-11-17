@@ -164,9 +164,11 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
+ *   sentItems: the folder is Sent Items, where `from` matches only the
+ *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
  *   inUse: narrowing filters already applied, left out of the advice (#368)
  * @returns {string} - Formatted Markdown string
  */
@@ -175,7 +177,7 @@ function formatEmailList(
   folder,
   verbosity = VERBOSITY.STANDARD,
   meta = {},
-  { countAtMax = false, readCapped = false, inUse = {} } = {}
+  { countAtMax = false, readCapped = false, sentItems = false, inUse = {} } = {}
 ) {
   if (!emails || emails.length === 0) {
     return `No emails found in ${folder}.`;
@@ -190,7 +192,10 @@ function formatEmailList(
       ? 'a narrower date range'
       : 'a date range (`receivedAfter`/`receivedBefore`)',
     !inUse.folder && 'a `folder`',
-    !inUse.from && 'a sender (`from`)',
+    // Everything in Sent Items is from the mailbox itself (#117).
+    sentItems
+      ? !inUse.to && 'a recipient (`to`)'
+      : !inUse.from && 'a sender (`from`)',
   ].filter(Boolean);
   const narrowBy =
     narrowers.length > 1

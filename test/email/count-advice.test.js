@@ -156,3 +156,72 @@ describe('the footer suggests only filters not already in use', () => {
     expect(f).not.toContain('a sender (`from`)');
   });
 });
+
+// F4 (v3.14.3 live test): in Sent Items every message is from the mailbox
+// itself (#117), so the footer suggests a recipient (`to`), not a sender.
+describe('Sent Items: the footer suggests `to`, not `from`', () => {
+  const SENT = 'me/mailFolders/sentitems/messages';
+  beforeEach(() => {
+    resolveFolderPath.mockResolvedValue(SENT);
+  });
+
+  test('listing {"folder":"sent","count":50}', async () => {
+    const result = await searchEmails({ folder: 'sent', count: 50 });
+    const f = footer(result.content[0].text);
+
+    expect(f).toContain('`count` is already at its maximum of 50');
+    expect(f).toContain('a recipient (`to`)');
+    expect(f).not.toContain('`from`');
+  });
+
+  test('capped read in Sent Items with `from`', async () => {
+    const result = await handleSearchEmails({
+      folder: 'sent',
+      query: 'receipt',
+      from: 'apple.com',
+      count: 10,
+    });
+    const text = result.content[0].text;
+    const f = footer(text);
+
+    expect(text).toContain('A filtered search reads at most 250 messages');
+    expect(f).toContain(NARROW);
+    expect(f).toContain('a recipient (`to`)');
+    expect(f).not.toContain('`from`');
+  });
+
+  test('search at 50 in Sent Items with `to` already set: neither', async () => {
+    const box = Array.from({ length: 400 }, (_, i) =>
+      msg({
+        id: `t${i}`,
+        date: day(i),
+        subject: `Update ${i}`,
+        from: 'me@live.com',
+        to: 'jane@client.com',
+      })
+    );
+    graph = makeGraph(box, { select: true });
+    callGraphAPIPaginated.mockImplementation(graph);
+
+    const result = await handleSearchEmails({
+      folder: 'sent',
+      to: 'jane@client.com',
+      count: 50,
+    });
+    const f = footer(result.content[0].text);
+
+    expect(result._meta.hasMore).toBe(true);
+    expect(f).toContain('`count` is already at its maximum of 50');
+    expect(f).not.toContain('`to`');
+    expect(f).not.toContain('`from`');
+  });
+
+  test('control: an Inbox listing at 50 still suggests `from`', async () => {
+    resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
+    const result = await searchEmails({ folder: 'inbox', count: 50 });
+    const f = footer(result.content[0].text);
+
+    expect(f).toContain('a sender (`from`)');
+    expect(f).not.toContain('`to`');
+  });
+});

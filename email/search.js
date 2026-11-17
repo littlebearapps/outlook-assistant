@@ -158,11 +158,13 @@ async function handleSearchEmails(args) {
       // Not when `to` is already given: the caller has the recipient filter.
       {
         sentItemsFrom: Boolean(from) && !to && isSentItemsEndpoint(endpoint),
+        sentItems: isSentItemsEndpoint(endpoint),
         // Filters already narrowing the search, left out of the advice. (#368)
         inUse: {
           dates: Boolean(receivedAfter || receivedBefore),
           folder: !searchAllFolders,
           from: Boolean(from),
+          to: Boolean(to),
         },
       }
     );
@@ -2418,9 +2420,10 @@ function buildNoResultsSuggestions(
  * @param {string} verbosity - Output verbosity level
  * @param {boolean} [searchAllFolders] - Whether the search spanned all folders
  * @param {number} [requestedCount] - The `count` asked for
- * @param {{sentItemsFrom?: boolean, inUse?: object}} [options] - sentItemsFrom:
- *   a `from` search in Sent Items, which gets a hint about `to` (#117); inUse:
- *   the narrowing filters already applied, for the footer (#368)
+ * @param {{sentItemsFrom?: boolean, sentItems?: boolean, inUse?: object}} [options]
+ *   sentItemsFrom: a `from` search in Sent Items, which gets a hint about `to`
+ *   (#117); sentItems: the folder is Sent Items, so the footer names `to`, not
+ *   `from`; inUse: the narrowing filters already applied, for the footer (#368)
  * @returns {object} - MCP response object
  */
 function formatSearchResults(
@@ -2429,7 +2432,7 @@ function formatSearchResults(
   verbosity,
   searchAllFolders,
   requestedCount,
-  { sentItemsFrom = false, inUse = {} } = {}
+  { sentItemsFrom = false, sentItems = false, inUse = {} } = {}
 ) {
   // Advice to raise `count` is only useful below the maximum.
   const countAtMax = requestedCount >= MAX_COUNT;
@@ -2629,6 +2632,7 @@ function formatSearchResults(
     {
       countAtMax,
       readCapped: Boolean(response._partialNarrowing?.capped),
+      sentItems,
       inUse,
     }
   );
@@ -2744,4 +2748,5 @@ module.exports = {
   filterFromClientSide,
   filterSubjectClientSide,
   receivedFirstClauses,
+  isSentItemsEndpoint,
 };

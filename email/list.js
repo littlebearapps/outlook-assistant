@@ -17,6 +17,7 @@ const {
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
 const { graphFailureError } = require('../utils/graph-failure');
+const { isSentItemsEndpoint } = require('./search');
 
 /** The documented maximum of `count`. */
 const MAX_COUNT = 50;
@@ -111,13 +112,18 @@ async function handleListEmails(args) {
 
     // Format results using response-formatter (returns Markdown)
     // No advice to raise `count` once it is at its maximum, nor to name a
-    // folder: the listing is already of one. (#368)
+    // folder: the listing is already of one. (#368) In Sent Items the
+    // advice names `to`, not `from` (#117).
     const formattedOutput = formatEmailList(
       response.value,
       folder,
       verbosity,
       meta,
-      { countAtMax: requestedCount >= MAX_COUNT, inUse: { folder: true } }
+      {
+        countAtMax: requestedCount >= MAX_COUNT,
+        sentItems: isSentItemsEndpoint(endpoint),
+        inUse: { folder: true },
+      }
     );
 
     return {

@@ -106,7 +106,11 @@ async function moveEmailsToFolder(
     // explicit IDs — nested folders are now addressable). (#216)
     let target;
     try {
-      target = await resolveFolder(accessToken, targetSpec);
+      // Its steps name this action's parameters (#416, live F5).
+      target = await resolveFolder(accessToken, {
+        ...targetSpec,
+        params: { path: 'targetFolder', id: 'targetFolderId' },
+      });
     } catch (resolveError) {
       // A Graph failure goes to the handler, reported by status (#408).
       if (!isOwnError(resolveError)) throw resolveError;

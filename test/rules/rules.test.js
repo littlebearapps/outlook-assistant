@@ -428,7 +428,7 @@ describe('handleCreateRule', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(
-      'Target folder "Nope" not found.\n\nNext step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or folderId.'
+      'Target folder "Nope" not found.\n\nNext step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.'
     );
   });
 
@@ -470,6 +470,7 @@ describe('handleCreateRule', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockAccessToken, {
       name: 'Triage/Delete',
+      params: { path: 'moveToFolder' },
     });
     const postCall = callGraphAPI.mock.calls[1];
     expect(postCall[3].actions.moveToFolder).toBe('nested-folder-id');

@@ -237,6 +237,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Triage/Delete',
+      params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('nested-id');
     expect(warnings.filter((w) => w.includes('not found'))).toHaveLength(0);
@@ -255,7 +256,10 @@ describe('buildActions', () => {
       mockToken
     );
 
-    expect(resolveFolder).toHaveBeenCalledWith(mockToken, { name: 'archive' });
+    expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
+      name: 'archive',
+      params: { path: 'moveToFolder' },
+    });
     expect(actions.moveToFolder).toBe('archive-id');
   });
 
@@ -272,7 +276,10 @@ describe('buildActions', () => {
       mockToken
     );
 
-    expect(resolveFolder).toHaveBeenCalledWith(mockToken, { id: FOLDER_ID });
+    expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
+      id: FOLDER_ID,
+      params: { path: 'moveToFolder' },
+    });
     expect(actions.moveToFolder).toBe(FOLDER_ID);
   });
 
@@ -291,6 +298,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: "Nathan's Bills",
+      params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('apostrophe-id');
   });
@@ -440,6 +448,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Projects/Backup',
+      params: { path: 'copyToFolder' },
     });
     expect(actions.copyToFolder).toBe('copy-folder-id');
   });

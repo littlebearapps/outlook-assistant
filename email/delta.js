@@ -232,8 +232,8 @@ async function handleListEmailsDelta(args) {
       const resolved = await resolveFolder(
         accessToken,
         looksLikeFolderId(folder)
-          ? { id: folder, mailbox: sharedMailbox }
-          : { name: folder, mailbox: sharedMailbox }
+          ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
+          : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
       endpoint = `${prefix}/mailFolders/${resolved.id}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.

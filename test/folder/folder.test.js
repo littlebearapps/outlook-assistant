@@ -402,6 +402,7 @@ describe('handleMoveEmails', () => {
       name: '',
       id: 'abc123',
       mailbox: null,
+      params: { path: 'targetFolder', id: 'targetFolderId' },
     });
   });
 
@@ -625,6 +626,7 @@ describe('handleGetFolderStats', () => {
       name: 'Triage/Delete',
       id: '',
       mailbox: null,
+      params: { path: 'folder', id: 'folderId' },
     });
     expect(result._meta.folderId).toBe('nested-id');
   });

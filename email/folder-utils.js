@@ -128,7 +128,7 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
       `Error resolving folder "${folderName}"${label ? ` (${label})` : ''}.`,
       {
         nextStep: refused
-          ? 'Use the `folders` tool (action=list) to see available folders, then retry with an exact name, a path like "Parent/Child", or a folderId.'
+          ? 'Use the `folders` tool (action=list) to see available folders, then retry with an exact name, a path like "Parent/Child", or the folder ID.'
           : RETRY_NEXT_STEP,
         cause: error,
         status: error?.status,

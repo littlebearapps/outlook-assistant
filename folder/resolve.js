@@ -54,18 +54,47 @@ const FOLDER_SELECT = 'id,displayName,parentFolderId,childFolderCount';
 const MAX_TREE_DEPTH = 20;
 const MAX_TREE_REQUESTS = 200;
 
-/** Where to find a folder's exact path or ID (#416: a separate next step). */
-const FOLDER_LIST_NEXT_STEP =
-  'Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.';
+/**
+ * The resolver's next steps (#416), by kind, naming the caller's parameters
+ * when it passes them (`spec.params`: `{ path, id? }`, e.g. `parentFolder` and
+ * `parentFolderId`); a tool with one parameter for both passes `path` only.
+ * Without them the step says "its ID" and names no parameter: there is no
+ * parameter called `folderId` on most tools (live F5).
+ * - `list`: the folder wasn't found: where to look it up;
+ * - `pathOrId`: a name or path the resolver can't use as given;
+ * - `ambiguous`: pick one of the candidates the message lists;
+ * - `walk`: the folder walk itself failed: an ID needs no walk.
+ * @param {'list'|'pathOrId'|'ambiguous'|'walk'} kind
+ * @param {{path: string, id?: string}|null} [params]
+ * @returns {string}
+ */
+function folderNextStep(kind, params = null) {
+  const pathIn = params?.id ? ` in \`${params.path}\`` : '';
+  let idIn = '';
+  if (params?.id) idIn = ` in \`${params.id}\``;
+  else if (params?.path) idIn = ` in \`${params.path}\``;
+  const where = `its full path${pathIn} (e.g. "Parent/Child") or its ID${idIn}`;
+  if (kind === 'list') {
+    return `Use \`folders\` action=list to see folders (with IDs and full paths), then retry with ${where}.`;
+  }
+  if (kind === 'ambiguous') {
+    return `Disambiguate with one of the folder paths above${pathIn} or its ID${idIn}.`;
+  }
+  if (kind === 'walk') {
+    return `Retry once. If it happens again, retry with the folder's ID${idIn} (take it from Outlook or an earlier listing), which needs no folder walk.`;
+  }
+  return `Retry with ${where}; \`folders\` action=list shows both.`;
+}
 
-/** For a name or path the resolver can't use as given. */
-const PATH_OR_ID_NEXT_STEP =
-  'Retry with the full folder path (e.g. "Parent/Child") or a folderId; `folders` action=list shows both.';
+/** An own error carrying the resolver's step of `kind`, re-worded per caller. */
+function resolverError(kind, message) {
+  const error = ownError(message, { nextStep: folderNextStep(kind) });
+  error.stepKind = kind;
+  return error;
+}
 
 function notFoundError(spec) {
-  return ownError(`Folder "${spec}" not found.`, {
-    nextStep: FOLDER_LIST_NEXT_STEP,
-  });
+  return resolverError('list', `Folder "${spec}" not found.`);
 }
 
 function ambiguousError(spec, candidates) {
@@ -77,12 +106,9 @@ function ambiguousError(spec, candidates) {
     candidates.length > shown.length
       ? `\n  … and ${candidates.length - shown.length} more`
       : '';
-  return ownError(
-    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}`,
-    {
-      nextStep:
-        'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
-    }
+  return resolverError(
+    'ambiguous',
+    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}`
   );
 }
 
@@ -108,12 +134,9 @@ async function listChildFolders(
   const seen = new Set();
   while (path) {
     if (seen.has(path)) {
-      throw ownError(
-        'Graph returned a repeated folder pagination link — aborting to avoid a loop.',
-        {
-          nextStep:
-            'Retry once. If it happens again, retry with the folderId (take it from Outlook or an earlier listing), which needs no folder walk.',
-        }
+      throw resolverError(
+        'walk',
+        'Graph returned a repeated folder pagination link — aborting to avoid a loop.'
       );
     }
     seen.add(path);
@@ -185,15 +208,16 @@ async function buildTree(accessToken, topLevel, mailbox = null) {
       // Refuse to return a "unique" bare-name result from a truncated scan —
       // a match could exist in the unexplored remainder. Ask for a path/ID.
       if (depth >= MAX_TREE_DEPTH) {
-        throw ownError(
-          `Folder tree exceeds the ${MAX_TREE_DEPTH}-level resolution limit for a bare folder name.`,
-          { nextStep: PATH_OR_ID_NEXT_STEP }
+        throw resolverError(
+          'pathOrId',
+          `Folder tree exceeds the ${MAX_TREE_DEPTH}-level resolution limit for a bare folder name.`
         );
       }
       if (++requests > MAX_TREE_REQUESTS) {
-        throw ownError('Folder tree is too large to search by bare name.', {
-          nextStep: PATH_OR_ID_NEXT_STEP,
-        });
+        throw resolverError(
+          'pathOrId',
+          'Folder tree is too large to search by bare name.'
+        );
       }
       const children = await listChildFolders(
         accessToken,
@@ -317,15 +341,29 @@ function looksLikeFolderId(value) {
 /**
  * Resolve a folder from a name/path and/or explicit ID.
  * @param {string} accessToken
- * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string}} spec
+ * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, params?: {path: string, id?: string}}} spec
  *   `extraSelect`: more fields to read when resolving by ID (e.g. item
- *   counts), returned as `fields` so the caller needn't read the folder again
+ *   counts), returned as `fields` so the caller needn't read the folder again.
+ *   `params`: the caller's parameter names, which the next steps name
  * @returns {Promise<{id: string, displayName: string, parentId: string|null, path: string, fields?: object}>}
  *   `path` is the full slash-separated path when resolved by name/path/alias;
  *   when resolved by ID it is the folder's display name only (ancestors are not
  *   fetched).
  */
 async function resolveFolder(accessToken, spec = {}) {
+  try {
+    return await resolveFolderSpec(accessToken, spec);
+  } catch (error) {
+    // Name the caller's own parameters in the step (#416, live F5).
+    if (spec.params && error?.stepKind) {
+      error.nextStep = folderNextStep(error.stepKind, spec.params);
+    }
+    throw error;
+  }
+}
+
+/** resolveFolder without the step re-wording. */
+async function resolveFolderSpec(accessToken, spec) {
   const mailbox = spec.mailbox || null;
   const id = (spec.id || '').trim();
   if (id) {
@@ -333,9 +371,7 @@ async function resolveFolder(accessToken, spec = {}) {
   }
   const name = (spec.name || '').trim();
   if (!name) {
-    throw ownError('A folder name, path, or folderId is required.', {
-      nextStep: FOLDER_LIST_NEXT_STEP,
-    });
+    throw resolverError('list', 'A folder name, path, or ID is required.');
   }
   if (name.includes('/')) {
     // Trim each segment and drop leading/trailing empties ("/Inbox/" is fine),
@@ -349,20 +385,16 @@ async function resolveFolder(accessToken, spec = {}) {
       segments.pop();
     }
     if (segments.length === 0) {
-      throw ownError(`Invalid folder path "${spec.name}".`, {
-        nextStep: PATH_OR_ID_NEXT_STEP,
-      });
+      throw resolverError('pathOrId', `Invalid folder path "${spec.name}".`);
     }
     if (segments.some((s) => s === '')) {
-      throw ownError(
-        `Invalid folder path "${spec.name}": empty path segment.`,
-        {
-          nextStep: PATH_OR_ID_NEXT_STEP,
-        }
+      throw resolverError(
+        'pathOrId',
+        `Invalid folder path "${spec.name}": empty path segment.`
       );
     }
     if (segments.length === 1) {
-      return resolveFolder(accessToken, { name: segments[0], mailbox });
+      return resolveFolderSpec(accessToken, { name: segments[0], mailbox });
     }
     return resolvePath(accessToken, segments, mailbox);
   }
@@ -374,6 +406,7 @@ async function resolveFolder(accessToken, spec = {}) {
 
 module.exports = {
   WELL_KNOWN,
+  folderNextStep,
   looksLikeFolderId,
   resolveFolder,
   listChildFolders,

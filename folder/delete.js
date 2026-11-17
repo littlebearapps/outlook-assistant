@@ -154,6 +154,7 @@ async function handleDeleteFolder(args) {
         id: folderId,
         name: folderName,
         mailbox: sharedMailbox,
+        params: { path: 'folderName', id: 'folderId' },
         // A dry run by ID reads the counts in the same request.
         ...(dryRun && { extraSelect: COUNT_FIELDS }),
       });

@@ -113,11 +113,32 @@ describe('own refusals carry a next step (static)', () => {
   ]);
 
   test('finds the refusal sites', () => {
+    // The folder resolver's refusals go through `resolverError(kind, …)`,
+    // which always sets the step for `kind` (#416, live F5).
     const count = sources.reduce(
-      (n, [, source]) => n + callsOf(source, 'ownError(').length,
+      (n, [, source]) =>
+        n +
+        callsOf(source, 'ownError(').length +
+        callsOf(source, ' resolverError(').length,
       0
     );
     expect(count).toBeGreaterThanOrEqual(15);
+  });
+
+  test('every resolverError(...) names a step kind folderNextStep knows', () => {
+    const source = fs.readFileSync(
+      path.join(ROOT, 'folder', 'resolve.js'),
+      'utf8'
+    );
+    const made = callsOf(source, ' resolverError(').filter(
+      (call) => !call.startsWith(' resolverError(kind')
+    );
+    expect(made.length).toBeGreaterThanOrEqual(8);
+    for (const call of made) {
+      expect(call).toMatch(
+        /^ resolverError\(\s*'(list|pathOrId|ambiguous|walk)'/
+      );
+    }
   });
 
   test.each(sources)('%s: every ownError(...) passes nextStep', (_f, src) => {

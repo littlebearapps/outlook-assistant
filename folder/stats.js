@@ -42,6 +42,7 @@ async function handleGetFolderStats(args) {
         name: folderName,
         id: folderIdArg,
         mailbox: sharedMailbox,
+        params: { path: 'folder', id: 'folderId' },
       });
     } catch (resolveError) {
       // A Graph failure is reported by status below (#408).

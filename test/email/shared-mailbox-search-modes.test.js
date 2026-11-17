@@ -59,6 +59,7 @@ describe('delta initial sync — shared-mailbox routing', () => {
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'Vendors',
       mailbox: MAILBOX,
+      params: { path: 'folder' },
     });
     expect(endpointOfCall()).toBe(
       `users/${MAILBOX}/mailFolders/${RESOLVED_REF}/messages/delta`
@@ -79,6 +80,7 @@ describe('delta initial sync — shared-mailbox routing', () => {
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'inbox',
       mailbox: null,
+      params: { path: 'folder' },
     });
     expect(endpointOfCall()).toBe(
       `me/mailFolders/${RESOLVED_REF}/messages/delta`

@@ -124,6 +124,7 @@ async function handleAccessSharedMailbox(args) {
         id: folderId,
         name: mailFolder,
         mailbox: sharedMailbox,
+        params: { path: 'folder', id: 'folderId' },
       });
       resolvedFolder = resolved.id;
     } catch (resolveError) {

@@ -81,7 +81,11 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
     let parent = null;
     if (parentSpec.name || parentSpec.id) {
       try {
-        parent = await resolveFolder(accessToken, parentSpec);
+        // Its steps name this action's parameters (#416, live F5).
+        parent = await resolveFolder(accessToken, {
+          ...parentSpec,
+          params: { path: 'parentFolder', id: 'parentFolderId' },
+        });
       } catch (resolveError) {
         // A Graph failure goes to the handler, reported by status (#408).
         if (!isOwnError(resolveError)) throw resolveError;

@@ -171,6 +171,7 @@ describe('folders tool — sharedMailbox routing', () => {
       name: 'Target',
       id: '',
       mailbox: MAILBOX,
+      params: { path: 'parentFolder', id: 'parentFolderId' },
     });
     expect(callGraphAPI.mock.calls[0][2]).toBe(
       `users/${MAILBOX}/mailFolders/target-id/childFolders`

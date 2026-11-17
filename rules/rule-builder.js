@@ -117,7 +117,7 @@ function buildConditions(args) {
 
 /** Where to find a folder when the resolver gave no step of its own. */
 const FOLDER_HINT =
-  'Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.';
+  'Use `folders` action=list to see folders (with IDs and full paths), then pass its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.';
 
 /**
  * Resolve a rule's target folder (ID, well-known alias, nested path such as
@@ -128,12 +128,16 @@ const FOLDER_HINT =
  * @param {string} accessToken - Graph API access token
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
+ * @param {string} param - The rule parameter, e.g. `moveToFolder`
  * @returns {Promise<{ folderId?: string, warning?: string, nextStep?: string }>}
  */
-async function resolveRuleFolder(accessToken, folder, label) {
+async function resolveRuleFolder(accessToken, folder, label, param) {
+  // The resolver's steps name the rule parameter, which takes a path or an
+  // ID (#416, live F5).
+  const params = { path: param };
   const spec = looksLikeFolderId(folder)
-    ? { id: folder.trim() }
-    : { name: folder };
+    ? { id: folder.trim(), params }
+    : { name: folder, params };
   try {
     const resolved = await resolveFolder(accessToken, spec);
     return { folderId: resolved.id };
@@ -192,7 +196,8 @@ async function buildActions(args, accessToken) {
       const { folderId, warning, nextStep } = await resolveRuleFolder(
         accessToken,
         args[param],
-        label
+        label,
+        param
       );
       if (folderId) {
         actions[param] = folderId;
@@ -383,7 +388,7 @@ function hasAnyAction(args) {
  * refused before any write (#416).
  */
 const RULE_FOLDER_NEXT_STEP =
-  'Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or folderId.';
+  'Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder` or `copyToFolder`.';
 
 module.exports = {
   RULE_FOLDER_NEXT_STEP,

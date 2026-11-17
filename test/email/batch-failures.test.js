@@ -484,3 +484,39 @@ test('batch export: a failed message and a throttled attachment share the longes
   expect(text).toContain('asked to wait 3600 seconds');
   expect(text).not.toContain('asked to wait 120 seconds');
 });
+
+// Fifth live pass P7: an export by searchQuery where every message failed
+// dropped the note that the search stopped at its limit.
+test.each(['json', 'csv'])(
+  '%s: a search export where every message failed keeps the search-limit note (P7)',
+  async (format) => {
+    callGraphAPI.mockImplementation((_t, _m, endpoint, _b, params) => {
+      if (/\/messages$/.test(endpoint) && params?.$select === 'id') {
+        return Promise.resolve({
+          value: Array.from({ length: 25 }, (_, n) => ({ id: `AAMkS${n}` })),
+        });
+      }
+      if (/messages\/AAMkS/.test(endpoint)) {
+        return Promise.reject(graphError(500, 'InternalServerError'));
+      }
+      return Promise.resolve({ value: [] });
+    });
+    const result = await run('export', {
+      target: 'messages',
+      searchQuery: { from: 'uber.com' },
+      format,
+      outputDir,
+    });
+    const text = result.content[0].text;
+
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(
+      /^Couldn't export any of the 25 messages; no file was written\./
+    );
+    expect(text).toContain(
+      'The search stopped at 25 messages, the `searchQuery.maxResults` limit'
+    );
+    expect(text).not.toContain('\n>');
+    expect(countOf(text, 'Next step:')).toBe(1);
+  }
+);

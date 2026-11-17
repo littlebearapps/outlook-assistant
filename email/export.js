@@ -394,7 +394,8 @@ async function handleBatchExportEmails(args) {
           failed,
           mailbox,
           { outputDir, format, total: idsToExport.length },
-          emailIds.length
+          emailIds.length,
+          limitNote
         );
       }
 
@@ -466,7 +467,8 @@ async function handleBatchExportEmails(args) {
         failed,
         mailbox,
         { outputDir, format, total: results.length },
-        emailIds.length
+        emailIds.length,
+        limitNote
       );
     }
 
@@ -619,17 +621,29 @@ function exportFailuresStep(failed, mailbox) {
  * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
  * @param {number} requested - IDs the caller passed; past the 100-message
  *   cap the error says which were never tried (review)
+ * @param {string} [limitNote] - `batchLimitNote`'s note: a search that
+ *   stopped at `searchQuery.maxResults` still says so (P7)
  */
-function exportFailedError(failed, mailbox, meta, requested = 0) {
+function exportFailedError(
+  failed,
+  mailbox,
+  meta,
+  requested = 0,
+  limitNote = ''
+) {
   const summary =
     failed.length === 1
       ? "Couldn't export the message; no file was written"
       : `Couldn't export any of the ${failed.length} messages; no file was written`;
   const untried = requested - failed.length;
+  // The ID-cap note is said in its own words below; a search's note is
+  // kept, without its Markdown quote marker.
+  const searchNote =
+    requested === 0 ? limitNote.trim().replace(/^>\s*/, '') : '';
   const note =
     untried > 0
       ? `Only the first ${failed.length} of ${requested} requested messages were tried (limit 100 per call); the remaining ${untried} IDs need another call.`
-      : '';
+      : searchNote;
   return {
     ...batchFailureError(
       summary,

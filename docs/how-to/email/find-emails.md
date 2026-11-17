@@ -124,7 +124,7 @@ params:
 
 ### Searching Sent Items
 
-When searching Sent Items, use `to:` to filter by recipient (since you are the sender of all emails in Sent Items):
+When searching Sent Items, use `to:` to filter by recipient (since you are the sender of all emails in Sent Items). A `from` search there still runs, and the result adds a hint pointing at `to`:
 
 ```
 tool: search-emails

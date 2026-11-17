@@ -157,7 +157,8 @@ async function handleSearchEmails(args) {
       scopeLabel,
       verbosity,
       searchAllFolders,
-      requestedCount
+      requestedCount,
+      { sentItemsFrom: Boolean(from) && isSentItemsEndpoint(endpoint) }
     );
   } catch (error) {
     // Handle authentication errors
@@ -175,6 +176,22 @@ async function handleSearchEmails(args) {
     return toolError(`Error searching emails: ${error.message}`);
   }
 }
+
+/**
+ * Whether a resolved endpoint is a Sent Items folder (`sent`, `sentitems` or
+ * `Sent Items`, in any mailbox). A folder given by raw ID is not recognised:
+ * telling would take another request.
+ */
+function isSentItemsEndpoint(endpoint) {
+  return /\/mailFolders\/sentitems\/messages$/i.test(String(endpoint || ''));
+}
+
+/**
+ * Hint for a `from` search in Sent Items, where every message is from the
+ * mailbox itself, so the caller most likely meant the recipient. (#117)
+ */
+const SENT_ITEMS_FROM_HINT =
+  'Every message in Sent Items was sent from this mailbox, so `from` can only match its own name or address. To filter by recipient, use `to`';
 
 /**
  * Only date or boolean filters were given and the one request that applies
@@ -2358,6 +2375,9 @@ function buildNoResultsSuggestions(
  * @param {string} folder - Folder that was searched
  * @param {string} verbosity - Output verbosity level
  * @param {boolean} [searchAllFolders] - Whether the search spanned all folders
+ * @param {number} [requestedCount] - The `count` asked for
+ * @param {{sentItemsFrom?: boolean}} [options] - sentItemsFrom: a `from`
+ *   search in Sent Items, which gets a hint about `to` (#117)
  * @returns {object} - MCP response object
  */
 function formatSearchResults(
@@ -2365,7 +2385,8 @@ function formatSearchResults(
   folder,
   verbosity,
   searchAllFolders,
-  requestedCount
+  requestedCount,
+  { sentItemsFrom = false } = {}
 ) {
   // Advice to raise `count` is only useful below the maximum.
   const countAtMax = requestedCount >= MAX_COUNT;
@@ -2470,6 +2491,7 @@ function formatSearchResults(
         folder,
         countAtMax
       );
+      if (sentItemsFrom) suggestions.unshift(SENT_ITEMS_FROM_HINT);
 
       const bullets = suggestions.map((line) => `- ${line}`).join('\n');
       const text = `No emails found matching your filters in "${folder}"${filterDesc}.\n\n**Suggestions:**\n${bullets}`;
@@ -2551,6 +2573,8 @@ function formatSearchResults(
       searchNote += `\n\n> **Partial coverage**: matched locally within the ${scanned} most recent messages, hitting the ${limit} scan limit — older matches were not seen. Narrow with \`receivedAfter\`/\`receivedBefore\` to search further back.`;
     }
   }
+
+  if (sentItemsFrom) searchNote += `\n\n> **Hint**: ${SENT_ITEMS_FROM_HINT}.`;
 
   // Format results using shared formatter
   const formattedOutput = formatEmailList(

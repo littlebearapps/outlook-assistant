@@ -2886,3 +2886,124 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     expect(calls).toHaveLength(2);
   });
 });
+
+// #413 tenth pass, O2's other shape: the scan matched on its first page, then
+// a later page failed with fewer than `count` matches found. The scan's
+// matches came back alone; v3.14.2's date-only step read on. That step now
+// runs, and its matches are merged with the scan's (by ID, newest first, at
+// most `count`), under the failure's partial-coverage note.
+describe('a failed scan page with too few matches: the date/boolean step still runs (#413)', () => {
+  const TARGET = 'target@empresio.com';
+  /** 300 messages, one a day; `to` TARGET on `targets`, unread on `unread`. */
+  const box = (targets, unread = []) =>
+    Array.from({ length: 300 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: `Note ${i}`,
+        to: targets.includes(i) ? TARGET : 'me@live.com',
+        isRead: !unread.includes(i),
+      })
+    );
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
+  const desc = (list) => [...list].sort((x, y) => y - x).map((n) => `d${n}`);
+  const err500 = () => graphError(500, 'InternalServerError');
+  /** Fail page 2 of the scan (request 1, after the refused lambda). */
+  const scanPage2 = (more = {}) => ({
+    failPage: (n, params) =>
+      n === 1 && isScan(params) ? { page: 1, error: err500() } : null,
+    ...more,
+  });
+  const NOTE_500 =
+    '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)';
+
+  test('count 100: the step finds rows 51–100, merged with page 1’s matches', async () => {
+    const targets = [...range(295, 299), ...range(200, 249)];
+    const { result, text, ids, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 100 },
+      scanPage2(),
+      box(targets)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(targets)); // 55, no duplicates, newest first
+    expect(text).toContain(NOTE_500);
+    expect(result._meta.searchMetadata.incomplete).toBe(true);
+    expect(calls).toHaveLength(3); // lambda, scan, date-only step
+  });
+
+  test('count 10 with unreadOnly: the boolean step reaches unread mail deeper down, merged', async () => {
+    const targets = [298, 299, ...range(200, 207)];
+    const { result, text, ids } = await run(
+      { to: 'empresio', unreadOnly: true, receivedAfter: day(0), count: 10 },
+      scanPage2(),
+      box(targets, targets)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(targets));
+    expect(text).toContain(NOTE_500);
+  });
+
+  test('the merge is capped at `count`', async () => {
+    const targets = [298, 299, ...range(190, 207)];
+    const { ids } = await run(
+      { to: 'empresio', unreadOnly: true, receivedAfter: day(0), count: 10 },
+      scanPage2(),
+      box(targets, targets)
+    );
+
+    expect(ids).toEqual(desc(targets).slice(0, 10));
+  });
+
+  test('the step finds nothing new: the scan’s matches alone, with the failure note', async () => {
+    // Twelve newer unread non-targets fill the step's 10 rows.
+    const unread = [...range(288, 299), 259, 260];
+    const { result, text, ids } = await run(
+      { to: 'empresio', unreadOnly: true, receivedAfter: day(0), count: 10 },
+      scanPage2(),
+      box([259, 260], unread)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d260', 'd259']);
+    expect(text).toContain(NOTE_500);
+    expect(text).not.toContain('raise `count`');
+  });
+
+  test('every later request fails: the scan’s matches, without extra retries', async () => {
+    const { result, text, ids, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 100 },
+      scanPage2({ fail: (n) => (n >= 2 ? err500() : null) }),
+      box([...range(295, 299), ...range(200, 249)])
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(range(295, 299)));
+    expect(text).toContain(NOTE_500);
+    expect(calls.length).toBeLessThanOrEqual(4);
+  });
+
+  test('an outage from the first request still ends early', async () => {
+    const { result, text, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 100 },
+      { fail: () => err500() },
+      box(range(200, 249))
+    );
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('no request to Microsoft Graph succeeded');
+    expect(calls.length).toBeLessThanOrEqual(3);
+  });
+
+  test('control: the scan already found `count` matches, so nothing more is read', async () => {
+    const { ids, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 10 },
+      scanPage2(),
+      box(range(280, 299))
+    );
+
+    expect(ids).toEqual(desc(range(290, 299)));
+    expect(calls).toHaveLength(2);
+  });
+});

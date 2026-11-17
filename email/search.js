@@ -693,6 +693,41 @@ async function progressiveSearch(
   return result;
 }
 
+/**
+ * Whether the date/boolean-only step can read anything a local scan didn't.
+ * It runs only with a date or boolean filter, and not after a scan that read
+ * everything in scope. A scan that read the date window server-side and
+ * stopped at its limit already covered the newest `count` messages of that
+ * window: the step would re-read them and advise raising `count`, which
+ * can't reach older mail (#368). With a boolean filter it reads a narrower
+ * set, so it runs. A windowed scan a failed page stopped, or that Graph cut
+ * short, read the window's newest messages first: once it read `count` of
+ * them the step would only re-read them (S1r). Below `count` it is the only
+ * read of the rest, so it runs (#413 O2); its advice then leaves out raising
+ * `count` (`buildNoResultsSuggestions`).
+ * @param {object} scanState - The ladder's scan side-channel
+ * @param {object} filterTerms - Date and boolean filters
+ * @param {number} maxCount - Requested result count
+ * @returns {boolean}
+ */
+function dateStepReadsMore(scanState, filterTerms, maxCount) {
+  const hasBooleanFilters =
+    filterTerms.hasAttachments === true || filterTerms.unreadOnly === true;
+  const hasDateFilters = Boolean(
+    filterTerms.receivedAfter || filterTerms.receivedBefore
+  );
+  const windowScanCovers =
+    scanState.scanWindowRead &&
+    !hasBooleanFilters &&
+    scanState.candidatesScanned >= maxCount &&
+    (scanState.truncated || scanState.scanStopped || scanState.scanCutShort);
+  return (
+    (hasBooleanFilters || hasDateFilters) &&
+    !scanState.scanComplete &&
+    !windowScanCovers
+  );
+}
+
 /** The ladder itself; see progressiveSearch. */
 async function runSearchLadder(
   endpoint,
@@ -1236,7 +1271,18 @@ async function runSearchLadder(
             term === 'to' && Boolean(searchTerms.subject || searchTerms.query);
           const partial =
             fallback._searchInfo.truncated || fallback._searchInfo.scanStopped;
-          if (!(partial && moreSelectiveStepLeft)) {
+          // A scan a failed page stopped, or Graph cut short, with fewer
+          // matches than `count`: the date/boolean step may still read rows
+          // the scan didn't, as v3.14.2 did, so let it run and merge the two
+          // (#413 tenth pass).
+          const tooFewAfterStop =
+            Boolean(
+              fallback._searchInfo.scanStopped ||
+              fallback._searchInfo.scanCutShort
+            ) &&
+            (fallback.value || []).length < maxCount &&
+            dateStepReadsMore(scanState, filterTerms, maxCount);
+          if (!(partial && moreSelectiveStepLeft) && !tooFewAfterStop) {
             return fallback;
           }
           scanState.pendingScan = {
@@ -1266,25 +1312,7 @@ async function runSearchLadder(
     filterTerms.hasAttachments === true || filterTerms.unreadOnly === true;
   const hasDateFilters =
     filterTerms.receivedAfter || filterTerms.receivedBefore;
-  // A scan that read the date window server-side and stopped at its limit
-  // already covered the newest `count` messages of that window: this step
-  // would re-read them and advise raising `count`, which can't reach older
-  // mail (#368). With a boolean filter it reads a narrower set, so it runs.
-  // A windowed scan a failed page stopped, or that Graph cut short, read the
-  // window's newest messages first: once it read `count` of them this step
-  // would only re-read them (S1r). Below `count` it is the only read of the
-  // rest, so it runs (#413 O2); its advice then leaves out raising `count`
-  // (`buildNoResultsSuggestions`).
-  const windowScanCovers =
-    scanState.scanWindowRead &&
-    !hasBooleanFilters &&
-    scanState.candidatesScanned >= maxCount &&
-    (scanState.truncated || scanState.scanStopped || scanState.scanCutShort);
-  if (
-    (hasBooleanFilters || hasDateFilters) &&
-    !scanState.scanComplete &&
-    !windowScanCovers
-  ) {
+  if (dateStepReadsMore(scanState, filterTerms, maxCount)) {
     try {
       log.debug('Attempting search with only boolean/date filters');
       searchAttempts.push('boolean-filters-only');

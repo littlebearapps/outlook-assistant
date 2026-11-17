@@ -746,27 +746,79 @@ describe('stripHtml drops non-content markup (#414)', () => {
 
   // Live F3: a <style> block between a </td> and the next table took
   // the only separator with it, joining "Contact Support" and the text after.
-  it('a removed block between tags leaves a line break, not glued text', () => {
+  // Cells and blocks now end with a separator themselves, so a removed block
+  // adds nothing (review).
+  it('table cells and blocks keep their text apart, with or without a removed block', () => {
     expect(
       stripHtml(
         '<table><tr><td>Contact Support</td></tr></table><style>.x{display:none}</style><table><tr><td><span>xid880bf970</span></td></tr></table>'
       )
-    ).toBe('Contact Support\nxid880bf970');
+    ).toBe('Contact Support\n\nxid880bf970');
+    expect(stripHtml('<td>Total</td><td>$12.50</td>')).toBe('Total $12.50');
     expect(stripHtml('<td>Total</td><!-- spacer --><td>$12.50</td>')).toBe(
-      'Total\n$12.50'
+      'Total $12.50'
     );
-    expect(stripHtml('<b>Order</b><script>t()</script>42')).toBe('Order\n42');
-    expect(stripHtml('Order<head><title>x</title></head><p>42</p>')).toBe(
-      'Order\n42'
-    );
+    expect(stripHtml('<TH>Item</TH ><th>Price</th>')).toBe('Item Price');
+    expect(
+      stripHtml(
+        '<table><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table><p>After</p>'
+      )
+    ).toBe('A 1\nB 2\n\nAfter');
   });
 
-  it('a removed block between two runs of text keeps them together, as browsers do', () => {
+  it.each([
+    ['tr', '<tr><td>One</td></tr><tr><td>Two</td></tr>', 'One\nTwo'],
+    ['li', '<ul><li>One</li><li>Two</li></ul>Next', 'One\nTwo\n\nNext'],
+    ['ol', '<ol><li>One</li></ol>Next', 'One\n\nNext'],
+    ['div', '<div>One</div><div>Two</div>', 'One\nTwo'],
+    ['h1', '<h1>Title</h1>Body', 'Title\nBody'],
+    ['h6', '<H6>Small</H6>Body', 'Small\nBody'],
+    ['blockquote', '<blockquote>Quoted</blockquote>Reply', 'Quoted\nReply'],
+    ['table', '<table><tr><td>Cell</td></tr></table>Text', 'Cell\n\nText'],
+  ])('</%s> ends a line', (_tag, html, text) => {
+    expect(stripHtml(html)).toBe(text);
+  });
+
+  it('a removed block between two runs of text adds nothing, as browsers show it', () => {
+    expect(stripHtml('<span>Hel</span><!-- x --><span>lo</span>')).toBe(
+      'Hello'
+    );
     expect(stripHtml('Hel<!-- x -->lo <span>a</span>')).toBe('Hello a');
+    expect(stripHtml('<b>Order</b><script>t()</script>42')).toBe('Order42');
     // Whitespace already there: no extra line.
     expect(stripHtml('<p>One</p>\n<style>.a{}</style>\n<p>Two</p>')).toBe(
       'One\n\nTwo'
     );
+  });
+
+  it('nested blocks keep at most one blank line (#370 tidy)', () => {
+    expect(
+      stripHtml(
+        '<div><div><div><p>One</p></div></div></div><div><div><p>Two</p></div></div>'
+      )
+    ).toBe('One\n\nTwo');
+  });
+
+  it('a cell at the end of a line leaves no trailing space', () => {
+    expect(
+      stripHtml('<tr><td>A</td><td>1</td></tr>\n<tr><td>B</td></tr>')
+    ).toBe('A 1\nB');
+    // A row end the source already breaks: no blank line between rows.
+    expect(
+      stripHtml(
+        '<table>\r\n<tr><td>A</td></tr>  \r\n<tr><td>B</td></tr>\n</table>'
+      )
+    ).toBe('A\nB');
+  });
+
+  it('closing tags followed by long space runs stay linear', () => {
+    const make = (n) => `${`</tr>${' '.repeat(50)}`}x`.repeat(n);
+    const t0 = performance.now();
+    stripHtml(make(20000));
+    const tSmall = Math.max(performance.now() - t0, 1);
+    const t1 = performance.now();
+    stripHtml(make(160000));
+    expect((performance.now() - t1) / tSmall).toBeLessThan(24);
   });
 
   it('a comment closed with "--!>" ends there, as in browsers', () => {

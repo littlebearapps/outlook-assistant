@@ -638,8 +638,6 @@ function forwardFinder(text) {
  *   with their content, a self-closing slash ignored (none is a void
  *   element). One with no closing tag loses only its opening tag;
  *   a `<head>` with no `</head>` ends at `<body`.
- * A removed block with a tag on either side leaves a line break, so the
- * text around it doesn't join.
  * Downlevel-revealed content (`<![if !mso]>…<![endif]>`,
  * `<!--[if !mso]><!-->…<!--<![endif]-->`) is shown by every other client,
  * so it is kept: its markers are ordinary tags to `removeTags`.
@@ -695,7 +693,6 @@ function removeHiddenMarkup(html) {
   };
 
   let out = '';
-  let last = ''; // the last character of `out`
   let copied = 0;
   let pos = 0;
   for (;;) {
@@ -716,20 +713,6 @@ function removeHiddenMarkup(html) {
       continue;
     }
     out += html.slice(copied, lt);
-    if (lt > copied) last = html[lt - 1];
-    // A block that sat between tags (`</td><style>…</style><table>`) was
-    // the only thing parting the text either side of it: leave a line
-    // break, which the whitespace tidy collapses (live F3). Between two
-    // runs of text (`Hel<!-- x -->lo`), or next to whitespace or either end,
-    // nothing is added.
-    // (`last` is tracked, not read back from `out`: indexing a string built
-    // by `+=` flattens it each time, which would make the scan quadratic.)
-    const next = html[end];
-    const touchesTag = last === '>' || next === '<';
-    if (touchesTag && last && next && !/\s/.test(last) && !/\s/.test(next)) {
-      out += '\n';
-      last = '\n';
-    }
     copied = pos = end;
   }
   return out + html.slice(copied);
@@ -762,12 +745,48 @@ function decodeEntity(entity, name, hex, dec) {
 function stripHtml(html) {
   if (!html) return '';
   return cleanBodyText(
-    removeTags(
-      removeHiddenMarkup(html)
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/p>/gi, '\n\n')
-    ).replace(HTML_ENTITY_RE, decodeEntity)
+    trimLineEnds(
+      removeTags(
+        removeHiddenMarkup(html)
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/p>/gi, '\n\n')
+          .replace(CELL_END_RE, ' ')
+          .replace(BLOCK_END_RE, '\n')
+      ).replace(HTML_ENTITY_RE, decodeEntity)
+    )
   ).trim();
+}
+
+/**
+ * Closing tags that end a table cell (a space) or a block (a line break), so
+ * text in neighbouring cells and blocks doesn't join: "Total</td><td>$12.50"
+ * reads "Total $12.50", with or without a removed comment or style block
+ * between them (#414, live F3).
+ */
+const CELL_END_RE = /<\/t[dh]\s*>/gi;
+// Not when the source already breaks the line there (the usual
+// `</tr>\n<tr>`): that would put a blank line between every row. The
+// lookahead reads only the spaces after one tag, so this stays linear.
+const BLOCK_END_RE =
+  /<\/(?:tr|li|div|h[1-6]|table|ul|ol|blockquote)\s*>(?![ \t]*\r?\n)/gi;
+
+/**
+ * Removes spaces and tabs at the end of each line (a cell separator before
+ * a row's end, or source indentation), in one linear pass.
+ * @param {string} text
+ * @returns {string}
+ */
+function trimLineEnds(text) {
+  const lines = text.split('\n');
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    let end = line.length;
+    // A CRLF line: the CR goes too (cleanBodyText makes every break '\n').
+    if (line[end - 1] === '\r') end--;
+    while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
+    if (end < line.length) lines[n] = line.slice(0, end);
+  }
+  return lines.join('\n');
 }
 
 // Invisible characters mailers use as padding (F-16, #370): soft hyphen,

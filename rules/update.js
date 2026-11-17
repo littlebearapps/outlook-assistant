@@ -13,9 +13,8 @@ const {
 } = require('./rule-builder');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const {
-  storedSequence,
-  RENUMBER_NOTE,
-  CHECK_ORDER,
+  readBackSequence,
+  describeSequence,
   DRY_RUN_SEQUENCE_NOTE,
 } = require('./sequence');
 
@@ -150,6 +149,15 @@ async function handleUpdateRule(args) {
       patch
     );
 
+    // Report what Exchange stored, read back from the rule list, never the
+    // number we asked for (#372). Only when the sequence was changed.
+    const sequenceReport = patch.sequence
+      ? describeSequence(
+          await readBackSequence(accessToken, resolvedId, updated),
+          patch.sequence
+        )
+      : null;
+
     const changedFields = Object.keys(patch)
       .map((k) => {
         if (k === 'displayName') {
@@ -163,14 +171,9 @@ async function handleUpdateRule(args) {
           return `isEnabled: ${currentRule.isEnabled} → ${patch.isEnabled}`;
         }
         if (k === 'sequence') {
-          // Report what Exchange stored, never the number we asked for (#372)
-          const stored = storedSequence(updated);
-          if (stored === null) {
-            return `sequence: ${currentRule.sequence} → not confirmed (requested ${patch.sequence})`;
-          }
-          return stored === patch.sequence
-            ? `sequence: ${currentRule.sequence} → ${stored}`
-            : `sequence: ${currentRule.sequence} → ${stored} (requested ${patch.sequence}; Exchange renumbers rules)`;
+          return sequenceReport.number
+            ? `sequence: ${currentRule.sequence} → ${sequenceReport.number}`
+            : `sequence: ${currentRule.sequence} → not confirmed (requested ${patch.sequence})`;
         }
         if (k === 'conditions') return 'conditions updated';
         if (k === 'actions') return 'actions updated';
@@ -180,9 +183,7 @@ async function handleUpdateRule(args) {
       .join(', ');
 
     let text = `Successfully updated rule "${currentRule.displayName}": ${changedFields}.`;
-    if (patch.sequence && storedSequence(updated) === null) {
-      text += ` ${RENUMBER_NOTE} ${CHECK_ORDER}`;
-    }
+    if (sequenceReport) text += sequenceReport.note;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
       (w) => !w.includes('replaced (not merged)')

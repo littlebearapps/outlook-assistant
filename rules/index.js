@@ -9,7 +9,7 @@ const { ensureAuthenticated } = require('../auth');
 const { checkRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
-const { storedSequence, RENUMBER_NOTE, CHECK_ORDER } = require('./sequence');
+const { pickStoredSequence, describeSequence } = require('./sequence');
 
 /**
  * Delete rule handler
@@ -113,13 +113,9 @@ async function handleEditRuleSequence(args) {
     // The listing is read after the PATCH, so its number for this rule is
     // the one to report; the PATCH response is the fallback (#372).
     let order = '';
-    let listed = false;
-    let stored = storedSequence(patched);
+    let after = null;
     try {
-      const after = await getInboxRules(accessToken);
-      const self = after.find((r) => r.id === rule.id);
-      stored = storedSequence(self) ?? stored;
-      listed = true;
+      after = await getInboxRules(accessToken);
       const before = new Map(rules.map((r) => [r.id, r.sequence]));
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
@@ -139,16 +135,16 @@ async function handleEditRuleSequence(args) {
         "\n\nCouldn't list the rules afterwards, so other rules may have been renumbered by Exchange. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
     }
 
-    // Report what Exchange stored, never the number we asked for (#372)
-    let summary;
-    if (stored === null) {
-      // A failed listing already says to run action=list
-      summary = `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number. ${RENUMBER_NOTE}${listed ? ` ${CHECK_ORDER}` : ''}`;
-    } else if (stored !== sequence) {
-      summary = `Successfully updated the sequence of rule "${ruleName}": Exchange stored it at sequence ${stored} (requested ${sequence}; Exchange renumbers rules).`;
-    } else {
-      summary = `Successfully updated the sequence of rule "${ruleName}" to ${stored}.`;
-    }
+    // Report what Exchange stored, never the number we asked for (#372).
+    // A failed listing already says to run action=list.
+    const { number, note } = describeSequence(
+      pickStoredSequence(after, rule.id, patched),
+      sequence,
+      { checkOrder: after !== null }
+    );
+    const summary = number
+      ? `Successfully updated the sequence of rule "${ruleName}" to ${number}.${note}`
+      : `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [

@@ -15,9 +15,8 @@ const {
 } = require('./rule-builder');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const {
-  storedSequence,
-  RENUMBER_NOTE,
-  CHECK_ORDER,
+  readBackSequence,
+  describeSequence,
   DRY_RUN_SEQUENCE_NOTE,
 } = require('./sequence');
 
@@ -134,16 +133,15 @@ async function handleCreateRule(args) {
       // F-43: include the rule ID. update/delete accept ruleName so this
       // is workable, but ID is more reliable when names contain unicode
       // or duplicates exist.
-      // Report what Exchange stored, never the number we asked for (#372)
-      const stored = storedSequence(response);
-      let created;
-      if (stored === null) {
-        created = `Successfully created rule "${name}". ${RENUMBER_NOTE} ${CHECK_ORDER}`;
-      } else if (sequence && stored !== ruleSequence) {
-        created = `Successfully created rule "${name}" with sequence ${stored} (requested ${ruleSequence}; Exchange renumbers rules).`;
-      } else {
-        created = `Successfully created rule "${name}" with sequence ${stored}.`;
-      }
+      // Report what Exchange stored, read back from the rule list, never
+      // the number we asked for (#372). An automatic number isn't quoted.
+      const { number, note } = describeSequence(
+        await readBackSequence(accessToken, response.id, response),
+        sequence ? ruleSequence : undefined
+      );
+      const created = number
+        ? `Successfully created rule "${name}" with sequence ${number}.${note}`
+        : `Successfully created rule "${name}".${note}`;
       let text = `${created}\n\n**ID**: ${response.id}`;
       if (allWarnings.length > 0) {
         text += `\n\nNotes:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;

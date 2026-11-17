@@ -19,6 +19,10 @@ const {
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 
+/** Dry-run notes only, left out of a real update's result (#376). */
+const CONDITIONS_REPLACED = 'Conditions replaced (not merged).';
+const ACTIONS_REPLACED = 'Actions replaced (not merged).';
+
 /** A 400 on a rule write: Graph refused the rule's shape (#408). */
 const RULE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
@@ -101,7 +105,7 @@ async function handleUpdateRule(args) {
       patch.conditions = conditions;
       // Shown only in the dry-run preview, so it no longer says to use one
       // (#376); a real update leaves these notes out.
-      allWarnings.push('Conditions replaced (not merged).');
+      allWarnings.push(CONDITIONS_REPLACED);
     }
     allWarnings.push(...condWarnings);
 
@@ -114,13 +118,14 @@ async function handleUpdateRule(args) {
     } = await buildActions(args, accessToken);
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
-      allWarnings.push('Actions replaced (not merged).');
+      allWarnings.push(ACTIONS_REPLACED);
     }
     allWarnings.push(...actWarnings);
 
     // Check for fatal folder-not-found
-    const folderNotFound = actWarnings.some((w) => w.includes('not found'));
-    if (folderNotFound && Object.keys(actions).length === 0) {
+    // Decided by the folders that failed, never by warning text: a 400
+    // reads "isn't a valid folder ID", not "not found" (P5 review).
+    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
       return toolError(folderErrors.join('\n'), {
         nextStep: ruleFolderNextStep(failedFolderParams),
       });
@@ -216,7 +221,7 @@ async function handleUpdateRule(args) {
     if (sequenceReport) text += sequenceReport.note;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
-      (w) => !w.includes('replaced (not merged)')
+      (w) => w !== CONDITIONS_REPLACED && w !== ACTIONS_REPLACED
     );
     if (relevantWarnings.length > 0) {
       text += `\n\nNotes:\n${relevantWarnings.map((w) => `- ${w}`).join('\n')}`;

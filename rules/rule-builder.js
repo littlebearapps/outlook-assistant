@@ -152,7 +152,8 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
     // The resolver's own next step (#416), kept apart from the message so a
     // refused rule can show one step of its own.
     const nextStep = (own && error.nextStep) || folderHint(param);
-    if (own && message.includes('ambiguous')) {
+    // Decided by the resolver's kind of refusal, not its wording (review).
+    if (own && error.stepKind === 'ambiguous') {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
         nextStep,
@@ -169,11 +170,8 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
         nextStep,
       };
     }
-    if (
-      own &&
-      (message.includes('not found') ||
-        message.startsWith('Invalid folder path'))
-    ) {
+    // Not found, or a name or path it can't use (an empty segment).
+    if (own && (error.stepKind === 'list' || error.stepKind === 'pathOrId')) {
       // The resolver's own reason follows when it adds something (an empty
       // path segment), not a second "not found".
       const plainNotFound = /^Folder ".*" not found\.$/s.test(message);

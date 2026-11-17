@@ -1,4 +1,7 @@
 const { ownError } = require('../../utils/graph-failure');
+/** A resolver refusal as `folder/resolve.js` makes it: an own error with its kind. */
+const resolverError = (kind, message, options) =>
+  Object.assign(ownError(message, options), { stepKind: kind });
 const {
   parseCommaSeparated,
   formatRecipientObjects,
@@ -230,7 +233,7 @@ describe('buildActions', () => {
       path: 'Triage/Delete',
     });
 
-    const { actions, warnings } = await buildActions(
+    const { actions, warnings, folderErrors } = await buildActions(
       { moveToFolder: 'Triage/Delete' },
       mockToken
     );
@@ -240,7 +243,8 @@ describe('buildActions', () => {
       params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('nested-id');
-    expect(warnings.filter((w) => w.includes('not found'))).toHaveLength(0);
+    expect(folderErrors).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 
   it('should resolve a well-known alias such as archive', async () => {
@@ -305,7 +309,10 @@ describe('buildActions', () => {
 
   it('should warn and add no action when moveToFolder is not found', async () => {
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Triage/Nope" not found. Use `folders` action=list…')
+      resolverError(
+        'list',
+        'Folder "Triage/Nope" not found. Use `folders` action=list…'
+      )
     );
 
     const { actions, warnings } = await buildActions(
@@ -340,7 +347,10 @@ describe('buildActions', () => {
 
   it('should report an invalid folder path as not found, with the reason', async () => {
     resolveFolder.mockRejectedValue(
-      ownError('Invalid folder path "Triage//Delete": empty path segment.')
+      resolverError(
+        'pathOrId',
+        'Invalid folder path "Triage//Delete": empty path segment.'
+      )
     );
 
     const { actions, warnings } = await buildActions(
@@ -362,17 +372,16 @@ describe('buildActions', () => {
       )
     );
 
-    const { actions, warnings, folderErrors } = await buildActions(
-      { copyToFolder: FOLDER_ID },
-      mockToken
-    );
+    const { actions, warnings, folderErrors, failedFolderParams } =
+      await buildActions({ copyToFolder: FOLDER_ID }, mockToken);
 
     expect(actions.copyToFolder).toBeUndefined();
     expect(warnings).toHaveLength(1);
     expect(folderErrors).toEqual([
       `Copy-to folder "${FOLDER_ID}" isn't a valid folder ID (400 ErrorInvalidIdMalformed).`,
     ]);
-    expect(warnings[0]).not.toContain('not found');
+    // The failure is reported structurally, whatever the wording (review).
+    expect(failedFolderParams).toEqual(['copyToFolder']);
     expect(warnings[0]).not.toContain('secret body text');
   });
 
@@ -411,7 +420,7 @@ describe('buildActions', () => {
 
   it("should keep the resolver's not-found guidance without repeating it", async () => {
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Nope" not found.', {
+      resolverError('list', 'Folder "Nope" not found.', {
         nextStep:
           'Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.',
       })
@@ -432,7 +441,8 @@ describe('buildActions', () => {
 
   it('should warn with the candidates when the folder name is ambiguous', async () => {
     resolveFolder.mockRejectedValue(
-      ownError(
+      resolverError(
+        'ambiguous',
         'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)'
       )
     );
@@ -443,7 +453,6 @@ describe('buildActions', () => {
     );
 
     expect(actions.moveToFolder).toBeUndefined();
-    // "not found" keeps create/update treating it as fatal when it is the only action.
     expect(warnings[0]).toContain('Target folder "Delete" not found');
     expect(warnings[0]).toContain('Triage/Delete');
   });

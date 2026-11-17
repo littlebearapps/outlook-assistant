@@ -1,4 +1,7 @@
 const { ownError } = require('../../utils/graph-failure');
+/** A resolver refusal as `folder/resolve.js` makes it: an own error with its kind. */
+const resolverError = (kind, message, options) =>
+  Object.assign(ownError(message, options), { stepKind: kind });
 const { handleListRules } = require('../../rules/list');
 const handleCreateRule = require('../../rules/create');
 const handleUpdateRule = require('../../rules/update');
@@ -395,7 +398,7 @@ describe('handleCreateRule', () => {
   it('should handle target folder not found', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: [] });
     resolveFolder.mockRejectedValue(
-      ownError('Folder "NonExistent" not found.')
+      resolverError('list', 'Folder "NonExistent" not found.')
     );
 
     const result = await handleCreateRule({
@@ -415,7 +418,7 @@ describe('handleCreateRule', () => {
   it('a missing folder reads as one line and one next step (#416 review)', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: [] });
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Nope" not found.', {
+      resolverError('list', 'Folder "Nope" not found.', {
         nextStep: 'Use `folders` action=list to see folders.',
       })
     );
@@ -434,7 +437,9 @@ describe('handleCreateRule', () => {
 
   it('the folder step names only the folder parameters that failed (N4)', async () => {
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Nope" not found.', { nextStep: 'List folders.' })
+      resolverError('list', 'Folder "Nope" not found.', {
+        nextStep: 'List folders.',
+      })
     );
 
     callGraphAPI.mockResolvedValueOnce({ value: [] });
@@ -464,7 +469,7 @@ describe('handleCreateRule', () => {
     callGraphAPI.mockResolvedValueOnce({ value: [] });
     callGraphAPI.mockResolvedValueOnce({ id: 'rule-1', sequence: 100 });
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Nope" not found.', {
+      resolverError('list', 'Folder "Nope" not found.', {
         nextStep: 'Use `folders` action=list to see folders.',
       })
     );
@@ -506,7 +511,10 @@ describe('handleCreateRule', () => {
 
   it('should not create a rule when the only folder is ambiguous', async () => {
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Delete" is ambiguous — 2 folders match:')
+      resolverError(
+        'ambiguous',
+        'Folder "Delete" is ambiguous — 2 folders match:'
+      )
     );
 
     const result = await handleCreateRule({
@@ -569,7 +577,9 @@ describe('handleUpdateRule', () => {
   it('refuses a folder it cannot find, with a next step and no PATCH (#416)', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
     resolveFolder.mockRejectedValue(
-      ownError('Folder "Nope" not found.', { nextStep: 'List folders.' })
+      resolverError('list', 'Folder "Nope" not found.', {
+        nextStep: 'List folders.',
+      })
     );
 
     const result = await handleUpdateRule({
@@ -1016,5 +1026,98 @@ describe('handleDeleteRule', () => {
       /^Error deleting rule \(500 InternalServerError\)\.\n\nNext step: /
     );
     expect(result.content[0].text).not.toContain('secret body text');
+  });
+});
+
+// Wave K review (BLOCKER): the fatal-folder check matched "not found" in the
+// warning text, so a 400 "isn't a valid folder ID" slipped past it: create
+// POSTed a rule with no actions, update PATCHed conditions and dropped the
+// move, and an update with only the bad ID said "No changes specified".
+describe('a folder ID Graph refuses stops create and update (#416, P5 review)', () => {
+  const FOLDER_ID = `AAMkAGI2${'Tg'.repeat(40)}AAA=`;
+  const graphFailure = (status, code) =>
+    Object.assign(new Error(`API call failed with status ${status}: {}`), {
+      status,
+      graphCode: code,
+    });
+  // As the resolver gives them now (P4), and as a raw Graph failure.
+  const REFUSALS = [
+    [
+      '400, from the resolver',
+      () =>
+        ownError(
+          `"${FOLDER_ID}" isn't a valid folder ID (400 ErrorInvalidIdMalformed).`,
+          {
+            nextStep: 'The folder ID in `moveToFolder` may be stale.',
+            status: 400,
+            graphCode: 'ErrorInvalidIdMalformed',
+          }
+        ),
+    ],
+    [
+      '404, from the resolver',
+      () =>
+        ownError(`Folder "${FOLDER_ID}" not found (404 ErrorItemNotFound).`, {
+          nextStep: 'The folder ID in `moveToFolder` may be stale.',
+          status: 404,
+          graphCode: 'ErrorItemNotFound',
+        }),
+    ],
+    ['400, raw', () => graphFailure(400, 'ErrorInvalidIdMalformed')],
+    ['404, raw', () => graphFailure(404, 'ErrorItemNotFound')],
+  ];
+  const writes = () =>
+    callGraphAPI.mock.calls.filter((c) => c[1] === 'POST' || c[1] === 'PATCH');
+  const expectRefused = (result) => {
+    const text = result.content[0].text;
+    expect(result.isError).toBe(true);
+    expect(text).toContain(`Target folder "${FOLDER_ID}"`);
+    expect(text).toContain('\n\nNext step: Nothing was saved.');
+    expect(text).not.toContain('No changes specified');
+    expect(writes()).toEqual([]);
+  };
+
+  describe.each(REFUSALS)('%s', (_n, make) => {
+    beforeEach(() => {
+      callGraphAPI.mockReset();
+      callGraphAPI.mockResolvedValue({ value: mockRules });
+      resolveFolder.mockReset();
+      resolveFolder.mockRejectedValue(make());
+    });
+
+    it.each([false, true])('create (dryRun %s)', async (dryRun) => {
+      const result = await handleCreateRule({
+        name: 'Move Rule',
+        fromAddresses: 'user@example.com',
+        moveToFolder: FOLDER_ID,
+        dryRun,
+      });
+      expectRefused(result);
+    });
+
+    it.each([false, true])(
+      'update with new conditions (dryRun %s)',
+      async (dryRun) => {
+        const result = await handleUpdateRule({
+          ruleName: 'Move newsletters',
+          subjectContains: 'weekly',
+          moveToFolder: FOLDER_ID,
+          dryRun,
+        });
+        expectRefused(result);
+      }
+    );
+
+    it.each([false, true])(
+      'update with only the folder (dryRun %s)',
+      async (dryRun) => {
+        const result = await handleUpdateRule({
+          ruleName: 'Move newsletters',
+          moveToFolder: FOLDER_ID,
+          dryRun,
+        });
+        expectRefused(result);
+      }
+    );
   });
 });

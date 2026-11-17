@@ -3,7 +3,11 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit, formatRuleDryRunPreview } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  formatRuleDryRunPreview,
+} = require('../utils/safety');
 const { getInboxRules } = require('./list');
 const {
   buildConditions,
@@ -44,6 +48,13 @@ async function handleUpdateRule(args) {
   });
   if (recipientError) return recipientError;
 
+  // A blocked or used-up limit refuses before any Graph read (#376); dry
+  // runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('manage-rules');
+    if (limitError) return limitError;
+  }
+
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -61,7 +72,10 @@ async function handleUpdateRule(args) {
     }
 
     if (!currentRule) {
-      return toolError(`Rule "${ruleName || ruleId}" not found.`);
+      return toolError(`Rule "${ruleName || ruleId}" not found.`, {
+        nextStep:
+          'Run `manage-rules` action=list to see the rules, their exact names and IDs.',
+      });
     }
 
     // Build PATCH payload — only include fields the user provided
@@ -76,9 +90,9 @@ async function handleUpdateRule(args) {
     const { conditions, warnings: condWarnings } = buildConditions(args);
     if (Object.keys(conditions).length > 0) {
       patch.conditions = conditions;
-      allWarnings.push(
-        'Conditions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      // Shown only in the dry-run preview, so it no longer says to use one
+      // (#376); a real update leaves these notes out.
+      allWarnings.push('Conditions replaced (not merged).');
     }
     allWarnings.push(...condWarnings);
 
@@ -89,9 +103,7 @@ async function handleUpdateRule(args) {
     );
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
-      allWarnings.push(
-        'Actions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      allWarnings.push('Actions replaced (not merged).');
     }
     allWarnings.push(...actWarnings);
 

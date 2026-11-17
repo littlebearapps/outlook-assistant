@@ -6,10 +6,16 @@ const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit } = require('../utils/safety');
+const { checkRateLimit, peekRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { pickStoredSequence, describeSequence } = require('./sequence');
+const { classifyFailure } = require('../utils/graph-failure');
+const { log } = require('../utils/logger');
+
+/** Next step for a rule that isn't there (#376). */
+const LIST_RULES_STEP =
+  'Run `manage-rules` action=list to see the rules, their exact names and IDs.';
 
 /**
  * Delete rule handler
@@ -23,22 +29,49 @@ async function handleDeleteRule(args) {
     return toolError('Either ruleName or ruleId is required.');
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
 
-    let resolvedId = ruleId;
-    let displayName = ruleId;
-
-    // Resolve name to ID if needed
-    if (!resolvedId && ruleName) {
-      const rules = await getInboxRules(accessToken);
-      const rule = rules.find((r) => r.displayName === ruleName);
-      if (!rule) {
-        return toolError(`Rule with name "${ruleName}" not found.`);
+    // Find the rule by ID or name, so the reply names it (#376) and an
+    // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
+    // the list, so if listing fails (not for sign-in or access) the delete
+    // goes ahead by ID, as it did before.
+    let rules = null;
+    try {
+      rules = await getInboxRules(accessToken);
+    } catch (listError) {
+      if (
+        !ruleId ||
+        listError.message === 'Authentication required' ||
+        classifyFailure(listError) !== 'failure'
+      ) {
+        throw listError;
       }
-      resolvedId = rule.id;
-      displayName = ruleName;
+      log.debug('Listing rules failed; deleting by ID without the name');
     }
+    let rule = { id: ruleId };
+    if (rules) {
+      rule = ruleId
+        ? rules.find((r) => r.id === ruleId)
+        : rules.find((r) => r.displayName === ruleName);
+    }
+    if (!rule) {
+      return ruleId
+        ? toolError(`Rule with ID "${ruleId}" not found.`, {
+            nextStep: LIST_RULES_STEP,
+          })
+        : toolError(`Rule with name "${ruleName}" not found.`, {
+            nextStep: LIST_RULES_STEP,
+          });
+    }
+    const resolvedId = rule.id;
+    const deletedLabel = rule.displayName
+      ? `rule "${rule.displayName}"`
+      : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
     // use up a slot (#279)
@@ -55,7 +88,7 @@ async function handleDeleteRule(args) {
       content: [
         {
           type: 'text',
-          text: `Successfully deleted rule "${displayName}".`,
+          text: `Successfully deleted ${deletedLabel}.`,
         },
       ],
     };
@@ -87,13 +120,19 @@ async function handleEditRuleSequence(args) {
     );
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
 
     const rule = rules.find((r) => r.displayName === ruleName);
     if (!rule) {
-      return toolError(`Rule with name "${ruleName}" not found.`);
+      return toolError(`Rule with name "${ruleName}" not found.`, {
+        nextStep: LIST_RULES_STEP,
+      });
     }
 
     // Reordering is a write, so it shares the manage-rules limit (#273)

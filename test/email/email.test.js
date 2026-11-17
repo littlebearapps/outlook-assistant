@@ -133,7 +133,25 @@ describe('handleMarkAsRead', () => {
 
   it('should require email ID', async () => {
     const result = await handleMarkAsRead({});
-    expect(result.content[0].text).toBe('Email ID is required.');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^Email ID is required\./);
+    // #376: say which parameter to use instead of stopping there.
+    expect(result.content[0].text).toMatch(/Next step: Pass `id`/);
+    expect(result.content[0].text).toMatch(/flag, unflag and complete/);
+  });
+
+  it('update-email mark-read with ids says mark-read takes one id (#376)', async () => {
+    const { TOOLS } = require('../../tools');
+    const tool = TOOLS.find((t) => t.name === 'update-email');
+    for (const action of ['mark-read', 'mark-unread']) {
+      const result = await tool.handler({ action, ids: ['a', 'b'] });
+      expect(result.isError).toBe(true);
+      const text = result.content[0].text;
+      expect(text).toContain(`${action} takes one message \`id\`, not \`ids\``);
+      expect(text).toMatch(/Next step: Pass `id`/);
+      expect(text).toMatch(/flag, unflag and complete/);
+    }
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should handle invalid mailbox error', async () => {
@@ -537,7 +555,7 @@ describe('handleListAttachments', () => {
 
     const result = await handleListAttachments({ messageId: 'msg-1' });
 
-    expect(result.content[0].text).toContain('2 attachment(s)');
+    expect(result.content[0].text).toContain('Found 2 attachments:');
     expect(result.content[0].text).toContain('report.pdf');
     expect(result.content[0].text).toContain('[inline]');
   });
@@ -751,6 +769,41 @@ describe('handleListEmailsDelta', () => {
     expect(result._meta.syncType).toBe('incremental');
     expect(result._meta.changesSummary.updated).toBe(1);
     expect(result._meta.changesSummary.deleted).toBe(1);
+  });
+
+  it('labels removals honestly and says what updated counts (#376)', async () => {
+    callGraphAPI.mockResolvedValue({
+      value: [
+        { id: 'msg-3', subject: 'New', receivedDateTime: '2024-01-16' },
+        { id: 'msg-4', '@removed': { reason: 'deleted' } },
+      ],
+      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=def',
+    });
+
+    const result = await handleListEmailsDelta({
+      deltaToken: 'https://graph.microsoft.com/delta?token=abc',
+    });
+    const text = result.content[0].text;
+
+    // A message moved to another folder also comes back as @removed.
+    expect(text).not.toMatch(/Deleted Items|\| Deleted \|/);
+    expect(text).toContain(
+      '### Removed from this folder (moved or deleted): 1'
+    );
+    expect(text).toContain('| Removed (moved or deleted) | 1 |');
+    expect(text).toMatch(
+      /New and changed messages both count as Created\/Updated \(`_meta\.changesSummary\.updated`\)/
+    );
+  });
+
+  it('documents the changesSummary counts in the deltaMode description (#376)', () => {
+    const { TOOLS } = require('../../tools');
+    const tool = TOOLS.find((t) => t.name === 'search-emails');
+    const desc = tool.inputSchema.properties.deltaMode.description;
+    expect(desc).toMatch(/`updated` counts new and changed messages/);
+    expect(desc).toMatch(
+      /`deleted` counts messages moved out of the folder or deleted/
+    );
   });
 
   it('should handle minimal verbosity', async () => {
@@ -1108,7 +1161,9 @@ describe('handleListEmailsDelta minimal verbosity lists the changes (#322)', () 
       '1. AAMkChanged1 | Quarterly report | ann@example.com'
     );
     expect(text).toContain('2. AAMkChanged2 | (no subject) | unknown');
-    expect(text).toMatch(/Removed \(2\)/);
+    expect(text).toContain(
+      '**Removed from this folder (moved or deleted)** (2)'
+    );
     expect(text).toContain('`AAMkGone1`');
     expect(text).toContain('`AAMkGone2`');
     // Removed items are not listed as changed.

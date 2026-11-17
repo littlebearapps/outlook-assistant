@@ -25,8 +25,10 @@ const BLOCKING_TIP_LABELS = {
   externalMembers: 'group with external members',
 };
 
+// Only for a check that came back with tips and no warnings (#376): when no
+// tips come back, the tips text already says Mail Tips is M365-only.
 const DELIVERY_CAVEAT =
-  'Mail tips are M365-only: personal Outlook.com accounts return none, and no warnings is not proof the email will be delivered.';
+  'Graph flagged no warnings, which is not proof the email will be delivered.';
 
 /**
  * One line per blocking issue, e.g. "- a@b.com: mailbox full".
@@ -209,8 +211,12 @@ async function handleSendEmail(args) {
       return { content: [{ type: 'text', text: sentText }] };
     }
 
-    // Empty tips already carry their own M365-only note; don't repeat it.
-    const caveat = mailTips.meta?.allEmpty ? '' : `\n\n${DELIVERY_CAVEAT}`;
+    // Empty tips already carry their own M365-only note; tips with warnings
+    // need no caveat (#376).
+    const caveat =
+      mailTips.meta?.allEmpty || mailTips.meta?.warningCount > 0
+        ? ''
+        : `\n\n${DELIVERY_CAVEAT}`;
     const acknowledged =
       mailTips.blocking.length > 0
         ? `\n\nSent with ${mailTips.blocking.length} acknowledged warning(s):\n${formatBlockingIssues(mailTips.blocking)}`

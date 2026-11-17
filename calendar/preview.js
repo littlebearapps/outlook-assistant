@@ -56,8 +56,9 @@ async function ownAddressFor(accessToken, event) {
 
 /**
  * Split Graph attendees into people and rooms/resources, leaving out the
- * signed-in user, and mark each person external or not.
- * @returns {{people: Array<{address: string, external: (boolean|null)}>, resources: string[], external: (number|null)}}
+ * signed-in user, and mark each person external or not. `includesSelf`
+ * says the signed-in user was on the list (#376).
+ * @returns {{people: Array<{address: string, external: (boolean|null)}>, resources: string[], external: (number|null), includesSelf: boolean}}
  */
 function summariseAttendees(attendees, ownAddress) {
   const own = ownAddress ? ownAddress.toLowerCase() : null;
@@ -66,8 +67,10 @@ function summariseAttendees(attendees, ownAddress) {
   const resources = [];
   // An address listed twice (in any letter case) is one recipient.
   const seen = new Set();
+  let includesSelf = false;
   for (const attendee of attendees || []) {
     const address = attendee?.emailAddress?.address;
+    if (address && address.toLowerCase() === own) includesSelf = true;
     if (!address || address.toLowerCase() === own) continue;
     if (seen.has(address.toLowerCase())) continue;
     seen.add(address.toLowerCase());
@@ -81,8 +84,11 @@ function summariseAttendees(attendees, ownAddress) {
     }
   }
   const external = ownDomain ? people.filter((p) => p.external).length : null;
-  return { people, resources, external };
+  return { people, resources, external, includesSelf };
 }
+
+/** "Only you are an attendee" when the list held just the signed-in user. */
+const ONLY_YOU = 'Only you are an attendee';
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -212,6 +218,37 @@ function fetchEvent(accessToken, eventId) {
   );
 }
 
+/** True when a dateTime names its own instant (`Z` or a ±hh:mm offset). */
+function hasOwnZone(dateTime) {
+  return /([zZ]|[+-]\d{2}:?\d{2})$/.test(String(dateTime).trim());
+}
+
+/**
+ * One end of a create-event time. A `Z` or offset time is an instant, shown
+ * as local time with its offset in the named zone (#376): "2026-12-15T01:00Z
+ * (Australia/Melbourne)" read as a contradiction. If the zone can't be
+ * formatted, the instant is shown as given, without a zone label. A time
+ * without a zone is wall-clock time in the named zone, shown as given.
+ * @returns {{text: string, zone: (string|null)}} zone: the label to add
+ */
+function createTime({ dateTime, timeZone }) {
+  if (!hasOwnZone(dateTime)) return { text: dateTime, zone: timeZone };
+  const local = formatLocal(String(dateTime).trim(), timeZone);
+  return local
+    ? { text: local, zone: timeZone }
+    : { text: dateTime, zone: null };
+}
+
+/** "on A to B (zone)", or each end with its own zone when they differ. */
+function createWhen(start, end) {
+  const from = createTime(start);
+  const to = createTime(end);
+  const label = (zone) => (zone ? ` (${zone})` : '');
+  return from.zone === to.zone
+    ? `on ${from.text} to ${to.text}${label(from.zone)}`
+    : `on ${from.text}${label(from.zone)} to ${to.text}${label(to.zone)}`;
+}
+
 /**
  * Preview create-event: who would be invited.
  * @param {object} event - The POST body create-event would send
@@ -225,10 +262,7 @@ async function previewCreateEvent(event) {
       : null;
   const summary = summariseAttendees(attendees, own);
 
-  const when =
-    start.timeZone === end.timeZone
-      ? `on ${start.dateTime} to ${end.dateTime} (${start.timeZone})`
-      : `on ${start.dateTime} (${start.timeZone}) to ${end.dateTime} (${end.timeZone})`;
+  const when = createWhen(start, end);
   const head = `Creates '${subject}' ${when} in your calendar`;
   const totals = emailedTotals(summary);
   let lines;
@@ -239,7 +273,11 @@ async function previewCreateEvent(event) {
       `${head} and emails invitations to ${totals.phrase}. No people are invited.`,
     ];
   } else {
-    lines = [`${head}. No attendees, so no invitations are sent.`];
+    lines = [
+      summary.includesSelf
+        ? `${head}. ${ONLY_YOU}, so no invitations are sent.`
+        : `${head}. No attendees, so no invitations are sent.`,
+    ];
   }
 
   return dryRunResult([...lines, ...recipientLines(summary)], {
@@ -280,7 +318,11 @@ async function previewCancelEvent(accessToken, { eventId, comment }) {
           `Cancels ${title} and emails a cancellation to ${totals.phrase}.`,
           messageLine(comment),
         ]
-      : [`Cancels ${title}. It has no attendees, so nobody is emailed.`];
+      : [
+          summary.includesSelf
+            ? `Cancels ${title}. ${ONLY_YOU}, so nobody else is emailed.`
+            : `Cancels ${title}. It has no attendees, so nobody is emailed.`,
+        ];
 
   return dryRunResult([...lines, ...recipientLines(summary)], {
     ...meta,
@@ -356,10 +398,12 @@ async function previewDeleteEvent(accessToken, { eventId }) {
     await ownAddressFor(accessToken, event)
   );
   if (event.isCancelled || emailedTotals(summary).notified === 0) {
-    const why = event.isCancelled
-      ? "it's already cancelled"
-      : 'it has no attendees';
-    return dryRunResult([`${head}. Nobody is emailed: ${why}.`, RESTORE_NOTE], {
+    let why = 'Nobody is emailed: it has no attendees';
+    if (event.isCancelled) why = "Nobody is emailed: it's already cancelled";
+    else if (summary.includesSelf) {
+      why = 'Nobody else is emailed: only you are an attendee';
+    }
+    return dryRunResult([`${head}. ${why}.`, RESTORE_NOTE], {
       ...meta,
       notified: 0,
     });
@@ -449,7 +493,11 @@ async function describeUpdateRecipients(
   const empty = (summary) =>
     summary.people.length === 0 && summary.resources.length === 0;
   if (empty(before) && empty(after)) {
-    lines.push(`Updates ${title}. It has no attendees, so nobody is emailed.`);
+    lines.push(
+      after.includesSelf
+        ? `Updates ${title}. ${ONLY_YOU}, so nobody else is emailed.`
+        : `Updates ${title}. It has no attendees, so nobody is emailed.`
+    );
     return { lines, notified: 0, external: 0 };
   }
 

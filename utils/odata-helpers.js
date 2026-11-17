@@ -94,6 +94,24 @@ function buildODataFilter(conditions) {
   return conditions.join(' and ');
 }
 
+/**
+ * Copy a Graph response without its `@odata.*` annotations (#376).
+ * `@odata.context` names the signed-in mailbox and none of them help the
+ * model, so `_meta` payloads built from raw Graph objects go through this.
+ * @param {*} value - Any JSON value
+ * @returns {*} The same shape with every `@odata.*` key removed, at any depth
+ */
+function stripODataKeys(value) {
+  if (Array.isArray(value)) return value.map(stripODataKeys);
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  for (const [key, inner] of Object.entries(value)) {
+    if (key.startsWith('@odata.')) continue;
+    out[key] = stripODataKeys(inner);
+  }
+  return out;
+}
+
 module.exports = {
   escapeODataString,
   escapeSearchPhrase,
@@ -101,4 +119,5 @@ module.exports = {
   isWholeQuotedSearch,
   quoteSearchExpression,
   buildODataFilter,
+  stripODataKeys,
 };

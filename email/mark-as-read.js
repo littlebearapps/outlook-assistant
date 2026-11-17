@@ -19,7 +19,16 @@ async function handleMarkAsRead(args) {
   const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
 
   if (!emailId) {
-    return toolError('Email ID is required.');
+    // #376: `ids` is a batch parameter for the flag actions only.
+    const nextStep =
+      'Pass `id` with one message ID, once per message. `ids` (several messages) works only with flag, unflag and complete.';
+    if (args.ids !== undefined) {
+      const action = isRead ? 'mark-read' : 'mark-unread';
+      return toolError(`${action} takes one message \`id\`, not \`ids\`.`, {
+        nextStep,
+      });
+    }
+    return toolError('Email ID is required.', { nextStep });
   }
 
   try {

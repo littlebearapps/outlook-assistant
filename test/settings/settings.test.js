@@ -834,3 +834,53 @@ describe('personal-account delivery note and schedule display (#305)', () => {
     expect(text).not.toMatch(/only support scheduled/);
   });
 });
+
+describe('_meta carries no @odata keys (#376)', () => {
+  const ctx = {
+    '@odata.context':
+      "https://graph.microsoft.com/v1.0/$metadata#users('me%40example.com')/mailboxSettings",
+  };
+  const hasOData = (value) => JSON.stringify(value).includes('@odata');
+
+  it('get', async () => {
+    callGraphAPI.mockResolvedValue({
+      ...ctx,
+      timeZone: 'UTC',
+      automaticRepliesSetting: { ...ctx, status: 'disabled' },
+    });
+    const result = await handleGetMailboxSettings({});
+    expect(result._meta.settings.timeZone).toBe('UTC');
+    expect(hasOData(result._meta)).toBe(false);
+  });
+
+  it('get-auto-replies and get-working-hours', async () => {
+    callGraphAPI.mockResolvedValue({ ...ctx, status: 'disabled' });
+    expect(hasOData((await handleGetAutomaticReplies())._meta)).toBe(false);
+    callGraphAPI.mockResolvedValue({
+      ...ctx,
+      startTime: '09:00:00.0000000',
+      endTime: '17:00:00.0000000',
+      daysOfWeek: ['monday'],
+      timeZone: { name: 'UTC' },
+    });
+    expect(hasOData((await handleGetWorkingHours())._meta)).toBe(false);
+  });
+
+  it('set-auto-replies', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ ...ctx, status: 'disabled' });
+    const result = await handleSetAutomaticReplies({ enabled: false });
+    expect(result._meta.settings.status).toBe('disabled');
+    expect(hasOData(result._meta)).toBe(false);
+  });
+
+  it('set-auto-replies dry run', async () => {
+    callGraphAPI.mockResolvedValueOnce({ ...ctx, status: 'disabled' });
+    const result = await handleSetAutomaticReplies({
+      enabled: false,
+      dryRun: true,
+    });
+    expect(hasOData(result._meta)).toBe(false);
+  });
+});

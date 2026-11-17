@@ -642,3 +642,145 @@ describe('formatEmailsAsCSV', () => {
     });
   });
 });
+
+// #414: marketing mail hides CSS in comments, MSO conditionals and <head>;
+// none of it is body text, and it used to fill the 2,000-character budget.
+describe('stripHtml drops non-content markup (#414)', () => {
+  const CSS_LINES = Array.from(
+    { length: 28 },
+    (_, n) => `  .col-${n} { width: ${n}px !important; color: #333; }`
+  ).join('\n');
+
+  const email = (content) => ({
+    id: 'AAMk-promo-1',
+    subject: 'Spring sale',
+    from: { emailAddress: { address: 'deals@example.com', name: 'Deals' } },
+    receivedDateTime: '2026-11-17T09:00:00Z',
+    body: { contentType: 'html', content },
+  });
+  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
+
+  it('drops a <style> block inside a comment (the live-test case)', () => {
+    const html = `<html><head><!--\n<style type="text/css">\n${CSS_LINES}\n</style>\n--></head><body><p>Hello Nathan,</p><p>Our spring sale starts today.</p></body></html>`;
+    expect(stripHtml(html)).toBe(
+      'Hello Nathan,\n\nOur spring sale starts today.'
+    );
+  });
+
+  it('keeps the whole body inside the 2,000-character budget', () => {
+    const text = 'Sale details. '.repeat(100).trim();
+    const html = `<html><head><!-- <style>\n${CSS_LINES.repeat(3)}\n</style> --></head><body><p>${text}</p></body></html>`;
+    const body = bodyOf(formatEmailContent(email(html)));
+    expect(body).toBe(text);
+    expect(body).not.toContain('{');
+  });
+
+  it('drops MSO conditional comments and what they wrap', () => {
+    const html = [
+      '<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office">',
+      '<head><meta charset="utf-8"><title>Spring sale</title>',
+      '<!--[if mso]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->',
+      '<!--[if gte mso 9]><style>table {border-collapse: collapse;} .mso-hide {display:none}</style><![endif]-->',
+      '</head><body>',
+      '<!--[if mso]><table role="presentation"><tr><td>Outlook-only fallback copy</td></tr></table><![endif]-->',
+      '<!--[if !mso]><!--><div>Shown everywhere but Outlook</div><!--<![endif]-->',
+      '<![if !mso]><p>Downlevel-revealed text</p><![endif]>',
+      '<p>Main copy</p></body></html>',
+    ].join('\n');
+    expect(stripHtml(html)).toBe(
+      'Shown everywhere but Outlook\nDownlevel-revealed text\n\nMain copy'
+    );
+  });
+
+  it('drops <style> with media queries, <script>, <title> and <head>, any case', () => {
+    const html = `<HEAD><TITLE>Promo</TITLE><meta name="viewport" content="width=device-width"></HEAD>
+<STYLE type="text/css">
+@media only screen and (max-width: 600px) {
+  .wrapper { width: 100% !important; }
+  .hide-mobile { display: none !important; max-height: 0; }
+}
+@media (prefers-color-scheme: dark) { body { background: #000 } }
+</STYLE>
+<script type="application/ld+json">{"@context":"http://schema.org","@type":"EmailMessage"}</script>
+<p>Hi there</p><style>.late{color:red}</style ><p>Bye</p>`;
+    expect(stripHtml(html)).toBe('Hi there\n\nBye');
+  });
+
+  it('does not treat look-alike tag names as hidden elements', () => {
+    expect(stripHtml('<styles>kept</styles><header>Top</header><p>x</p>')).toBe(
+      'keptTopx'
+    );
+  });
+
+  it('keeps text between comments and in the body around them', () => {
+    expect(stripHtml('<p>Hello<!-- tracking -->World</p><!---->!')).toBe(
+      'HelloWorld\n\n!'
+    );
+    expect(stripHtml('a<!-->b<!--->c')).toBe('abc');
+  });
+
+  it('drops a comment that comments out another comment, with its stray -->', () => {
+    const html =
+      '<!-- old banner <!-- <style>.banner{color:red}</style> --> -->\n<p>Body text</p>';
+    expect(stripHtml(html)).toBe('Body text');
+  });
+
+  it('an unterminated comment ends at the next ">", so the body survives', () => {
+    expect(
+      stripHtml(
+        '<p>Hello</p><!-- tracking pixel <img src="x">\n<p>Still here</p>'
+      )
+    ).toBe('Hello\n\nStill here');
+    // No ">" at all: only the "<!--" goes.
+    expect(stripHtml('<p>Hello</p><!-- never closed')).toBe(
+      'Hello\n\n never closed'
+    );
+  });
+
+  it('an unclosed hidden element drops only its opening tag', () => {
+    expect(stripHtml('<p>Hi</p><style>.a{}<p>Body</p>')).toBe('Hi\n\n.a{}Body');
+    expect(stripHtml('<head><title>T</title><p>Body without head end')).toBe(
+      'Body without head end'
+    );
+  });
+
+  it('a <head> with no </head> ends at <body>', () => {
+    expect(
+      stripHtml('<html><head><meta charset="utf-8"><body><p>Body</p></body>')
+    ).toBe('Body');
+  });
+
+  it('leaves text after a lone "<" or "<!" in place', () => {
+    // removeTags drops the lone "<" itself, as before.
+    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a  b and c ! d');
+  });
+
+  it('handles 1 MB of realistic marketing HTML in linear time', () => {
+    const block = `<!--[if mso]><table><tr><td><![endif]--><style>@media (max-width:600px){.c{width:100%}}</style><!-- <style>${CSS_LINES}</style> --><table class="c"><tr><td><p>Deal of the day</p></td></tr></table><!--[if mso]></td></tr></table><![endif]-->`;
+    const html = `<html><head><title>x</title></head><body>${block.repeat(
+      Math.ceil(1_000_000 / block.length)
+    )}</body></html>`;
+    const started = Date.now();
+    const text = stripHtml(html);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(text.startsWith('Deal of the day')).toBe(true);
+    expect(text).not.toContain('{');
+  });
+
+  it.each([
+    ['unterminated comments', '<!--'.repeat(250000)],
+    ['comments with no ">"', '<!-- -'.repeat(170000)],
+    ['unclosed style tags', '<style>'.repeat(150000)],
+    ['unclosed head tags', '<head>'.repeat(170000)],
+    ['look-alike close tags', `<style>${'</styles'.repeat(120000)}`],
+    ['downlevel-revealed openers', '<![if !mso]>'.repeat(85000)],
+    [
+      'comment ends with whitespace runs',
+      `<!-- -->${' '.repeat(500000)}x`.repeat(2),
+    ],
+  ])('pathological input (%s) stays linear', (_label, html) => {
+    const started = Date.now();
+    stripHtml(html);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});

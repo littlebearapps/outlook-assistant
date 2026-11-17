@@ -596,6 +596,123 @@ function removeTags(text) {
 }
 
 /**
+ * Elements whose content is never body text (#414): CSS, scripts, the
+ * document head and title, MSO `<xml>` settings and inert templates.
+ */
+const HIDDEN_ELEMENTS = ['style', 'script', 'head', 'title', 'xml', 'template'];
+
+/** Whether `ch` ends a tag name: whitespace, `/`, `>` or the end. */
+function endsTagName(ch) {
+  return ch === undefined || ch === '/' || ch === '>' || /\s/.test(ch);
+}
+
+/**
+ * `indexOf` for a scan that only moves forward: each needle's last answer is
+ * kept, and reused while the scan hasn't passed it (a miss stays a miss).
+ * With non-decreasing `from` values each needle crosses the text once, so
+ * many unterminated openers can't make the scan quadratic.
+ * @param {string} text
+ * @returns {(needle: string, from: number) => number}
+ */
+function forwardFinder(text) {
+  const last = new Map();
+  return (needle, from) => {
+    const hit = last.get(needle);
+    if (hit !== undefined && (hit === -1 || hit >= from)) return hit;
+    const found = text.indexOf(needle, from);
+    last.set(needle, found);
+    return found;
+  };
+}
+
+/**
+ * Removes markup that is never shown as text, before tags are stripped and
+ * before the body cap (#414), in one forward scan (linear time):
+ * - comments, MSO conditional comments (`<!--[if mso]>…<![endif]-->`)
+ *   included, so CSS hidden in them can't fill the body budget. A comment
+ *   ends at the first `-->`, as in browsers; a `-->` straight after it
+ *   (whitespace between) goes too, for a comment that comments out another.
+ *   An unterminated comment ends at the next `>` (only the `<!--` goes when
+ *   there is none), so it can't swallow the body;
+ * - `<style>`, `<script>`, `<head>`, `<title>`, `<xml>` and `<template>`
+ *   with their content. One with no closing tag loses only its opening tag;
+ *   a `<head>` with no `</head>` ends at `<body`.
+ * Downlevel-revealed content (`<![if !mso]>…<![endif]>`,
+ * `<!--[if !mso]><!-->…<!--<![endif]-->`) is shown by every other client,
+ * so it is kept: its markers are ordinary tags to `removeTags`.
+ * @param {string} html
+ * @returns {string}
+ */
+function removeHiddenMarkup(html) {
+  // ASCII-only lowering keeps every index the same as in `html`.
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+  const find = forwardFinder(lower);
+
+  const findTag = (prefix, from) => {
+    let at = find(prefix, from);
+    while (at !== -1 && !endsTagName(lower[at + prefix.length])) {
+      at = find(prefix, at + 1);
+    }
+    return at;
+  };
+
+  const commentEnd = (lt) => {
+    const start = lt + 4;
+    if (lower[start] === '>') return start + 1; // <!-->
+    if (lower.startsWith('->', start)) return start + 2; // <!--->
+    const close = find('-->', start);
+    if (close === -1) {
+      const gt = find('>', start);
+      return gt === -1 ? start : gt + 1;
+    }
+    let end = close + 3;
+    let k = end;
+    while (k < lower.length && /\s/.test(lower[k])) k++;
+    if (lower.startsWith('-->', k)) end = k + 3;
+    return end;
+  };
+
+  const elementEnd = (lt, name) => {
+    const gt = find('>', lt + 1 + name.length);
+    if (gt === -1) return -1;
+    if (lower[gt - 1] === '/') return gt + 1; // self-closing
+    const close = findTag(`</${name}`, gt + 1);
+    if (name === 'head') {
+      const body = findTag('<body', gt + 1);
+      if (body !== -1 && (close === -1 || body < close)) return body;
+    }
+    if (close === -1) return gt + 1; // unclosed: drop the opening tag only
+    const closeGt = find('>', close);
+    return closeGt === -1 ? lower.length : closeGt + 1;
+  };
+
+  let out = '';
+  let copied = 0;
+  let pos = 0;
+  for (;;) {
+    const lt = find('<', pos);
+    if (lt === -1) break;
+    let end = -1;
+    if (lower.startsWith('<!--', lt)) {
+      end = commentEnd(lt);
+    } else {
+      const name = HIDDEN_ELEMENTS.find(
+        (n) =>
+          lower.startsWith(n, lt + 1) && endsTagName(lower[lt + 1 + n.length])
+      );
+      if (name) end = elementEnd(lt, name);
+    }
+    if (end === -1) {
+      pos = lt + 1;
+      continue;
+    }
+    out += html.slice(copied, lt);
+    copied = pos = end;
+  }
+  return out + html.slice(copied);
+}
+
+/**
  * One entity, decoded: the named ones in HTML_ENTITIES, `&#39;`, and numeric
  * references to invisible padding characters or padding spaces (`&#847;`,
  * `&#x200B;`, `&#8199;`, #370). Any other entity is left as it is.
@@ -611,6 +728,8 @@ function decodeEntity(entity, name, hex, dec) {
 
 /**
  * Strips HTML tags (simple implementation), in linear time.
+ * Comments, CSS, scripts and the head go first, content and all
+ * (`removeHiddenMarkup`, #414); then the remaining tags.
  * Entities are decoded after tag removal, in a single pass, so `&amp;lt;`
  * becomes `&lt;`, not `<`, and `&amp;#8203;` stays the text `&#8203;`. Then
  * invisible preheader padding is removed and blank runs tidied
@@ -621,7 +740,9 @@ function stripHtml(html) {
   if (!html) return '';
   return cleanBodyText(
     removeTags(
-      html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n')
+      removeHiddenMarkup(html)
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n\n')
     ).replace(HTML_ENTITY_RE, decodeEntity)
   ).trim();
 }

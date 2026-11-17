@@ -320,7 +320,7 @@ describe('handleCreateRule', () => {
   });
 
   it('should create a rule with custom sequence', async () => {
-    callGraphAPI.mockResolvedValue({ id: 'new-rule-id' });
+    callGraphAPI.mockResolvedValue({ id: 'new-rule-id', sequence: 5 });
 
     const result = await handleCreateRule({
       name: 'Priority Rule',
@@ -637,7 +637,7 @@ describe('handleUpdateRule', () => {
 describe('handleEditRuleSequence', () => {
   it('should update rule sequence', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
-    callGraphAPI.mockResolvedValueOnce({});
+    callGraphAPI.mockResolvedValueOnce({ id: 'rule-1', sequence: 5 });
 
     const result = await handleEditRuleSequence({
       ruleName: 'Move newsletters',

@@ -102,6 +102,7 @@ const ARGS = {
   'manage-rules reorder': { ruleName: 'Rule', sequence: 5 },
   'manage-rules delete': { ruleId: 'r1' },
   'manage-contact list': {},
+  'manage-contact list-folders': {},
   'manage-contact search': { query: 'Ann' },
   'manage-contact get': { id: 'c1' },
   'manage-contact create': { displayName: 'Ann', email: 'ann@example.com' },

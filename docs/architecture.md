@@ -125,7 +125,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 | list-attachments, download-attachment, get-attachment-content | `attachments` | `action` param |
 | export-email, batch-export-emails, export-conversation, get-mime-content | `export` | `target` param |
 | decline-event, cancel-event, delete-event | `manage-event` | `action` param |
-| list/search/get/create/update/delete-contact | `manage-contact` | `action` param |
+| list/search/get/create/update/delete-contact | `manage-contact` | `action` param (`list`, `list-folders`, `search`, `get`, `create`, `update`, `delete`; `list-folders` new in v3.14.3, #250) |
 | list/create/update/delete-category | `manage-category` | `action` param |
 | get/set-focused-inbox-overrides | `manage-focused-inbox` | `action` param |
 | get-mailbox-settings, get/set-automatic-replies, get/set-working-hours | `mailbox-settings` | `action` param |

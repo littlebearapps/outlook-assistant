@@ -109,9 +109,11 @@ test('manage-rules reorder says other rules may be renumbered when it cannot lis
   });
   const text = textOf(result);
 
-  // The reorder itself succeeded, so this is not an error.
+  // The reorder itself succeeded, so this is not an error. With no listing
+  // and no sequence in the PATCH response, it doesn't claim a number (#372).
   expect(result.isError).toBeFalsy();
-  expect(text).toMatch(/to 1\./);
+  expect(text).not.toMatch(/to 1\./);
+  expect(text).toMatch(/requested 1\)/);
   expect(text).toMatch(/couldn't list the rules afterwards/i);
   expect(text).toMatch(/other rules may have been renumbered/i);
   expect(text).toMatch(/manage-rules.*action=`list`/);

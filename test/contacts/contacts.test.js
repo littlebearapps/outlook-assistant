@@ -141,9 +141,12 @@ describe('handleListContacts', () => {
 
     const result = await handleListContacts({});
 
-    expect(result.content[0].text).toBe(
-      'Error listing contacts: Graph API Error'
+    // Status and code only; the error text goes to the debug log (#250)
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(
+      /^Error listing contacts \(no response\)\./
     );
+    expect(result.content[0].text).not.toContain('Graph API Error');
   });
 });
 

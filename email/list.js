@@ -111,13 +111,14 @@ async function handleListEmails(args) {
     };
 
     // Format results using response-formatter (returns Markdown)
-    // No advice to raise `count` once it is at its maximum. (#368)
+    // No advice to raise `count` once it is at its maximum, nor to name a
+    // folder: the listing is already of one. (#368)
     const formattedOutput = formatEmailList(
       response.value,
       folder,
       verbosity,
       meta,
-      { countAtMax: requestedCount >= MAX_COUNT }
+      { countAtMax: requestedCount >= MAX_COUNT, inUse: { folder: true } }
     );
 
     return {

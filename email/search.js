@@ -157,6 +157,12 @@ async function handleSearchEmails(args) {
       // Not when `to` is already given: the caller has the recipient filter.
       {
         sentItemsFrom: Boolean(from) && !to && isSentItemsEndpoint(endpoint),
+        // Filters already narrowing the search, left out of the advice. (#368)
+        inUse: {
+          dates: Boolean(receivedAfter || receivedBefore),
+          folder: !searchAllFolders,
+          from: Boolean(from),
+        },
       }
     );
   } catch (error) {
@@ -2392,8 +2398,9 @@ function buildNoResultsSuggestions(
  * @param {string} verbosity - Output verbosity level
  * @param {boolean} [searchAllFolders] - Whether the search spanned all folders
  * @param {number} [requestedCount] - The `count` asked for
- * @param {{sentItemsFrom?: boolean}} [options] - sentItemsFrom: a `from`
- *   search in Sent Items, which gets a hint about `to` (#117)
+ * @param {{sentItemsFrom?: boolean, inUse?: object}} [options] - sentItemsFrom:
+ *   a `from` search in Sent Items, which gets a hint about `to` (#117); inUse:
+ *   the narrowing filters already applied, for the footer (#368)
  * @returns {object} - MCP response object
  */
 function formatSearchResults(
@@ -2402,7 +2409,7 @@ function formatSearchResults(
   verbosity,
   searchAllFolders,
   requestedCount,
-  { sentItemsFrom = false } = {}
+  { sentItemsFrom = false, inUse = {} } = {}
 ) {
   // Advice to raise `count` is only useful below the maximum.
   const countAtMax = requestedCount >= MAX_COUNT;
@@ -2599,7 +2606,11 @@ function formatSearchResults(
     verbosity,
     meta,
     // A capped read stopped at its limit, not at `count`. (#368)
-    { countAtMax, readCapped: Boolean(response._partialNarrowing?.capped) }
+    {
+      countAtMax,
+      readCapped: Boolean(response._partialNarrowing?.capped),
+      inUse,
+    }
   );
 
   return {

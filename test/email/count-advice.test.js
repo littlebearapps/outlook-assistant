@@ -122,3 +122,37 @@ describe('controls: raising count still helps below the maximum', () => {
     expect(footer(result.content[0].text)).toMatch(RAISE);
   });
 });
+
+describe('the footer suggests only filters not already in use', () => {
+  test('capped read with `from` across all folders', async () => {
+    const result = await handleSearchEmails({
+      query: 'receipt',
+      from: 'apple.com',
+      searchAllFolders: true,
+      count: 10,
+    });
+    const f = footer(result.content[0].text);
+    expect(f).toContain('a date range (`receivedAfter`/`receivedBefore`)');
+    expect(f).toContain('a `folder`');
+    expect(f).not.toContain('`from`');
+  });
+
+  test('listing at 50: no `folder` (one is already listed)', async () => {
+    const result = await searchEmails({ folder: 'sent', count: 50 });
+    const f = footer(result.content[0].text);
+    expect(f).not.toContain('a `folder`');
+    expect(f).toContain('a sender (`from`)');
+  });
+
+  test('search at 50 in a folder with `from` and dates', async () => {
+    const result = await handleSearchEmails({
+      from: 'apple.com',
+      receivedAfter: '2015-01-01',
+      count: 50,
+    });
+    const f = footer(result.content[0].text);
+    expect(f).toContain('a narrower date range');
+    expect(f).not.toContain('a `folder`');
+    expect(f).not.toContain('a sender (`from`)');
+  });
+});

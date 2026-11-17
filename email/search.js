@@ -1840,6 +1840,11 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     } catch (error) {
       // The read stopped early: that is a failure, not the end of the stream.
       noteFailure(ctx.scanState, error);
+      // A later page, as graphPage records one cut short inside a read, so
+      // the advice is the same: a 4xx won't pass on a rerun (eighth live
+      // pass, R3).
+      const tally = graphTally.getStore();
+      if (tally) tally.pageFailure = error;
       failed = true;
       log.debug(`Narrowing stopped on a failed page: ${error.message}`);
       break;

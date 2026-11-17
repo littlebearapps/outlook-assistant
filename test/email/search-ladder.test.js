@@ -1890,3 +1890,66 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
     expect(text).toContain('between the two');
   });
 });
+
+describe('a later $search page read one at a time: the same advice as other later pages (#413 eighth pass, R3)', () => {
+  /** Fail the `k`th follow-up (nextLink) request (1-based) with `error`. */
+  const failNextPage = (k, error) => {
+    let seen = 0;
+    return {
+      fail: (_i, _p, endpoint) =>
+        isNextPage(_p, endpoint) && ++seen === k ? error : null,
+    };
+  };
+  const REFUSED_PAGE =
+    "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
+
+  test.each([
+    ['receivedAfter, 2nd page', { receivedAfter: day(2700) }, 1],
+    ['receivedBefore, 3rd page', { receivedBefore: day(2990) }, 2],
+  ])(
+    'query + %s refused with a 400: narrow, not "run it again"',
+    async (_n, window, k) => {
+      const { result, text, meta } = await run(
+        { query: 'invoice', count: 100, ...window },
+        failNextPage(k, graphError(400, 'BadRequest'))
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result._meta.returned).toBeGreaterThan(0);
+      expect(meta.incomplete).toBe(true);
+      expect(text).toContain(
+        `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest), so these results may be incomplete. ${REFUSED_PAGE}.`
+      );
+      expect(text).not.toContain('Run the search again');
+    }
+  );
+
+  test('a 500 on that page: run it again', async () => {
+    const { result, text } = await run(
+      { query: 'invoice', count: 100, receivedAfter: day(2700) },
+      failNextPage(1, graphError(500, 'InternalServerError'))
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.'
+    );
+    expect(text).not.toContain('refused a later page');
+  });
+
+  test('a long 429 on that page: wait, then run it again', async () => {
+    const { result, text } = await run(
+      { query: 'invoice', count: 100, receivedAfter: day(2700) },
+      failNextPage(
+        1,
+        Object.assign(graphError(429, 'TooManyRequests'), { retryAfter: 120 })
+      )
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain(
+      'Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
+    );
+    expect(text).not.toContain('refused a later page');
+  });
+});

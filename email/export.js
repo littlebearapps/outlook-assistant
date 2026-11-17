@@ -775,56 +775,78 @@ async function saveAttachments(
 ) {
   const saved = [];
   const skipped = [];
+  // Attachments that couldn't be written: each is reported and the rest are
+  // still saved (#418).
+  const failed = [];
 
+  let response;
   try {
     // No $select: `contentBytes` exists only on fileAttachment, and Graph
     // rejects it on the base attachment type with a 400 (#365).
-    const response = await callGraphAPI(
+    response = await callGraphAPI(
       accessToken,
       'GET',
       `${prefix}/messages/${emailId}/attachments`
     );
-
-    if (!response.value) return { saved, skipped };
-
-    for (const att of response.value) {
-      if (!att.contentBytes) {
-        skipped.push(att.name || att.id || 'unnamed attachment');
-      } else {
-        // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
-        // reduce it to a safe basename. The per-message tag is derived from a
-        // hash of the id, never the raw caller-supplied id, so it can't carry
-        // path characters; uniqueness comes from the exclusive write.
-        const safeFilename = safeAttachmentFilename(att.name);
-        const { base, extension } = splitExtension(safeFilename);
-        const buffer = Buffer.from(att.contentBytes, 'base64');
-        const filePath = writeClaimedFile(
-          outputDir,
-          `${messageTag(emailId)}_${base}`,
-          extension,
-          claimedPaths,
-          buffer
-        );
-        saved.push({
-          filename: safeFilename,
-          path: filePath,
-          size: buffer.length,
-        });
-      }
-    }
   } catch (error) {
-    // A Graph failure or a write error (which names a local path): status
-    // or errno code only in the result, the detail in the debug log (#408).
-    log.debug(`Failed to save attachments: ${redact(error?.message)}`);
+    // A Graph failure: status and code only in the result, the detail in
+    // the debug log (#408).
+    log.debug(`Failed to list attachments: ${redact(error?.message)}`);
     return {
       saved,
       skipped,
+      failed,
       error: failureReason(error),
       nextStep: failureNextStep(error),
     };
   }
 
-  return { saved, skipped };
+  for (const att of response?.value || []) {
+    if (!att.contentBytes) {
+      skipped.push(att.name || att.id || 'unnamed attachment');
+      continue;
+    }
+    // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
+    // reduce it to a safe basename. The per-message tag is derived from a
+    // hash of the id, never the raw caller-supplied id, so it can't carry
+    // path characters; uniqueness comes from the exclusive write.
+    const safeFilename = safeAttachmentFilename(att.name);
+    try {
+      const { base, extension } = splitExtension(safeFilename);
+      const buffer = Buffer.from(att.contentBytes, 'base64');
+      const filePath = writeClaimedFile(
+        outputDir,
+        `${messageTag(emailId)}_${base}`,
+        extension,
+        claimedPaths,
+        buffer
+      );
+      saved.push({
+        filename: safeFilename,
+        path: filePath,
+        size: buffer.length,
+      });
+    } catch (error) {
+      // A write error names a local path: our own refusal's text or the
+      // errno code only, the detail in the debug log (#408).
+      log.debug(`Failed to save an attachment: ${redact(error?.message)}`);
+      failed.push({
+        filename: safeFilename,
+        reason: failureReason(error),
+        nextStep: failureNextStep(error),
+      });
+    }
+  }
+
+  if (failed.length === 0) return { saved, skipped, failed };
+  const steps = [...new Set(failed.map((f) => f.nextStep).filter(Boolean))];
+  return {
+    saved,
+    skipped,
+    failed,
+    error: failed.map((f) => `\`${f.filename}\`: ${f.reason}`).join('; '),
+    nextStep: steps.length > 0 ? steps.join(' ') : null,
+  };
 }
 
 /**
@@ -843,12 +865,23 @@ function batchNextStep(steps) {
  * @param {{skipped: string[], error?: string, nextStep?: string|null}} outcome
  * @returns {string} '' when every attachment was saved
  */
-function attachmentProblemsText({ skipped = [], error, nextStep } = {}) {
+function attachmentProblemsText({
+  saved = [],
+  skipped = [],
+  failed = [],
+  error,
+  nextStep,
+} = {}) {
   let text = '';
-  if (error) {
+  if (failed.length > 0) {
+    // Each attachment that couldn't be written; the others were saved (#418).
+    const tried = saved.length + failed.length;
+    text += `\n> ${failed.length} of ${tried} attachment${tried === 1 ? '' : 's'} ${failed.length === 1 ? 'was' : 'were'} not saved (the message itself was exported). To get ${failed.length === 1 ? 'it' : 'them'}, use the \`attachments\` tool:\n`;
+    for (const f of failed) text += `> - \`${f.filename}\`: ${f.reason}\n`;
+  } else if (error) {
     text += `\n> Some or all attachments were not saved: ${error}. The message itself was exported. To get them, use the \`attachments\` tool.\n`;
-    if (nextStep) text += `\nNext step: ${nextStep}\n`;
   }
+  if (error && nextStep) text += `\nNext step: ${nextStep}\n`;
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;
   }

@@ -232,10 +232,12 @@ const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
  * seconds (about 2 minutes)", "3600 seconds (about an hour)". Under two
  * minutes, seconds only (no "about 2 minutes" for 90 seconds); then the
  * nearest minute, or from an hour the nearest hour.
- * @param {number} seconds - Graph's Retry-After
+ * @param {number} retryAfter - Graph's Retry-After, in seconds
  * @returns {string}
  */
-function throttleWait(seconds) {
+function throttleWait(retryAfter) {
+  // Whole seconds, rounded up: "121 seconds", never "120.5 seconds" (P10).
+  const seconds = Math.ceil(retryAfter);
   if (seconds < 120) return `${seconds} seconds`;
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${seconds} seconds (about ${minutes} minutes)`;

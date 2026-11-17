@@ -367,6 +367,15 @@ describe('the wait a long 429 asks for (#419, N3)', () => {
     expect(stepFor(seconds)).toContain(text);
   });
 
+  test('a decimal wait is said in whole seconds, rounded up (P10)', () => {
+    const { throttleWait } = require('../../utils/graph-failure');
+    expect(throttleWait(120.5)).toBe('121 seconds (about 2 minutes)');
+    expect(throttleWait(60.2)).toBe('61 seconds');
+    expect(stepFor(120.5)).toContain(
+      'asked to wait 121 seconds (about 2 minutes)'
+    );
+  });
+
   test("beats a caller's generic retry step", () => {
     const { RETRY_NEXT_STEP } = require('../../utils/graph-failure');
     const text = graphFailureError(throttled(120), 'Failed', {

@@ -240,14 +240,25 @@ function isRetryableStatus(method, status) {
   return status === 429 || RETRY_STATUS_METHODS.has(method);
 }
 
-/** Retry-After in seconds, or null when absent/unparseable. */
+/**
+ * Retry-After in seconds (RFC 7231: delay-seconds or an HTTP date), or null
+ * when absent or unreadable (P10). A date becomes the seconds until then,
+ * rounded up; a negative number or a past date is 0. Decimals are kept for
+ * the sleep; the error carries whole seconds.
+ */
 function parseRetryAfterSeconds(headers) {
   const raw = headers['retry-after'];
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
-    return null;
-  }
-  const seconds = Number(raw);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  if (raw === undefined || raw === null) return null;
+  const text = String(raw).trim();
+  if (text === '') return null;
+  const seconds = Number(text);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+  // Only a date-like value (it has letters), so a stray number form like
+  // "1e" is unreadable rather than a year.
+  if (!/[a-z]/i.test(text)) return null;
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 /** Exponential backoff with full jitter for retry number `retry` (0-based). */
@@ -310,7 +321,10 @@ async function sendWithRetry(request) {
       if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
         return response; // fail fast rather than block for minutes
       }
-      delayMs = retryAfter !== null ? retryAfter * 1000 : backoffDelayMs(retry);
+      // A zero, negative or past Retry-After keeps the normal backoff, so a
+      // "retry now" never sends every attempt at once (P10).
+      delayMs =
+        retryAfter > 0 ? Math.ceil(retryAfter * 1000) : backoffDelayMs(retry);
       if (
         method === 'POST' &&
         (delayMs > POST_MAX_RETRY_DELAY_MS ||
@@ -458,7 +472,7 @@ async function callGraphAPI(
   // The wait Graph asked for when it was too long to retry (#419): a
   // number, never header text.
   const retryAfter = parseRetryAfterSeconds(response.headers || {});
-  if (retryAfter !== null) failure.retryAfter = retryAfter;
+  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
   try {
     // Tool errors show the code (failureLabel), so only a plain code
     // shape is kept: anything else is body text by another name (#408).

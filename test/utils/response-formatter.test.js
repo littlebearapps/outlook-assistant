@@ -114,6 +114,131 @@ describe('formatEmailContent body cleanup (F-16 integration)', () => {
   });
 });
 
+// #370: newsletter preheaders pad with runs of invisible characters (U+034F
+// combining grapheme joiner, U+00AD soft hyphen, zero-width characters),
+// often spaced out and as HTML entities. They must not use up the body budget.
+describe('invisible preheader padding (#370)', () => {
+  const email = (contentType, content) => ({
+    id: 'AAMk-news-1',
+    subject: 'Newsletter',
+    from: { emailAddress: { address: 'news@example.com', name: 'News' } },
+    receivedDateTime: '2026-11-02T12:00:00Z',
+    body: { contentType, content },
+  });
+  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
+  const PADDING_CHARS = /[\u00AD\u200B-\u200F\u2060\uFEFF]|\u034F/;
+
+  it('removes Substack-style padding from an HTML body', () => {
+    const html = `<div style="display:none">This week in review${'\u034F \u200C '.repeat(300)}</div><p>Real content here.</p>`;
+    const body = bodyOf(formatEmailContent(email('html', html)));
+
+    expect(body).toContain('This week in review');
+    expect(body).toContain('Real content here.');
+    expect(body).not.toMatch(PADDING_CHARS);
+    expect(body).not.toMatch(/ {2,}/);
+    expect(body.length).toBeLessThan(60);
+  });
+
+  it('removes padding written as HTML entities', () => {
+    const html = `<p>Preview text${'&#847;&zwnj;&nbsp;&#8199;&shy;&#x34F;&#xAD; '.repeat(150)}</p><p>Body.</p>`;
+    const body = bodyOf(formatEmailContent(email('html', html)));
+
+    expect(body).toContain('Preview text');
+    expect(body).toContain('Body.');
+    expect(body).not.toContain('&#');
+    expect(body).not.toContain('&shy;');
+    expect(body).not.toMatch(PADDING_CHARS);
+    expect(body.length).toBeLessThan(40);
+  });
+
+  it('removes padding before the 2,000-character cap is applied', () => {
+    const content = 'word '.repeat(300).trim(); // 1,499 characters
+    const html = `<p>Preheader${'\u034F\u00AD\u200C\u00A0'.repeat(600)}</p><p>${content}</p>`;
+    const result = formatEmailContent(email('html', html));
+
+    expect(result).toContain(content);
+    expect(result).not.toContain('truncated');
+  });
+
+  it('removes padding from a plain-text body too', () => {
+    const text = `Preheader${'\u034F \u00AD '.repeat(400)}\n\nHello reader.`;
+    const body = bodyOf(formatEmailContent(email('text', text)));
+
+    expect(body).toBe('Preheader\n\nHello reader.');
+  });
+
+  it('removes padding from bodyPreview at minimal verbosity', () => {
+    const result = formatEmailContent(
+      {
+        ...email('html', '<p>x</p>'),
+        bodyPreview: `Preview${'\u034F \u200C '.repeat(60)}`,
+      },
+      VERBOSITY.MINIMAL
+    );
+    expect(bodyOf(result)).toBe('Preview');
+  });
+
+  it('leaves no long blank runs where padding filled whole lines', () => {
+    const text = `First\n${'\u034F\u200C \n'.repeat(50)}Second`;
+    const body = bodyOf(formatEmailContent(email('text', text)));
+
+    expect(body).toBe('First\n\nSecond');
+  });
+
+  it('tidies padded lines in a CRLF plain-text body', () => {
+    const text = `First\r\n${'\u034F\u200C \r\n'.repeat(50)}Second\r\n`;
+    const body = bodyOf(formatEmailContent(email('text', text)));
+
+    expect(body).toBe('First\n\nSecond');
+  });
+
+  it('keeps words apart where the padding stood between them', () => {
+    expect(stripZeroWidth('one\u034F \u200C \u034F two')).toBe('one two');
+    expect(stripZeroWidth('one \u034F\u200C\u034F two')).toBe('one two');
+    expect(stripZeroWidth('one\u034F\u200C\u034Ftwo')).toBe('onetwo');
+  });
+
+  it('removes soft hyphens and lone combining grapheme joiners around spaces', () => {
+    expect(stripZeroWidth('super\u00ADcali')).toBe('supercali');
+    expect(stripZeroWidth('a \u034F b')).toBe('a  b');
+  });
+
+  it.each([
+    ['family emoji (ZWJ sequence)', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'],
+    ['heart on fire (VS16 + ZWJ)', '❤\uFE0F\u200D\u{1F525}'],
+    ['skin-tone ZWJ sequence', '\u{1F469}\u{1F3FD}\u200D\u{1F4BB}'],
+    ['Persian ZWNJ', 'می\u200Cخواهم'],
+    ['Devanagari ZWJ after virama', 'क्\u200Dष'],
+  ])('keeps a joiner that is part of the text: %s', (_label, text) => {
+    expect(stripZeroWidth(text)).toBe(text);
+    expect(bodyOf(formatEmailContent(email('text', `See ${text} here`)))).toBe(
+      `See ${text} here`
+    );
+  });
+
+  it('keeps plain-text alignment that has no padding in it', () => {
+    const text = 'Name:    Alice\nRole:    Engineer\n\n    indented line';
+    expect(bodyOf(formatEmailContent(email('text', text)))).toBe(text);
+  });
+
+  it('cleans the HTML-to-text step itself (conversation exports use it)', () => {
+    expect(
+      stripHtml(`<p>Hi${'\u034F \u200C '.repeat(50)}</p><p>there</p>`)
+    ).toBe('Hi\n\nthere');
+  });
+
+  it('handles long runs of spaces and padding in linear time', () => {
+    const spaces = `a${' '.repeat(200000)}b`;
+    const padding = `a${'\u034F '.repeat(100000)}b`;
+    const mixed = `a${'\u034F'.repeat(50000)}${' '.repeat(50000)}b`;
+    const started = Date.now();
+    expect(stripZeroWidth(spaces)).toBe(spaces);
+    expect(stripZeroWidth(padding)).toBe('a b');
+    expect(stripZeroWidth(mixed)).toBe('a b');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+
 // #279: result hints name only parameters that exist, and the full body is
 // capped so one message can't flood the client.
 describe('result hints (#279)', () => {

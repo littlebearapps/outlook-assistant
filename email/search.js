@@ -154,7 +154,10 @@ async function handleSearchEmails(args) {
       verbosity,
       searchAllFolders,
       requestedCount,
-      { sentItemsFrom: Boolean(from) && isSentItemsEndpoint(endpoint) }
+      // Not when `to` is already given: the caller has the recipient filter.
+      {
+        sentItemsFrom: Boolean(from) && !to && isSentItemsEndpoint(endpoint),
+      }
     );
   } catch (error) {
     // Handle authentication errors
@@ -187,7 +190,7 @@ function isSentItemsEndpoint(endpoint) {
  * mailbox itself, so the caller most likely meant the recipient. (#117)
  */
 const SENT_ITEMS_FROM_HINT =
-  'Every message in Sent Items was sent from this mailbox, so `from` can only match its own name or address. To filter by recipient, use `to`';
+  'Every message in Sent Items was sent from this mailbox, so `from` usually matches only its own name or address. To filter by recipient, use `to`';
 
 /**
  * Only date or boolean filters were given and the one request that applies

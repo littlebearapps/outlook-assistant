@@ -16,7 +16,6 @@ jest.mock('../../email/folder-utils');
 
 enableSharedMailbox();
 
-const SENT = 'me/mailFolders/sentItems/messages';
 const BOX = Array.from({ length: 6 }, (_, i) =>
   msg({
     id: `s${i}`,
@@ -59,6 +58,9 @@ describe.each(['sentitems', 'sent', 'Sent Items', 'SENTITEMS'])(
       expect(result.isError).toBeFalsy();
       expect(text).toContain('No emails found');
       expect(text).toContain(HINT);
+      expect(text).toContain(
+        '`from` usually matches only its own name or address'
+      );
       expect(text).toContain('use `to`');
       expect(graph.calls.length).toBeGreaterThan(0);
     });
@@ -90,6 +92,10 @@ test('a shared mailbox’s Sent Items gets the hint too', async () => {
 describe('no hint', () => {
   test.each([
     ['`to` in Sent Items', { folder: 'sentitems', to: 'jane' }],
+    [
+      '`from` and `to` in Sent Items',
+      { folder: 'sentitems', from: 'me@live.com', to: 'jane' },
+    ],
     ['`subject` in Sent Items', { folder: 'sentitems', subject: 'proposal' }],
     ['`from` in the Inbox', { folder: 'inbox', from: 'me@live.com' }],
     ['`from` across all folders', { searchAllFolders: true, from: 'jane' }],
@@ -99,8 +105,15 @@ describe('no hint', () => {
   });
 });
 
-test('detected from the resolved endpoint, not the folder text', async () => {
-  resolveFolderPath.mockResolvedValue(SENT);
-  const result = await handleSearchEmails({ folder: 'Gesendet', from: 'x' });
-  expect(result.content[0].text).toContain(HINT);
+// The real resolver returns `mailFolders/<id>/messages` for a localised
+// display name such as "Gesendete Elemente", so it isn't recognised: telling
+// would take another request. No hint, and nothing else changes.
+test('a localised Sent Items name resolved to a folder ID: no hint', async () => {
+  resolveFolderPath.mockResolvedValue('me/mailFolders/AAMkAGI2TAAA=/messages');
+  const result = await handleSearchEmails({
+    folder: 'Gesendete Elemente',
+    from: 'x',
+  });
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0].text).not.toContain(HINT);
 });

@@ -14,23 +14,52 @@ const {
 const { getEmailFields } = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError, authRequiredError } = require('../utils/tool-error');
-const { failureDetails, accessError } = require('../utils/graph-failure');
-const { log } = require('../utils/logger');
+const {
+  failureDetails,
+  failureLabel,
+  localRefusal,
+  accessError,
+} = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
+
+const FRESH_ID_NEXT_STEP =
+  'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
+
+const RETRY_NEXT_STEP =
+  'This is often temporary (throttling, a timeout or a Microsoft Graph outage): wait a minute, then retry. If it keeps failing, run `auth` with action=about to check the account.';
 
 function messageNotFoundError() {
   return toolError(
     'That message was not found; it may have been moved or deleted.',
-    {
-      nextStep:
-        'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.',
-    }
+    { nextStep: FRESH_ID_NEXT_STEP }
   );
 }
 
 function invalidMessageIdError() {
   return toolError('That message ID is invalid.', {
-    nextStep:
-      'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.',
+    nextStep: FRESH_ID_NEXT_STEP,
+  });
+}
+
+/**
+ * Any other failure, by HTTP status and Graph code only (#408). The Graph
+ * client's message carries the response body, which must never reach the
+ * model; the detail goes to the debug log, redacted. Only the client's own
+ * refusals (a bad ID, sent nowhere) are shown as they are.
+ * @param {unknown} error - The failure
+ * @returns {object} The tool error
+ */
+function readFailedError(error) {
+  const refusal = localRefusal(error);
+  if (refusal) {
+    return toolError(`Failed to read email: ${refusal}`, {
+      nextStep: FRESH_ID_NEXT_STEP,
+    });
+  }
+  const { status, code } = failureDetails(error);
+  const label = status || code ? ` (${failureLabel(error)})` : '';
+  return toolError(`Failed to read email${label}.`, {
+    nextStep: status === 400 ? FRESH_ID_NEXT_STEP : RETRY_NEXT_STEP,
   });
 }
 
@@ -126,16 +155,19 @@ async function handleReadEmail(args) {
         },
       };
     } catch (error) {
-      log.debug(`Error reading email: ${error.message}`);
+      const { status, code, message } = failureDetails(error);
+      log.debug(
+        `Error reading email (${failureLabel(error)}): ${redact(message || error)}`
+      );
 
       const denied = accessError(error, sharedMailbox, 'read');
       if (denied) return denied;
 
-      const { status, code } = failureDetails(error);
       // Improved error handling with more specific messages
-      if (error.message.includes("doesn't belong to the targeted mailbox")) {
+      if (message.includes("doesn't belong to the targeted mailbox")) {
         return toolError(
-          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`
+          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`,
+          { nextStep: FRESH_ID_NEXT_STEP }
         );
       } else if (status === 400 && code === 'ErrorInvalidIdMalformed') {
         return invalidMessageIdError();
@@ -144,15 +176,16 @@ async function handleReadEmail(args) {
         // text in the message (#341).
         return messageNotFoundError();
       } else {
-        return toolError(`Failed to read email: ${error.message}`);
+        return readFailedError(error);
       }
     }
   } catch (error) {
-    if (error.message === 'Authentication required') {
+    if (error?.message === 'Authentication required') {
       return authRequiredError();
     }
 
-    return toolError(`Error accessing email: ${error.message}`);
+    log.debug(`Error accessing email: ${redact(error?.message || error)}`);
+    return readFailedError(error);
   }
 }
 

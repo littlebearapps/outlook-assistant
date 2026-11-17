@@ -156,7 +156,8 @@ const FIELD_PRESETS = {
 
   /**
    * Delta query fields (for incremental sync)
-   * Use case: Tracking changes in folder
+   * Use case: Tracking changes in folder.
+   * `hasAttachments` drives the 📎 marker at standard verbosity. (#367)
    */
   delta: [
     'id',
@@ -164,6 +165,7 @@ const FIELD_PRESETS = {
     'from',
     'receivedDateTime',
     'isRead',
+    'hasAttachments',
     'parentFolderId',
     'changeKey',
   ],

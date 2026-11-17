@@ -30,7 +30,10 @@ const {
   forbiddenError,
   graphFailureError,
   localRefusal,
+  folderIdNextStep,
+  folderIdOptions,
 } = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 const { AsyncLocalStorage } = require('async_hooks');
@@ -343,6 +346,9 @@ async function handleSearchEmails(args) {
     const abort = error instanceof SearchAbort ? error : null;
     const cause = abort?.cause || error;
     const kind = abort?.kind || classifyFailure(error);
+    // A folder given as an ID: a 404/400 is about it, and the step names
+    // `folder` (P4).
+    const folderIsId = !searchAllFolders && looksLikeFolderId(folder);
     if (kind === 'auth') return authRequiredError();
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
     if (kind === 'unfilterable') return unfilterableError(abort);
@@ -361,6 +367,7 @@ async function handleSearchEmails(args) {
       return graphFailureError(cause, 'Error searching emails', {
         sharedMailbox,
         refused: 'search',
+        ...folderIdOptions(folderIsId, 'folder'),
       });
     }
     if (kind === 'unanswered') {
@@ -379,7 +386,14 @@ async function handleSearchEmails(args) {
         {
           sharedMailbox,
           refused: 'search',
-          byStatus: { 400: SEARCH_REFUSED_NEXT_STEP, 404: STALE_ID_NEXT_STEP },
+          byStatus: {
+            400: SEARCH_REFUSED_NEXT_STEP,
+            404: folderIsId ? folderIdNextStep('folder') : STALE_ID_NEXT_STEP,
+          },
+          // A malformed ID, not a search shape Graph refused.
+          ...(folderIsId && {
+            byCode: { ErrorInvalidIdMalformed: folderIdNextStep('folder') },
+          }),
         }
       );
     }
@@ -402,6 +416,7 @@ async function handleSearchEmails(args) {
     return graphFailureError(cause, 'Error searching emails', {
       sharedMailbox,
       refused: 'search',
+      ...folderIdOptions(folderIsId, 'folder'),
     });
   }
 }

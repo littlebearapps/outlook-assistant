@@ -31,7 +31,11 @@ const {
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
 
 /** A 400 on a conversation read: the ID is likely stale or malformed. */
 const CONVERSATION_ID_NEXT_STEP =
@@ -244,9 +248,11 @@ async function handleListConversations(args) {
       },
     };
   } catch (error) {
+    // A 404/400 on a folder given as an ID names `folder` (P4).
     return graphFailureError(error, 'Error listing conversations', {
       sharedMailbox,
       refused: 'listing',
+      ...folderIdOptions(looksLikeFolderId(folder), 'folder'),
     });
   }
 }

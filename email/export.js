@@ -38,7 +38,9 @@ const {
   batchNextSteps,
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
+  folderIdOptions,
 } = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
 const { readReceivedWindow } = require('../utils/date-filter');
 
@@ -572,9 +574,15 @@ async function handleBatchExportEmails(args) {
     if (error instanceof OutputPathError) {
       return outputPathError(error);
     }
+    // Past the per-message lookups, a 404/400 is the search's folder: when
+    // it was given as an ID, the step names `searchQuery.folder` (P4).
     return graphFailureError(error, 'Batch export failed', {
       sharedMailbox: mailbox,
       refused: 'export',
+      ...folderIdOptions(
+        looksLikeFolderId(searchQuery.folder),
+        'searchQuery.folder'
+      ),
     });
   }
 }

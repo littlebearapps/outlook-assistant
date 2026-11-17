@@ -16,7 +16,11 @@ const {
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
 const { isSentItemsEndpoint } = require('./search');
 
 /** The documented maximum of `count`. */
@@ -139,9 +143,11 @@ async function handleListEmails(args) {
     // A 401 or 403 from Graph, on the listing or while resolving the folder,
     // gets the same error and next step as in a search (#341); anything else
     // by status and code only (#408).
+    // A 404/400 on a folder given as an ID names `folder` (P4).
     return graphFailureError(error, 'Error listing emails', {
       sharedMailbox,
       refused: 'listing',
+      ...folderIdOptions(looksLikeFolderId(folder), 'folder'),
     });
   }
 }

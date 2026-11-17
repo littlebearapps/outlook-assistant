@@ -173,6 +173,31 @@ const FRESH_MESSAGE_ID_NEXT_STEP =
 const NOT_FOUND_NEXT_STEP =
   'It may have been moved or deleted: look up a current ID with the matching list or search tool, then retry.';
 
+/**
+ * Next step for a folder ID Graph answered 404 or 400 for (P4, #416): the
+ * parameter that carried it, and where to find current IDs.
+ * @param {string|null} [param] - The caller's parameter, e.g. `folderId`
+ * @returns {string}
+ */
+function folderIdNextStep(param) {
+  const where = param ? `the folder ID in \`${param}\`` : 'the folder ID';
+  const retry = param ? `retry with one in \`${param}\`` : 'retry';
+  return `${where[0].toUpperCase()}${where.slice(1)} may be stale or malformed: run \`folders\` action=list for current folder IDs and paths, then ${retry}.`;
+}
+
+/**
+ * `graphFailureError` options for a call scoped to a folder the caller gave
+ * as an ID (P4): a 404 or 400 is then about that ID.
+ * @param {boolean} isId - Whether the folder was given as an ID
+ * @param {string} param - The parameter that carried it
+ * @returns {{byStatus?: Object<number, string>}}
+ */
+function folderIdOptions(isId, param) {
+  if (!isId) return {};
+  const step = folderIdNextStep(param);
+  return { byStatus: { 400: step, 404: step } };
+}
+
 /** Next step for a local filesystem failure (the error names a path). */
 const FILESYSTEM_NEXT_STEP =
   'Check that the output folder exists and is writable, then retry.';
@@ -500,4 +525,6 @@ module.exports = {
   retryNextStep,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP,
+  folderIdNextStep,
+  folderIdOptions,
 };

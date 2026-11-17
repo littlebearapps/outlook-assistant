@@ -25,7 +25,13 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { ownError } = require('../utils/graph-failure');
+const {
+  ownError,
+  isOwnError,
+  failureDetails,
+  shortLabel,
+  folderIdNextStep,
+} = require('../utils/graph-failure');
 
 // Alias → Graph well-known folder name (usable directly as a path segment).
 const WELL_KNOWN = {
@@ -354,12 +360,37 @@ async function resolveFolder(accessToken, spec = {}) {
   try {
     return await resolveFolderSpec(accessToken, spec);
   } catch (error) {
+    const stale = staleIdError(error, spec);
+    if (stale) throw stale;
     // Name the caller's own parameters in the step (#416, live F5).
     if (spec.params && error?.stepKind) {
       error.nextStep = folderNextStep(error.stepKind, spec.params);
     }
     throw error;
   }
+}
+
+/**
+ * A folder ID Graph answered 404 or 400 for, as our own error (P4, #416):
+ * the ID and the status and code, never the body, with a step naming the
+ * caller's parameter. Null for anything else.
+ */
+function staleIdError(error, spec) {
+  const id = (spec.id || '').trim();
+  if (!id || isOwnError(error)) return null;
+  const { status } = failureDetails(error);
+  if (status !== 400 && status !== 404) return null;
+  const label = shortLabel(error);
+  const message =
+    status === 400
+      ? `"${id}" isn't a valid folder ID (${label}).`
+      : `Folder "${id}" not found (${label}).`;
+  return ownError(message, {
+    nextStep: folderIdNextStep(spec.params?.id || spec.params?.path || null),
+    cause: error,
+    status,
+    graphCode: error?.graphCode,
+  });
 }
 
 /** resolveFolder without the step re-wording. */

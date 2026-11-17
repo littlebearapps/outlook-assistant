@@ -158,24 +158,24 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
         nextStep,
       };
     }
+    // A Graph 400/404 (the resolver passes one on for an ID, P4) by status
+    // and code only, never its body (#408), inside the sentence (P5). A 400
+    // is Graph refusing the ID itself, not a missing folder.
     const { status } = failureDetails(error);
+    if (status === 400 || status === 404) {
+      const what = status === 400 ? "isn't a valid folder ID" : 'not found';
+      return {
+        warning: `${label} "${folder}" ${what} (${shortLabel(error)}).`,
+        nextStep,
+      };
+    }
     if (
-      (own &&
-        (message.includes('not found') ||
-          message.startsWith('Invalid folder path'))) ||
-      (!own && (status === 400 || status === 404))
+      own &&
+      (message.includes('not found') ||
+        message.startsWith('Invalid folder path'))
     ) {
       // The resolver's own reason follows when it adds something (an empty
-      // path segment), not a second "not found"; a Graph 400/404 by status
-      // and code only, never its body (#408), inside the sentence (P5). A
-      // 400 is Graph refusing the ID itself, not a missing folder.
-      if (!own) {
-        const what = status === 400 ? "isn't a valid folder ID" : 'not found';
-        return {
-          warning: `${label} "${folder}" ${what} (${shortLabel(error)}).`,
-          nextStep,
-        };
-      }
+      // path segment), not a second "not found".
       const plainNotFound = /^Folder ".*" not found\.$/s.test(message);
       const reason = plainNotFound ? '' : ` ${message}`;
       return { warning: `${label} "${folder}" not found.${reason}`, nextStep };

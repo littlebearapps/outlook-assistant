@@ -2830,7 +2830,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     expect(ids[0]).toBe('d249');
     expect(ids[49]).toBe('d200');
     expect(text).toContain(NOTE_500);
-    expect(text).not.toContain('raise `count`');
+    expect(text).not.toMatch(/raise `count`/i);
   });
 
   test('count 100 and no match anywhere: the failure and its next step, no "raise `count`"', async () => {
@@ -2845,7 +2845,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     expect(calls.filter(isDateOnly)).toHaveLength(2);
     expect(text).toContain(LEAD_500);
     expect(text).toContain('- Run the search again');
-    expect(text).not.toContain('raise `count`');
+    expect(text).not.toMatch(/raise `count`/i);
     expect(text).not.toContain(DEFINITIVE);
   });
 
@@ -2873,7 +2873,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     // The scan's 50-row read, then the date-only read of 30.
     expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([50, 30]);
     expect(text).toContain('where Graph stopped returning pages');
-    expect(text).not.toContain('raise `count`');
+    expect(text).not.toMatch(/raise `count`/i);
   });
 
   test('control: count 50, the scan read 50 rows, so nothing is re-read', async () => {
@@ -2947,13 +2947,14 @@ describe('a failed scan page with too few matches: the date/boolean step still r
 
   test('the merge is capped at `count`', async () => {
     const targets = [298, 299, ...range(190, 207)];
-    const { ids } = await run(
+    const { result, ids } = await run(
       { to: 'empresio', unreadOnly: true, receivedAfter: day(0), count: 10 },
       scanPage2(),
       box(targets, targets)
     );
 
     expect(ids).toEqual(desc(targets).slice(0, 10));
+    expect(result._meta.hasMore).toBe(true);
   });
 
   test('the step finds nothing new: the scan’s matches alone, with the failure note', async () => {
@@ -2968,7 +2969,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     expect(result.isError).toBeUndefined();
     expect(ids).toEqual(['d260', 'd259']);
     expect(text).toContain(NOTE_500);
-    expect(text).not.toContain('raise `count`');
+    expect(text).not.toMatch(/raise `count`/i);
   });
 
   test('every later request fails: the scan’s matches, without extra retries', async () => {
@@ -2994,6 +2995,75 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     expect(result.isError).toBe(true);
     expect(text).toContain('no request to Microsoft Graph succeeded');
     expect(calls.length).toBeLessThanOrEqual(3);
+  });
+
+  test('a scan Graph cut short with matches: the date-only read runs, merged', async () => {
+    // Targets on days 295–299 (the scan's 20 rows) and 271–275 (rows 25–29).
+    const targets = [...range(295, 299), ...range(271, 275)];
+    const inner = makeGraph(box(targets));
+    const calls = [];
+    callGraphAPIPaginated.mockImplementation(async (...a) => {
+      const p = a[3] || {};
+      calls.push(p);
+      const out = await inner(...a);
+      if (isScan(p) && Number(p.$top) === 50) {
+        return { value: out.value.slice(0, 20), hasMore: true };
+      }
+      return out;
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'empresio',
+      receivedAfter: day(0),
+      count: 30,
+    });
+    const text = result.content[0].text;
+    const ids = [...text.matchAll(/ID: `?(d\d+)/g)].map((m) => m[1]);
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(targets));
+    expect(
+      calls.filter((p) => Number(p.$top) === 30 && p.$orderby)
+    ).toHaveLength(1);
+    expect(text).toContain('where Graph stopped returning pages');
+  });
+
+  test('a refused window (the scan read recent mail): the date-only read runs, merged', async () => {
+    const targets = [...range(295, 299), ...range(200, 249)];
+    const refused = graphError(400, 'InefficientFilter');
+    const { result, text, ids, calls } = await run(
+      { to: 'empresio', receivedAfter: day(0), count: 100 },
+      {
+        // Request 1 is the windowed scan; request 2 the recent-mail scan.
+        fail: (n) => (n === 1 ? refused : null),
+        failPage: (n, params) =>
+          n === 2 && isScan(params) ? { page: 1, error: err500() } : null,
+      },
+      box(targets)
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(calls[2].$filter).toBeUndefined(); // the scan without the window
+    expect(ids).toEqual(desc(targets));
+    expect(text).toContain(NOTE_500);
+  });
+
+  test('a stopped `query` scan with too few matches: the date-only read runs, merged', async () => {
+    // `query` "alice" is the sender's name: `$search` and the subject
+    // filter miss it, the local scan finds it. Fail the scan's page 2.
+    let scans = 0;
+    const { result, text, ids } = await run(
+      { query: 'alice', receivedAfter: day(0), count: 100 },
+      {
+        failPage: (_n, params) =>
+          isScan(params) && scans++ === 0 ? { page: 1, error: err500() } : null,
+      },
+      box([])
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(desc(range(200, 299)));
+    expect(text).toContain(NOTE_500);
   });
 
   test('control: the scan already found `count` matches, so nothing more is read', async () => {

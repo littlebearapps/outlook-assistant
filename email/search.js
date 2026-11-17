@@ -703,8 +703,10 @@ async function progressiveSearch(
  * set, so it runs. A windowed scan a failed page stopped, or that Graph cut
  * short, read the window's newest messages first: once it read `count` of
  * them the step would only re-read them (S1r). Below `count` it is the only
- * read of the rest, so it runs (#413 O2); its advice then leaves out raising
- * `count` (`buildNoResultsSuggestions`).
+ * read of the rest, so it runs (#413 O2). If it matches nothing, the
+ * no-results advice leaves out raising `count` (`buildNoResultsSuggestions`);
+ * a result it does return may still say "Raise `count`" when `count` is below
+ * 50, where a higher `count` reads further.
  * @param {object} scanState - The ladder's scan side-channel
  * @param {object} filterTerms - Date and boolean filters
  * @param {number} maxCount - Requested result count

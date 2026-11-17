@@ -1294,6 +1294,25 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
     expect(text).not.toContain('wait a minute');
   });
 
+  test('a long 429 after a request answered: the partial note says how long to wait (N3)', async () => {
+    const throttled = Object.assign(graphError(429, 'TooManyRequests'), {
+      retryAfter: 120,
+    });
+    const { result, text, meta } = await run(
+      { subject: 'invoice', to: 'nobody-at-all', count: 25 },
+      failWhen(
+        (p) => /contains\(subject/.test(p.$filter || '') && p.$orderby,
+        throttled
+      )
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(meta.incomplete).toBe(true);
+    expect(text).toContain(
+      'A request to Microsoft Graph failed (429 TooManyRequests), so not everything was checked — Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again'
+    );
+  });
+
   test('a refusal does not count: the next step answers', async () => {
     const { result, calls } = await run(
       { subject: 'invoice', count: 5 },

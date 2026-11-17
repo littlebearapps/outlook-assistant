@@ -26,6 +26,7 @@ const {
   failureDetails,
   failureLabel,
   isLongThrottle,
+  throttleWait,
   forbiddenError,
   graphFailureError,
   localRefusal,
@@ -144,6 +145,10 @@ async function graphPage(...args) {
     if (error instanceof SearchAbort) throw error;
     const kind = tally ? classifyFailure(error) : null;
     if (kind === 'failure') tally.failure = error;
+    // The longest wait Graph asked for, for the partial-result note (N3).
+    if (tally && isLongThrottle(error)) {
+      tally.retryAfter = Math.max(tally.retryAfter || 0, error.retryAfter);
+    }
     if (kind === 'refusal') tally.refusal = error;
     if (tally && isOutage(tally, error, requestShape(args[2], args[3]))) {
       throw new SearchAbort('unanswered', error);
@@ -288,6 +293,11 @@ async function handleSearchEmails(args) {
       response?._searchInfo?.kqlRejected === undefined
     ) {
       throw new SearchAbort('refused', tally.refusal);
+    }
+
+    // A long 429 cut the search short: the note says how long to wait (N3).
+    if (tally.retryAfter && response?._searchInfo?.incomplete) {
+      response._searchInfo.retryAfter = tally.retryAfter;
     }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
@@ -2559,8 +2569,11 @@ function buildNoResultsSuggestions(
   // Not for a rejected `searchExpression`: Graph answered, the first line
   // says so, and running the same expression again would not help.
   if (searchInfo.incomplete && searchInfo.kqlRejected === undefined) {
+    const rerun = searchInfo.retryAfter
+      ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
+      : 'run the search again';
     suggestions.push(
-      `A request to Microsoft Graph failed (${searchInfo.failure || 'no response'}), so not everything was checked — run the search again`
+      `A request to Microsoft Graph failed (${searchInfo.failure || 'no response'}), so not everything was checked — ${rerun}`
     );
   }
 

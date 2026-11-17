@@ -454,6 +454,19 @@ describe('handleReadEmail', () => {
       }
     );
 
+    it('a 429 asking for more than 60 s says how long to wait, not "a minute" (#419, N3)', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(graphFailure(429, 'TooManyRequests'), { retryAfter: 120 })
+      );
+
+      const result = await handleReadEmail({ id: 'mail-1' });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(
+        'Failed to read email (429 TooManyRequests).\n\nNext step: Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way.'
+      );
+    });
+
     it('reads status and code from a client message without the properties', async () => {
       callGraphAPI.mockRejectedValue(
         new Error(

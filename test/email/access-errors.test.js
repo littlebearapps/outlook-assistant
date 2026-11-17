@@ -149,6 +149,23 @@ describe('resolveFolderPath', () => {
   });
 });
 
+test('resolveFolderPath: a long 429 says how long to wait (#419, N3)', async () => {
+  callGraphAPI.mockRejectedValue(
+    Object.assign(serverError(), {
+      status: 429,
+      graphCode: 'TooManyRequests',
+      message: 'API call failed with status 429: {}',
+      retryAfter: 600,
+    })
+  );
+
+  await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+    nextStep: expect.stringContaining(
+      'asked to wait 600 seconds (about 10 minutes)'
+    ),
+  });
+});
+
 describe('search-emails: a plain listing', () => {
   test('401: sign in', async () => {
     failEverything(unauthorised);

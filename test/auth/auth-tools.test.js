@@ -868,6 +868,21 @@ describe('handleAbout — F-1/F-2/F-48', () => {
       expect(text).not.toContain('response body text');
     });
 
+    test('a 429 asking for more than 60 s says how long to wait (#419, N3)', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(graphFailure(429, 'TooManyRequests'), {
+          retryAfter: 120,
+        })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toContain(
+        "| Mailbox | Couldn't read the mailbox (429 TooManyRequests). Still signed in, so don't re-authenticate: Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then retry."
+      );
+      expect(text).not.toContain('in a minute');
+    });
+
     test('a 403 names the status and code too', async () => {
       callGraphAPI.mockRejectedValue(graphFailure(403, 'ErrorAccessDenied'));
 

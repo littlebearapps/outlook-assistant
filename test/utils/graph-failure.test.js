@@ -304,3 +304,39 @@ describe('failureReason and failureNextStep (#416 review)', () => {
     ).toBeNull();
   });
 });
+
+describe('the wait a long 429 asks for (#419, N3)', () => {
+  const { graphFailureError } = require('../../utils/graph-failure');
+  const throttled = (retryAfter) =>
+    Object.assign(new Error('API call failed with status 429: {}'), {
+      status: 429,
+      graphCode: 'TooManyRequests',
+      retryAfter,
+    });
+  const stepFor = (seconds) =>
+    graphFailureError(throttled(seconds), 'Failed').content[0].text;
+
+  test.each([
+    [61, 'asked to wait 61 seconds: wait at least'],
+    [89, 'asked to wait 89 seconds: wait at least'],
+    [90, 'asked to wait 90 seconds (about 2 minutes): wait at least'],
+    [120, 'asked to wait 120 seconds (about 2 minutes): wait at least'],
+    [150, 'asked to wait 150 seconds (about 3 minutes): wait at least'],
+    [600, 'asked to wait 600 seconds (about 10 minutes): wait at least'],
+    [3570, 'asked to wait 3570 seconds (about an hour): wait at least'],
+    [3600, 'asked to wait 3600 seconds (about an hour): wait at least'],
+    [5400, 'asked to wait 5400 seconds (about 2 hours): wait at least'],
+    [7200, 'asked to wait 7200 seconds (about 2 hours): wait at least'],
+  ])('%i seconds', (seconds, text) => {
+    expect(stepFor(seconds)).toContain(text);
+  });
+
+  test("beats a caller's generic retry step", () => {
+    const { RETRY_NEXT_STEP } = require('../../utils/graph-failure');
+    const text = graphFailureError(throttled(120), 'Failed', {
+      nextStep: RETRY_NEXT_STEP,
+    }).content[0].text;
+    expect(text).toContain('asked to wait 120 seconds');
+    expect(text).not.toContain('wait a minute');
+  });
+});

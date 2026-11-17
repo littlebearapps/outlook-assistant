@@ -187,13 +187,27 @@ function isOwnError(error) {
 const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
 
 /**
+ * A Retry-After in words (#419, N3): "61 seconds", "120 seconds (about 2
+ * minutes)", "3600 seconds (about an hour)". Under 90 seconds, seconds only;
+ * then the nearest minute, or from an hour the nearest hour.
+ * @param {number} seconds - Graph's Retry-After
+ * @returns {string}
+ */
+function throttleWait(seconds) {
+  if (seconds < 90) return `${seconds} seconds`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${seconds} seconds (about ${minutes} minutes)`;
+  const hours = Math.round(seconds / 3600);
+  return `${seconds} seconds (about ${hours === 1 ? 'an hour' : `${hours} hours`})`;
+}
+
+/**
  * Throttled for longer than the client waits (#419): wait for the time Graph
  * gave, not "a minute".
  * @param {number} seconds - Graph's Retry-After
  */
 function longThrottleNextStep(seconds) {
-  const minutes = Math.ceil(seconds / 60);
-  return `Microsoft Graph is throttling this account and asked to wait ${seconds} seconds (about ${minutes} minutes): wait at least that long, then retry. Retrying sooner is refused the same way.`;
+  return `Microsoft Graph is throttling this account and asked to wait ${throttleWait(seconds)}: wait at least that long, then retry. Retrying sooner is refused the same way.`;
 }
 
 /** Whether a failure is a 429 asking for a longer wait than the client gives. */
@@ -202,6 +216,19 @@ function isLongThrottle(error) {
     failureDetails(error).status === 429 &&
     Number(error?.retryAfter) > CLIENT_MAX_RETRY_AFTER_SECONDS
   );
+}
+
+/**
+ * The next step for a failure that may pass (throttling, an outage, a
+ * timeout): the wait Graph asked for when it is longer than the client
+ * waits itself (#419), else "wait a minute".
+ * @param {unknown} error - The failure
+ * @returns {string}
+ */
+function retryNextStep(error) {
+  return isLongThrottle(error)
+    ? longThrottleNextStep(error.retryAfter)
+    : RETRY_NEXT_STEP;
 }
 
 /** The next step for a failure no caller-specific step covers. */
@@ -362,6 +389,8 @@ function failureParts(
     (uncertainNextStep && mayHaveHappened(status, error)
       ? uncertainNextStep
       : null) ||
+    // A long throttle's wait beats a caller's generic step (#419, N3).
+    (isLongThrottle(error) ? longThrottleNextStep(error.retryAfter) : null) ||
     nextStep;
   if (isOwnError(error)) {
     return {
@@ -445,6 +474,8 @@ module.exports = {
   failureNextStep,
   isGraphFailure,
   isLongThrottle,
+  throttleWait,
+  retryNextStep,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP,
 };

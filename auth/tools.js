@@ -28,7 +28,12 @@ const {
   getRecipientAllowlist,
 } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
-const { classifyFailure, failureLabel } = require('../utils/graph-failure');
+const {
+  classifyFailure,
+  failureLabel,
+  isLongThrottle,
+  throttleWait,
+} = require('../utils/graph-failure');
 
 // Path for persisting device code state across MCP server restarts
 const DEVICE_CODE_STATE_PATH = path.join(
@@ -214,7 +219,12 @@ function describeMailboxFailure(error) {
   if (kind === 'forbidden') {
     return `${lead} Microsoft Graph refused the request: a permission or policy decision, not a sign-out.`;
   }
-  return `${lead} Still signed in, so don't re-authenticate: retry in a minute.`;
+  // Throttled for longer than the client waits: the wait Graph asked for
+  // (#419, N3).
+  const retry = isLongThrottle(error)
+    ? `Microsoft Graph asked to wait ${throttleWait(error.retryAfter)}, so wait at least that long, then retry.`
+    : 'retry in a minute.';
+  return `${lead} Still signed in, so don't re-authenticate: ${retry}`;
 }
 
 /**

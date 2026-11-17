@@ -10,7 +10,7 @@ const {
   shortLabel,
   ownError,
   failureDetails,
-  RETRY_NEXT_STEP,
+  retryNextStep,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
@@ -129,7 +129,7 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
       {
         nextStep: refused
           ? 'Use the `folders` tool (action=list) to see available folders, then retry with an exact name, a path like "Parent/Child", or the folder ID.'
-          : RETRY_NEXT_STEP,
+          : retryNextStep(error),
         cause: error,
         status: error?.status,
         graphCode: error?.graphCode,

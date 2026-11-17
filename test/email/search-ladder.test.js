@@ -1373,6 +1373,31 @@ describe('the ladder stops on an outage, not on one failed shape (#419)', () => 
     }
   );
 
+  // Wave K review: with the resend, an outage on a two-term search still
+  // ends within three logical requests, the combined one sent at most twice.
+  test.each(OUTAGE)(
+    '%s on every request of a two-term search: at most 3 requests (P1)',
+    async (_n, error) => {
+      for (const args of [
+        { from: 'bob', subject: 'invoice' },
+        { subject: 'invoice', to: 'empresio' },
+        { from: 'bob', to: 'empresio', searchAllFolders: false },
+      ]) {
+        const { result, text, calls } = await run(args, { fail: () => error });
+        const combined = calls.filter(
+          (c) => requestKeyOf(c) === requestKeyOf(calls[0])
+        );
+
+        expect([args, calls.length <= 3]).toEqual([args, true]);
+        expect([args, combined.length <= 2]).toEqual([args, true]);
+        expect(result.isError).toBe(true);
+        expect(text).toContain(
+          "Couldn't search the mailbox: no request to Microsoft Graph succeeded"
+        );
+      }
+    }
+  );
+
   test('the combined request failing twice: the ladder goes on, and a miss says it is incomplete (P1)', async () => {
     const error = graphError(500, 'InternalServerError');
     const { result, text, meta } = await run(

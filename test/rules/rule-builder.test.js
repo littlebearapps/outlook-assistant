@@ -505,6 +505,10 @@ describe('buildActions', () => {
       await expect(
         buildActions({ [param]: 'blocked@evil.com' }, mockToken)
       ).rejects.toThrow(`${param} recipients blocked`);
+      // Our own refusal: create/update show it, never hide it (#408).
+      await expect(
+        buildActions({ [param]: 'blocked@evil.com' }, mockToken)
+      ).rejects.toMatchObject({ ownMessage: true });
     }
   );
 

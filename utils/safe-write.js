@@ -27,6 +27,11 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ownError } = require('./graph-failure');
+
+/** Our own write refusals are shown to the caller as they are (#408). */
+const CLEAR_DIR_NEXT_STEP =
+  'Choose another output folder, or clear out old exports in this one.';
 
 /**
  * A refused output path. The message says what was refused and why; nextStep
@@ -323,7 +328,7 @@ function candidatePath(root, base, ext, suffix) {
   const name = suffix === 0 ? `${base}${ext}` : `${base}-${suffix}${ext}`;
   const candidate = path.join(root, name);
   if (path.dirname(candidate) !== root) {
-    throw new Error('Refusing to write file outside outputDir');
+    throw ownError('Refusing to write file outside outputDir.');
   }
   return candidate;
 }
@@ -357,7 +362,9 @@ function claimUniquePath(outputDir, base, extension, claimed) {
       return candidate;
     }
   }
-  throw new Error(`Too many files named ${base}${ext} in ${root}`);
+  throw ownError(`Too many files named ${base}${ext} in ${root}`, {
+    nextStep: CLEAR_DIR_NEXT_STEP,
+  });
 }
 
 /**
@@ -399,7 +406,9 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  throw new Error(`Too many files named ${base} in ${outputDir}`);
+  throw ownError(`Too many files named ${base} in ${outputDir}`, {
+    nextStep: CLEAR_DIR_NEXT_STEP,
+  });
 }
 
 /**
@@ -423,7 +432,9 @@ function makeClaimedDir(outputDir, base) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  throw new Error(`Too many directories named ${base} in ${root}`);
+  throw ownError(`Too many directories named ${base} in ${root}`, {
+    nextStep: CLEAR_DIR_NEXT_STEP,
+  });
 }
 
 /**

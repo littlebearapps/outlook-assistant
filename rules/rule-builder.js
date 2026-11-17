@@ -8,8 +8,13 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   isOwnError,
+  ownError,
   shortLabel,
 } = require('../utils/graph-failure');
+
+/** A forward/redirect the allowlist refuses: final, never routed around. */
+const ALLOWLIST_NEXT_STEP =
+  'Use only allowed recipients, or ask the user to add these to OUTLOOK_ALLOWED_RECIPIENTS.';
 
 const VALID_IMPORTANCE = ['low', 'normal', 'high'];
 const VALID_SENSITIVITY = ['normal', 'personal', 'private', 'confidential'];
@@ -215,8 +220,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.forwardTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`
+        throw ownError(
+          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.forwardTo = recipients;
@@ -229,8 +235,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.redirectTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`
+        throw ownError(
+          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.redirectTo = recipients;

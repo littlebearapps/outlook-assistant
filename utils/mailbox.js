@@ -19,6 +19,7 @@ const MAILBOX_PATTERN =
   /^[A-Za-z0-9.!$&'*+=^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 
 const config = require('../config');
+const { ownError } = require('./graph-failure');
 
 const SHARED_MAILBOX_DISABLED_MESSAGE =
   'Shared-mailbox support is turned off. It is opt-in and work/school only: ' +
@@ -26,6 +27,12 @@ const SHARED_MAILBOX_DISABLED_MESSAGE =
   '(read and organise) in the MCP server environment, restart the server, then ' +
   're-authenticate with `auth action=authenticate force=true` so the token ' +
   'carries the shared-mailbox scopes.';
+
+const SHARED_MAILBOX_DISABLED_NEXT_STEP =
+  'Ask the user to enable it as described; do not retry the call until they have.';
+
+const INVALID_MAILBOX_NEXT_STEP =
+  "Pass the shared mailbox's full email address, or leave `sharedMailbox` out for the signed-in mailbox.";
 
 /**
  * Validate a mailbox and build its Graph resource prefix, WITHOUT checking
@@ -44,8 +51,10 @@ function validateMailboxPrefix(mailbox) {
     return 'me';
   }
   if (!MAILBOX_PATTERN.test(trimmed)) {
-    throw new Error(
-      `Invalid mailbox "${mailbox}" — expected a shared mailbox email address (e.g. "team@contoso.com").`
+    // Our own text: shown as it is, never taken for a Graph failure (#408).
+    throw ownError(
+      `Invalid mailbox "${mailbox}" — expected a shared mailbox email address (e.g. "team@contoso.com").`,
+      { nextStep: INVALID_MAILBOX_NEXT_STEP }
     );
   }
   // Return the address raw: encoding happens exactly once, in the Graph
@@ -65,7 +74,9 @@ function validateMailboxPrefix(mailbox) {
 function buildMailboxPrefix(mailbox) {
   const prefix = validateMailboxPrefix(mailbox);
   if (prefix !== 'me' && config.SHARED_MAILBOX_MODE === 'off') {
-    throw new Error(SHARED_MAILBOX_DISABLED_MESSAGE);
+    throw ownError(SHARED_MAILBOX_DISABLED_MESSAGE, {
+      nextStep: SHARED_MAILBOX_DISABLED_NEXT_STEP,
+    });
   }
   return prefix;
 }

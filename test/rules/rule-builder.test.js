@@ -355,23 +355,43 @@ describe('buildActions', () => {
     expect(warnings[0]).toContain('`folders` action=list');
   });
 
-  it('should report a Graph 400 as not found, by status and code only (#408)', async () => {
+  it('should report a Graph 400 as an invalid folder ID, by status and code only (#408, P5)', async () => {
     resolveFolder.mockRejectedValue(
       new Error(
         'API call failed with status 400: {"error":{"code":"ErrorInvalidIdMalformed","message":"secret body text"}}'
       )
     );
 
-    const { actions, warnings } = await buildActions(
+    const { actions, warnings, folderErrors } = await buildActions(
       { copyToFolder: FOLDER_ID },
       mockToken
     );
 
     expect(actions.copyToFolder).toBeUndefined();
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(`Copy-to folder "${FOLDER_ID}" not found`);
-    expect(warnings[0]).toContain('(400 ErrorInvalidIdMalformed)');
+    expect(folderErrors).toEqual([
+      `Copy-to folder "${FOLDER_ID}" isn't a valid folder ID (400 ErrorInvalidIdMalformed).`,
+    ]);
+    expect(warnings[0]).not.toContain('not found');
     expect(warnings[0]).not.toContain('secret body text');
+  });
+
+  it('should report a Graph 404 with the full stop after the status (P5)', async () => {
+    resolveFolder.mockRejectedValue(
+      Object.assign(new Error('API call failed with status 404: {}'), {
+        status: 404,
+        graphCode: 'ErrorItemNotFound',
+      })
+    );
+
+    const { folderErrors } = await buildActions(
+      { moveToFolder: FOLDER_ID },
+      mockToken
+    );
+
+    expect(folderErrors).toEqual([
+      `Target folder "${FOLDER_ID}" not found (404 ErrorItemNotFound).`,
+    ]);
   });
 
   it('does not take "not found" in a Graph body for a folder warning (#408)', async () => {

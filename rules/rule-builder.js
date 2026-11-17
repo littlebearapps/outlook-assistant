@@ -167,10 +167,17 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
     ) {
       // The resolver's own reason follows when it adds something (an empty
       // path segment), not a second "not found"; a Graph 400/404 by status
-      // and code only, never its body (#408).
+      // and code only, never its body (#408), inside the sentence (P5). A
+      // 400 is Graph refusing the ID itself, not a missing folder.
+      if (!own) {
+        const what = status === 400 ? "isn't a valid folder ID" : 'not found';
+        return {
+          warning: `${label} "${folder}" ${what} (${shortLabel(error)}).`,
+          nextStep,
+        };
+      }
       const plainNotFound = /^Folder ".*" not found\.$/s.test(message);
-      let reason = ` (${shortLabel(error)})`;
-      if (own) reason = plainNotFound ? '' : ` ${message}`;
+      const reason = plainNotFound ? '' : ` ${message}`;
       return { warning: `${label} "${folder}" not found.${reason}`, nextStep };
     }
     throw error;

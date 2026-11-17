@@ -7,12 +7,12 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
 const {
   failureDetails,
   failureReason,
-  batchNextStep,
+  batchNextSteps,
   batchFailureError,
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -527,11 +527,13 @@ async function handleApplyCategory(args) {
       errors.forEach((e) => {
         output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
       });
-      const step = batchNextStep(
-        failures.map((f) => f.error),
-        failureOptions
+      const step = nextStepText(
+        batchNextSteps(
+          failures.map((f) => f.error),
+          failureOptions
+        )
       );
-      if (step) output.push(`\nNext step: ${step}`);
+      if (step) output.push(`\n${step}`);
     }
 
     return {

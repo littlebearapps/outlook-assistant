@@ -5,12 +5,12 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
   isOwnError,
   failureReason,
-  batchNextStep,
+  batchNextSteps,
   batchFailureError,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
@@ -82,19 +82,19 @@ async function handleMoveEmails(args) {
     }
     const step =
       failed.length > 0
-        ? batchNextStep(
-            failed.map((f) => f.cause),
-            failureOptions
+        ? nextStepText(
+            batchNextSteps(
+              failed.map((f) => f.cause),
+              failureOptions
+            )
           )
-        : null;
+        : '';
 
     return {
       content: [
         {
           type: 'text',
-          text: step
-            ? `${result.message}\n\nNext step: ${step}`
-            : result.message,
+          text: step ? `${result.message}\n\n${step}` : result.message,
         },
       ],
       _meta: {

@@ -393,3 +393,40 @@ describe('a batch export where every message failed (review)', () => {
     expect(result.content[0].text).not.toContain('Only the first 100');
   });
 });
+
+// Fifth live pass P9: a batch whose items failed in different ways joined
+// their steps in one paragraph. Each step now has its own line.
+describe('different steps, one line each (P9)', () => {
+  test.each(TOOL_CASES)(
+    '%s: a 403 and a 500 beside a success',
+    async (_label, tool, args) => {
+      callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+        const id = /messages\/([^/]+)/.exec(endpoint)?.[1];
+        if (id === 'AAMkBAD1') {
+          return Promise.reject(graphError(403, 'ErrorAccessDenied'));
+        }
+        if (id === 'AAMkBAD2') {
+          return Promise.reject(graphError(500, 'InternalServerError'));
+        }
+        if (/mailFolders/.test(endpoint)) {
+          return Promise.resolve({ id: 'F1', displayName: 'Archive' });
+        }
+        if (/masterCategories/.test(endpoint)) {
+          return Promise.resolve({ value: [] });
+        }
+        return Promise.resolve(MESSAGE(id || 'x'));
+      });
+      const result = await run(
+        tool,
+        args(['AAMkGOOD', 'AAMkBAD1', 'AAMkBAD2'])
+      );
+      const text = result.content[0].text;
+
+      expect(result.isError).toBeUndefined();
+      expect(text).toMatch(
+        /\nNext steps:\n- Run `auth` with action=about[^\n]*\n- This is often temporary[^\n]*/
+      );
+      expect(text).not.toContain('Next step:');
+    }
+  );
+});

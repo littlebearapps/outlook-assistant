@@ -377,8 +377,8 @@ describe('the wait a long 429 asks for (#419, N3)', () => {
   });
 });
 
-describe('batchNextStep with a long 429 and other failures (review)', () => {
-  const { batchNextStep } = require('../../utils/graph-failure');
+describe('batchNextSteps with a long 429 and other failures (review)', () => {
+  const { batchNextSteps } = require('../../utils/graph-failure');
   const fail = (status, code, extra = {}) =>
     Object.assign(new Error(`API call failed with status ${status}: {}`), {
       status,
@@ -387,29 +387,77 @@ describe('batchNextStep with a long 429 and other failures (review)', () => {
     });
 
   test('the wait replaces the generic "wait a minute" step', () => {
-    const step = batchNextStep([
+    const steps = batchNextSteps([
       fail(429, 'TooManyRequests', { retryAfter: 120 }),
       fail(500, 'InternalServerError'),
       fail(503, 'ServiceUnavailable'),
     ]);
-    expect(step).toBe(
-      'Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way.'
-    );
+    expect(steps).toEqual([
+      'Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way.',
+    ]);
   });
 
-  test('other steps stay beside the wait', () => {
-    const step = batchNextStep([
+  test('other steps stay beside the wait, each its own entry', () => {
+    const steps = batchNextSteps([
       fail(429, 'TooManyRequests', { retryAfter: 120 }),
       fail(404, 'ErrorItemNotFound'),
     ]);
-    expect(step).toContain('asked to wait 120 seconds');
-    expect(step).toContain('It may have been moved or deleted');
-    expect(step).not.toContain('wait a minute');
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).toContain('asked to wait 120 seconds');
+    expect(steps[1]).toContain('It may have been moved or deleted');
+    expect(steps.join(' ')).not.toContain('wait a minute');
   });
 
   test('without a long 429 the retry step stays (control)', () => {
-    expect(batchNextStep([fail(500, 'InternalServerError')])).toContain(
+    expect(batchNextSteps([fail(500, 'InternalServerError')])[0]).toContain(
       'wait a minute'
     );
+  });
+
+  test('no step: null', () => {
+    expect(batchNextSteps([])).toBeNull();
+  });
+});
+
+describe('different steps go on their own lines (P9)', () => {
+  const { batchFailureError } = require('../../utils/graph-failure');
+  const { nextStepText } = require('../../utils/tool-error');
+  const fail = (status, code) =>
+    Object.assign(new Error(`API call failed with status ${status}: {}`), {
+      status,
+      graphCode: code,
+    });
+
+  test('one step: unchanged', () => {
+    expect(nextStepText('Do it.')).toBe('Next step: Do it.');
+    expect(nextStepText(['Do it.', 'Do it.', null])).toBe('Next step: Do it.');
+    expect(nextStepText([])).toBe('');
+    expect(nextStepText(null)).toBe('');
+  });
+
+  test('two steps: a "Next steps:" list', () => {
+    expect(nextStepText(['One.', ['Two.'], 'One.'])).toBe(
+      'Next steps:\n- One.\n- Two.'
+    );
+  });
+
+  test('a 403 and a 500 in one batch', () => {
+    const text = batchFailureError('No message was flagged', [
+      { label: 'a', error: fail(403, 'ErrorAccessDenied') },
+      { label: 'b', error: fail(500, 'InternalServerError') },
+    ]).content[0].text;
+    expect(text).toMatch(
+      /\n\nNext steps:\n- Run `auth` with action=about[^\n]*\n- This is often temporary[^\n]*$/
+    );
+    expect(text).not.toContain('Next step:');
+  });
+
+  test('a batch with one kind of failure keeps one "Next step:" line', () => {
+    const text = batchFailureError('No message was flagged', [
+      { label: 'a', error: fail(500, 'InternalServerError') },
+      { label: 'b', error: fail(503, 'ServiceUnavailable') },
+    ]).content[0].text;
+    expect(text).toMatch(/\n\nNext step: This is often temporary/);
+    expect(text).not.toContain('Next steps:');
   });
 });

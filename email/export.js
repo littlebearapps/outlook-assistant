@@ -31,11 +31,11 @@ const {
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
   failureReason,
-  batchNextStep: failuresNextStep,
+  batchNextSteps,
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -578,7 +578,7 @@ async function handleBatchExportEmails(args) {
  * @returns {string|null}
  */
 function attachmentNextStep(error) {
-  return failuresNextStep([error], exportFailureOptions(null));
+  return batchNextSteps([error], exportFailureOptions(null))?.[0] || null;
 }
 
 /** Options for the failed messages' next step in a batch export. */
@@ -596,10 +596,10 @@ const exportFailureOptions = (mailbox) => ({
  * each failure's status (the long-429 wait included) or our own refusal.
  * @param {Array<{cause: unknown}>} failed
  * @param {string|null} mailbox
- * @returns {string|null}
+ * @returns {string[]|null}
  */
 function exportFailuresStep(failed, mailbox) {
-  return failuresNextStep(
+  return batchNextSteps(
     failed.map((f) => f.cause),
     exportFailureOptions(mailbox)
   );
@@ -846,7 +846,7 @@ async function exportSingleForBatch(
  * @param {string} emailId
  * @param {string} outputDir
  * @param {string} [prefix] - Mailbox resource prefix (`me` or `users/{email}`)
- * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string|null}>}
+ * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string[]|null}>}
  *   `skipped` names attachments that aren't files (forwarded items, cloud
  *   links); `error` is set when the list couldn't be read or a file couldn't
  *   be written (#365), and `nextStep` when our own code refused it
@@ -930,24 +930,25 @@ async function saveAttachments(
     skipped,
     failed,
     error: failed.map((f) => `\`${f.filename}\`: ${f.reason}`).join('; '),
-    nextStep: steps.length > 0 ? steps.join(' ') : null,
+    nextStep: steps.length > 0 ? steps : null,
   };
 }
 
 /**
- * The next steps of a batch's own refusals, each once (#416 review), as a
- * closing `Next step:` line; '' when there are none.
- * @param {Array<string|null|undefined>} steps
+ * The next steps of a batch, each once (#416 review), as a closing
+ * `Next step:` line, or `Next steps:` with one line each (P9); '' when
+ * there are none.
+ * @param {Array<string|string[]|null|undefined>} steps
  * @returns {string}
  */
 function batchNextStep(steps) {
-  const unique = [...new Set(steps.filter(Boolean))];
-  return unique.length > 0 ? `\nNext step: ${unique.join(' ')}\n` : '';
+  const text = nextStepText(steps);
+  return text ? `\n${text}\n` : '';
 }
 
 /**
  * Markdown lines saying which attachments are missing from an export (#365).
- * @param {{skipped: string[], error?: string, nextStep?: string|null}} outcome
+ * @param {{skipped: string[], error?: string, nextStep?: string[]|null}} outcome
  * @returns {string} '' when every attachment was saved
  */
 function attachmentProblemsText({
@@ -966,7 +967,7 @@ function attachmentProblemsText({
   } else if (error) {
     text += `\n> Some or all attachments were not saved: ${error}. The message itself was exported. To get them, use the \`attachments\` tool.\n`;
   }
-  if (error && nextStep) text += `\nNext step: ${nextStep}\n`;
+  if (error && nextStep) text += `\n${nextStepText(nextStep)}\n`;
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;
   }

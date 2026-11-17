@@ -423,15 +423,16 @@ function failureParts(
 }
 
 /**
- * One next step for the failed items of a batch (#420): each failure's step
- * as `graphFailureError` gives it, each step once, in order. Long throttles
- * share one step, with the longest wait Graph asked for, which replaces the
- * generic retry step. Null when no failure has a step.
+ * The next steps for the failed items of a batch (#420): each failure's
+ * step as `graphFailureError` gives it, each step once, in order, for
+ * `nextStepText` to put one per line (P9). Long throttles share one step,
+ * with the longest wait Graph asked for, which replaces the generic retry
+ * step. Null when no failure has a step.
  * @param {unknown[]} errors - The failed items' errors
  * @param {object} [options] - As for `graphFailureError`
- * @returns {string|null}
+ * @returns {string[]|null}
  */
-function batchNextStep(errors, options = {}) {
+function batchNextSteps(errors, options = {}) {
   const waits = errors.filter(isLongThrottle).map((e) => e.retryAfter);
   const longest = waits.length > 0 ? Math.max(...waits) : 0;
   const steps = errors.map((error) => {
@@ -444,7 +445,7 @@ function batchNextStep(errors, options = {}) {
   let unique = [...new Set(steps.filter(Boolean))];
   // With a wait to give, "wait a minute" would contradict it (review).
   if (longest > 0) unique = unique.filter((step) => step !== RETRY_NEXT_STEP);
-  return unique.length > 0 ? unique.join(' ') : null;
+  return unique.length > 0 ? unique : null;
 }
 
 /** Most failed items `batchFailureError` lists one by one. */
@@ -468,7 +469,7 @@ function batchFailureError(summary, failures, options = {}, note = '') {
   if (failures.length > MAX_BATCH_LINES) {
     lines.push(`- ... and ${failures.length - MAX_BATCH_LINES} more`);
   }
-  const nextStep = batchNextStep(
+  const nextStep = batchNextSteps(
     failures.map((f) => f.error),
     options
   );
@@ -486,7 +487,7 @@ module.exports = {
   forbiddenError,
   accessError,
   graphFailureError,
-  batchNextStep,
+  batchNextSteps,
   batchFailureError,
   ownError,
   isOwnError,

@@ -6,8 +6,9 @@ const { listChildFolders } = require('./resolve');
 const {
   graphFailureError,
   failureReason,
-  batchNextStep,
+  batchNextSteps,
 } = require('../utils/graph-failure');
+const { nextStepText } = require('../utils/tool-error');
 const { log, redact } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
 
@@ -40,11 +41,13 @@ async function handleListFolders(args) {
       heading += `\n\n**Partial listing — ${warnings.length} branch(es) incomplete:**\n${warnings.map((w) => `- ${w}`).join('\n')}`;
       // Branches Graph failed to list: one next step by their status
       // (#408, #420), the long-429 wait included (#419).
-      const step = batchNextStep(failures, {
-        sharedMailbox,
-        refused: 'folder listing',
-      });
-      if (step) heading += `\n\nNext step: ${step}`;
+      const step = nextStepText(
+        batchNextSteps(failures, {
+          sharedMailbox,
+          refused: 'folder listing',
+        })
+      );
+      if (step) heading += `\n\n${step}`;
     }
 
     const body = includeChildren

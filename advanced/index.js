@@ -23,13 +23,13 @@ const {
   zonedWallTimeToUtcMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   failureDetails,
   failureLabel,
   failureReason,
   graphFailureError,
-  batchNextStep,
+  batchNextSteps,
   batchFailureError,
   isOwnError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -71,11 +71,13 @@ function flagBatchResult(output, results, errors, failures, meta, opts) {
     errors.forEach((e) => {
       output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
     });
-    const step = batchNextStep(
-      failures.map((f) => f.error),
-      failureOptions
+    const step = nextStepText(
+      batchNextSteps(
+        failures.map((f) => f.error),
+        failureOptions
+      )
     );
-    if (step) output.push(`\nNext step: ${step}`);
+    if (step) output.push(`\n${step}`);
   }
   return {
     content: [{ type: 'text', text: output.join('\n') }],

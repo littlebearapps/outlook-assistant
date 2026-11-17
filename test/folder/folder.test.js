@@ -503,8 +503,10 @@ describe('handleMoveEmails', () => {
 
     expect(result.content[0].text).toContain('Successfully moved 1');
     expect(result.content[0].text).toContain('Failed to move 1');
-    // Per message: status and code only (#408).
-    expect(result.content[0].text).toContain('Email 1: 404 ErrorItemNotFound');
+    // Per message: status and code only (#408), numbered by its place in
+    // `emailIds`: the second email failed (P6).
+    expect(result.content[0].text).toContain('Email 2: 404 ErrorItemNotFound');
+    expect(result.content[0].text).not.toContain('Email 1:');
     expect(JSON.stringify(result)).not.toContain('secret body text');
   });
 

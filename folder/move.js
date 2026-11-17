@@ -74,10 +74,13 @@ async function handleMoveEmails(args) {
           ids.length === 1
             ? "Couldn't move the email"
             : `Couldn't move any of the ${ids.length} emails`,
-          failed.map((f, i) => ({ label: `Email ${i + 1}`, error: f.cause })),
+          failed.map((f) => ({ label: `Email ${f.position}`, error: f.cause })),
           failureOptions
         ),
-        _meta: { moved: [], failed: failed.map(({ cause: _c, ...f }) => f) },
+        _meta: {
+          moved: [],
+          failed: failed.map(({ cause: _c, position: _p, ...f }) => f),
+        },
       };
     }
     const step =
@@ -101,7 +104,7 @@ async function handleMoveEmails(args) {
         // Graph assigns a NEW message ID on move (unless immutable IDs are
         // enabled) — surface the mapping so callers can keep addressing them.
         moved: successful,
-        failed: failed.map(({ cause: _c, ...f }) => f),
+        failed: failed.map(({ cause: _c, position: _p, ...f }) => f),
       },
     };
   } catch (error) {
@@ -156,7 +159,7 @@ async function moveEmailsToFolder(
     };
 
     // Process each email one by one to handle errors independently
-    for (const emailId of emailIds) {
+    for (const [index, emailId] of emailIds.entries()) {
       try {
         // Move the email. The response carries the moved message, whose id
         // changes unless immutable IDs are enabled — keep it, the old id is
@@ -177,6 +180,8 @@ async function moveEmailsToFolder(
         // Status and code only, never the Graph body (#408).
         results.failed.push({
           id: emailId,
+          // Its place in `emailIds`, for the "Email N" lines (P6).
+          position: index + 1,
           error: failureReason(error),
           cause: error,
         });
@@ -206,7 +211,7 @@ async function moveEmailsToFolder(
       const maxErrors = Math.min(results.failed.length, 3);
       for (let i = 0; i < maxErrors; i++) {
         const failure = results.failed[i];
-        message += `\n- Email ${i + 1}: ${failure.error}`;
+        message += `\n- Email ${failure.position}: ${failure.error}`;
       }
 
       // If there are more errors, just mention the count

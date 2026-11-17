@@ -24,6 +24,33 @@ class CoercionError extends Error {
   }
 }
 
+/** At most this many values, each at most this long, are echoed back. */
+const HINT_VALUES = 3;
+const HINT_VALUE_CHARS = 40;
+
+/**
+ * What to pass instead of an array for a comma-separated string parameter,
+ * built from the caller's own values (#376): an email-address example read
+ * oddly for subject keywords. Capped, and no joined example when a value
+ * holds a comma, since that value would be split there.
+ * @param {Array} values - The array the caller passed
+ * @returns {string} e.g. `"invoice,receipt" instead of ["invoice","receipt"]`
+ */
+function commaStringHint(values) {
+  if (!values.every((v) => typeof v === 'string')) {
+    return 'a comma-separated string instead of an array';
+  }
+  const clip = (v) =>
+    v.length > HINT_VALUE_CHARS ? `${v.slice(0, HINT_VALUE_CHARS)}…` : v;
+  const shown = values.slice(0, HINT_VALUES).map(clip);
+  const more = values.length > HINT_VALUES ? ',…' : '';
+  const given = `[${shown.map((v) => JSON.stringify(v)).join(',')}${more}]`;
+  if (values.some((v) => v.includes(','))) {
+    return `one comma-separated string; a value that contains a comma would be split there, so leave that comma out (got ${given})`;
+  }
+  return `"${shown.join(',')}${more}" instead of ${given}`;
+}
+
 /**
  * Coerce a single value against a JSON schema fragment. Mutates nothing.
  * Throws CoercionError on type mismatch that can't be resolved.
@@ -114,13 +141,8 @@ function coerceValue(value, schema, path) {
     // separated string for `to`/`cc`/etc. now surface a friendly
     // MCP-layer error before the call ever leaves the process.
     if (Array.isArray(value)) {
-      // Echo the caller's own values (#376): an email-address example read
-      // oddly for subject keywords and other non-address lists.
-      const hint = value.every((v) => typeof v === 'string')
-        ? `"${value.join(',')}" instead of ${JSON.stringify(value)}`
-        : 'a comma-separated string instead of an array';
       throw new CoercionError(
-        `${path}: expected comma-separated string, got array — pass ${hint}`
+        `${path}: expected comma-separated string, got array — pass ${commaStringHint(value)}`
       );
     }
     // F-24 part 2 (#168): some MCP clients JSON-stringify array literals
@@ -139,11 +161,8 @@ function coerceValue(value, schema, path) {
           parsed = undefined;
         }
         if (Array.isArray(parsed)) {
-          const hint = parsed.every((p) => typeof p === 'string')
-            ? `"${parsed.join(',')}"`
-            : 'a comma-separated string';
           throw new CoercionError(
-            `${path}: expected comma-separated string, got JSON-encoded array — pass ${hint} instead of ${trimmed}`
+            `${path}: expected comma-separated string, got JSON-encoded array — pass ${commaStringHint(parsed)}`
           );
         }
       }

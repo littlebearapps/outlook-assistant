@@ -36,6 +36,8 @@ const {
   graphFailureError,
   failureReason,
   failureNextStep,
+  batchNextStep: failuresNextStep,
+  batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
@@ -383,12 +385,17 @@ async function handleBatchExportEmails(args) {
           emails.push(email);
         } catch (error) {
           // Per-message reason by status and code only (#408).
-          failed.push({
-            emailId,
-            error: failureReason(error),
-            nextStep: failureNextStep(error),
-          });
+          failed.push({ emailId, error: failureReason(error), cause: error });
         }
+      }
+
+      // Every message failed: nothing to write, an error (#420).
+      if (emails.length === 0) {
+        return exportFailedError(failed, mailbox, {
+          outputDir,
+          format,
+          total: idsToExport.length,
+        });
       }
 
       const csvContent = formatEmailsAsCSV(emails);
@@ -424,7 +431,7 @@ async function handleBatchExportEmails(args) {
           resultText += `- ... and ${failed.length - 10} more\n`;
         }
       }
-      resultText += batchNextStep(failed.map((f) => f.nextStep));
+      resultText += batchNextStep([exportFailuresStep(failed, mailbox)]);
 
       return {
         content: [{ type: 'text', text: resultText }],
@@ -453,6 +460,14 @@ async function handleBatchExportEmails(args) {
     // Build response
     const successful = results.filter((r) => r.success);
     const failed = results.filter((r) => !r.success);
+    // Every message failed: an error with the failures' next step (#420).
+    if (successful.length === 0 && failed.length > 0) {
+      return exportFailedError(failed, mailbox, {
+        outputDir,
+        format,
+        total: results.length,
+      });
+    }
 
     let resultText = `## Batch Export Complete\n\n`;
     resultText += `| Metric | Value |\n`;
@@ -520,7 +535,7 @@ async function handleBatchExportEmails(args) {
       }
     }
     resultText += batchNextStep([
-      ...failed.map((f) => f.nextStep),
+      exportFailuresStep(failed, mailbox),
       ...successful.map((r) => r.attachmentNextStep),
     ]);
 
@@ -552,6 +567,51 @@ async function handleBatchExportEmails(args) {
       refused: 'export',
     });
   }
+}
+
+/** Options for the failed messages' next step in a batch export. */
+const exportFailureOptions = (mailbox) => ({
+  sharedMailbox: mailbox,
+  refused: 'export',
+  byStatus: {
+    400: FRESH_MESSAGE_ID_NEXT_STEP,
+    404: FRESH_MESSAGE_ID_NEXT_STEP,
+  },
+});
+
+/**
+ * One next step for the messages a batch export couldn't export (#420), by
+ * each failure's status (the long-429 wait included) or our own refusal.
+ * @param {Array<{cause: unknown}>} failed
+ * @param {string|null} mailbox
+ * @returns {string|null}
+ */
+function exportFailuresStep(failed, mailbox) {
+  return failuresNextStep(
+    failed.map((f) => f.cause),
+    exportFailureOptions(mailbox)
+  );
+}
+
+/**
+ * The tool error for a batch export in which every message failed (#420).
+ * @param {Array<{emailId: string, cause: unknown}>} failed
+ * @param {string|null} mailbox
+ * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
+ */
+function exportFailedError(failed, mailbox, meta) {
+  const summary =
+    failed.length === 1
+      ? "Couldn't export the message"
+      : `Couldn't export any of the ${failed.length} messages`;
+  return {
+    ...batchFailureError(
+      summary,
+      failed.map((f) => ({ label: `ID \`${f.emailId}\``, error: f.cause })),
+      exportFailureOptions(mailbox)
+    ),
+    _meta: { ...meta, successful: 0, failed: failed.length },
+  };
 }
 
 /**
@@ -750,7 +810,7 @@ async function exportSingleForBatch(
       success: false,
       emailId: emailId,
       error: failureReason(error),
-      nextStep: failureNextStep(error),
+      cause: error,
     };
   }
 }

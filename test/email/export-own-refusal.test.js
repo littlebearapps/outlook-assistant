@@ -84,6 +84,8 @@ test('a refused message shows the refusal and one next step', async () => {
   });
 
   const text = result.content[0].text;
+  // Every message failed: an error (#420), still with each refusal.
+  expect(result.isError).toBe(true);
   expect(result._meta.failed).toBe(3);
   expect(text).toMatch(/- ID `AAMk1`: Too many files named \S+ in /);
   expect(text).not.toMatch(/: failed\n/);
@@ -109,7 +111,7 @@ test('a refused attachment shows the refusal and one next step', async () => {
   expect(countOf(text, STEP)).toBe(1);
 });
 
-test('a Graph failure still shows status and code only, with no next step line', async () => {
+test('a Graph failure still shows status and code only, and the retry step (#420)', async () => {
   callGraphAPI.mockRejectedValue(
     Object.assign(
       new Error('API call failed with status 500: {"secret":"body"}'),
@@ -125,9 +127,10 @@ test('a Graph failure still shows status and code only, with no next step line',
   });
 
   const text = result.content[0].text;
+  expect(result.isError).toBe(true);
   expect(text).toContain('- ID `AAMk1`: 500 InternalServerError');
   expect(text).not.toContain('secret');
-  expect(text).not.toContain('Next step:');
+  expect(countOf(text, 'Next step: This is often temporary')).toBe(1);
 });
 
 test('a single export with a refused attachment shows the refusal and its next step', async () => {

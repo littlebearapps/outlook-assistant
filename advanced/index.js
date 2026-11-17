@@ -29,6 +29,8 @@ const {
   failureLabel,
   failureReason,
   graphFailureError,
+  batchNextStep,
+  batchFailureError,
   isOwnError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -38,6 +40,48 @@ const MESSAGE_ID_STEPS = {
   400: FRESH_MESSAGE_ID_NEXT_STEP,
   404: FRESH_MESSAGE_ID_NEXT_STEP,
 };
+
+/**
+ * "Couldn't flag the message" / "Couldn't flag any of the 3 messages":
+ * a batch in which every message failed (#420).
+ * @param {string} verb - e.g. "flag"
+ * @param {number} count - Messages in the batch
+ * @param {string} [after] - Words after the object, e.g. " complete"
+ */
+function noMessageUpdated(verb, count, after = '') {
+  const object = count === 1 ? 'the message' : `any of the ${count} messages`;
+  return `Couldn't ${verb} ${object}${after}`;
+}
+
+/**
+ * Per-message flag results (#420): every message failed → the tool error
+ * with the failures' next step; some failed → the result, its error lines
+ * and one next step for them.
+ */
+function flagBatchResult(output, results, errors, failures, meta, opts) {
+  const { summary, failureOptions } = opts;
+  if (results.length === 0 && failures.length > 0) {
+    return {
+      ...batchFailureError(summary, failures, failureOptions),
+      _meta: meta,
+    };
+  }
+  if (errors.length > 0) {
+    output.push(`\n${errors.length} error(s):`);
+    errors.forEach((e) => {
+      output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
+    });
+    const step = batchNextStep(
+      failures.map((f) => f.error),
+      failureOptions
+    );
+    if (step) output.push(`\nNext step: ${step}`);
+  }
+  return {
+    content: [{ type: 'text', text: output.join('\n') }],
+    _meta: meta,
+  };
+}
 
 /**
  * Format an email for display (simplified)
@@ -443,6 +487,7 @@ async function handleSetMessageFlag(args) {
     // Process all messages
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -453,6 +498,7 @@ async function handleSetMessageFlag(args) {
       } catch (err) {
         // Status and code only, never the Graph body (#408).
         errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
     }
 
@@ -469,27 +515,21 @@ async function handleSetMessageFlag(args) {
       }
     }
 
-    if (errors.length > 0) {
-      output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
+    return flagBatchResult(
+      output,
+      results,
+      errors,
+      failures,
+      { successful: results.length, failed: errors.length, results, errors },
+      {
+        summary: noMessageUpdated('flag', ids.length),
+        failureOptions: {
+          sharedMailbox: args.sharedMailbox || args.email || null,
+          refused: 'flag update',
+          byStatus: MESSAGE_ID_STEPS,
         },
-      ],
-      _meta: {
-        successful: results.length,
-        failed: errors.length,
-        results,
-        errors,
-      },
-    };
+      }
+    );
   } catch (error) {
     return graphFailureError(error, 'Error setting message flag', {
       sharedMailbox: args.sharedMailbox || args.email || null,
@@ -532,6 +572,7 @@ async function handleClearMessageFlag(args) {
     // Process all messages
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -542,6 +583,7 @@ async function handleClearMessageFlag(args) {
       } catch (err) {
         // Status and code only, never the Graph body (#408).
         errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
     }
 
@@ -552,28 +594,29 @@ async function handleClearMessageFlag(args) {
       output.push(`${results.length} message(s) ${action}`);
     }
 
-    if (errors.length > 0) {
-      output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
-        },
-      ],
-      _meta: {
+    return flagBatchResult(
+      output,
+      results,
+      errors,
+      failures,
+      {
         action: markComplete ? 'complete' : 'cleared',
         successful: results.length,
         failed: errors.length,
         results,
         errors,
       },
-    };
+      {
+        summary: markComplete
+          ? noMessageUpdated('mark', ids.length, ' complete')
+          : noMessageUpdated('clear the flag on', ids.length),
+        failureOptions: {
+          sharedMailbox: args.sharedMailbox || args.email || null,
+          refused: 'flag update',
+          byStatus: MESSAGE_ID_STEPS,
+        },
+      }
+    );
   } catch (error) {
     return graphFailureError(error, 'Error clearing message flag', {
       sharedMailbox: args.sharedMailbox || args.email || null,

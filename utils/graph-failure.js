@@ -3,7 +3,11 @@
  * code, and the tool errors for the two the caller has to act on (401, 403).
  * Shared by the search ladder (#331) and the listing paths (#341).
  */
-const { toolError, authRequiredError } = require('./tool-error');
+const {
+  toolError,
+  authRequiredError,
+  AUTH_NEXT_STEP,
+} = require('./tool-error');
 const { log, redact } = require('./logger');
 
 /**
@@ -97,6 +101,19 @@ function localRefusal(error) {
   return LOCAL_REFUSAL.test(error.message) ? error.message : null;
 }
 
+/** Next step for a 403. */
+const FORBIDDEN_NEXT_STEP =
+  'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
+
+/** Message and next step of `forbiddenError`. */
+function forbiddenParts(error, sharedMailbox, what) {
+  const label = failureLabel(error);
+  const message = sharedMailbox
+    ? `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
+    : `Microsoft Graph refused this ${what} (${label}).`;
+  return { message, nextStep: FORBIDDEN_NEXT_STEP };
+}
+
 /**
  * Graph answered 403: a permission or policy decision the caller has to see.
  * The search ladder used to absorb it and come back with "no emails found".
@@ -105,18 +122,8 @@ function localRefusal(error) {
  * @param {string} [what] - What was refused, as the message names it
  */
 function forbiddenError(error, sharedMailbox, what = 'search') {
-  const label = failureLabel(error);
-  const nextStep =
-    'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
-  if (sharedMailbox) {
-    return toolError(
-      `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`,
-      { nextStep }
-    );
-  }
-  return toolError(`Microsoft Graph refused this ${what} (${label}).`, {
-    nextStep,
-  });
+  const { message, nextStep } = forbiddenParts(error, sharedMailbox, what);
+  return toolError(message, { nextStep });
 }
 
 /**
@@ -305,7 +312,13 @@ function failureNextStep(error) {
  * @param {Object<string, string>} [options.byCode] - Next step per Graph code
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
  */
-function graphFailureError(
+function graphFailureError(error, what, options = {}) {
+  const { message, nextStep } = failureParts(error, what, options);
+  return toolError(message, { nextStep });
+}
+
+/** The message and next step `graphFailureError` gives for a failure. */
+function failureParts(
   error,
   what,
   {
@@ -317,7 +330,11 @@ function graphFailureError(
     byCode = {},
   } = {}
 ) {
-  if (error?.message === 'Authentication required') return authRequiredError();
+  const signedOut = {
+    message: 'Authentication required.',
+    nextStep: AUTH_NEXT_STEP,
+  };
+  if (error?.message === 'Authentication required') return signedOut;
 
   const { status, code, message } = failureDetails(error);
   const label = shortLabel(error);
@@ -327,13 +344,17 @@ function graphFailureError(
 
   const refusal = localRefusal(error);
   if (refusal) {
-    return toolError(`${what}: ${refusal}`, {
+    return {
+      message: `${what}: ${refusal}`,
       nextStep: byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
-    });
+    };
   }
 
-  const denied = accessError(error, sharedMailbox, refused);
-  if (denied) return denied;
+  const kind = classifyFailure(error);
+  if (kind === 'auth') return signedOut;
+  if (kind === 'forbidden') {
+    return forbiddenParts(error, sharedMailbox, refused);
+  }
 
   let step =
     (code && byCode[code]) ||
@@ -343,16 +364,67 @@ function graphFailureError(
       : null) ||
     nextStep;
   if (isOwnError(error)) {
-    return toolError(`${what}: ${error.message}`, {
+    return {
+      message: `${what}: ${error.message}`,
       nextStep:
         error.nextStep ||
         step ||
         (status ? defaultNextStep(status, error) : undefined),
-    });
+    };
   }
   if (!step) step = defaultNextStep(status, error);
-  return toolError(`${what}${label ? ` (${label})` : ''}.`, {
-    nextStep: step,
+  return { message: `${what}${label ? ` (${label})` : ''}.`, nextStep: step };
+}
+
+/**
+ * One next step for the failed items of a batch (#420): each failure's step
+ * as `graphFailureError` gives it, each step once, in order. Long throttles
+ * share one step, with the longest wait Graph asked for. Null when no
+ * failure has a step.
+ * @param {unknown[]} errors - The failed items' errors
+ * @param {object} [options] - As for `graphFailureError`
+ * @returns {string|null}
+ */
+function batchNextStep(errors, options = {}) {
+  const waits = errors.filter(isLongThrottle).map((e) => e.retryAfter);
+  const longest = waits.length > 0 ? Math.max(...waits) : 0;
+  const steps = errors.map((error) => {
+    const { nextStep } = failureParts(error, 'Batch item', options);
+    return isLongThrottle(error) &&
+      nextStep === longThrottleNextStep(error.retryAfter)
+      ? longThrottleNextStep(longest)
+      : nextStep;
+  });
+  const unique = [...new Set(steps.filter(Boolean))];
+  return unique.length > 0 ? unique.join(' ') : null;
+}
+
+/** Most failed items `batchFailureError` lists one by one. */
+const MAX_BATCH_LINES = 10;
+
+/**
+ * The tool error for a batch in which every item failed (#420): what
+ * happened, one line per item (status and code only), and one next step.
+ * A batch where some items succeeded keeps its result and adds
+ * `batchNextStep` instead.
+ * @param {string} summary - What happened, e.g. "No message was flagged"
+ * @param {Array<{label: string, error: unknown}>} failures - Each failed item
+ * @param {object} [options] - As for `graphFailureError`
+ * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
+ */
+function batchFailureError(summary, failures, options = {}) {
+  const lines = failures
+    .slice(0, MAX_BATCH_LINES)
+    .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
+  if (failures.length > MAX_BATCH_LINES) {
+    lines.push(`- ... and ${failures.length - MAX_BATCH_LINES} more`);
+  }
+  const nextStep = batchNextStep(
+    failures.map((f) => f.error),
+    options
+  );
+  return toolError(`${summary}.\n${lines.join('\n')}`, {
+    nextStep: nextStep || undefined,
   });
 }
 
@@ -364,6 +436,8 @@ module.exports = {
   forbiddenError,
   accessError,
   graphFailureError,
+  batchNextStep,
+  batchFailureError,
   ownError,
   isOwnError,
   shortLabel,

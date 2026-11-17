@@ -12,6 +12,8 @@ const { stripODataKeys } = require('../utils/odata-helpers');
 const {
   failureDetails,
   failureReason,
+  batchNextStep,
+  batchFailureError,
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -415,6 +417,7 @@ async function handleApplyCategory(args) {
 
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -449,7 +452,35 @@ async function handleApplyCategory(args) {
       } catch (err) {
         // Status and code only, never the Graph body (#408).
         errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
+    }
+
+    // Every message failed: an error with the failures' next step (#420).
+    const failureOptions = {
+      refused: 'category update',
+      sharedMailbox: mailbox,
+      byStatus: MESSAGE_ID_STEPS,
+    };
+    if (results.length === 0 && failures.length > 0) {
+      const verb = applyAction === 'remove' ? 'remove' : 'apply';
+      const where = applyAction === 'remove' ? 'from' : 'to';
+      const object =
+        ids.length === 1 ? 'the message' : `any of the ${ids.length} messages`;
+      return {
+        ...batchFailureError(
+          `Couldn't ${verb} categories ${where} ${object}`,
+          failures,
+          failureOptions
+        ),
+        _meta: {
+          successful: 0,
+          failed: errors.length,
+          action: applyAction,
+          results,
+          errors,
+        },
+      };
     }
 
     const notInMasterList =
@@ -496,6 +527,11 @@ async function handleApplyCategory(args) {
       errors.forEach((e) => {
         output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
       });
+      const step = batchNextStep(
+        failures.map((f) => f.error),
+        failureOptions
+      );
+      if (step) output.push(`\nNext step: ${step}`);
     }
 
     return {

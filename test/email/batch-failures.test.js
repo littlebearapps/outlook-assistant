@@ -1,0 +1,208 @@
+/**
+ * Per-item writes whose items failed (#420, fourth live pass N2):
+ * `update-email` flag/unflag/complete, `apply-category`, `folders` move and
+ * batch `export` reported a failure of every item as success (no isError,
+ * no next step, no wait for a long 429). Every item failed → a tool error
+ * with the failure's next step; some failed → the result, its per-item
+ * lines (status and code only) and one next step.
+ */
+jest.mock('../../utils/graph-api');
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { callGraphAPI } = require('../../utils/graph-api');
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
+const { tokenStorage } = require('../../auth');
+
+const call = createRequestHandler(TOOLS);
+const BODY = 'secret body text';
+
+const graphError = (status, code, retryAfter) =>
+  Object.assign(
+    new Error(
+      `API call failed with status ${status}: {"error":{"code":"${code}","message":"${BODY}"}}`
+    ),
+    { status, graphCode: code, ...(retryAfter && { retryAfter }) }
+  );
+
+const FAILURES = [
+  [
+    '500',
+    () => graphError(500, 'InternalServerError'),
+    /This is often temporary/,
+  ],
+  [
+    '429 with Retry-After 120',
+    () => graphError(429, 'TooManyRequests', 120),
+    /Microsoft Graph is throttling this account and asked to wait 120 seconds/,
+  ],
+];
+
+let outputDir;
+/** Message IDs whose requests fail, and how. */
+let failing = { ids: new Set(), make: null };
+
+const MESSAGE = (id) => ({
+  id,
+  subject: `Subject ${id}`,
+  receivedDateTime: '2026-01-01T09:00:00Z',
+  from: { emailAddress: { address: 'a@example.com', name: 'A' } },
+  toRecipients: [],
+  body: { contentType: 'text', content: 'hello' },
+  categories: [],
+  hasAttachments: false,
+});
+
+beforeEach(() => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+  outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-batch-fail-'));
+  callGraphAPI.mockImplementation((_t, _m, endpoint) => {
+    const id = /messages\/([^/]+)/.exec(endpoint)?.[1];
+    if (id && failing.ids.has(id)) return Promise.reject(failing.make());
+    if (/mailFolders/.test(endpoint)) {
+      return Promise.resolve({ id: 'F1', displayName: 'Archive', value: [] });
+    }
+    if (/masterCategories/.test(endpoint)) {
+      return Promise.resolve({ value: [] });
+    }
+    return Promise.resolve(MESSAGE(id || 'x'));
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  fs.rmSync(outputDir, { recursive: true, force: true });
+});
+
+const run = (name, args) =>
+  call({ method: 'tools/call', params: { name, arguments: args }, id: 1 });
+
+/** Each tool, with one and with two messages. */
+const TOOL_CASES = [
+  ['update-email flag', 'update-email', (ids) => ({ action: 'flag', ids })],
+  ['update-email unflag', 'update-email', (ids) => ({ action: 'unflag', ids })],
+  [
+    'update-email complete',
+    'update-email',
+    (ids) => ({ action: 'complete', ids }),
+  ],
+  [
+    'apply-category add',
+    'apply-category',
+    (ids) => ({ messageIds: ids, categories: ['Red category'], action: 'add' }),
+  ],
+  [
+    'apply-category set',
+    'apply-category',
+    (ids) => ({ messageIds: ids, categories: ['Red category'] }),
+  ],
+  [
+    'folders move',
+    'folders',
+    (ids) => ({
+      action: 'move',
+      emailIds: ids.join(','),
+      targetFolderId: 'F1',
+    }),
+  ],
+  [
+    'export messages (json)',
+    'export',
+    (ids) => ({ target: 'messages', emailIds: ids, format: 'json', outputDir }),
+  ],
+  [
+    'export messages (csv)',
+    'export',
+    (ids) => ({ target: 'messages', emailIds: ids, format: 'csv', outputDir }),
+  ],
+];
+
+const cases = [];
+for (const [label, tool, args] of TOOL_CASES) {
+  for (const [failure, make, step] of FAILURES) {
+    cases.push([label, failure, tool, args, make, step]);
+  }
+}
+
+const countOf = (text, needle) => text.split(needle).length - 1;
+
+describe.each(cases)('%s, %s', (_label, _failure, tool, args, make, step) => {
+  test('every message failed: an error with the next step', async () => {
+    failing = { ids: new Set(['AAMkBAD1', 'AAMkBAD2']), make };
+    for (const ids of [['AAMkBAD1'], ['AAMkBAD1', 'AAMkBAD2']]) {
+      const result = await run(tool, args(ids));
+      const text = result.content[0].text;
+
+      expect(result.isError).toBe(true);
+      expect(text).toMatch(/^Couldn't /);
+      expect(countOf(text, 'Next step:')).toBe(1);
+      expect(text).toMatch(new RegExp(`Next step: ${step.source}`));
+      expect(text).toMatch(/: (500 InternalServerError|429 TooManyRequests)/);
+      expect(JSON.stringify(result)).not.toContain(BODY);
+    }
+  });
+
+  test('some messages failed: the result, then one next step', async () => {
+    failing = { ids: new Set(['AAMkBAD1']), make };
+    const result = await run(tool, args(['AAMkGOOD', 'AAMkBAD1']));
+    const text = result.content[0].text;
+
+    expect(result.isError).toBeUndefined();
+    expect(text).toMatch(/(500 InternalServerError|429 TooManyRequests)/);
+    expect(countOf(text, 'Next step:')).toBe(1);
+    expect(text).toMatch(new RegExp(`Next step: ${step.source}`));
+    expect(JSON.stringify(result)).not.toContain(BODY);
+  });
+});
+
+test('a long 429 on a single flag says how long to wait, not "a minute"', async () => {
+  failing = {
+    ids: new Set(['AAMkBAD1']),
+    make: () => graphError(429, 'TooManyRequests', 120),
+  };
+  const result = await run('update-email', { action: 'flag', id: 'AAMkBAD1' });
+  const text = result.content[0].text;
+
+  expect(result.isError).toBe(true);
+  expect(text).toBe(
+    "Couldn't flag the message.\n- AAMkBAD1...: 429 TooManyRequests\n\nNext step: Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way."
+  );
+});
+
+test('several long 429s share one step with the longest wait', async () => {
+  let n = 0;
+  failing = {
+    ids: new Set(['AAMkBAD1', 'AAMkBAD2']),
+    make: () => graphError(429, 'TooManyRequests', ++n === 1 ? 90 : 300),
+  };
+  const result = await run('update-email', {
+    action: 'flag',
+    ids: ['AAMkBAD1', 'AAMkBAD2'],
+  });
+  const text = result.content[0].text;
+
+  expect(countOf(text, 'Next step:')).toBe(1);
+  expect(text).toContain('asked to wait 300 seconds');
+  expect(text).not.toContain('asked to wait 90 seconds');
+});
+
+test('a batch export where every message failed writes no CSV file', async () => {
+  failing = {
+    ids: new Set(['AAMkBAD1']),
+    make: () => graphError(500, 'InternalServerError'),
+  };
+  const result = await run('export', {
+    target: 'messages',
+    emailIds: ['AAMkBAD1'],
+    format: 'csv',
+    outputDir,
+  });
+
+  expect(result.isError).toBe(true);
+  expect(result._meta).toMatchObject({ successful: 0, failed: 1 });
+  expect(fs.readdirSync(outputDir)).toEqual([]);
+});

@@ -10,6 +10,8 @@ const {
   graphFailureError,
   isOwnError,
   failureReason,
+  batchNextStep,
+  batchFailureError,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
 
@@ -63,19 +65,43 @@ async function handleMoveEmails(args) {
     if (!result.results) {
       return toolError(result.message, { nextStep: result.nextStep });
     }
+    const { successful, failed } = result.results;
+    const failureOptions = { sharedMailbox, refused: 'move' };
+    // Every email failed: an error with the failures' next step (#420).
+    if (successful.length === 0 && failed.length > 0) {
+      return {
+        ...batchFailureError(
+          ids.length === 1
+            ? "Couldn't move the email"
+            : `Couldn't move any of the ${ids.length} emails`,
+          failed.map((f, i) => ({ label: `Email ${i + 1}`, error: f.cause })),
+          failureOptions
+        ),
+        _meta: { moved: [], failed: failed.map(({ cause: _c, ...f }) => f) },
+      };
+    }
+    const step =
+      failed.length > 0
+        ? batchNextStep(
+            failed.map((f) => f.cause),
+            failureOptions
+          )
+        : null;
 
     return {
       content: [
         {
           type: 'text',
-          text: result.message,
+          text: step
+            ? `${result.message}\n\nNext step: ${step}`
+            : result.message,
         },
       ],
       _meta: {
         // Graph assigns a NEW message ID on move (unless immutable IDs are
         // enabled) — surface the mapping so callers can keep addressing them.
-        moved: result.results?.successful || [],
-        failed: result.results?.failed || [],
+        moved: successful,
+        failed: failed.map(({ cause: _c, ...f }) => f),
       },
     };
   } catch (error) {
@@ -152,6 +178,7 @@ async function moveEmailsToFolder(
         results.failed.push({
           id: emailId,
           error: failureReason(error),
+          cause: error,
         });
       }
     }

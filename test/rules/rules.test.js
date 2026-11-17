@@ -796,6 +796,29 @@ describe('handleDeleteRule', () => {
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
   });
 
+  it('points an unknown rule name at action=list (#376 review)', async () => {
+    callGraphAPI.mockResolvedValue({ value: mockRules });
+
+    const del = await handleDeleteRule({ ruleName: 'Nope' });
+    expect(del.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+
+    const upd = await handleUpdateRule({ ruleName: 'Nope', isEnabled: false });
+    expect(upd.isError).toBe(true);
+    expect(upd.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+
+    const reorder = await handleEditRuleSequence({
+      ruleName: 'Nope',
+      sequence: 2,
+    });
+    expect(reorder.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+  });
+
   it('should refuse an unknown rule ID without deleting (#376)', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
 

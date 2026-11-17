@@ -72,7 +72,10 @@ async function handleUpdateRule(args) {
     }
 
     if (!currentRule) {
-      return toolError(`Rule "${ruleName || ruleId}" not found.`);
+      return toolError(`Rule "${ruleName || ruleId}" not found.`, {
+        nextStep:
+          'Run `manage-rules` action=list to see the rules, their exact names and IDs.',
+      });
     }
 
     // Build PATCH payload — only include fields the user provided

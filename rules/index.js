@@ -13,6 +13,10 @@ const { pickStoredSequence, describeSequence } = require('./sequence');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
+/** Next step for a rule that isn't there (#376). */
+const LIST_RULES_STEP =
+  'Run `manage-rules` action=list to see the rules, their exact names and IDs.';
+
 /**
  * Delete rule handler
  * @param {object} args - Tool arguments
@@ -58,10 +62,11 @@ async function handleDeleteRule(args) {
     if (!rule) {
       return ruleId
         ? toolError(`Rule with ID "${ruleId}" not found.`, {
-            nextStep:
-              'Run `manage-rules` action=list to see the rules and their IDs.',
+            nextStep: LIST_RULES_STEP,
           })
-        : toolError(`Rule with name "${ruleName}" not found.`);
+        : toolError(`Rule with name "${ruleName}" not found.`, {
+            nextStep: LIST_RULES_STEP,
+          });
     }
     const resolvedId = rule.id;
     const deletedLabel = rule.displayName
@@ -125,7 +130,9 @@ async function handleEditRuleSequence(args) {
 
     const rule = rules.find((r) => r.displayName === ruleName);
     if (!rule) {
-      return toolError(`Rule with name "${ruleName}" not found.`);
+      return toolError(`Rule with name "${ruleName}" not found.`, {
+        nextStep: LIST_RULES_STEP,
+      });
     }
 
     // Reordering is a write, so it shares the manage-rules limit (#273)

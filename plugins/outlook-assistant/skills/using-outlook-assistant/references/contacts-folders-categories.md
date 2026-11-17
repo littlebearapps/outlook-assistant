@@ -44,8 +44,8 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 
 ## Categories
 
-- `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name, and the names must already exist in that mailbox's master list.
-- In a shared mailbox, the category names must already exist in the shared mailbox's own list; `manage-category` can't create them there.
+- `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name and applies any name; the result notes names missing from that mailbox's master list, which Outlook shows without a colour.
+- In a shared mailbox, the master list is the shared mailbox's own; `manage-category` can't add names to it.
 - Deleting a category doesn't untag messages. If the user wants a clean-up, untag with `apply-category` action=`remove` first, then delete.
 - `apply-category` with no `action` uses `set`, which replaces all categories on the message. Use `add` to append.
 

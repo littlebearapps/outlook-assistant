@@ -115,7 +115,7 @@ Leaving it out makes the tool look the ID up in your own mailbox, which fails wi
 With `OUTLOOK_SHARED_MAILBOX=true`, these accept `sharedMailbox` too:
 
 - `update-email`: mark read or unread, flag, unflag, complete
-- `apply-category`: set, add or remove categories. The category names must already exist in the shared mailbox's master list, because `manage-category` only manages your own.
+- `apply-category`: set, add or remove categories. Any name is applied; the result notes names missing from the shared mailbox's master list (Outlook shows them without a colour), and `manage-category` can't add them there because it only manages your own.
 - `folders`: all five actions (`list`, `create`, `move`, `stats`, `delete`). Protected folders such as Inbox can't be deleted, just as in your own mailbox.
 
 ```

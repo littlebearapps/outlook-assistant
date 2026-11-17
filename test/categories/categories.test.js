@@ -458,6 +458,18 @@ describe('handleApplyCategory', () => {
     );
   });
 
+  it('its description states what happens to a name outside the master list (#415)', () => {
+    const { categoriesTools } = require('../../categories');
+    const tool = categoriesTools.find((t) => t.name === 'apply-category');
+    const texts = [
+      tool.description,
+      ...Object.values(tool.inputSchema.properties).map((p) => p.description),
+    ].join(' ');
+    expect(texts).not.toMatch(/must already exist/i);
+    expect(tool.description).toMatch(/any name/i);
+    expect(tool.description).toMatch(/without a colour/);
+  });
+
   describe('names missing from the master list (#376)', () => {
     const masterGet = (call) =>
       call[1] === 'GET' && call[2].endsWith('/outlook/masterCategories');

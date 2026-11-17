@@ -19,6 +19,9 @@ const { getEmailFields } = require('../utils/field-presets');
 const { toolError, authRequiredError } = require('../utils/tool-error');
 const { accessError } = require('../utils/graph-failure');
 
+/** The documented maximum of `count`. */
+const MAX_COUNT = 50;
+
 /**
  * Maps verbosity level to field preset
  * @param {string} verbosity - minimal, standard, or full
@@ -27,7 +30,7 @@ const { accessError } = require('../utils/graph-failure');
 function getFieldPresetForVerbosity(verbosity) {
   switch (verbosity) {
     case VERBOSITY.MINIMAL:
-      return 'list'; // id, subject, from, receivedDateTime, isRead
+      return 'list'; // id, subject, from, receivedDateTime, isRead, hasAttachments
     case VERBOSITY.FULL:
       return 'search'; // Includes toRecipients, bodyPreview, hasAttachments, importance
     case VERBOSITY.STANDARD:
@@ -108,11 +111,14 @@ async function handleListEmails(args) {
     };
 
     // Format results using response-formatter (returns Markdown)
+    // No advice to raise `count` once it is at its maximum, nor to name a
+    // folder: the listing is already of one. (#368)
     const formattedOutput = formatEmailList(
       response.value,
       folder,
       verbosity,
-      meta
+      meta,
+      { countAtMax: requestedCount >= MAX_COUNT, inUse: { folder: true } }
     );
 
     return {

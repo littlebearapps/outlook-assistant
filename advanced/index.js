@@ -175,8 +175,9 @@ async function handleAccessSharedMailbox(args) {
           msg.from?.emailAddress?.address ||
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
+        const attach = msg.hasAttachments ? ' 📎' : ''; // #367
         output.push(
-          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''} | ${from.substring(0, 20)} | ${date} | ${read} |`
+          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''}${attach} | ${from.substring(0, 20)} | ${date} | ${read} |`
         );
       });
     }

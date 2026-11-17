@@ -27,6 +27,7 @@ const {
   forbiddenError,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
+const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 
 // Upper bound on how many recent messages the client-side fallback scans
 // before giving up. Deliberately DECOUPLED from the requested result count so
@@ -74,16 +75,11 @@ async function handleSearchEmails(args) {
   const subject = args.subject || '';
   const hasAttachments = args.hasAttachments;
   const unreadOnly = args.unreadOnly;
-  const receivedAfter = args.receivedAfter ?? '';
-  const receivedBefore = args.receivedBefore ?? '';
   // Invalid boundaries must not silently turn a narrow search into a broad one.
-  // Reject them before authentication or any mailbox request.
-  try {
-    validDateOrEmpty(receivedAfter, 'receivedAfter');
-    validDateOrEmpty(receivedBefore, 'receivedBefore');
-  } catch (error) {
-    return toolError(error.message);
-  }
+  // Reject them before authentication or any mailbox request. (#400, #402)
+  const dates = readReceivedWindow(args);
+  if (dates.error) return dates.error;
+  const { receivedAfter, receivedBefore } = dates.window;
   const searchAllFolders = args.searchAllFolders || false;
   // `searchExpression` is the accurate name — it's a Microsoft Graph $search
   // expression, not full KQL. `kqlQuery` is retained as a deprecated alias.
@@ -157,7 +153,17 @@ async function handleSearchEmails(args) {
       scopeLabel,
       verbosity,
       searchAllFolders,
-      requestedCount
+      requestedCount,
+      // Not when `to` is already given: the caller has the recipient filter.
+      {
+        sentItemsFrom: Boolean(from) && !to && isSentItemsEndpoint(endpoint),
+        // Filters already narrowing the search, left out of the advice. (#368)
+        inUse: {
+          dates: Boolean(receivedAfter || receivedBefore),
+          folder: !searchAllFolders,
+          from: Boolean(from),
+        },
+      }
     );
   } catch (error) {
     // Handle authentication errors
@@ -175,6 +181,22 @@ async function handleSearchEmails(args) {
     return toolError(`Error searching emails: ${error.message}`);
   }
 }
+
+/**
+ * Whether a resolved endpoint is a Sent Items folder (`sent`, `sentitems` or
+ * `Sent Items`, in any mailbox). A folder given by raw ID is not recognised:
+ * telling would take another request.
+ */
+function isSentItemsEndpoint(endpoint) {
+  return /\/mailFolders\/sentitems\/messages$/i.test(String(endpoint || ''));
+}
+
+/**
+ * Hint for a `from` search in Sent Items, where every message is from the
+ * mailbox itself, so the caller most likely meant the recipient. (#117)
+ */
+const SENT_ITEMS_FROM_HINT =
+  'Every message in Sent Items was sent from this mailbox, so `from` usually matches only its own name or address. To filter by recipient, use `to`';
 
 /**
  * Only date or boolean filters were given and the one request that applies
@@ -1056,6 +1078,7 @@ async function runSearchLadder(
           ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
           ...(scanState.narrowedOldestOnly &&
             !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
+          ...(scanState.narrowedCapped && { narrowedCapped: true }),
         }),
         // A step failed without answering (a 5xx, a timeout), so nothing
         // here proves the mailbox holds no match.
@@ -1595,13 +1618,16 @@ function hadMore(response) {
  * @param {boolean} [more] - Whether Graph had rows beyond those examined
  * @param {boolean} [bothEnds] - The newest and the oldest pages were both read
  * @param {boolean} [oldestOnly] - The page read was Graph's unsorted one
+ * @param {boolean} [capped] - The read stopped at NARROW_SCAN_LIMIT, which no
+ *   `count` raises (#368)
  */
 function recordNarrowingMiss(
   scanState,
   examined,
   more = true,
   bothEnds = false,
-  oldestOnly = false
+  oldestOnly = false,
+  capped = false
 ) {
   // With no further page, the pass saw every message the server-side filter
   // matched, so there is nothing "beyond that page" to warn about.
@@ -1611,6 +1637,7 @@ function recordNarrowingMiss(
   if (bothEnds) scanState.narrowedBothEnds = true;
   // Graph refused the sort, so the page read was its oldest matches.
   if (oldestOnly) scanState.narrowedOldestOnly = true;
+  if (capped) scanState.narrowedCapped = true;
   scanState.narrowedCandidates = Math.max(
     scanState.narrowedCandidates || 0,
     examined
@@ -1707,7 +1734,10 @@ async function narrowSearchPage(response, ctx) {
       recordNarrowingMiss(
         scanState,
         collected.scanned,
-        unreadBeyond(collected)
+        unreadBeyond(collected),
+        false,
+        false,
+        collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
     // Graph's `$search` stream is newest first and stops after a few hundred
@@ -1772,7 +1802,10 @@ async function narrowStructuredPage(response, ctx) {
       recordNarrowingMiss(
         scanState,
         collected.scanned,
-        unreadBeyond(collected)
+        unreadBeyond(collected),
+        false,
+        false,
+        collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
     log.debug(
@@ -2014,7 +2047,8 @@ function receivedWindowClauses({ receivedAfter, receivedBefore } = {}) {
  * `$orderby=receivedDateTime desc`. Graph allows the sort only when the sorted
  * property leads the filter (otherwise 400 InefficientFilter), so without
  * `receivedAfter` an always-true lower bound stands in. Shared by search-emails
- * (#331) and the export search (#263). An invalid date throws a RangeError.
+ * (#331) and the export search (#263). Callers validate the dates first
+ * (`readReceivedWindow`, #402); an invalid one would throw a RangeError.
  * @param {{receivedAfter?: string, receivedBefore?: string}} window
  * @returns {string[]} - One or two clauses, `receivedDateTime ge …` first
  */
@@ -2028,10 +2062,12 @@ function receivedFirstClauses(window = {}) {
 /**
  * A valid date the window helpers can take, or '' when no boundary was supplied.
  * Never discard an invalid date: that would broaden the requested search.
+ * The handlers refuse one first (`readReceivedWindow`, #402); this is the
+ * same check, kept as a backstop.
  */
 function validDateOrEmpty(value, label) {
   if (value == null || value === '') return '';
-  if (typeof value !== 'string' || Number.isNaN(new Date(value).getTime())) {
+  if (Number.isNaN(parseDateFilter(value))) {
     throw new TypeError(`${label} must be a valid date.`);
   }
   return value;
@@ -2293,16 +2329,19 @@ function buildNoResultsSuggestions(
   // server-side filter returned — a much weaker basis for "none exists" than
   // the bounded client-side scan, so say so rather than implying otherwise.
   if (searchInfo.narrowedCandidates) {
+    // A read stopped at its cap reads no further for a higher `count`. (#368)
+    const raise =
+      countAtMax || searchInfo.narrowedCapped ? '' : 'raise `count`, or ';
     const examined = `${searchInfo.narrowedCandidates} message${searchInfo.narrowedCandidates === 1 ? '' : 's'}`;
     let narrowedNote;
     if (searchInfo.narrowedBothEnds) {
       narrowedNote = `The other filters were applied locally to ${examined} the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedOldestOnly) {
-      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${countAtMax ? '' : 'raise `count`, or '}set \`receivedAfter\``;
+      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${raise}set \`receivedAfter\``;
     }
     suggestions.push(
       narrowedNote ||
-        `The other filters were applied locally to the ${examined} the server-side filter returned, newest first, so an older match beyond that page would not have been seen — ${countAtMax ? '' : 'raise `count`, or '}${earlierBeforeAdvice(searchInfo.filterTerms)}`
+        `The other filters were applied locally to the ${examined} the server-side filter returned, newest first, so an older match beyond that page would not have been seen — ${raise}${earlierBeforeAdvice(searchInfo.filterTerms)}`
     );
   }
 
@@ -2358,6 +2397,10 @@ function buildNoResultsSuggestions(
  * @param {string} folder - Folder that was searched
  * @param {string} verbosity - Output verbosity level
  * @param {boolean} [searchAllFolders] - Whether the search spanned all folders
+ * @param {number} [requestedCount] - The `count` asked for
+ * @param {{sentItemsFrom?: boolean, inUse?: object}} [options] - sentItemsFrom:
+ *   a `from` search in Sent Items, which gets a hint about `to` (#117); inUse:
+ *   the narrowing filters already applied, for the footer (#368)
  * @returns {object} - MCP response object
  */
 function formatSearchResults(
@@ -2365,7 +2408,8 @@ function formatSearchResults(
   folder,
   verbosity,
   searchAllFolders,
-  requestedCount
+  requestedCount,
+  { sentItemsFrom = false, inUse = {} } = {}
 ) {
   // Advice to raise `count` is only useful below the maximum.
   const countAtMax = requestedCount >= MAX_COUNT;
@@ -2470,6 +2514,7 @@ function formatSearchResults(
         folder,
         countAtMax
       );
+      if (sentItemsFrom) suggestions.unshift(SENT_ITEMS_FROM_HINT);
 
       const bullets = suggestions.map((line) => `- ${line}`).join('\n');
       const text = `No emails found matching your filters in "${folder}"${filterDesc}.\n\n**Suggestions:**\n${bullets}`;
@@ -2552,13 +2597,20 @@ function formatSearchResults(
     }
   }
 
+  if (sentItemsFrom) searchNote += `\n\n> **Hint**: ${SENT_ITEMS_FROM_HINT}.`;
+
   // Format results using shared formatter
   const formattedOutput = formatEmailList(
     response.value,
     `Search Results (${folder})`,
     verbosity,
     meta,
-    { countAtMax }
+    // A capped read stopped at its limit, not at `count`. (#368)
+    {
+      countAtMax,
+      readCapped: Boolean(response._partialNarrowing?.capped),
+      inUse,
+    }
   );
 
   return {

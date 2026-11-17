@@ -22,6 +22,7 @@ const {
   OutputPathError,
 } = require('../utils/safe-write');
 const { escapeODataString } = require('../utils/odata-helpers');
+const { readReceivedWindow } = require('../utils/date-filter');
 const {
   formatEmailContent,
   formatEmailsAsCSV,
@@ -69,6 +70,10 @@ function sanitizeForFilename(str, maxLength = 50) {
  * @returns {object} - MCP response with conversation list
  */
 async function handleListConversations(args) {
+  // An invalid date must not be ignored: that would widen the listing. (#402)
+  const dates = readReceivedWindow(args);
+  if (dates.error) return dates.error;
+  const { receivedAfter, receivedBefore } = dates.window;
   const folder = args.folder || 'inbox';
   const count = Math.min(args.count || 20, 50);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
@@ -112,21 +117,13 @@ async function handleListConversations(args) {
     if (args.hasAttachments === true) {
       serverFilterConditions.push('hasAttachments eq true');
     }
-    if (args.receivedAfter) {
-      try {
-        const afterDate = new Date(args.receivedAfter).toISOString();
-        serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedAfter) {
+      const afterDate = new Date(receivedAfter).toISOString();
+      serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
     }
-    if (args.receivedBefore) {
-      try {
-        const beforeDate = new Date(args.receivedBefore).toISOString();
-        serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedBefore) {
+      const beforeDate = new Date(receivedBefore).toISOString();
+      serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
     }
 
     if (serverFilterConditions.length > 0) {

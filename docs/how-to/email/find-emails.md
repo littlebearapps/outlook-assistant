@@ -75,7 +75,7 @@ params:
   receivedBefore: "2026-02-01"
 ```
 
-Dates use ISO 8601 format (`YYYY-MM-DD` or full `YYYY-MM-DDTHH:MM:SSZ`).
+Dates use ISO 8601 format (`YYYY-MM-DD` or full `YYYY-MM-DDTHH:MM:SSZ`, optionally with an offset such as `+10:00`). An invalid date, or a day that doesn't exist such as `2026-02-30`, is refused with an error rather than ignored, and nothing is searched.
 
 ## Find Unread Emails Only
 
@@ -124,7 +124,7 @@ params:
 
 ### Searching Sent Items
 
-When searching Sent Items, use `to:` to filter by recipient (since you are the sender of all emails in Sent Items):
+When searching Sent Items, use `to:` to filter by recipient (since you are the sender of all emails in Sent Items). A `from` search there still runs, and the result adds a hint pointing at `to`:
 
 ```
 tool: search-emails
@@ -193,7 +193,7 @@ params:
 | List (no query) | 25 | 50 |
 | Search | 10 | 50 |
 
-There is no page cursor. When the result says more emails are available, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
+There is no page cursor. When the result says more emails are available, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
 

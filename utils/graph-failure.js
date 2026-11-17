@@ -4,6 +4,7 @@
  * Shared by the search ladder (#331) and the listing paths (#341).
  */
 const { toolError, authRequiredError } = require('./tool-error');
+const { log, redact } = require('./logger');
 
 /**
  * The 400s by which Graph says "I don't support this request shape": an
@@ -133,6 +134,99 @@ function accessError(error, sharedMailbox, what) {
   return null;
 }
 
+/** Next step for a failure that may pass: throttling, an outage, a timeout. */
+const RETRY_NEXT_STEP =
+  'This is often temporary (throttling, a timeout or a Microsoft Graph outage): wait a minute, then retry. If it keeps failing, run `auth` with action=about to check the account.';
+
+/** Next step for a 4xx other than 401/403/404: the request itself was refused. */
+const BAD_REQUEST_NEXT_STEP =
+  'Microsoft Graph refused the request as sent: check the IDs and values (take IDs from the matching list or search tool), then retry once. Run `auth` with action=about if it keeps failing.';
+
+/** Next step for a 404. */
+const NOT_FOUND_NEXT_STEP =
+  'It may have been moved or deleted: look up a current ID with the matching list or search tool, then retry.';
+
+/** Next step for a local filesystem failure (the error names a path). */
+const FILESYSTEM_NEXT_STEP =
+  'Check that the output folder exists and is writable, then retry.';
+
+/** The next step for a failure no caller-specific step covers. */
+function defaultNextStep(status, error) {
+  if (status === 404) return NOT_FOUND_NEXT_STEP;
+  const clientError =
+    status >= 400 && status < 500 && status !== 408 && status !== 429;
+  if (clientError) return BAD_REQUEST_NEXT_STEP;
+  if (!status && error?.path) return FILESYSTEM_NEXT_STEP;
+  return RETRY_NEXT_STEP;
+}
+
+/** A short reason for a failure, or '' when there is nothing safe to show. */
+function shortLabel(error) {
+  const { status, code } = failureDetails(error);
+  return status || code ? failureLabel(error) : '';
+}
+
+/**
+ * The tool error for a caught failure around Microsoft Graph calls (#408).
+ * The Graph client's message carries the response body, which must never
+ * reach the model, so the error says what failed by status and Graph code
+ * (or a network/filesystem errno code) only; the detail goes to the debug
+ * log, redacted. In order:
+ * - signed out (`ensureAuthenticated`) → the sign-in error;
+ * - the Graph client's own pre-request refusal (`localRefusal`) → shown as it is;
+ * - 401/403 → `accessError` (403 names `refused` and the shared mailbox);
+ * - everything else → "<what> (<label>)." plus a next step: `byCode[code]`,
+ *   then `byStatus[status]`, then `nextStep`, then a default by status.
+ *
+ * Callers keep their own messages for errors they raise themselves
+ * (validation, `OutputPathError`, `DraftGuardError`): those never carry a
+ * Graph body, and this helper never echoes a message other than a refusal.
+ * @param {unknown} error - The caught failure
+ * @param {string} what - Lead phrase, e.g. "Failed to update rule"
+ * @param {object} [options]
+ * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 text)
+ * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
+ * @param {string} [options.nextStep] - Next step for an unclassified failure
+ * @param {Object<number, string>} [options.byStatus] - Next step per HTTP status
+ * @param {Object<string, string>} [options.byCode] - Next step per Graph code
+ * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
+ */
+function graphFailureError(
+  error,
+  what,
+  {
+    sharedMailbox = null,
+    refused = 'request',
+    nextStep,
+    byStatus = {},
+    byCode = {},
+  } = {}
+) {
+  if (error?.message === 'Authentication required') return authRequiredError();
+
+  const { status, code, message } = failureDetails(error);
+  const label = shortLabel(error);
+  log.debug(
+    `${what}${label ? ` (${label})` : ''}: ${redact(message || String(error))}`
+  );
+
+  const refusal = localRefusal(error);
+  if (refusal) {
+    return toolError(`${what}: ${refusal}`, {
+      nextStep: byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
+    });
+  }
+
+  const denied = accessError(error, sharedMailbox, refused);
+  if (denied) return denied;
+
+  let step = (code && byCode[code]) || (status && byStatus[status]) || nextStep;
+  if (!step) step = defaultNextStep(status, error);
+  return toolError(`${what}${label ? ` (${label})` : ''}.`, {
+    nextStep: step,
+  });
+}
+
 module.exports = {
   failureDetails,
   classifyFailure,
@@ -140,4 +234,7 @@ module.exports = {
   localRefusal,
   forbiddenError,
   accessError,
+  graphFailureError,
+  shortLabel,
+  RETRY_NEXT_STEP,
 };

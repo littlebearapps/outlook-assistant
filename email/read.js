@@ -13,20 +13,18 @@ const {
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   failureLabel,
-  localRefusal,
   accessError,
+  graphFailureError,
+  RETRY_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
 
 const FRESH_ID_NEXT_STEP =
   'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
-
-const RETRY_NEXT_STEP =
-  'This is often temporary (throttling, a timeout or a Microsoft Graph outage): wait a minute, then retry. If it keeps failing, run `auth` with action=about to check the account.';
 
 function messageNotFoundError() {
   return toolError(
@@ -42,24 +40,16 @@ function invalidMessageIdError() {
 }
 
 /**
- * Any other failure, by HTTP status and Graph code only (#408). The Graph
- * client's message carries the response body, which must never reach the
- * model; the detail goes to the debug log, redacted. Only the client's own
- * refusals (a bad ID, sent nowhere) are shown as they are.
+ * Any other failure, by HTTP status and Graph code only (#408): see
+ * `graphFailureError`. A 400 or the client's own refusal (a bad ID, sent
+ * nowhere) points at a fresh ID; everything else at a retry.
  * @param {unknown} error - The failure
  * @returns {object} The tool error
  */
 function readFailedError(error) {
-  const refusal = localRefusal(error);
-  if (refusal) {
-    return toolError(`Failed to read email: ${refusal}`, {
-      nextStep: FRESH_ID_NEXT_STEP,
-    });
-  }
-  const { status, code } = failureDetails(error);
-  const label = status || code ? ` (${failureLabel(error)})` : '';
-  return toolError(`Failed to read email${label}.`, {
-    nextStep: status === 400 ? FRESH_ID_NEXT_STEP : RETRY_NEXT_STEP,
+  return graphFailureError(error, 'Failed to read email', {
+    nextStep: RETRY_NEXT_STEP,
+    byStatus: { 400: FRESH_ID_NEXT_STEP },
   });
 }
 
@@ -180,11 +170,6 @@ async function handleReadEmail(args) {
       }
     }
   } catch (error) {
-    if (error?.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    log.debug(`Error accessing email: ${redact(error?.message || error)}`);
     return readFailedError(error);
   }
 }

@@ -70,3 +70,120 @@ describe('localRefusal', () => {
     expect(localRefusal(error)).toBeNull();
   });
 });
+
+describe('graphFailureError (#408)', () => {
+  const { graphFailureError } = require('../../utils/graph-failure');
+  const graphFailure = (status, code) =>
+    Object.assign(
+      new Error(
+        `API call failed with status ${status}: {"error":{"code":"${code}","message":"secret body text"}}`
+      ),
+      { status, graphCode: code }
+    );
+  const textOf = (result) => result.content[0].text;
+
+  it('reports status and code with a retry step, never the body', () => {
+    const result = graphFailureError(
+      graphFailure(500, 'InternalServerError'),
+      'Failed to update rule'
+    );
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(
+      /^Failed to update rule \(500 InternalServerError\)\.\n\nNext step: .*retry/
+    );
+    expect(textOf(result)).not.toContain('secret body text');
+  });
+
+  it('gives a 400 the bad-request step and a 404 the not-found step', () => {
+    expect(
+      textOf(graphFailureError(graphFailure(400, 'ErrorInvalidRequest'), 'X'))
+    ).toContain('refused the request as sent');
+    expect(
+      textOf(graphFailureError(graphFailure(404, 'ErrorItemNotFound'), 'X'))
+    ).toContain('moved or deleted');
+  });
+
+  it('prefers a curated step by code, then by status, then the default', () => {
+    const options = {
+      byCode: { ErrorInvalidRequest: 'CODE STEP' },
+      byStatus: { 400: 'STATUS STEP' },
+      nextStep: 'DEFAULT STEP',
+    };
+    expect(
+      textOf(
+        graphFailureError(
+          graphFailure(400, 'ErrorInvalidRequest'),
+          'X',
+          options
+        )
+      )
+    ).toContain('Next step: CODE STEP');
+    expect(
+      textOf(graphFailureError(graphFailure(400, 'Other'), 'X', options))
+    ).toContain('Next step: STATUS STEP');
+    expect(
+      textOf(graphFailureError(graphFailure(503, 'Other'), 'X', options))
+    ).toContain('Next step: DEFAULT STEP');
+  });
+
+  it('returns the sign-in error for 401 and when signed out', () => {
+    for (const error of [
+      graphFailure(401, 'InvalidAuthenticationToken'),
+      new Error('UNAUTHORIZED'),
+      new Error('Authentication required'),
+    ]) {
+      expect(textOf(graphFailureError(error, 'X'))).toMatch(
+        /^Authentication required\./
+      );
+    }
+  });
+
+  it('names what a 403 refused, and the shared mailbox', () => {
+    const text = textOf(
+      graphFailureError(graphFailure(403, 'ErrorAccessDenied'), 'X', {
+        refused: 'rule update',
+      })
+    );
+    expect(text).toContain('refused this rule update (403 ErrorAccessDenied)');
+    expect(text).not.toContain('secret body text');
+    expect(
+      textOf(
+        graphFailureError(graphFailure(403, 'ErrorAccessDenied'), 'X', {
+          sharedMailbox: 'team@example.com',
+        })
+      )
+    ).toContain('shared mailbox "team@example.com"');
+  });
+
+  it("shows the Graph client's own refusal as it is", () => {
+    const error = thrownBy(() => assertSafeResourcePath('me/messages/..'));
+    expect(textOf(graphFailureError(error, 'Failed to read email'))).toContain(
+      `Failed to read email: ${error.message}`
+    );
+  });
+
+  it('shows a network or filesystem errno code, not the message', () => {
+    const network = Object.assign(
+      new Error('Network error during API call: secret body text'),
+      { code: 'ECONNRESET' }
+    );
+    expect(textOf(graphFailureError(network, 'X'))).toMatch(
+      /^X \(ECONNRESET\)\.\n\nNext step: .*retry/
+    );
+    const fsError = Object.assign(
+      new Error("EACCES: permission denied, open '/home/secret body text'"),
+      { code: 'EACCES', path: '/home/secret body text' }
+    );
+    const text = textOf(graphFailureError(fsError, 'X'));
+    expect(text).toMatch(/^X \(EACCES\)\.\n\nNext step: .*writable/);
+    expect(text).not.toContain('secret body text');
+  });
+
+  it('says nothing more than the lead for an unclassified error', () => {
+    for (const error of [new Error('secret body text'), 'secret body text']) {
+      const text = textOf(graphFailureError(error, 'X'));
+      expect(text).toMatch(/^X\.\n\nNext step: /);
+      expect(text).not.toContain('secret body text');
+    }
+  });
+});

@@ -588,6 +588,10 @@ async function runSearchLadder(
   // given) can't find anything else, so it isn't sent again: on an empty
   // result the sorted shape costs about 2 s per request (#364).
   let emptyCombinedRequest = null;
+  // The combined step's request when Graph refused it (400). A single-term
+  // step that would send exactly that request is refused the same way: a
+  // `to` search on a personal account sent the recipient lambda twice (#376).
+  let refusedCombinedRequest = null;
 
   // 1. Try combined search (most specific) — skip if only boolean filters
   if (
@@ -610,6 +614,7 @@ async function runSearchLadder(
       (Boolean(searchTerms.query) &&
         activeWindowFilters(filterTerms).length > 0);
     const pageSize = narrows ? NARROW_PAGE_SIZE : Math.min(50, maxCount);
+    let combinedKey = null;
     try {
       const params = buildSearchParams(
         structuredQuery ? { ...searchTerms, query: undefined } : searchTerms,
@@ -619,6 +624,7 @@ async function runSearchLadder(
       );
       log.debug('Attempting combined search with params:', params);
       searchAttempts.push('combined-search');
+      combinedKey = requestKey(params);
 
       const response = await callGraphAPIPaginated(
         accessToken,
@@ -660,6 +666,9 @@ async function runSearchLadder(
       }
     } catch (error) {
       noteFailure(scanState, error);
+      if (classifyFailure(error) === 'refusal' && combinedKey) {
+        refusedCombinedRequest = combinedKey;
+      }
       log.debug(`Combined search failed: ${error.message}`);
     }
   }
@@ -731,23 +740,30 @@ async function runSearchLadder(
               $orderby: 'receivedDateTime desc',
             };
 
+      const singleKey = requestKey(sortedParams || simplifiedParams);
       const sameAsCombined =
-        emptyCombinedRequest !== null &&
-        requestKey(sortedParams || simplifiedParams) === emptyCombinedRequest;
-      if (sameAsCombined) {
+        emptyCombinedRequest !== null && singleKey === emptyCombinedRequest;
+      // Only when this step sends nothing else: a refused sorted request
+      // still has its unsorted retry to make.
+      const sameAsRefused =
+        !sortedParams &&
+        refusedCombinedRequest !== null &&
+        singleKey === refusedCombinedRequest;
+      if (sameAsCombined || sameAsRefused) {
         log.debug(
-          `Search with only ${term} is the request combined-search already sent, with no results; not sending it again`
+          `Search with only ${term} is the request combined-search already sent, ${sameAsRefused ? 'which Graph refused' : 'with no results'}; not sending it again`
         );
       }
-      const response = sameAsCombined
-        ? { value: [] }
-        : await fetchSortedOrUnsorted(
-            accessToken,
-            endpoint,
-            sortedParams,
-            simplifiedParams,
-            maxCount
-          );
+      const response =
+        sameAsCombined || sameAsRefused
+          ? { value: [] }
+          : await fetchSortedOrUnsorted(
+              accessToken,
+              endpoint,
+              sortedParams,
+              simplifiedParams,
+              maxCount
+            );
       if (response.value && response.value.length > 0) {
         // This $filter carried only `term`. Apply every other supplied search
         // term locally before returning — otherwise we hand back the

@@ -8,6 +8,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { stripODataKeys } = require('../utils/odata-helpers');
 const { graphFailureError } = require('../utils/graph-failure');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
@@ -165,7 +166,7 @@ function describeSchedule(start, end) {
  * @param {object} current - The current automaticRepliesSetting
  */
 function previewAutomaticReplies(changes, current) {
-  const effective = { ...current, ...changes };
+  const effective = stripODataKeys({ ...current, ...changes });
   const unchanged = (field) => !(field in changes);
   const lines = [];
 
@@ -298,7 +299,7 @@ async function handleGetMailboxSettings(args) {
         },
       ],
       _meta: {
-        settings,
+        settings: stripODataKeys(settings),
       },
     };
   } catch (error) {
@@ -477,7 +478,7 @@ async function handleSetAutomaticReplies(args) {
         },
       ],
       _meta: {
-        settings: updated,
+        settings: stripODataKeys(updated),
       },
     };
   } catch (error) {
@@ -572,7 +573,7 @@ async function handleSetWorkingHours(args) {
         },
       ],
       _meta: {
-        settings: updated,
+        settings: stripODataKeys(updated),
       },
     };
   } catch (error) {
@@ -601,7 +602,7 @@ async function handleGetAutomaticReplies() {
 
     return {
       content: [{ type: 'text', text: output.join('\n') }],
-      _meta: { settings },
+      _meta: { settings: stripODataKeys(settings) },
     };
   } catch (error) {
     return graphFailureError(error, 'Error getting automatic replies', {
@@ -628,7 +629,7 @@ async function handleGetWorkingHours() {
 
     return {
       content: [{ type: 'text', text: output.join('\n') }],
-      _meta: { settings },
+      _meta: { settings: stripODataKeys(settings) },
     };
   } catch (error) {
     return graphFailureError(error, 'Error getting working hours', {

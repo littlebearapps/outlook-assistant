@@ -85,6 +85,17 @@ describe('handleListRules', () => {
     expect(result.content[0].text).toContain('(Disabled)');
   });
 
+  it('says "Found 1 inbox rule" for one (#376)', async () => {
+    callGraphAPI.mockResolvedValue({ value: [mockRules[0]] });
+    expect((await handleListRules({})).content[0].text).toContain(
+      'Found 1 inbox rule (sorted'
+    );
+    callGraphAPI.mockResolvedValue({ value: [mockRules[0]] });
+    expect(
+      (await handleListRules({ includeDetails: true })).content[0].text
+    ).toContain('Found 1 inbox rule (sorted');
+  });
+
   it('should list rules with details', async () => {
     callGraphAPI.mockResolvedValue({ value: mockRules });
 
@@ -568,6 +579,21 @@ describe('handleUpdateRule', () => {
     expect(patchCall[3].exceptions.senderContains).toEqual(['noreply']);
   });
 
+  it('a dry run that replaces conditions or actions does not say to use dryRun (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+    const preview = await handleUpdateRule({
+      ruleName: 'Move newsletters',
+      containsSubject: 'invoice',
+      markAsRead: true,
+      dryRun: true,
+    });
+    expect(preview.content[0].text).toContain(
+      'Conditions replaced (not merged).'
+    );
+    expect(preview.content[0].text).toContain('Actions replaced (not merged).');
+    expect(preview.content[0].text).not.toMatch(/Use dryRun=true/);
+  });
+
   it('should support dryRun preview', async () => {
     callGraphAPI.mockResolvedValueOnce({ value: mockRules });
 
@@ -755,12 +781,98 @@ describe('handleDeleteRule', () => {
     expect(result.content[0].text).toContain('Move newsletters');
   });
 
-  it('should delete a rule by ID', async () => {
+  it('should delete a rule by ID, naming it (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
     callGraphAPI.mockResolvedValueOnce({});
 
     const result = await handleDeleteRule({ ruleId: 'rule-1' });
 
-    expect(result.content[0].text).toContain('Successfully deleted');
+    expect(result.content[0].text).toBe(
+      'Successfully deleted rule "Move newsletters".'
+    );
+    expect(callGraphAPI).toHaveBeenLastCalledWith(
+      mockAccessToken,
+      'DELETE',
+      'me/mailFolders/inbox/messageRules/rule-1'
+    );
+  });
+
+  it('deletes by ID straight away when the rule list fails (#376 review)', async () => {
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 503: {"error":{"code":"ServiceUnavailable"}}'
+      )
+    );
+    callGraphAPI.mockResolvedValueOnce({});
+
+    const result = await handleDeleteRule({ ruleId: 'rule-1' });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toBe(
+      'Successfully deleted the rule with ID "rule-1".'
+    );
+    expect(callGraphAPI).toHaveBeenLastCalledWith(
+      mockAccessToken,
+      'DELETE',
+      'me/mailFolders/inbox/messageRules/rule-1'
+    );
+  });
+
+  it('does not fall back when the list is refused for sign-in, or for a name (#376 review)', async () => {
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 401: {"error":{"code":"InvalidAuthenticationToken"}}'
+      )
+    );
+    const byId = await handleDeleteRule({ ruleId: 'rule-1' });
+    expect(byId.isError).toBe(true);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+
+    callGraphAPI.mockReset();
+    callGraphAPI.mockRejectedValueOnce(
+      new Error(
+        'API call failed with status 503: {"error":{"code":"ServiceUnavailable"}}'
+      )
+    );
+    const byName = await handleDeleteRule({ ruleName: 'Move newsletters' });
+    expect(byName.isError).toBe(true);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+  });
+
+  it('points an unknown rule name at action=list (#376 review)', async () => {
+    callGraphAPI.mockResolvedValue({ value: mockRules });
+
+    const del = await handleDeleteRule({ ruleName: 'Nope' });
+    expect(del.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+
+    const upd = await handleUpdateRule({ ruleName: 'Nope', isEnabled: false });
+    expect(upd.isError).toBe(true);
+    expect(upd.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+
+    const reorder = await handleEditRuleSequence({
+      ruleName: 'Nope',
+      sequence: 2,
+    });
+    expect(reorder.content[0].text).toMatch(
+      /Next step: .*`manage-rules` action=list/
+    );
+  });
+
+  it('should refuse an unknown rule ID without deleting (#376)', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: mockRules });
+
+    const result = await handleDeleteRule({ ruleId: 'AQAAnope=' });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Rule with ID "AQAAnope=" not found.'
+    );
+    expect(result.content[0].text).toContain('Next step:');
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
   });
 
   it('should require ruleName or ruleId', async () => {

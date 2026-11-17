@@ -10,6 +10,7 @@ const {
 } = require('../utils/odata-helpers');
 const { parseIsoInstant } = require('../utils/datetime');
 const { graphFailureError } = require('../utils/graph-failure');
+const { countOf } = require('../utils/response-formatter');
 
 const MAX_SUBJECT_LENGTH = 255;
 
@@ -307,7 +308,7 @@ async function handleListEvents(args) {
       content: [
         {
           type: 'text',
-          text: `Found ${response.value.length} events:\n\n${eventList}`,
+          text: `Found ${countOf(response.value.length, 'event')}:\n\n${eventList}`,
         },
       ],
     };

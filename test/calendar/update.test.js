@@ -702,6 +702,25 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
       /no attendees, so nobody is emailed/
     );
   });
+
+  test('adding only yourself says only you are an attendee (#376)', async () => {
+    callGraphAPI.mockImplementation((_t, method, path) =>
+      path === 'me'
+        ? Promise.resolve({ mail: 'me@corp.com' })
+        : Promise.resolve({ ...EVENT, attendees: [] })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: ['ME@corp.com'],
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).toContain(
+      'Only you are an attendee, so nobody else is emailed.'
+    );
+    expect(text).not.toMatch(/no attendees/);
+    expect(result._meta.notified).toBe(0);
+  });
 });
 
 test('update dryRun stays a preview when the event cannot be read (#303)', async () => {

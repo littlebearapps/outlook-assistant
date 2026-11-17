@@ -5,6 +5,7 @@ const { ensureAuthenticated } = require('../auth');
 const { listChildFolders } = require('./resolve');
 const { graphFailureError, failureReason } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
+const { countOf } = require('../utils/response-formatter');
 
 /**
  * List folders handler
@@ -208,7 +209,7 @@ function formatFolderList(folders, includeItemCounts) {
     return folderInfo;
   });
 
-  return `Found ${folders.length} folders:\n\n${folderLines.join('\n')}`;
+  return `Found ${countOf(folders.length, 'folder')}:\n\n${folderLines.join('\n')}`;
 }
 
 /**

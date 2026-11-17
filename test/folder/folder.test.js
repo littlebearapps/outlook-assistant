@@ -55,6 +55,11 @@ describe('handleListFolders', () => {
     const result = await handleListFolders({});
 
     expect(result.content[0].text).toContain('Found 2 folders');
+    listChildFolders.mockResolvedValue([mockFolders[0]]);
+    expect((await handleListFolders({})).content[0].text).toContain(
+      'Found 1 folder:'
+    );
+    listChildFolders.mockResolvedValue(mockFolders);
     expect(result.content[0].text).toContain('Inbox');
     expect(result.content[0].text).toContain('Sent Items');
     // #216: folder IDs surfaced so callers can address folders directly.

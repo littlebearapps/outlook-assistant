@@ -44,7 +44,7 @@ const emailTools = [
         deltaMode: {
           type: 'boolean',
           description:
-            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox.',
+            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox. In `_meta.changesSummary` after the first sync, `updated` counts new and changed messages together (Graph does not say which) and `deleted` counts messages moved out of the folder or deleted.',
         },
         internetMessageId: {
           type: 'string',
@@ -441,10 +441,16 @@ const emailTools = [
       const sharedMailbox = args.sharedMailbox || args.email || null;
       switch (args.action) {
         case 'mark-read':
-          return handleMarkAsRead({ id: args.id, isRead: true, sharedMailbox });
+          return handleMarkAsRead({
+            id: args.id,
+            ids: args.ids,
+            isRead: true,
+            sharedMailbox,
+          });
         case 'mark-unread':
           return handleMarkAsRead({
             id: args.id,
+            ids: args.ids,
             isRead: false,
             sharedMailbox,
           });

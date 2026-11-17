@@ -5,6 +5,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { graphFailureError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
+const { countOf } = require('../utils/response-formatter');
 
 /**
  * List rules handler
@@ -92,14 +93,14 @@ function formatRulesList(rules, includeDetails) {
       return ruleText;
     });
 
-    return `Found ${rules.length} inbox rules (sorted by execution order):\n\n${detailedRules.join('\n\n')}\n\nRules are processed in order of their sequence number. You can change rule order using manage-rules with action=reorder.`;
+    return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${detailedRules.join('\n\n')}\n\nRules are processed in order of their sequence number. You can change rule order using manage-rules with action=reorder.`;
   }
 
   const simpleRules = sortedRules.map((rule) => {
     return `[${rule.sequence || 'N/A'}] ${rule.displayName}${rule.isEnabled ? '' : ' (Disabled)'}`;
   });
 
-  return `Found ${rules.length} inbox rules (sorted by execution order):\n\n${simpleRules.join('\n')}\n\nTip: Use manage-rules with includeDetails=true to see conditions, actions, and exceptions for each rule.`;
+  return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${simpleRules.join('\n')}\n\nTip: Use manage-rules with includeDetails=true to see conditions, actions, and exceptions for each rule.`;
 }
 
 /**

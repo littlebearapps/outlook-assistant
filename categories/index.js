@@ -8,6 +8,7 @@ const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { stripODataKeys } = require('../utils/odata-helpers');
 const {
   failureDetails,
   failureReason,
@@ -349,6 +350,35 @@ async function handleDeleteCategory(args) {
 }
 
 /**
+ * Which applied names aren't master categories (#376). Outlook still stores
+ * them on the message but shows them without a colour. One GET of the
+ * mailbox's master list; if it can't be read, nothing is reported.
+ * @param {string} accessToken
+ * @param {string} prefix - `me` or `users/{mailbox}`
+ * @param {string[]} names - Category names that were applied
+ * @returns {Promise<string[]>}
+ */
+async function findNonMasterCategories(accessToken, prefix, names) {
+  if (names.length === 0) return [];
+  let master;
+  try {
+    const response = await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/outlook/masterCategories`
+    );
+    master = response?.value;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(master)) return [];
+  const known = new Set(
+    master.map((c) => String(c.displayName || '').toLowerCase())
+  );
+  return [...new Set(names)].filter((n) => !known.has(n.toLowerCase()));
+}
+
+/**
  * Apply category to message(s) handler
  */
 async function handleApplyCategory(args) {
@@ -422,6 +452,11 @@ async function handleApplyCategory(args) {
       }
     }
 
+    const notInMasterList =
+      results.length > 0 && applyAction !== 'remove'
+        ? await findNonMasterCategories(accessToken, prefix, categories)
+        : [];
+
     const output = [];
 
     if (results.length > 0) {
@@ -436,6 +471,24 @@ async function handleApplyCategory(args) {
           );
         });
       }
+    }
+
+    if (notInMasterList.length > 0) {
+      const names = notInMasterList.map((n) => `"${n}"`).join(', ');
+      const one = notInMasterList.length === 1;
+      const verb = one ? "isn't" : "aren't";
+      const it = one ? 'it' : 'them';
+      // manage-category edits only the signed-in user's list, so the create
+      // advice would be wrong for a shared mailbox (#376 review).
+      const list = mailbox
+        ? `the master category list of ${mailbox}`
+        : 'the master category list';
+      const advice = mailbox
+        ? ''
+        : ` To give ${it} a colour, create ${it} with \`manage-category\` action=create.`;
+      output.push(
+        `\n**Note**: ${names} ${verb} in ${list}, so Outlook shows ${it} without a colour.${advice}`
+      );
     }
 
     if (errors.length > 0) {
@@ -458,6 +511,7 @@ async function handleApplyCategory(args) {
         action: applyAction,
         results,
         errors,
+        ...(notInMasterList.length > 0 && { notInMasterList }),
       },
     };
   } catch (error) {
@@ -546,7 +600,7 @@ async function handleGetFocusedInboxOverrides(args) {
         count: overrides.length,
         focused: focused.length,
         other: other.length,
-        overrides: overrides,
+        overrides: stripODataKeys(overrides),
       },
     };
   } catch (error) {
@@ -652,7 +706,7 @@ async function handleSetFocusedInboxOverride(args) {
       ],
       _meta: {
         action: existing ? 'updated' : 'created',
-        override: response,
+        override: stripODataKeys(response),
       },
     };
   } catch (error) {

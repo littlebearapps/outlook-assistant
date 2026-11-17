@@ -511,6 +511,26 @@ describe('searchExpression failures', () => {
     );
   });
 
+  // #417 (live F4): Graph's message already ended with a full stop.
+  test.each([
+    [
+      "Syntax error: character '(' is not valid at position 12 in 'invoice AND (receipt'.",
+      '.',
+    ],
+    ['Syntax error: unexpected end of input!', '!'],
+  ])('a reason ending %j gets no second full stop', async (reason, end) => {
+    const { text } = await run(
+      { searchExpression: 'invoice AND (receipt' },
+      {
+        fail: (_i, p) =>
+          p.$search ? graphError(400, 'BadRequest', reason) : null,
+      }
+    );
+
+    expect(text).toContain(`so nothing was searched: ${reason} Check the KQL`);
+    expect(text).not.toContain(`${end}. Check the KQL`);
+  });
+
   test('a rejection with no reason from Graph is marked incomplete as well', async () => {
     const { text, meta } = await run(
       { searchExpression: 'invoice OR note' },

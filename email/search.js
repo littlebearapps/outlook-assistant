@@ -2418,8 +2418,11 @@ function buildNoResultsSuggestions(
     Boolean(filters.kqlQuery) && !strategies.includes('raw-kql-translated');
   if (searchInfo.kqlRejected !== undefined) {
     // Graph refused the expression itself, so no mail was searched at all.
+    // Graph's reason may end its own sentence: no second full stop (#417).
+    const reason = searchInfo.kqlRejected;
+    const end = /[.!?]$/.test(reason) ? '' : '.';
     suggestions.push(
-      `Microsoft Graph rejected the \`searchExpression\`, so nothing was searched${searchInfo.kqlRejected ? `: ${searchInfo.kqlRejected}` : ''}. Check the KQL (operators are upper-case, phrases need their own quotes) and try again`
+      `Microsoft Graph rejected the \`searchExpression\`, so nothing was searched${reason ? `: ${reason}` : ''}${end} Check the KQL (operators are upper-case, phrases need their own quotes) and try again`
     );
   } else if (searchAllFolders && partialCoverage) {
     suggestions.push(

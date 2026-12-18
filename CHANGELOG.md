@@ -33,7 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request, dry runs included, without listing the allowed ones.
   `auth action=about` shows whether a list is set and how many it holds.
 - `draft action=send` refuses a shared draft whose From isn't the mailbox
-  the call names; `draft action=update` as that mailbox sets it back.
+  the call names; `draft action=update` as that mailbox sets it back. Graph
+  stores the primary address there, so a mailbox named by an alias is
+  matched by looking the draft up through the stored address.
 - A recipient check (`checkRecipients`) that fails outright is now an error
   in `send-email` dry runs and in `draft` create, which saves nothing.
 

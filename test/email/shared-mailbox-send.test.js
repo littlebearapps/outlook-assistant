@@ -416,7 +416,12 @@ describe('draft as a shared mailbox', () => {
     ['another sender', { emailAddress: { address: 'ceo@contoso.com' } }],
     ['no sender', undefined],
   ])('send refuses a draft from %s', async (_label, from) => {
-    callGraphAPI.mockResolvedValue({ ...draft, from });
+    // The draft is not found through another mailbox's address.
+    callGraphAPI.mockImplementation((_t, _m, path) =>
+      path.startsWith(`users/${SHARED}/`)
+        ? Promise.resolve({ ...draft, from })
+        : Promise.reject(graphError(404, 'ErrorItemNotFound'))
+    );
     const result = await handleDraft({
       action: 'send',
       sharedMailbox: SHARED,
@@ -427,8 +432,64 @@ describe('draft as a shared mailbox', () => {
     expect(result.content[0].text).toContain(
       `draft action=update sharedMailbox=${SHARED} id=draft-1`
     );
-    expect(calls()).toEqual([`GET users/${SHARED}/messages/draft-1`]);
+    expect(calls()).toEqual([
+      `GET users/${SHARED}/messages/draft-1`,
+      ...(from ? ['GET users/ceo@contoso.com/messages/draft-1'] : []),
+    ]);
     expect(callGraphAPI.mock.calls[0][4].$select).toContain('from');
+  });
+
+  // Live (#422): Graph stores the primary address in `from` even when the
+  // mailbox was named by an alias.
+  test('send accepts a From that names the same mailbox by another address', async () => {
+    const primary = { emailAddress: { address: 'primary@contoso.com' } };
+    callGraphAPI.mockImplementation((_t, method) =>
+      Promise.resolve(method === 'GET' ? { ...draft, from: primary } : {})
+    );
+    const result = await handleDraft({
+      action: 'send',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
+    expect(result.isError).toBeUndefined();
+    expect(calls()).toEqual([
+      `GET users/${SHARED}/messages/draft-1`,
+      'GET users/primary@contoso.com/messages/draft-1',
+      `POST users/${SHARED}/messages/draft-1/send`,
+    ]);
+  });
+
+  test('a failed From look-up is an error, not a refusal or a send', async () => {
+    callGraphAPI.mockImplementation((_t, _m, path) =>
+      path.startsWith(`users/${SHARED}/`)
+        ? Promise.resolve({
+            ...draft,
+            from: { emailAddress: { address: 'primary@contoso.com' } },
+          })
+        : Promise.reject(graphError(503, 'ServiceUnavailable'))
+    );
+    const result = await handleDraft({
+      action: 'send',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).not.toContain('Draft not sent: it is from');
+    expect(calls()).not.toContain(`POST users/${SHARED}/messages/draft-1/send`);
+  });
+
+  test('a From that is not a plain address is refused without a look-up', async () => {
+    callGraphAPI.mockResolvedValue({
+      ...draft,
+      from: { emailAddress: { address: 'x@y.test/../me' } },
+    });
+    const result = await handleDraft({
+      action: 'send',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
+    expect(result.isError).toBe(true);
+    expect(calls()).toEqual([`GET users/${SHARED}/messages/draft-1`]);
   });
 
   test('send accepts the shared From in another case', async () => {

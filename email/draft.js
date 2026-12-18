@@ -22,7 +22,11 @@ const {
   failureReason,
   sharedSendError,
 } = require('../utils/graph-failure');
-const { resolveSendMailbox, sharedFrom } = require('../utils/mailbox');
+const {
+  resolveSendMailbox,
+  sharedFrom,
+  validateMailboxPrefix,
+} = require('../utils/mailbox');
 
 /**
  * A 400 or 404 on a draft action: the draft or message ID is stale. IDs
@@ -225,6 +229,41 @@ async function assertIsDraft(
     );
   }
   return message;
+}
+
+/**
+ * Whether a shared draft's `from` is the mailbox the call names. Graph
+ * stores the mailbox's primary address in `from`, so a caller who named it
+ * by an alias gets a different string: then the draft is looked up through
+ * `from` itself, which only finds it when both name the same mailbox (IDs
+ * belong to their mailbox).
+ * @param {string} accessToken
+ * @param {string|undefined} from - The draft's stored From address
+ * @param {string} sharedMailbox - The mailbox the call names
+ * @param {string} id - The draft's ID
+ * @returns {Promise<boolean>}
+ * @throws If the look-up fails for another reason (an outage, throttling)
+ */
+async function isFromMailbox(accessToken, from, sharedMailbox, id) {
+  if (!from) return false;
+  if (from.toLowerCase() === sharedMailbox.toLowerCase()) return true;
+  let prefix;
+  try {
+    prefix = validateMailboxPrefix(from);
+  } catch {
+    return false;
+  }
+  if (prefix === 'me') return false;
+  try {
+    await callGraphAPI(accessToken, 'GET', `${prefix}/messages/${id}`, null, {
+      $select: 'id',
+    });
+    return true;
+  } catch (error) {
+    const { status } = failureDetails(error);
+    if ([400, 403, 404].includes(status)) return false;
+    throw error;
+  }
 }
 
 /**
@@ -445,7 +484,10 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     // A shared draft whose From was changed (in Outlook, say) would go out
     // as someone else while the call names this mailbox (#422).
     const from = draft.from?.emailAddress?.address;
-    if (sharedMailbox && from?.toLowerCase() !== sharedMailbox.toLowerCase()) {
+    if (
+      sharedMailbox &&
+      !(await isFromMailbox(accessToken, from, sharedMailbox, id))
+    ) {
       return toolError(
         `Draft not sent: it is from ${from || 'no one'}, not ${sharedMailbox}, the mailbox this call sends as. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
         {

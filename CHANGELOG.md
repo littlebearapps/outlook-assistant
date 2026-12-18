@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.14.3] - 2026-11-17
+## [3.14.3] - 2026-12-18
 
 Patch release: live-test fixes, part 2 (milestone #11). Tool errors no
 longer show Microsoft Graph's error text: a failed request is reported by
@@ -26,14 +26,18 @@ requests from **@jdotc1** (#391, #400). Thanks! Read the upgrade notes if
 you pass dates in a non-ISO format or match on the text of tool errors.
 
 Everything was tested live on a personal Outlook.com account, side by side
-with v3.14.2, in eleven passes. The release rule was that a pass is clean
+with v3.14.2, in twelve passes. The release rule was that a pass is clean
 only when every fix is confirmed, nothing regresses and no new bug of any
 severity turns up, so after each pass that found one the branch went back
 for fixes and was tested again. Four passes included approved test
 writes: inbox rules (first, third and sixth), contact folders (first and
 third) and one email to the signed-in address (second). The others were
 read-only, with injected Graph failures.
-<!-- FINAL-PASS-RESULT: final pass, commit, PASS/FAIL counts -->
+The twelfth pass (read-only, 2026-12-18) found nothing that regressed on
+real mail and confirmed the fixes, the rule refusal (#423) included. Two
+very low items were left: a changelog sentence, corrected here, and the
+single-step search behaviour after a one-off failed page described under
+#413 below.
 The parts that apply only to Microsoft 365 work or school accounts
 (shared-mailbox success paths and their error wording, mail tips returned
 with no warnings, server-side `to` and `from` filters) are unit-tested but
@@ -277,7 +281,10 @@ passes found follow-ups to the same issues):
     `to` or `query` scan, and the date-only read. It merges what they find
     with what it kept, newest first and at most `count`, so it returns at
     least what v3.14.2 did. The failure's note stays, and the other steps
-    may add their own notes.
+    may add their own notes. A search with no other step (`from` or
+    `subject` alone, or a date window alone) keeps the pages it read and
+    stops, with the note saying to run it again; v3.14.2 read the pages
+    again, so after a one-off failure it could return more.
   - A search never says no message matches unless it checked: the
     definitive line ("every message in the date window was checked, so no
     message in that window matches these filters") appears only after a
@@ -338,8 +345,9 @@ passes found follow-ups to the same issues):
     step of its search ladder (up to 16 requests and 12 seconds in the
     live test): two outright failures on different request shapes, two
     failures the client had already retried, or a `429` asking for more
-    than 60 seconds end it with the error, within three requests for a
-    total outage (four for a `to` search combined with `query`). One
+    than 60 seconds end it with the error, within three search requests
+    for a total outage (four when `query` is combined with `to` or
+    `from`; the client's own retries of a 503 or 504 come on top). One
     failed request shape still lets the next step try.
     A `from` or `subject` search resends its newest-first request once
     after a failure, so it doesn't fall back to the oldest matches.

@@ -15,7 +15,7 @@ jest.mock('../../folder/resolve', () => ({
 const {
   buildConditions,
   buildExceptions,
-  checkRuleConditions,
+  checkRuleValues,
 } = require('../../rules/rule-builder');
 
 const existingRule = {
@@ -110,11 +110,11 @@ describe('buildConditions / buildExceptions (#423)', () => {
     };
     expect(buildConditions(args).dropped).toEqual([]);
     expect(buildExceptions(args).dropped).toEqual([]);
-    expect(checkRuleConditions(args)).toBeNull();
+    expect(checkRuleValues(args)).toBeNull();
   });
 
   test('parameters left out drop nothing', () => {
-    expect(checkRuleConditions({ name: 'x', markAsRead: true })).toBeNull();
+    expect(checkRuleValues({ name: 'x', markAsRead: true })).toBeNull();
   });
 });
 
@@ -284,5 +284,124 @@ describe('manage-rules update refuses a dropped condition (#423)', () => {
     expect(patches).toHaveLength(2);
     expect(patches[0]).toEqual({ isEnabled: false });
     expect(patches[1].conditions).toEqual({ subjectContains: ['invoice'] });
+  });
+});
+
+// Review of #423: the same gap on the action side. An empty category or
+// address list was sent as `assignCategories: []` or left the rule with
+// `actions: {}`; on update it replaced the rule's whole action set.
+const EMPTY_ACTIONS = [
+  ['assignCategories', ','],
+  ['assignCategories', ' , '],
+  ['forwardTo', ','],
+  ['redirectTo', ' ,'],
+  ['markImportance', 'urgent'],
+];
+
+describe('manage-rules refuses an action with no usable value (#423)', () => {
+  test.each(EMPTY_ACTIONS)(
+    'create with %s=%j as the only action: refused, nothing sent',
+    async (param, value) => {
+      const result = await handleCreateRule({
+        name: 'x',
+        fromAddresses: 'a@example.com',
+        [param]: value,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('Rule refused');
+      expect(result.content[0].text).toContain(`\`${param}\``);
+      expect(result.content[0].text).toContain('Next step:');
+      expect(ensureAuthenticated).not.toHaveBeenCalled();
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(EMPTY_ACTIONS)(
+    'create with %s=%j beside a valid action: still refused',
+    async (param, value) => {
+      const result = await handleCreateRule({
+        name: 'x',
+        fromAddresses: 'a@example.com',
+        markAsRead: true,
+        [param]: value,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(EMPTY_ACTIONS)(
+    'update with %s=%j: refused, the existing actions are not replaced',
+    async (param, value) => {
+      const result = await handleUpdateRule({
+        ruleId: 'rule-1',
+        [param]: value,
+        dryRun: param === 'forwardTo',
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('ule update');
+      expect(result.content[0].text).toContain('actions are replaced whole');
+      expect(result.content[0].text).toContain('Nothing was changed');
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  );
+
+  test('buildActions never emits an empty category list', async () => {
+    const { buildActions } = require('../../rules/rule-builder');
+    const { actions } = await buildActions(
+      { assignCategories: ' , ', markAsRead: true },
+      'token'
+    );
+    expect(actions).toEqual({ markAsRead: true });
+  });
+
+  test('valid categories and a trailing comma still work', async () => {
+    const result = await handleCreateRule({
+      name: 'x',
+      fromAddresses: 'a@example.com,',
+      assignCategories: 'Red, Blue,',
+    });
+
+    expect(result.isError).toBeUndefined();
+    const [post] = writes();
+    expect(post[3].actions).toEqual({ assignCategories: ['Red', 'Blue'] });
+    expect(post[3].conditions).toEqual({
+      fromAddresses: [{ emailAddress: { address: 'a@example.com' } }],
+    });
+  });
+
+  test('conditions and actions dropped together give both reasons', async () => {
+    const result = await handleCreateRule({
+      name: 'x',
+      fromAddresses: ',',
+      assignCategories: ',',
+    });
+
+    const text = result.content[0].text;
+    expect(text).toContain('matches every incoming message');
+    expect(text).toContain('would not do what was asked');
+  });
+});
+
+describe('manage-rules update dry run says exceptions are replaced', () => {
+  test('the preview carries the note; the real update leaves it out', async () => {
+    const preview = await handleUpdateRule({
+      ruleId: 'rule-1',
+      exceptSubjectContains: 'urgent',
+      dryRun: true,
+    });
+    expect(preview.content[0].text).toContain(
+      'Exceptions replaced (not merged).'
+    );
+
+    const real = await handleUpdateRule({
+      ruleId: 'rule-1',
+      exceptSubjectContains: 'urgent',
+    });
+    expect(real.isError).toBeUndefined();
+    expect(real.content[0].text).not.toContain('Exceptions replaced');
   });
 });

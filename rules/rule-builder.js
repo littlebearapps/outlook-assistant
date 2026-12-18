@@ -164,30 +164,84 @@ function buildConditions(args) {
 }
 
 /**
- * The refusal for a rule whose condition or exception parameters produced
- * nothing (#423), or null. Runs before sign-in and any Graph request, for
- * dry runs too, so a preview never shows a rule that would match all mail.
+ * Action parameters given with no usable value: an empty category or
+ * address list, an invalid `markImportance` (#423 review). Folder actions
+ * are not covered here: they need Graph, and create/update refuse a rule
+ * left with no action by a folder that didn't resolve.
+ * @param {object} args - Tool arguments
+ * @returns {{ dropped: string[], warnings: string[] }}
+ */
+function droppedActions(args) {
+  const dropped = [];
+  const warnings = [];
+  if (
+    args.assignCategories &&
+    parseCommaSeparated(String(args.assignCategories)).length === 0
+  ) {
+    dropped.push('assignCategories');
+  }
+  for (const param of RECIPIENT_ACTIONS) {
+    if (
+      args[param] &&
+      formatRecipientObjects(String(args[param])).length === 0
+    ) {
+      dropped.push(param);
+    }
+  }
+  if (args.markImportance && !VALID_IMPORTANCE.includes(args.markImportance)) {
+    dropped.push('markImportance');
+    warnings.push(
+      `Invalid markImportance "${args.markImportance}". Must be: ${VALID_IMPORTANCE.join(', ')}`
+    );
+  }
+  return { dropped, warnings };
+}
+
+/**
+ * The refusal for a rule with a condition, exception or action parameter
+ * that produced nothing (#423), or null. Runs before sign-in and any Graph
+ * request, for dry runs too, so a preview never shows a rule that would
+ * match all mail or lose its actions.
  * @param {object} args - Tool arguments
  * @param {{ operation?: 'create'|'update', dryRun?: boolean }} [options]
  * @returns {object|null} tool error, or null when nothing was dropped
  */
-function checkRuleConditions(args, { operation = 'create', dryRun } = {}) {
-  const built = buildConditions(args);
-  const dropped = [...built.dropped, ...buildExceptions(args).dropped];
+function checkRuleValues(args, { operation = 'create', dryRun } = {}) {
+  const conditions = buildConditions(args);
+  const matching = [...conditions.dropped, ...buildExceptions(args).dropped];
+  const actions = droppedActions(args);
+  const dropped = [...matching, ...actions.dropped];
   if (dropped.length === 0) return null;
 
+  const isUpdate = operation === 'update';
   const names = dropped.map((p) => `\`${p}\``).join(', ');
-  const subject = operation === 'update' ? 'Rule update' : 'Rule';
+  const subject = isUpdate ? 'Rule update' : 'Rule';
   const lead = dryRun
     ? `DRY RUN — ${subject.toLowerCase()} would be refused`
     : `${subject} refused`;
-  const outcome = operation === 'update' ? 'changed' : 'created';
   const only = dropped.length === 1;
-  const details = built.warnings.length ? ` ${built.warnings.join('. ')}.` : '';
+  const details = [...conditions.warnings, ...actions.warnings]
+    .map((w) => ` ${w}.`)
+    .join('');
+  const reasons = [];
+  if (matching.length > 0) {
+    reasons.push(
+      isUpdate
+        ? 'conditions and exceptions are replaced whole, so the rule would match more mail than asked for'
+        : 'a rule saved without a condition or exception matches more mail than asked for, and one with no conditions matches every incoming message'
+    );
+  }
+  if (actions.dropped.length > 0) {
+    reasons.push(
+      isUpdate
+        ? 'actions are replaced whole, so the rule would lose the actions it has and not do what was asked'
+        : 'a rule saved without an action would not do what was asked'
+    );
+  }
   return toolError(
-    `${lead}: ${names} ${only ? 'has' : 'have'} no usable value.${details} Nothing was ${outcome}; a rule saved without ${only ? 'it' : 'them'} would match more mail than asked for, and a rule with no conditions matches every incoming message.`,
+    `${lead}: ${names} ${only ? 'has' : 'have'} no usable value.${details} Nothing was ${isUpdate ? 'changed' : 'created'}: ${reasons.join('; ')}.`,
     {
-      nextStep: `Give ${only ? 'that parameter a real value' : 'those parameters real values'} (text or addresses separated by commas; importance: ${VALID_IMPORTANCE.join(', ')}; sensitivity: ${VALID_SENSITIVITY.join(', ')}) or leave ${only ? 'it' : 'them'} out, then retry.`,
+      nextStep: `Give ${only ? 'that parameter a real value' : 'those parameters real values'} (text, category names or addresses separated by commas; importance and markImportance: ${VALID_IMPORTANCE.join(', ')}; sensitivity: ${VALID_SENSITIVITY.join(', ')}) or leave ${only ? 'it' : 'them'} out, then retry.`,
     }
   );
 }
@@ -352,8 +406,10 @@ async function buildActions(args, accessToken) {
   }
 
   // Category actions
+  // Never an empty list: create/update refuse one up front (#423).
   if (args.assignCategories) {
-    actions.assignCategories = parseCommaSeparated(args.assignCategories);
+    const categories = parseCommaSeparated(String(args.assignCategories));
+    if (categories.length > 0) actions.assignCategories = categories;
   }
 
   return { actions, warnings, folderErrors, failedFolderParams };
@@ -510,7 +566,7 @@ module.exports = {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
-  checkRuleConditions,
+  checkRuleValues,
   hasAnyCondition,
   hasAnyAction,
 };

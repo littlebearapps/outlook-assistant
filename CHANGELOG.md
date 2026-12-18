@@ -179,17 +179,20 @@ haven't been tested on a Microsoft 365 tenant yet (#334).
   the setting the user can raise, not `count`. If Graph refused the date
   window for the scan, it suggests no date filter.
 - **`manage-rules` refuses a rule whose conditions come to nothing**
-  (#423). A condition given with no usable value (`fromAddresses: ","`,
-  `containsSubject: " , "`, an `importance` or `sensitivity` that isn't one
-  of the allowed values) was dropped and the rule was saved without it.
+  (#423). A condition given as an empty list (`fromAddresses: ","`,
+  `containsSubject: " , "`) was dropped and the rule was saved without it.
   When that was the only condition, the rule had no conditions at all, and
   Exchange applies such a rule to every incoming message: with
-  `deleteMessage` it deleted all new mail. Create and update now refuse,
-  dry runs included, before sign-in or any request, naming each parameter
-  that had no usable value. The same goes for an empty `except*` value,
-  which used to save the rule without that exception. A rule already saved
-  this way isn't changed: check `manage-rules` `list` with
-  `includeDetails: true` for a rule with no conditions.
+  `deleteMessage` it moved all new mail to Deleted Items. Create and update
+  now refuse, dry runs included, before sign-in or any request, naming each
+  parameter that had no usable value. The same goes for an empty `except*`
+  value, which saved the rule without that exception, and for an empty
+  `assignCategories`, `forwardTo` or `redirectTo`, which could save a rule
+  with no actions or, on update, replace the actions it had with none. The
+  update dry run now also says that exceptions are replaced, not merged.
+  A rule already saved this way isn't changed: run `manage-rules` `list`
+  with `includeDetails: true` and look for a rule that shows no
+  `Conditions:` line.
 - **`manage-rules` reports the sequence Exchange stored** (#372). Create
   and reorder reported the number asked for ("with sequence 100", "to 20")
   while Exchange stored another (6, 7). Create, reorder, and update when it

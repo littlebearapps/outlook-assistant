@@ -14,7 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
-  checkRuleConditions,
+  checkRuleValues,
   ruleFolderNextStep,
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
@@ -23,6 +23,7 @@ const { graphFailureError } = require('../utils/graph-failure');
 /** Dry-run notes only, left out of a real update's result (#376). */
 const CONDITIONS_REPLACED = 'Conditions replaced (not merged).';
 const ACTIONS_REPLACED = 'Actions replaced (not merged).';
+const EXCEPTIONS_REPLACED = 'Exceptions replaced (not merged).';
 
 /** A 400 on a rule write: Graph refused the rule's shape (#408). */
 const RULE_REFUSED_NEXT_STEP =
@@ -62,9 +63,10 @@ async function handleUpdateRule(args) {
   });
   if (recipientError) return recipientError;
 
-  // A condition or exception that parsed to nothing refuses the update:
-  // conditions are replaced whole, so the rule would match more mail (#423).
-  const conditionError = checkRuleConditions(args, {
+  // A condition, exception or action that parsed to nothing refuses the
+  // update: each set is replaced whole, so the rule would match more mail
+  // or lose its actions (#423).
+  const conditionError = checkRuleValues(args, {
     operation: 'update',
     dryRun,
   });
@@ -144,6 +146,7 @@ async function handleUpdateRule(args) {
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
     if (Object.keys(exceptions).length > 0) {
       patch.exceptions = exceptions;
+      allWarnings.push(EXCEPTIONS_REPLACED);
     }
     allWarnings.push(...excWarnings);
 
@@ -230,7 +233,10 @@ async function handleUpdateRule(args) {
     if (sequenceReport) text += sequenceReport.note;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
-      (w) => w !== CONDITIONS_REPLACED && w !== ACTIONS_REPLACED
+      (w) =>
+        w !== CONDITIONS_REPLACED &&
+        w !== ACTIONS_REPLACED &&
+        w !== EXCEPTIONS_REPLACED
     );
     if (relevantWarnings.length > 0) {
       text += `\n\nNotes:\n${relevantWarnings.map((w) => `- ${w}`).join('\n')}`;

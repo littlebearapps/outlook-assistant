@@ -14,7 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
-  checkRuleConditions,
+  checkRuleValues,
   ruleFolderNextStep,
   hasAnyCondition,
   hasAnyAction,
@@ -54,9 +54,10 @@ async function handleCreateRule(args) {
     );
   }
 
-  // A condition or exception that parsed to nothing refuses the rule, dry
-  // runs included: it would be saved matching more mail, or all of it (#423).
-  const conditionError = checkRuleConditions(args, { dryRun });
+  // A condition, exception or action that parsed to nothing refuses the
+  // rule, dry runs included: it would be saved matching more mail (or all
+  // of it), or not doing what was asked (#423).
+  const conditionError = checkRuleValues(args, { dryRun });
   if (conditionError) return conditionError;
 
   if (!hasAnyAction(args)) {
@@ -81,6 +82,16 @@ async function handleCreateRule(args) {
 
     // Build rule components
     const { conditions, warnings: condWarnings } = buildConditions(args);
+    // Last line of defence, before any Graph request: never send a rule
+    // with no conditions (#423). checkRuleValues refuses every known case.
+    if (Object.keys(conditions).length === 0) {
+      return toolError(
+        `${dryRun ? 'DRY RUN — rule would be refused' : 'Rule refused'}: it has no conditions, so it would apply to every incoming message. Nothing was created.`,
+        {
+          nextStep: 'Add at least one condition with a real value, then retry.',
+        }
+      );
+    }
     const {
       actions,
       warnings: actWarnings,
@@ -90,16 +101,6 @@ async function handleCreateRule(args) {
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
 
     const allWarnings = [...condWarnings, ...actWarnings, ...excWarnings];
-
-    // Last line of defence: never send a rule with no conditions (#423).
-    if (Object.keys(conditions).length === 0) {
-      return toolError(
-        'Rule refused: it has no conditions, so it would apply to every incoming message. Nothing was created.',
-        {
-          nextStep: 'Add at least one condition with a real value, then retry.',
-        }
-      );
-    }
 
     // Check for fatal warnings (folder not found = no valid action)
     // Decided by the folders that failed, never by warning text: a 400

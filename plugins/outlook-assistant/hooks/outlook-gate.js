@@ -340,6 +340,7 @@ const SHARED_MAILBOX_TOOLS = new Set([
   'export',
   'folders',
   'send-email',
+  'draft',
 ]);
 
 /** Folder names and aliases the server resolves to Deleted Items. */
@@ -381,9 +382,9 @@ function describe(tool, action, input) {
       return `Sends an email${mailbox(tool, input, 'as')} ${to}, subject ${quoted(input.subject, '(none)')}. It can't be unsent.`;
     }
     case 'draft:send':
-      return `Sends ${named('draft', input, ['id'])} to everyone on it. It can't be unsent.`;
+      return `Sends ${named('draft', input, ['id'])}${mailbox(tool, input, 'as')} to everyone on it. It can't be unsent.`;
     case 'draft:delete':
-      return `Deletes ${named('draft', input, ['id'])}.`;
+      return `Deletes ${named('draft', input, ['id'])}${mailbox(tool, input)}.`;
     case 'create-event:': {
       const invited = addresses(input.attendees);
       const when = input.start ? ` at ${clean(input.start)}` : '';

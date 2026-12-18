@@ -124,7 +124,9 @@ haven't been tested on a Microsoft 365 tenant yet (#334).
   ID is invalid and to take a current one from `search-emails`. A 401 asks
   you to sign in, and a 403 says Graph refused the read and to check
   `auth action=about`, as listings and searches have since v3.14.2 (#341).
-- **No tool error shows Graph's error body** (#408). Every other failure
+- **No tool error shows Graph's error body** (#408; @jdotc1 sent a fix
+  for `read-email` in PR #409, which this wider change replaces). Every
+  other failure
   in `read-email`, and about 90 similar places across the other tools,
   passed the Graph client's message, which quotes the response body, to
   the model with no next step. They now say what failed with the status
@@ -176,6 +178,18 @@ haven't been tested on a Microsoft 365 tenant yet (#334).
   `receivedBefore` or a `folder`, and names `OUTLOOK_SEARCH_SCAN_LIMIT` as
   the setting the user can raise, not `count`. If Graph refused the date
   window for the scan, it suggests no date filter.
+- **`manage-rules` refuses a rule whose conditions come to nothing**
+  (#423). A condition given with no usable value (`fromAddresses: ","`,
+  `containsSubject: " , "`, an `importance` or `sensitivity` that isn't one
+  of the allowed values) was dropped and the rule was saved without it.
+  When that was the only condition, the rule had no conditions at all, and
+  Exchange applies such a rule to every incoming message: with
+  `deleteMessage` it deleted all new mail. Create and update now refuse,
+  dry runs included, before sign-in or any request, naming each parameter
+  that had no usable value. The same goes for an empty `except*` value,
+  which used to save the rule without that exception. A rule already saved
+  this way isn't changed: check `manage-rules` `list` with
+  `includeDetails: true` for a rule with no conditions.
 - **`manage-rules` reports the sequence Exchange stored** (#372). Create
   and reorder reported the number asked for ("with sequence 100", "to 20")
   while Exchange stored another (6, 7). Create, reorder, and update when it
@@ -394,6 +408,10 @@ browser auth server only), `supertest` 7.3.2 (#396), `globals` 17.14.0
 `prettier` 3.10.1 (#394, lockfile), `github/codeql-action` `init` and
 `analyze` 4.39.3 (#398, #395) and `anthropics/claude-code-action` 1.0.275
 (#397). `actions/setup-node` 7.1.0 (#350) was already on `main`.
+`cross-spawn` 7.1.2 (#471, merged on `main`) fixes three Windows-only
+advisories in a transitive dependency of the MCP SDK's client transport,
+which the server doesn't load; npm installs already resolved a fixed
+version, so this changes only the lockfile and the Docker image.
 
 ### Documentation
 

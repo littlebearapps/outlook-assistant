@@ -44,46 +44,92 @@ function formatRecipientObjects(emailString) {
 }
 
 /**
+ * Set a comma-separated text list on `target`, or record the parameter as
+ * dropped when it holds no value (",", " , "). An empty list is never sent:
+ * Graph would store a rule without that condition (#423).
+ */
+function setTextList(target, key, raw, param, dropped) {
+  if (!raw) return;
+  const values = parseCommaSeparated(String(raw));
+  if (values.length > 0) target[key] = values;
+  else dropped.push(param);
+}
+
+/** As `setTextList`, for address lists (recipient objects). */
+function setAddressList(target, key, raw, param, dropped) {
+  if (!raw) return;
+  const recipients = formatRecipientObjects(String(raw));
+  if (recipients.length > 0) target[key] = recipients;
+  else dropped.push(param);
+}
+
+/**
  * Build a Graph API conditions object from flat tool parameters.
+ * `dropped` names every condition parameter that was given but produced no
+ * condition (an empty list, an invalid enum value). create/update refuse
+ * the rule when it isn't empty: a rule saved without a condition the caller
+ * asked for matches more mail than intended, and one with no conditions at
+ * all matches every incoming message (#423).
  * @param {object} args - Tool arguments
- * @returns {{ conditions: object, warnings: string[] }}
+ * @returns {{ conditions: object, warnings: string[], dropped: string[] }}
  */
 function buildConditions(args) {
   const conditions = {};
   const warnings = [];
+  const dropped = [];
 
   // String collections (comma-separated → array with OR logic)
-  if (args.containsSubject) {
-    conditions.subjectContains = parseCommaSeparated(args.containsSubject);
-  }
-  if (args.bodyContains) {
-    conditions.bodyContains = parseCommaSeparated(args.bodyContains);
-  }
-  if (args.bodyOrSubjectContains) {
-    conditions.bodyOrSubjectContains = parseCommaSeparated(
-      args.bodyOrSubjectContains
-    );
-  }
-  if (args.senderContains) {
-    conditions.senderContains = parseCommaSeparated(args.senderContains);
-  }
-  if (args.recipientContains) {
-    conditions.recipientContains = parseCommaSeparated(args.recipientContains);
-  }
+  setTextList(
+    conditions,
+    'subjectContains',
+    args.containsSubject,
+    'containsSubject',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'bodyContains',
+    args.bodyContains,
+    'bodyContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'bodyOrSubjectContains',
+    args.bodyOrSubjectContains,
+    'bodyOrSubjectContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'senderContains',
+    args.senderContains,
+    'senderContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'recipientContains',
+    args.recipientContains,
+    'recipientContains',
+    dropped
+  );
 
   // Recipient collections (comma-separated emails → recipient objects)
-  if (args.fromAddresses) {
-    const recipients = formatRecipientObjects(args.fromAddresses);
-    if (recipients.length > 0) {
-      conditions.fromAddresses = recipients;
-    }
-  }
-  if (args.sentToAddresses) {
-    const recipients = formatRecipientObjects(args.sentToAddresses);
-    if (recipients.length > 0) {
-      conditions.sentToAddresses = recipients;
-    }
-  }
+  setAddressList(
+    conditions,
+    'fromAddresses',
+    args.fromAddresses,
+    'fromAddresses',
+    dropped
+  );
+  setAddressList(
+    conditions,
+    'sentToAddresses',
+    args.sentToAddresses,
+    'sentToAddresses',
+    dropped
+  );
 
   // Boolean conditions
   if (args.hasAttachments === true) conditions.hasAttachments = true;
@@ -98,6 +144,7 @@ function buildConditions(args) {
       warnings.push(
         `Invalid importance "${args.importance}". Must be: ${VALID_IMPORTANCE.join(', ')}`
       );
+      dropped.push('importance');
     } else {
       conditions.importance = args.importance;
     }
@@ -107,12 +154,42 @@ function buildConditions(args) {
       warnings.push(
         `Invalid sensitivity "${args.sensitivity}". Must be: ${VALID_SENSITIVITY.join(', ')}`
       );
+      dropped.push('sensitivity');
     } else {
       conditions.sensitivity = args.sensitivity;
     }
   }
 
-  return { conditions, warnings };
+  return { conditions, warnings, dropped };
+}
+
+/**
+ * The refusal for a rule whose condition or exception parameters produced
+ * nothing (#423), or null. Runs before sign-in and any Graph request, for
+ * dry runs too, so a preview never shows a rule that would match all mail.
+ * @param {object} args - Tool arguments
+ * @param {{ operation?: 'create'|'update', dryRun?: boolean }} [options]
+ * @returns {object|null} tool error, or null when nothing was dropped
+ */
+function checkRuleConditions(args, { operation = 'create', dryRun } = {}) {
+  const built = buildConditions(args);
+  const dropped = [...built.dropped, ...buildExceptions(args).dropped];
+  if (dropped.length === 0) return null;
+
+  const names = dropped.map((p) => `\`${p}\``).join(', ');
+  const subject = operation === 'update' ? 'Rule update' : 'Rule';
+  const lead = dryRun
+    ? `DRY RUN — ${subject.toLowerCase()} would be refused`
+    : `${subject} refused`;
+  const outcome = operation === 'update' ? 'changed' : 'created';
+  const only = dropped.length === 1;
+  const details = built.warnings.length ? ` ${built.warnings.join('. ')}.` : '';
+  return toolError(
+    `${lead}: ${names} ${only ? 'has' : 'have'} no usable value.${details} Nothing was ${outcome}; a rule saved without ${only ? 'it' : 'them'} would match more mail than asked for, and a rule with no conditions matches every incoming message.`,
+    {
+      nextStep: `Give ${only ? 'that parameter a real value' : 'those parameters real values'} (text or addresses separated by commas; importance: ${VALID_IMPORTANCE.join(', ')}; sensitivity: ${VALID_SENSITIVITY.join(', ')}) or leave ${only ? 'it' : 'them'} out, then retry.`,
+    }
+  );
 }
 
 /**
@@ -323,34 +400,47 @@ function checkRuleRecipients(args, { operation = 'create', dryRun } = {}) {
 /**
  * Build a Graph API exceptions object from except* prefixed parameters.
  * @param {object} args - Tool arguments
- * @returns {{ exceptions: object, warnings: string[] }}
+ * `dropped` names each except* parameter given with no usable value (#423).
+ * @returns {{ exceptions: object, warnings: string[], dropped: string[] }}
  */
 function buildExceptions(args) {
   const exceptions = {};
   const warnings = [];
+  const dropped = [];
 
-  if (args.exceptFromAddresses) {
-    const recipients = formatRecipientObjects(args.exceptFromAddresses);
-    if (recipients.length > 0) {
-      exceptions.fromAddresses = recipients;
-    }
-  }
-  if (args.exceptSubjectContains) {
-    exceptions.subjectContains = parseCommaSeparated(
-      args.exceptSubjectContains
-    );
-  }
-  if (args.exceptSenderContains) {
-    exceptions.senderContains = parseCommaSeparated(args.exceptSenderContains);
-  }
-  if (args.exceptBodyContains) {
-    exceptions.bodyContains = parseCommaSeparated(args.exceptBodyContains);
-  }
+  setAddressList(
+    exceptions,
+    'fromAddresses',
+    args.exceptFromAddresses,
+    'exceptFromAddresses',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'subjectContains',
+    args.exceptSubjectContains,
+    'exceptSubjectContains',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'senderContains',
+    args.exceptSenderContains,
+    'exceptSenderContains',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'bodyContains',
+    args.exceptBodyContains,
+    'exceptBodyContains',
+    dropped
+  );
   if (args.exceptHasAttachments === true) {
     exceptions.hasAttachments = true;
   }
 
-  return { exceptions, warnings };
+  return { exceptions, warnings, dropped };
 }
 
 /**
@@ -420,6 +510,7 @@ module.exports = {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  checkRuleConditions,
   hasAnyCondition,
   hasAnyAction,
 };

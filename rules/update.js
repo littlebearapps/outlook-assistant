@@ -14,6 +14,7 @@ const {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  checkRuleConditions,
   ruleFolderNextStep,
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
@@ -60,6 +61,14 @@ async function handleUpdateRule(args) {
     dryRun,
   });
   if (recipientError) return recipientError;
+
+  // A condition or exception that parsed to nothing refuses the update:
+  // conditions are replaced whole, so the rule would match more mail (#423).
+  const conditionError = checkRuleConditions(args, {
+    operation: 'update',
+    dryRun,
+  });
+  if (conditionError) return conditionError;
 
   // A blocked or used-up limit refuses before any Graph read (#376); dry
   // runs still preview.

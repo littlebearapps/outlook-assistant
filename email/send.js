@@ -215,7 +215,12 @@ async function handleSendEmail(args) {
         let refusalNote = '';
         if (tipsResult.isError) {
           refusalNote =
-            '\n\nNote: a real send would be refused because the recipient check failed (see above). Retry the check, or call send-email without checkRecipients to send without it.';
+            '\n\nNote: a real send would be refused because the recipient check failed (see above).';
+          // A shared mailbox's 403 is final, and its guidance above says so.
+          if (!sharedMailbox) {
+            refusalNote +=
+              ' Retry the check, or call send-email without checkRecipients to send without it.';
+          }
         } else if (blocking.length > 0 && !acknowledgeWarnings) {
           refusalNote = `\n\nNote: a real send would be refused until acknowledgeWarnings: true is passed, because of:\n${formatBlockingIssues(blocking)}`;
         }

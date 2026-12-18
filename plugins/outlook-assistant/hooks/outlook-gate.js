@@ -339,7 +339,7 @@ const FOLDER_ID = ['folderId', 'folderName']; // folder/resolve.js: id first
 const CATEGORY_ID = ['id', 'categoryId']; // categories/index.js
 const RULE_NEW_NAME = ['name', 'displayName'];
 
-/** Tools whose `sharedMailbox` (alias `email`) picks the mailbox. */
+/** Tools whose `sharedMailbox` (alias `email`, except on send tools) picks the mailbox. */
 const SHARED_MAILBOX_TOOLS = new Set([
   'search-emails',
   'read-email',
@@ -351,6 +351,9 @@ const SHARED_MAILBOX_TOOLS = new Set([
   'send-email',
   'draft',
 ]);
+
+/** Tools that send or draft as the mailbox: no `email` alias there. */
+const SEND_TOOLS = new Set(['send-email', 'draft']);
 
 /** Folder names and aliases the server resolves to Deleted Items. */
 const DELETED_ITEMS = new Set([
@@ -369,8 +372,11 @@ function count(n, noun) {
 /** " in the shared mailbox x@y" (or " as …" with `as`), or '' for your own. */
 function mailbox(tool, input, as = 'in') {
   if (!SHARED_MAILBOX_TOOLS.has(tool)) return '';
-  // The server takes `sharedMailbox || email` (utils/mailbox.js callers).
-  const shared = input.sharedMailbox || input.email;
+  // The server takes `sharedMailbox || email`, but send-email and draft
+  // take `sharedMailbox` only (`resolveSendMailbox`, #422).
+  const shared = SEND_TOOLS.has(tool)
+    ? input.sharedMailbox
+    : input.sharedMailbox || input.email;
   return typeof shared === 'string' && shared.includes('@')
     ? ` ${as} the shared mailbox ${cleanAddress(shared)}`
     : '';

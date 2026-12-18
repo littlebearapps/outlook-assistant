@@ -1,8 +1,8 @@
 /**
  * Sending and drafting as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send).
  *
- * `send-email` and every `draft` action take `sharedMailbox` (alias
- * `email`): the request goes to `users/{mailbox}/...` so the sent copy and
+ * `send-email` and every `draft` action take `sharedMailbox` (no `email`
+ * alias on these tools, #422): the request goes to `users/{mailbox}/...` so the sent copy and
  * drafts live in that mailbox, and `from` is set to its address. Every other
  * mode refuses before any request, dry runs included. The recipient
  * allowlist, session limits, dryRun and checkRecipients behave as they do for
@@ -20,6 +20,16 @@ const ENV_KEYS = [
   'OUTLOOK_MAX_DRAFT_PER_SESSION',
   'OUTLOOK_MAX_SEND_EMAIL_PER_SESSION',
   'OUTLOOK_MAX_EMAILS_PER_SESSION',
+  'OUTLOOK_SEND_AS_MAILBOXES',
+];
+const DRAFT_ACTIONS = [
+  'create',
+  'update',
+  'send',
+  'delete',
+  'reply',
+  'reply-all',
+  'forward',
 ];
 const FROM_SHARED = { emailAddress: { address: SHARED } };
 const recipient = (address) => ({ emailAddress: { address } });
@@ -96,27 +106,29 @@ describe('refused before any request unless OUTLOOK_SHARED_MAILBOX=send', () => 
     }
   );
 
-  test.each([
-    'create',
-    'update',
-    'send',
-    'delete',
-    'reply',
-    'reply-all',
-    'forward',
-  ])('mode readwrite: draft action=%s refuses', async (action) => {
-    load('readwrite');
-    const result = await handleDraft({
-      action,
-      id: 'msg-1',
-      to: 'someone@example.com',
-      email: SHARED,
-    });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain('OUTLOOK_SHARED_MAILBOX=send');
-    expect(result.content[0].text).toContain('Nothing was changed');
-    expect(callGraphAPI).not.toHaveBeenCalled();
-  });
+  test.each(['off', 'read', 'readwrite'])(
+    'mode %s: every draft action refuses',
+    async (mode) => {
+      load(mode);
+      for (const action of DRAFT_ACTIONS) {
+        const result = await handleDraft({
+          action,
+          id: 'msg-1',
+          to: 'someone@example.com',
+          sharedMailbox: SHARED,
+        });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(
+          mode === 'off'
+            ? 'Shared-mailbox support is turned off'
+            : 'OUTLOOK_SHARED_MAILBOX=send'
+        );
+        expect(result.content[0].text).toContain('Nothing was changed');
+      }
+      expect(callGraphAPI).not.toHaveBeenCalled();
+      expect(ensureAuthenticated).not.toHaveBeenCalled();
+    }
+  );
 
   test('mode readwrite: draft create dry run refuses too', async () => {
     load('readwrite');
@@ -129,15 +141,40 @@ describe('refused before any request unless OUTLOOK_SHARED_MAILBOX=send', () => 
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
-  test('without sharedMailbox nothing changes: me/sendMail, no from', async () => {
-    load('off');
-    callGraphAPI.mockResolvedValue({});
-    const result = await handleSendEmail(SEND_ARGS);
-    expect(result.isError).toBeUndefined();
-    const [, method, path, payload] = callGraphAPI.mock.calls[0];
-    expect([method, path]).toEqual(['POST', 'me/sendMail']);
-    expect(payload.message.from).toBeUndefined();
-  });
+  test.each(['off', 'send'])(
+    'mode %s without sharedMailbox: me/sendMail, no from',
+    async (mode) => {
+      load(mode);
+      callGraphAPI.mockResolvedValue({});
+      const result = await handleSendEmail(SEND_ARGS);
+      expect(result.isError).toBeUndefined();
+      const [, method, path, payload] = callGraphAPI.mock.calls[0];
+      expect([method, path]).toEqual(['POST', 'me/sendMail']);
+      expect(payload.message.from).toBeUndefined();
+    }
+  );
+
+  test.each(['', '  ', 'me'])(
+    'a sharedMailbox of %p is refused, never sent as the user',
+    async (value) => {
+      const sent = await handleSendEmail({
+        ...SEND_ARGS,
+        sharedMailbox: value,
+        email: SHARED,
+      });
+      expect(sent.isError).toBe(true);
+      expect(sent.content[0].text).toContain('does not name a shared mailbox');
+      for (const action of DRAFT_ACTIONS) {
+        const drafted = await handleDraft({
+          action,
+          id: 'msg-1',
+          sharedMailbox: value,
+        });
+        expect(drafted.isError).toBe(true);
+      }
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  );
 
   test('an invalid address is refused before any request', async () => {
     const result = await handleSendEmail({
@@ -171,10 +208,23 @@ describe('send-email as a shared mailbox', () => {
     expect(payload.saveToSentItems).toBe(true);
   });
 
-  test('the `email` alias works the same way', async () => {
-    callGraphAPI.mockResolvedValue({});
-    await handleSendEmail({ ...SEND_ARGS, email: SHARED });
-    expect(callGraphAPI.mock.calls[0][2]).toBe(`users/${SHARED}/sendMail`);
+  test('a dry run says a failed recipient check would refuse the send', async () => {
+    callGraphAPI.mockRejectedValue(graphError(503, 'ServiceUnavailable'));
+    const result = await handleSendEmail({
+      ...SEND_ARGS,
+      sharedMailbox: SHARED,
+      checkRecipients: true,
+      dryRun: true,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('Email NOT sent');
+    expect(result.content[0].text).toContain(
+      'a real send would be refused because the recipient check failed'
+    );
+    expect(result.content[0].text).not.toContain('without checkRecipients');
+    expect(callGraphAPI.mock.calls.map((c) => c[2])).toEqual([
+      `users/${SHARED}/getMailTips`,
+    ]);
   });
 
   test('dryRun previews the shared sender and sends nothing', async () => {
@@ -308,6 +358,7 @@ describe('draft as a shared mailbox', () => {
     toRecipients: [recipient('someone@example.com')],
     ccRecipients: [],
     bccRecipients: [],
+    from: FROM_SHARED,
   };
 
   /** GET returns `draft`; anything else returns `other`. */
@@ -358,6 +409,70 @@ describe('draft as a shared mailbox', () => {
     expect(calls()).toEqual([
       `GET users/${SHARED}/messages/draft-1`,
       `PATCH users/${SHARED}/messages/draft-1`,
+    ]);
+    // An update as the shared mailbox sets From back to it.
+    expect(callGraphAPI.mock.calls[1][3].from).toEqual(FROM_SHARED);
+  });
+
+  test.each([
+    ['another sender', { emailAddress: { address: 'ceo@contoso.com' } }],
+    ['no sender', undefined],
+  ])('send refuses a draft from %s', async (_label, from) => {
+    callGraphAPI.mockResolvedValue({ ...draft, from });
+    const result = await handleDraft({
+      action: 'send',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('Draft not sent: it is from');
+    expect(result.content[0].text).toContain(
+      `draft action=update sharedMailbox=${SHARED} id=draft-1`
+    );
+    expect(calls()).toEqual([`GET users/${SHARED}/messages/draft-1`]);
+    expect(callGraphAPI.mock.calls[0][4].$select).toContain('from');
+  });
+
+  test('send accepts the shared From in another case', async () => {
+    callGraphAPI.mockImplementation((_t, method) =>
+      Promise.resolve(
+        method === 'GET'
+          ? {
+              ...draft,
+              from: { emailAddress: { address: SHARED.toUpperCase() } },
+            }
+          : {}
+      )
+    );
+    const result = await handleDraft({
+      action: 'send',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
+    expect(result.isError).toBeUndefined();
+  });
+
+  test('create with a failed recipient check saves nothing; a dry run says so', async () => {
+    callGraphAPI.mockRejectedValue(graphError(503, 'ServiceUnavailable'));
+    for (const dryRun of [false, true]) {
+      const result = await handleDraft({
+        action: 'create',
+        sharedMailbox: SHARED,
+        to: 'someone@example.com',
+        subject: 'Barcodes',
+        checkRecipients: true,
+        dryRun,
+      });
+      expect(result.isError).toBe(dryRun ? undefined : true);
+      expect(result.content[0].text).toContain(
+        dryRun
+          ? 'a real create would save nothing because the recipient check failed'
+          : 'Draft not saved: the recipient check failed'
+      );
+    }
+    expect(calls()).toEqual([
+      `POST users/${SHARED}/getMailTips`,
+      `POST users/${SHARED}/getMailTips`,
     ]);
   });
 
@@ -410,7 +525,11 @@ describe('draft as a shared mailbox', () => {
 
   test('delete looks the draft up and deletes it in the shared mailbox', async () => {
     graph({});
-    await handleDraft({ action: 'delete', email: SHARED, id: 'draft-1' });
+    await handleDraft({
+      action: 'delete',
+      sharedMailbox: SHARED,
+      id: 'draft-1',
+    });
     expect(calls()).toEqual([
       `GET users/${SHARED}/messages/draft-1`,
       `DELETE users/${SHARED}/messages/draft-1`,
@@ -597,6 +716,37 @@ describe('with send on but no sharedMailbox, drafts stay in your own mailbox', (
     expect(body.from).toBeUndefined();
   });
 
+  test('create with a failed recipient check saves nothing in your own mailbox too', async () => {
+    callGraphAPI.mockRejectedValue(graphError(503, 'ServiceUnavailable'));
+    const result = await handleDraft({
+      action: 'create',
+      to: 'someone@example.com',
+      checkRecipients: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Draft not saved: the recipient check failed'
+    );
+    expect(callGraphAPI.mock.calls.map((c) => c[2])).toEqual([
+      'me/getMailTips',
+    ]);
+  });
+
+  test('create with empty tips (personal account) still saves', async () => {
+    callGraphAPI.mockImplementation((_t, _m, path) =>
+      Promise.resolve(
+        path.endsWith('getMailTips') ? { value: [] } : { id: 'd-1' }
+      )
+    );
+    const result = await handleDraft({
+      action: 'create',
+      to: 'someone@example.com',
+      checkRecipients: true,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('No mail tips returned');
+  });
+
   test('reply without comment or body still posts no body', async () => {
     callGraphAPI.mockResolvedValue({ id: 'reply-1' });
     await handleDraft({ action: 'reply', id: 'msg-1' });
@@ -613,18 +763,88 @@ describe('with send on but no sharedMailbox, drafts stay in your own mailbox', (
   });
 });
 
-describe('tool schemas accept the new parameter', () => {
+describe('tool schemas take sharedMailbox, not an email alias', () => {
   const { TOOLS } = require('../../tools');
   const { coerceArgsAgainstSchema } = require('../../utils/schema-coerce');
+  const check = (name, args) =>
+    coerceArgsAgainstSchema(
+      args,
+      TOOLS.find((t) => t.name === name).inputSchema
+    ).error;
 
   test.each([
     ['send-email', { ...SEND_ARGS, sharedMailbox: SHARED }],
-    ['send-email', { ...SEND_ARGS, email: SHARED }],
     ['draft', { action: 'create', sharedMailbox: SHARED }],
+  ])('%s accepts %o', (name, args) => {
+    expect(check(name, args)).toBeFalsy();
+  });
+
+  // `email` reads like a recipient on a compose tool (#422).
+  test.each([
+    ['send-email', { ...SEND_ARGS, email: SHARED }],
+    ['send-email', { ...SEND_ARGS, sharedMailbox: SHARED, email: 'b@x.test' }],
     ['draft', { action: 'reply', id: 'msg-1', email: SHARED }],
-  ])('%s with %o', (name, args) => {
-    const tool = TOOLS.find((t) => t.name === name);
-    expect(coerceArgsAgainstSchema(args, tool.inputSchema).error).toBeFalsy();
+  ])('%s refuses %o', (name, args) => {
+    expect(check(name, args)).toBeTruthy();
+  });
+});
+
+describe('OUTLOOK_SEND_AS_MAILBOXES', () => {
+  beforeEach(() => {
+    process.env.OUTLOOK_SEND_AS_MAILBOXES = SHARED.toUpperCase();
+  });
+
+  test('a listed mailbox sends, in any case', async () => {
+    callGraphAPI.mockResolvedValue({});
+    const result = await handleSendEmail({
+      ...SEND_ARGS,
+      sharedMailbox: SHARED,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(callGraphAPI.mock.calls[0][2]).toBe(`users/${SHARED}/sendMail`);
+  });
+
+  test('an unlisted mailbox is refused before any request, everywhere', async () => {
+    const other = 'ceo@contoso.com';
+    const results = [
+      await handleSendEmail({ ...SEND_ARGS, sharedMailbox: other }),
+      await handleSendEmail({
+        ...SEND_ARGS,
+        sharedMailbox: other,
+        dryRun: true,
+      }),
+      await handleDraft({
+        action: 'create',
+        sharedMailbox: other,
+        dryRun: true,
+      }),
+    ];
+    for (const action of DRAFT_ACTIONS) {
+      results.push(
+        await handleDraft({
+          action,
+          id: 'msg-1',
+          to: 'someone@example.com',
+          sharedMailbox: other,
+        })
+      );
+    }
+    for (const result of results) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(
+        'not on the OUTLOOK_SEND_AS_MAILBOXES list'
+      );
+      expect(result.content[0].text).not.toContain(SHARED.toUpperCase());
+    }
+    expect(callGraphAPI).not.toHaveBeenCalled();
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+  });
+
+  test('your own mailbox is not affected', async () => {
+    callGraphAPI.mockResolvedValue({});
+    const result = await handleSendEmail(SEND_ARGS);
+    expect(result.isError).toBeUndefined();
+    expect(callGraphAPI.mock.calls[0][2]).toBe('me/sendMail');
   });
 });
 

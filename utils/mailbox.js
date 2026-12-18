@@ -34,6 +34,14 @@ const SHARED_MAILBOX_DISABLED_NEXT_STEP =
 const INVALID_MAILBOX_NEXT_STEP =
   "Pass the shared mailbox's full email address, or leave `sharedMailbox` out for the signed-in mailbox.";
 
+const SHARED_MAILBOX_SEND_DISABLED_MESSAGE =
+  'Sending and drafting as a shared mailbox is turned off. It is opt-in and ' +
+  'work/school only: set OUTLOOK_SHARED_MAILBOX=send in the MCP server ' +
+  'environment, restart the server, then re-authenticate with ' +
+  '`auth action=authenticate force=true` so the token carries ' +
+  'Mail.Send.Shared. Your account also needs Full Access to the shared ' +
+  'mailbox in Exchange, plus "Send As" or "Send on Behalf" on it.';
+
 /**
  * Validate a mailbox and build its Graph resource prefix, WITHOUT checking
  * whether shared-mailbox support is enabled. Only use at validation sites;
@@ -81,8 +89,59 @@ function buildMailboxPrefix(mailbox) {
   return prefix;
 }
 
+/**
+ * Build the Graph resource prefix for sending or drafting. A non-`me`
+ * mailbox requires OUTLOOK_SHARED_MAILBOX=send, the only mode that requests
+ * Mail.Send.Shared.
+ * @param {string|null} [mailbox] - Shared mailbox email address, or null/empty for the signed-in user
+ * @returns {string} - `me` or `users/{mailbox}`
+ * @throws {Error} If `mailbox` is invalid, or shared sending is off
+ */
+function buildSendMailboxPrefix(mailbox) {
+  // With shared-mailbox support off, the same guidance as every other tool.
+  const prefix = buildMailboxPrefix(mailbox);
+  if (prefix !== 'me' && config.SHARED_MAILBOX_MODE !== 'send') {
+    throw ownError(SHARED_MAILBOX_SEND_DISABLED_MESSAGE, {
+      nextStep: SHARED_MAILBOX_DISABLED_NEXT_STEP,
+    });
+  }
+  return prefix;
+}
+
+/**
+ * The mailbox send-email/draft act as, from `sharedMailbox` (alias `email`).
+ * @param {object} args - Tool arguments
+ * @returns {{prefix: string, sharedMailbox: string|null}} Graph prefix, and
+ *   the shared address (null for the signed-in user)
+ * @throws {Error} If the address is invalid, or shared sending is off
+ */
+function resolveSendMailbox(args) {
+  const prefix = buildSendMailboxPrefix(args.sharedMailbox || args.email);
+  return {
+    prefix,
+    sharedMailbox: prefix === 'me' ? null : prefix.slice('users/'.length),
+  };
+}
+
+/**
+ * `from` for a message composed as a shared mailbox, or undefined for the
+ * signed-in user. With "Send on Behalf" (no "Send As"), Exchange shows
+ * "you on behalf of" this address.
+ * @param {string|null} sharedMailbox
+ * @returns {object|undefined}
+ */
+function sharedFrom(sharedMailbox) {
+  return sharedMailbox
+    ? { emailAddress: { address: sharedMailbox } }
+    : undefined;
+}
+
 module.exports = {
   buildMailboxPrefix,
+  buildSendMailboxPrefix,
+  resolveSendMailbox,
+  sharedFrom,
   validateMailboxPrefix,
   SHARED_MAILBOX_DISABLED_MESSAGE,
+  SHARED_MAILBOX_SEND_DISABLED_MESSAGE,
 };

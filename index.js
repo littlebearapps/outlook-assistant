@@ -39,7 +39,8 @@ Key environment variables:
   OUTLOOK_AUTH_AUDIENCE             common | consumers | organizations | <tenant-guid>
   OUTLOOK_SHARED_MAILBOX            Opt in to shared mailboxes: read | true | send (work/school only)
   OUTLOOK_SEND_AS_MAILBOXES         Comma-separated mailboxes send-email/draft may act as with
-                                    OUTLOOK_SHARED_MAILBOX=send (unset = any you have Send As on)
+                                    OUTLOOK_SHARED_MAILBOX=send (unset = any you have Send As
+                                    or Send on Behalf on)
   OUTLOOK_READ_ONLY                 Set to "true" to refuse every tool call that would change,
                                     send or delete anything (reads and sign-in still work)
   OUTLOOK_ALLOWED_RECIPIENTS        Comma-separated recipient allowlist

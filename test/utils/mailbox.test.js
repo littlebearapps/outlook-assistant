@@ -292,8 +292,8 @@ describe('sending as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send)', () => {
       else process.env.OUTLOOK_SEND_AS_MAILBOXES = savedList;
     });
 
-    test('unset, empty or separators only means no extra restriction', () => {
-      for (const value of [undefined, '', ' , ,']) {
+    test('unset or blank means no extra restriction', () => {
+      for (const value of [undefined, '', '   ']) {
         if (value === undefined) delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
         else process.env.OUTLOOK_SEND_AS_MAILBOXES = value;
         expect(getSendAsMailboxes()).toBeNull();
@@ -301,6 +301,15 @@ describe('sending as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send)', () => {
           'users/any@contoso.com'
         );
       }
+    });
+
+    test('a set value with no address refuses every shared mailbox', () => {
+      process.env.OUTLOOK_SEND_AS_MAILBOXES = ' , ,';
+      expect(getSendAsMailboxes()).toEqual([]);
+      expect(() => buildSendMailboxPrefix('any@contoso.com')).toThrow(
+        /not on the OUTLOOK_SEND_AS_MAILBOXES list/
+      );
+      expect(buildSendMailboxPrefix(null)).toBe('me');
     });
 
     test('a listed mailbox passes, in any case', () => {

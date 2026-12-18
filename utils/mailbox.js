@@ -52,15 +52,17 @@ const SHARED_MAILBOX_ME_NEXT_STEP =
 /**
  * The mailboxes send-email and draft may act as (OUTLOOK_SEND_AS_MAILBOXES),
  * lower-cased. Read per call, like the recipient allowlist.
- * @returns {string[]|null} - Exact addresses, or null when none are set
- *   (no extra restriction)
+ * @returns {string[]|null} - Exact addresses, or null when the variable is
+ *   unset or blank (no extra restriction). A value with no address in it
+ *   (e.g. " , ,") gives an empty list, which refuses every shared mailbox.
  */
 function getSendAsMailboxes() {
-  const list = (process.env.OUTLOOK_SEND_AS_MAILBOXES || '')
+  const raw = process.env.OUTLOOK_SEND_AS_MAILBOXES || '';
+  if (!raw.trim()) return null;
+  return raw
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return list.length > 0 ? list : null;
 }
 
 /**

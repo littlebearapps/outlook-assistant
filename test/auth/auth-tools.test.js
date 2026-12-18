@@ -842,6 +842,53 @@ describe('handleAbout — F-1/F-2/F-48', () => {
 
       expect(text).toMatch(/\*\*Granted scopes\*\*: not signed in/);
     });
+
+    describe('send mode and OUTLOOK_SEND_AS_MAILBOXES (#422)', () => {
+      const saved = process.env.OUTLOOK_SEND_AS_MAILBOXES;
+      beforeEach(() => {
+        config.SHARED_MAILBOX_MODE = 'send';
+        config.SHARED_SCOPES = [
+          'Mail.Read.Shared',
+          'Mail.ReadWrite.Shared',
+          'Mail.Send.Shared',
+        ];
+        auth.tokenStorage = {
+          getTokens: jest.fn().mockResolvedValue({
+            scope: 'Mail.Read.Shared Mail.ReadWrite.Shared Mail.Send.Shared',
+          }),
+        };
+      });
+      afterEach(() => {
+        if (saved === undefined) delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+        else process.env.OUTLOOK_SEND_AS_MAILBOXES = saved;
+      });
+
+      test('reports send mode with Mail.Send.Shared granted', async () => {
+        delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(
+          /Shared mailboxes \| Enabled \(send\): .*Mail\.Send\.Shared granted/
+        );
+        expect(text).toMatch(
+          /Send-as mailboxes \| Not set: .*recommended: set OUTLOOK_SEND_AS_MAILBOXES/
+        );
+      });
+
+      test('a set list is counted, never listed', async () => {
+        process.env.OUTLOOK_SEND_AS_MAILBOXES =
+          'team@contoso.com, Support@contoso.com,,';
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(/Send-as mailboxes \| 2 listed/);
+        expect(text).not.toMatch(/team@contoso\.com|support@contoso\.com/i);
+      });
+
+      test('outside send mode the list is not in use', async () => {
+        config.SHARED_MAILBOX_MODE = 'readwrite';
+        process.env.OUTLOOK_SEND_AS_MAILBOXES = 'team@contoso.com';
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(/Send-as mailboxes \| 1 listed, not in use/);
+      });
+    });
   });
 
   // #411: a failed GET /me is not a sign-out. Only a 401 (or no token at

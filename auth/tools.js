@@ -27,6 +27,7 @@ const {
   RATE_LIMITED_TOOLS,
   getRecipientAllowlist,
 } = require('../utils/safety');
+const { getSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
 const {
   classifyFailure,
@@ -180,7 +181,7 @@ function grantedScopesOf(tokens) {
  */
 function describeSharedMailboxStatus(granted) {
   if (config.SHARED_MAILBOX_MODE === 'off' || !config.SHARED_SCOPES.length) {
-    return 'Disabled (opt-in, work/school only: set `OUTLOOK_SHARED_MAILBOX=read` or `=true`, restart, then `auth action=authenticate force=true`)';
+    return 'Disabled (opt-in, work/school only: set `OUTLOOK_SHARED_MAILBOX=read`, `=true` or `=send`, restart, then `auth action=authenticate force=true`)';
   }
   const lowerGranted = (granted || []).map((s) => s.toLowerCase());
   const parts = config.SHARED_SCOPES.map(
@@ -200,6 +201,22 @@ function describeSharedMailboxStatus(granted) {
   return status;
 }
 
+/**
+ * OUTLOOK_SEND_AS_MAILBOXES status for `auth about`: whether a list is set
+ * and how long it is, never the addresses themselves.
+ * @returns {string}
+ */
+function describeSendAsMailboxes() {
+  const list = getSendAsMailboxes();
+  if (config.SHARED_MAILBOX_MODE !== 'send') {
+    return list
+      ? `${list.length} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)`
+      : 'Not in use (only with OUTLOOK_SHARED_MAILBOX=send)';
+  }
+  return list
+    ? `${list.length} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those`
+    : 'Not set: send-email and draft may act as any mailbox you hold Send As or Send on Behalf on (recommended: set OUTLOOK_SEND_AS_MAILBOXES)';
+}
 const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
 
 /**
@@ -314,6 +331,7 @@ async function handleAbout() {
     `| Read-only mode | ${config.READ_ONLY ? 'On (OUTLOOK_READ_ONLY): only read tools and actions run' : 'Off (set OUTLOOK_READ_ONLY=true and restart to refuse every change)'} |`,
     `| Scopes | ${scopes.length} configured |`,
     `| Shared mailboxes | ${describeSharedMailboxStatus(granted)} |`,
+    `| Send-as mailboxes | ${describeSendAsMailboxes()} |`,
     ``,
     `**Configured scopes**: ${scopes.join(', ')}`,
     `**Granted scopes**: ${describeGrantedScopes(granted)}`,

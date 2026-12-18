@@ -15,12 +15,12 @@
     "url": "https://github.com/littlebearapps/outlook-assistant",
     "source": "github"
   },
-  "version": "3.14.2",
+  "version": "3.14.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@littlebearapps/outlook-assistant",
-      "version": "3.14.2",
+      "version": "3.14.3",
       "transport": {
         "type": "stdio"
       },

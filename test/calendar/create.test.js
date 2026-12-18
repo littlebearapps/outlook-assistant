@@ -205,7 +205,14 @@ describe('handleCreateEvent', () => {
 
   test('should handle Graph API call error', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockRejectedValue(new Error('Graph API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
     const args = {
       subject: 'Test Event',
       start: '2024-03-10T10:00:00',
@@ -213,10 +220,56 @@ describe('handleCreateEvent', () => {
     };
 
     const result = await handleCreateEvent(args);
-    expect(result.content[0].text).toBe(
-      'Error creating event: Graph API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error creating event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
+  // #408: only a failure that may have come after the booking says to
+  // check list-events; a refusal says what to check instead.
+  test.each([
+    [500, 'InternalServerError', /check list-events/],
+    [504, 'GatewayTimeout', /check list-events/],
+    [400, 'ErrorInvalidRequest', /check the start and end/],
+    [429, 'TooManyRequests', /wait a minute/],
+  ])('a %i says the right next step', async (status, code, step) => {
+    ensureAuthenticated.mockResolvedValue('dummy_access_token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}: {}`), {
+        status,
+        graphCode: code,
+      })
+    );
+
+    const result = await handleCreateEvent({
+      subject: 'Test Event',
+      start: '2024-03-10T10:00:00',
+      end: '2024-03-10T11:00:00',
+    });
+
+    expect(result.content[0].text).toMatch(step);
+    if (status < 500) {
+      expect(result.content[0].text).not.toContain('list-events for it');
+    }
+  });
+
+  test('a network error says to check list-events before a retry', async () => {
+    ensureAuthenticated.mockResolvedValue('dummy_access_token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('Network error during API call: reset'), {
+        code: 'ECONNRESET',
+      })
+    );
+
+    const result = await handleCreateEvent({
+      subject: 'Test Event',
+      start: '2024-03-10T10:00:00',
+      end: '2024-03-10T11:00:00',
+    });
+
+    expect(result.content[0].text).toMatch(/check list-events/);
+  });
+
   // #280: Graph deduplicates event POSTs that share a transactionId, so a
   // retried create can't book (and invite people to) the meeting twice.
   describe('transactionId (#280)', () => {

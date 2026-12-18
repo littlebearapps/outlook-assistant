@@ -6,9 +6,27 @@ const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit } = require('../utils/safety');
+const { checkRateLimit, peekRateLimit } = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 404 on a rule: it was deleted or renamed since it was looked up. */
+const RULE_GONE_NEXT_STEP =
+  'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
+const {
+  pickStoredSequence,
+  describeSequence,
+  readBackRules,
+  renumberNote,
+  describeUnlistedSequence,
+} = require('./sequence');
+const { classifyFailure } = require('../utils/graph-failure');
+const { log } = require('../utils/logger');
+
+/** Next step for a rule that isn't there (#376). */
+const LIST_RULES_STEP =
+  'Run `manage-rules` action=list to see the rules, their exact names and IDs.';
 
 /**
  * Delete rule handler
@@ -22,22 +40,49 @@ async function handleDeleteRule(args) {
     return toolError('Either ruleName or ruleId is required.');
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
 
-    let resolvedId = ruleId;
-    let displayName = ruleId;
-
-    // Resolve name to ID if needed
-    if (!resolvedId && ruleName) {
-      const rules = await getInboxRules(accessToken);
-      const rule = rules.find((r) => r.displayName === ruleName);
-      if (!rule) {
-        return toolError(`Rule with name "${ruleName}" not found.`);
+    // Find the rule by ID or name, so the reply names it (#376) and an
+    // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
+    // the list, so if listing fails (not for sign-in or access) the delete
+    // goes ahead by ID, as it did before.
+    let rules = null;
+    try {
+      rules = await getInboxRules(accessToken);
+    } catch (listError) {
+      if (
+        !ruleId ||
+        listError.message === 'Authentication required' ||
+        classifyFailure(listError) !== 'failure'
+      ) {
+        throw listError;
       }
-      resolvedId = rule.id;
-      displayName = ruleName;
+      log.debug('Listing rules failed; deleting by ID without the name');
     }
+    let rule = { id: ruleId };
+    if (rules) {
+      rule = ruleId
+        ? rules.find((r) => r.id === ruleId)
+        : rules.find((r) => r.displayName === ruleName);
+    }
+    if (!rule) {
+      return ruleId
+        ? toolError(`Rule with ID "${ruleId}" not found.`, {
+            nextStep: LIST_RULES_STEP,
+          })
+        : toolError(`Rule with name "${ruleName}" not found.`, {
+            nextStep: LIST_RULES_STEP,
+          });
+    }
+    const resolvedId = rule.id;
+    const deletedLabel = rule.displayName
+      ? `rule "${rule.displayName}"`
+      : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
     // use up a slot (#279)
@@ -54,15 +99,15 @@ async function handleDeleteRule(args) {
       content: [
         {
           type: 'text',
-          text: `Successfully deleted rule "${displayName}".`,
+          text: `Successfully deleted ${deletedLabel}.`,
         },
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting rule: ${error.message}`);
+    return graphFailureError(error, 'Error deleting rule', {
+      refused: 'rule deletion',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 
@@ -86,20 +131,27 @@ async function handleEditRuleSequence(args) {
     );
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
 
     const rule = rules.find((r) => r.displayName === ruleName);
     if (!rule) {
-      return toolError(`Rule with name "${ruleName}" not found.`);
+      return toolError(`Rule with name "${ruleName}" not found.`, {
+        nextStep: LIST_RULES_STEP,
+      });
     }
 
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    await callGraphAPI(
+    // Graph returns the updated rule
+    const patched = await callGraphAPI(
       accessToken,
       'PATCH',
       `me/mailFolders/inbox/messageRules/${rule.id}`,
@@ -108,42 +160,41 @@ async function handleEditRuleSequence(args) {
 
     // Exchange may renumber other rules to make room, and deleting a rule
     // later doesn't shift them back (#307), so show the resulting order.
+    // The listing is read after the PATCH, so its number for this rule is
+    // the one to report; the PATCH response is the fallback (#372).
+    const after = await readBackRules(accessToken);
     let order = '';
-    try {
-      const after = await getInboxRules(accessToken);
-      const before = new Map(rules.map((r) => [r.id, r.sequence]));
+    if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${r.displayName}`);
-      const moved = after.filter(
-        (r) => r.id !== rule.id && before.get(r.id) !== r.sequence
-      );
-      const movedNote =
-        moved.length > 0
-          ? `\n\nRenumbered by Exchange: ${moved.map((r) => `"${r.displayName}" ${before.get(r.id)} → ${r.sequence}`).join('; ')}. Tell the user; deleting a rule later doesn't shift them back.`
-          : '\n\nNo other rule was renumbered.';
-      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}${movedNote}`;
-    } catch (_error) {
-      // The reorder succeeded, but say so plainly rather than dropping the
-      // renumbering check without a word (#323).
-      order =
-        "\n\nCouldn't list the rules afterwards, so other rules may have been renumbered by Exchange. Run `manage-rules` action=`list` to check the order and tell the user about any change.";
+      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}\n\n${renumberNote(rules, after, rule.id)}`;
     }
+
+    // Report what Exchange stored, never the number we asked for (#372).
+    // The reorder succeeded either way; a failed listing says so plainly in
+    // one note rather than dropping the renumbering check (#323, #410).
+    const stored = pickStoredSequence(after, rule.id, patched);
+    const { number, note } = after
+      ? describeSequence(stored, sequence)
+      : describeUnlistedSequence(stored, sequence);
+    const summary = number
+      ? `Successfully updated the sequence of rule "${ruleName}" to ${number}.${note}`
+      : `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [
         {
           type: 'text',
-          text: `Successfully updated the sequence of rule "${ruleName}" to ${sequence}.${order}`,
+          text: `${summary}${order}`,
         },
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error updating rule sequence: ${error.message}`);
+    return graphFailureError(error, 'Error updating rule sequence', {
+      refused: 'rule update',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 

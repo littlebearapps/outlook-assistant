@@ -5,7 +5,13 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders, WELL_KNOWN } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError, isOwnError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
+const FOLDER_ID_NEXT_STEP =
+  'Use `folders` action=list to find the folder (its full path or ID), then retry.';
+const FOLDER_ID_STEPS = { 400: FOLDER_ID_NEXT_STEP, 404: FOLDER_ID_NEXT_STEP };
 const { dryRunResult } = require('../utils/safety');
 
 const COUNT_FIELDS = 'totalItemCount,unreadItemCount';
@@ -148,11 +154,16 @@ async function handleDeleteFolder(args) {
         id: folderId,
         name: folderName,
         mailbox: sharedMailbox,
+        params: { path: 'folderName', id: 'folderId' },
         // A dry run by ID reads the counts in the same request.
         ...(dryRun && { extraSelect: COUNT_FIELDS }),
       });
     } catch (resolveError) {
-      return toolError(resolveError.message);
+      // A Graph failure is reported by status below (#408).
+      if (!isOwnError(resolveError)) throw resolveError;
+      return toolError(resolveError.message, {
+        nextStep: resolveError.nextStep,
+      });
     }
 
     // dryRun: say what would be lost; delete nothing.
@@ -175,10 +186,11 @@ async function handleDeleteFolder(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting folder: ${error.message}`);
+    return graphFailureError(error, 'Error deleting folder', {
+      sharedMailbox,
+      refused: 'folder deletion',
+      byStatus: FOLDER_ID_STEPS,
+    });
   }
 }
 

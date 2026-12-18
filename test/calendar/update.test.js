@@ -297,8 +297,11 @@ describe('handleUpdateEvent', () => {
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][1]).toBe('GET');
-    expect(result.content[0].text).toMatch(/^Error updating event: /);
-    expect(result.content[0].text).toMatch(/status 404/);
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(404 NotFound\)\./
+    );
+    expect(result.content[0].text).toContain('list-events');
+    expect(result.content[0].text).not.toContain('not found');
   });
 
   test('updates body as HTML content', async () => {
@@ -358,15 +361,23 @@ describe('handleUpdateEvent', () => {
 
   test('surfaces Graph API errors to the caller', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockRejectedValue(new Error('Graph API exploded'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
       subject: 'New',
     });
-    expect(result.content[0].text).toBe(
-      'Error updating event: Graph API exploded'
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   test('reports which fields were changed in the success output', async () => {
@@ -692,6 +703,25 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
     expect(result.content[0].text).toMatch(
       /no attendees, so nobody is emailed/
     );
+  });
+
+  test('adding only yourself says only you are an attendee (#376)', async () => {
+    callGraphAPI.mockImplementation((_t, method, path) =>
+      path === 'me'
+        ? Promise.resolve({ mail: 'me@corp.com' })
+        : Promise.resolve({ ...EVENT, attendees: [] })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: ['ME@corp.com'],
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).toContain(
+      'Only you are an attendee, so nobody else is emailed.'
+    );
+    expect(text).not.toMatch(/no attendees/);
+    expect(result._meta.notified).toBe(0);
   });
 });
 

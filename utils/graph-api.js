@@ -6,6 +6,9 @@ const config = require('../config');
 const mockData = require('./mock-data');
 const { log, graphPathShape } = require('./logger');
 
+/** A Graph error code as `failureDetails` also accepts it from a message. */
+const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
 /**
  * Guard for caller-supplied full URLs (nextLink/deltaLink continuations).
  * The bearer token is attached to every request, so only the configured
@@ -221,6 +224,9 @@ const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_CAP_MS = 30000;
 const MAX_RETRY_AFTER_SECONDS = 60;
+// Least wait after a Retry-After of zero, a negative number or a past date:
+// a "retry now" must not send the retries within milliseconds (review).
+const ZERO_RETRY_AFTER_FLOOR_MS = 1000;
 // POST (sendMail, /send, …) must finish well inside an MCP client's ~60 s
 // request timeout: if the client gives up while we sleep and the send later
 // succeeds, the model may send again. So a POST only waits out a short 429.
@@ -237,14 +243,25 @@ function isRetryableStatus(method, status) {
   return status === 429 || RETRY_STATUS_METHODS.has(method);
 }
 
-/** Retry-After in seconds, or null when absent/unparseable. */
+/**
+ * Retry-After in seconds (RFC 7231: delay-seconds or an HTTP date), or null
+ * when absent or unreadable (P10). A date becomes the seconds until then,
+ * rounded up; a negative number or a past date is 0. Decimals are kept for
+ * the sleep; the error carries whole seconds.
+ */
 function parseRetryAfterSeconds(headers) {
   const raw = headers['retry-after'];
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
-    return null;
-  }
-  const seconds = Number(raw);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  if (raw === undefined || raw === null) return null;
+  const text = String(raw).trim();
+  if (text === '') return null;
+  const seconds = Number(text);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds);
+  // Only a date-like value (it has letters), so a stray number form like
+  // "1e" is unreadable rather than a year.
+  if (!/[a-z]/i.test(text)) return null;
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 /** Exponential backoff with full jitter for retry number `retry` (0-based). */
@@ -307,7 +324,15 @@ async function sendWithRetry(request) {
       if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
         return response; // fail fast rather than block for minutes
       }
-      delayMs = retryAfter !== null ? retryAfter * 1000 : backoffDelayMs(retry);
+      // A zero, negative or past Retry-After keeps the normal backoff, at
+      // least 1 s, so a "retry now" never sends every attempt at once (P10).
+      if (retryAfter > 0) {
+        delayMs = Math.ceil(retryAfter * 1000);
+      } else if (retryAfter === 0) {
+        delayMs = Math.max(ZERO_RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
+      } else {
+        delayMs = backoffDelayMs(retry);
+      }
       if (
         method === 'POST' &&
         (delayMs > POST_MAX_RETRY_DELAY_MS ||
@@ -452,9 +477,17 @@ async function callGraphAPI(
   );
   // Callers classify failures by these, not by the message text.
   failure.status = response.status;
+  // The wait Graph asked for when it was too long to retry (#419): a
+  // number, never header text.
+  const retryAfter = parseRetryAfterSeconds(response.headers || {});
+  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
   try {
+    // Tool errors show the code (failureLabel), so only a plain code
+    // shape is kept: anything else is body text by another name (#408).
     const code = JSON.parse(response.text)?.error?.code;
-    if (typeof code === 'string') failure.graphCode = code;
+    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
+      failure.graphCode = code;
+    }
   } catch {
     // Not Graph's JSON error shape: the status is all there is.
   }
@@ -476,7 +509,9 @@ async function callGraphAPI(
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
  * @returns {Promise<{value: Array<object>, hasMore: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
- * @throws {Error} If any page request fails for any other reason
+ * @throws {Error} If any page request fails for any other reason. When a
+ *   later page fails, the error carries `partial: {value, pages}`: the items
+ *   of the pages that answered before it, so a caller can keep them (#413 R1)
  */
 async function callGraphAPIPaginated(
   accessToken,
@@ -490,6 +525,7 @@ async function callGraphAPIPaginated(
   }
 
   const allItems = [];
+  let pagesRead = 0;
   const seenLinks = new Set();
   let currentUrl = path;
   let currentParams = { ...queryParams };
@@ -506,6 +542,7 @@ async function callGraphAPIPaginated(
         currentParams
       );
 
+      pagesRead++;
       if (response.value && Array.isArray(response.value)) {
         allItems.push(...response.value);
       }
@@ -539,6 +576,9 @@ async function callGraphAPIPaginated(
     };
   } catch (error) {
     log.debug('Error during pagination:', error);
+    if (pagesRead > 0 && error && typeof error === 'object') {
+      error.partial = { value: allItems, pages: pagesRead };
+    }
     throw error;
   }
 }

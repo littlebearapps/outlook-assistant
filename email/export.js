@@ -31,9 +31,18 @@ const {
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { accessError } = require('../utils/graph-failure');
-const { log } = require('../utils/logger');
+const { toolError, nextStepText } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  failureReason,
+  batchNextSteps,
+  batchFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
+const { log, redact } = require('../utils/logger');
+const { readReceivedWindow } = require('../utils/date-filter');
 
 // Export format constants
 const EXPORT_FORMATS = {
@@ -252,11 +261,16 @@ async function handleExportEmail(args) {
     if (error instanceof OutputPathError) {
       return outputPathError(error);
     }
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Export failed: ${error.message}`);
+    // Graph (incl. MIME) failures by status and code; a file-write failure
+    // by its errno code, without the local path (#408).
+    return graphFailureError(error, 'Export failed', {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'export',
+      byStatus: {
+        400: FRESH_MESSAGE_ID_NEXT_STEP,
+        404: FRESH_MESSAGE_ID_NEXT_STEP,
+      },
+    });
   }
 }
 
@@ -288,6 +302,13 @@ async function handleBatchExportEmails(args) {
   const searchQuery = { ...(args.searchQuery || {}) };
   if (args.query && !searchQuery.subject) {
     searchQuery.subject = args.query;
+  }
+  // An invalid date is refused before anything is created, signed in or
+  // requested, with the same error as search-emails. (#402)
+  const dates = readReceivedWindow(searchQuery, 'searchQuery.');
+  if (dates.error) return dates.error;
+  for (const key of ['receivedAfter', 'receivedBefore']) {
+    if (dates.window[key]) searchQuery[key] = dates.window[key];
   }
   const format = (args.format || EXPORT_FORMATS.MARKDOWN).toLowerCase();
   const includeAttachments = args.includeAttachments === true; // Default false for batch
@@ -364,8 +385,20 @@ async function handleBatchExportEmails(args) {
           );
           emails.push(email);
         } catch (error) {
-          failed.push({ emailId, error: error.message });
+          // Per-message reason by status and code only (#408).
+          failed.push({ emailId, error: failureReason(error), cause: error });
         }
+      }
+
+      // Every message failed: nothing to write, an error (#420).
+      if (emails.length === 0) {
+        return exportFailedError(
+          failed,
+          mailbox,
+          { outputDir, format, total: idsToExport.length },
+          emailIds.length,
+          limitNote
+        );
       }
 
       const csvContent = formatEmailsAsCSV(emails);
@@ -401,6 +434,7 @@ async function handleBatchExportEmails(args) {
           resultText += `- ... and ${failed.length - 10} more\n`;
         }
       }
+      resultText += batchNextStep([exportFailuresStep(failed, mailbox)]);
 
       return {
         content: [{ type: 'text', text: resultText }],
@@ -429,6 +463,16 @@ async function handleBatchExportEmails(args) {
     // Build response
     const successful = results.filter((r) => r.success);
     const failed = results.filter((r) => !r.success);
+    // Every message failed: an error with the failures' next step (#420).
+    if (successful.length === 0 && failed.length > 0) {
+      return exportFailedError(
+        failed,
+        mailbox,
+        { outputDir, format, total: results.length },
+        emailIds.length,
+        limitNote
+      );
+    }
 
     let resultText = `## Batch Export Complete\n\n`;
     resultText += `| Metric | Value |\n`;
@@ -495,6 +539,17 @@ async function handleBatchExportEmails(args) {
         resultText += `- ... and ${failed.length - 10} more\n`;
       }
     }
+    // One step for the failed messages and attachments together, so
+    // throttles share the longest wait (P3).
+    resultText += batchNextStep(
+      batchNextSteps(
+        [
+          ...failed.map((f) => f.cause),
+          ...successful.flatMap((r) => r.attachmentCauses || []),
+        ],
+        exportFailureOptions(mailbox)
+      )
+    );
 
     return {
       content: [
@@ -516,14 +571,96 @@ async function handleBatchExportEmails(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return outputPathError(error);
     }
-    const denied = accessError(error, mailbox, 'export');
-    if (denied) return denied;
-
-    return toolError(`Batch export failed: ${error.message}`);
+    // Past the per-message lookups, a 404/400 is the search's folder: when
+    // it was given as an ID, the step names `searchQuery.folder` (P4).
+    return graphFailureError(error, 'Batch export failed', {
+      sharedMailbox: mailbox,
+      refused: 'export',
+      ...folderIdOptions(
+        looksLikeFolderId(searchQuery.folder),
+        'searchQuery.folder'
+      ),
+    });
   }
+}
+
+/**
+ * The next step for an attachment the export couldn't list or save (#408,
+ * #420): our own refusal's, else the one for its status (the long-429 wait,
+ * the 403 and sign-in steps), else the filesystem step for a write error.
+ * @param {unknown} error
+ * @returns {string|null}
+ */
+function attachmentNextStep(error) {
+  return batchNextSteps([error], exportFailureOptions(null))?.[0] || null;
+}
+
+/** Options for the failed messages' next step in a batch export. */
+const exportFailureOptions = (mailbox) => ({
+  sharedMailbox: mailbox,
+  refused: 'export',
+  byStatus: {
+    400: FRESH_MESSAGE_ID_NEXT_STEP,
+    404: FRESH_MESSAGE_ID_NEXT_STEP,
+  },
+});
+
+/**
+ * One next step for the messages a batch export couldn't export (#420), by
+ * each failure's status (the long-429 wait included) or our own refusal.
+ * @param {Array<{cause: unknown}>} failed
+ * @param {string|null} mailbox
+ * @returns {string[]|null}
+ */
+function exportFailuresStep(failed, mailbox) {
+  return batchNextSteps(
+    failed.map((f) => f.cause),
+    exportFailureOptions(mailbox)
+  );
+}
+
+/**
+ * The tool error for a batch export in which every message failed (#420).
+ * @param {Array<{emailId: string, cause: unknown}>} failed
+ * @param {string|null} mailbox
+ * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
+ * @param {number} requested - IDs the caller passed; past the 100-message
+ *   cap the error says which were never tried (review)
+ * @param {string} [limitNote] - `batchLimitNote`'s note: a search that
+ *   stopped at `searchQuery.maxResults` still says so (P7)
+ */
+function exportFailedError(
+  failed,
+  mailbox,
+  meta,
+  requested = 0,
+  limitNote = ''
+) {
+  const summary =
+    failed.length === 1
+      ? "Couldn't export the message; no file was written"
+      : `Couldn't export any of the ${failed.length} messages; no file was written`;
+  const untried = requested - failed.length;
+  // The ID-cap note is said in its own words below; a search's note is
+  // kept, without its Markdown quote marker.
+  const searchNote =
+    requested === 0 ? limitNote.trim().replace(/^>\s*/, '') : '';
+  const note =
+    untried > 0
+      ? `Only the first ${failed.length} of ${requested} requested messages were tried (limit 100 per call); the remaining ${untried} IDs need another call.`
+      : searchNote;
+  return {
+    ...batchFailureError(
+      summary,
+      failed.map((f) => ({ label: `ID \`${f.emailId}\``, error: f.cause })),
+      exportFailureOptions(mailbox),
+      note
+    ),
+    _meta: { ...meta, successful: 0, failed: failed.length },
+  };
 }
 
 /**
@@ -585,7 +722,12 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 
   // resolveFolderPath handles well-known names, custom/localized names, nested
   // paths, and raw IDs, scoped to the signed-in user or the shared mailbox.
-  const endpoint = await resolveFolderPath(accessToken, folder, mailbox);
+  const endpoint = await resolveFolderPath(
+    accessToken,
+    folder,
+    mailbox,
+    'searchQuery.folder'
+  );
   const response = await callGraphAPI(
     accessToken,
     'GET',
@@ -713,12 +855,16 @@ async function exportSingleForBatch(
       ...(attachmentOutcome.error && {
         attachmentError: attachmentOutcome.error,
       }),
+      ...(attachmentOutcome.causes && {
+        attachmentCauses: attachmentOutcome.causes,
+      }),
     };
   } catch (error) {
     return {
       success: false,
       emailId: emailId,
-      error: error.message,
+      error: failureReason(error),
+      cause: error,
     };
   }
 }
@@ -729,10 +875,10 @@ async function exportSingleForBatch(
  * @param {string} emailId
  * @param {string} outputDir
  * @param {string} [prefix] - Mailbox resource prefix (`me` or `users/{email}`)
- * @returns {Promise<{saved: object[], skipped: string[], error?: string}>}
+ * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string[]|null}>}
  *   `skipped` names attachments that aren't files (forwarded items, cloud
  *   links); `error` is set when the list couldn't be read or a file couldn't
- *   be written (#365)
+ *   be written (#365), and `nextStep` when our own code refused it
  */
 async function saveAttachments(
   accessToken,
@@ -743,61 +889,117 @@ async function saveAttachments(
 ) {
   const saved = [];
   const skipped = [];
+  // Attachments that couldn't be written: each is reported and the rest are
+  // still saved (#418).
+  const failed = [];
 
+  let response;
   try {
     // No $select: `contentBytes` exists only on fileAttachment, and Graph
     // rejects it on the base attachment type with a 400 (#365).
-    const response = await callGraphAPI(
+    response = await callGraphAPI(
       accessToken,
       'GET',
       `${prefix}/messages/${emailId}/attachments`
     );
-
-    if (!response.value) return { saved, skipped };
-
-    for (const att of response.value) {
-      if (!att.contentBytes) {
-        skipped.push(att.name || att.id || 'unnamed attachment');
-      } else {
-        // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
-        // reduce it to a safe basename. The per-message tag is derived from a
-        // hash of the id, never the raw caller-supplied id, so it can't carry
-        // path characters; uniqueness comes from the exclusive write.
-        const safeFilename = safeAttachmentFilename(att.name);
-        const { base, extension } = splitExtension(safeFilename);
-        const buffer = Buffer.from(att.contentBytes, 'base64');
-        const filePath = writeClaimedFile(
-          outputDir,
-          `${messageTag(emailId)}_${base}`,
-          extension,
-          claimedPaths,
-          buffer
-        );
-        saved.push({
-          filename: safeFilename,
-          path: filePath,
-          size: buffer.length,
-        });
-      }
-    }
   } catch (error) {
-    log.debug(`Failed to save attachments: ${error.message}`);
-    return { saved, skipped, error: error.message };
+    // A Graph failure: status and code only in the result, the detail in
+    // the debug log (#408).
+    log.debug(`Failed to list attachments: ${redact(error?.message)}`);
+    return {
+      saved,
+      skipped,
+      failed,
+      error: failureReason(error),
+      nextStep: attachmentNextStep(error),
+      causes: [error],
+    };
   }
 
-  return { saved, skipped };
+  for (const att of response?.value || []) {
+    if (!att.contentBytes) {
+      skipped.push(att.name || att.id || 'unnamed attachment');
+      continue;
+    }
+    // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
+    // reduce it to a safe basename. The per-message tag is derived from a
+    // hash of the id, never the raw caller-supplied id, so it can't carry
+    // path characters; uniqueness comes from the exclusive write.
+    const safeFilename = safeAttachmentFilename(att.name);
+    try {
+      const { base, extension } = splitExtension(safeFilename);
+      const buffer = Buffer.from(att.contentBytes, 'base64');
+      const filePath = writeClaimedFile(
+        outputDir,
+        `${messageTag(emailId)}_${base}`,
+        extension,
+        claimedPaths,
+        buffer
+      );
+      saved.push({
+        filename: safeFilename,
+        path: filePath,
+        size: buffer.length,
+      });
+    } catch (error) {
+      // A write error names a local path: our own refusal's text or the
+      // errno code only, the detail in the debug log (#408).
+      log.debug(`Failed to save an attachment: ${redact(error?.message)}`);
+      failed.push({
+        filename: safeFilename,
+        reason: failureReason(error),
+        nextStep: attachmentNextStep(error),
+        cause: error,
+      });
+    }
+  }
+
+  if (failed.length === 0) return { saved, skipped, failed };
+  const steps = [...new Set(failed.map((f) => f.nextStep).filter(Boolean))];
+  return {
+    saved,
+    skipped,
+    failed,
+    error: failed.map((f) => `\`${f.filename}\`: ${f.reason}`).join('; '),
+    nextStep: steps.length > 0 ? steps : null,
+    causes: failed.map((f) => f.cause),
+  };
+}
+
+/**
+ * The next steps of a batch, each once (#416 review), as a closing
+ * `Next step:` line, or `Next steps:` with one line each (P9); '' when
+ * there are none.
+ * @param {Array<string|string[]|null|undefined>} steps
+ * @returns {string}
+ */
+function batchNextStep(steps) {
+  const text = nextStepText(steps);
+  return text ? `\n${text}\n` : '';
 }
 
 /**
  * Markdown lines saying which attachments are missing from an export (#365).
- * @param {{skipped: string[], error?: string}} outcome
+ * @param {{skipped: string[], error?: string, nextStep?: string[]|null}} outcome
  * @returns {string} '' when every attachment was saved
  */
-function attachmentProblemsText({ skipped = [], error } = {}) {
+function attachmentProblemsText({
+  saved = [],
+  skipped = [],
+  failed = [],
+  error,
+  nextStep,
+} = {}) {
   let text = '';
-  if (error) {
+  if (failed.length > 0) {
+    // Each attachment that couldn't be written; the others were saved (#418).
+    const tried = saved.length + failed.length;
+    text += `\n> ${failed.length} of ${tried} attachment${tried === 1 ? '' : 's'} ${failed.length === 1 ? 'was' : 'were'} not saved (the message itself was exported). To get ${failed.length === 1 ? 'it' : 'them'}, use the \`attachments\` tool:\n`;
+    for (const f of failed) text += `> - \`${f.filename}\`: ${f.reason}\n`;
+  } else if (error) {
     text += `\n> Some or all attachments were not saved: ${error}. The message itself was exported. To get them, use the \`attachments\` tool.\n`;
   }
+  if (error && nextStep) text += `\n${nextStepText(nextStep)}\n`;
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;
   }

@@ -391,16 +391,19 @@ class TokenStorage {
                 );
               }
             } catch (e) {
-              // Catch any error during parsing or saving
+              // Catch any error during parsing or saving. Never log or show
+              // the raw response or a parse message that quotes it: it can
+              // hold tokens, and a truncated one may slip past redact()
+              // (#408). Status, error type and field names only.
+              const fields = [...data.matchAll(/"([A-Za-z_]+)"\s*:/g)].map(
+                (m) => m[1]
+              );
               log.debug(
-                'Error processing token exchange response or saving tokens:',
-                e,
-                'Raw data:',
-                data
+                `Error processing token exchange response or saving tokens: ${e.code || e.name} (status ${res.statusCode}; fields: ${fields.join(', ') || 'none'})`
               );
               reject(
                 new Error(
-                  `Error processing token response: ${e.message}. Response data: ${data}`
+                  `Error processing token response (${e.code || e.name || 'error'}).`
                 )
               );
             }

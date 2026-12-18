@@ -844,6 +844,103 @@ describe('handleAbout — F-1/F-2/F-48', () => {
     });
   });
 
+  // #411: a failed GET /me is not a sign-out. Only a 401 (or no token at
+  // all) says to authenticate; anything else names the failure.
+  describe('Mailbox row when GET /me fails (#411)', () => {
+    const graphFailure = (status, code) =>
+      Object.assign(
+        new Error(
+          `API call failed with status ${status}: {"error":{"code":"${code}","message":"response body text"}}`
+        ),
+        { status, graphCode: code }
+      );
+
+    test('a 500 says the mailbox could not be read, not "Not authenticated"', async () => {
+      callGraphAPI.mockRejectedValue(graphFailure(500, 'InternalServerError'));
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(500 InternalServerError\)/
+      );
+      expect(text).toMatch(/\| Mailbox \| [^|]*retry/i);
+      expect(text).not.toMatch(/Not authenticated/);
+      expect(text).not.toContain('response body text');
+    });
+
+    test('a 429 asking for more than 60 s says how long to wait (#419, N3)', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(graphFailure(429, 'TooManyRequests'), {
+          retryAfter: 120,
+        })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toContain(
+        "| Mailbox | Couldn't read the mailbox (429 TooManyRequests). Still signed in, so don't re-authenticate: Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then retry."
+      );
+      expect(text).not.toContain('in a minute');
+    });
+
+    test('a 403 names the status and code too', async () => {
+      callGraphAPI.mockRejectedValue(graphFailure(403, 'ErrorAccessDenied'));
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(403 ErrorAccessDenied\)/
+      );
+      expect(text).toMatch(/permission or policy decision/);
+      expect(text).not.toMatch(/Not authenticated/);
+    });
+
+    test('a network failure with no status says so without claiming sign-out', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('Network error during API call'), {
+          code: 'ECONNRESET',
+        })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(ECONNRESET\)/
+      );
+      expect(text).not.toMatch(/Not authenticated/);
+    });
+
+    test('a 401 keeps the sign-in advice', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Not authenticated \(run `auth action=authenticate`\)/
+      );
+    });
+
+    test('an unreadable token store makes the scope rows unknown, not signed out', async () => {
+      const auth = require('../../auth');
+      auth.tokenStorage = {
+        getTokens: jest.fn().mockRejectedValue(new Error('EACCES')),
+      };
+      callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+
+      try {
+        const text = (await handleAbout()).content[0].text;
+
+        expect(text).not.toMatch(/not signed in/i);
+        expect(text).toMatch(/\*\*Granted scopes\*\*: unknown/);
+        expect(text).toMatch(/Shared mailboxes \| Enabled[^|]*unknown/);
+      } finally {
+        delete auth.tokenStorage;
+      }
+    });
+  });
+
   test('degrades gracefully when not authenticated', async () => {
     const { ensureAuthenticated } = require('../../auth');
     ensureAuthenticated.mockRejectedValueOnce(

@@ -3,7 +3,12 @@
  * code, and the tool errors for the two the caller has to act on (401, 403).
  * Shared by the search ladder (#331) and the listing paths (#341).
  */
-const { toolError, authRequiredError } = require('./tool-error');
+const {
+  toolError,
+  authRequiredError,
+  AUTH_NEXT_STEP,
+} = require('./tool-error');
+const { log, redact } = require('./logger');
 
 /**
  * The 400s by which Graph says "I don't support this request shape": an
@@ -70,10 +75,59 @@ function classifyFailure(error) {
   return 'failure';
 }
 
+/**
+ * Names for a status Graph answered without an error code (P8), so a line
+ * never reads a bare "401".
+ */
+const STATUS_NAMES = {
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'NotFound',
+  429: 'TooManyRequests',
+  500: 'InternalServerError',
+  502: 'BadGateway',
+  503: 'ServiceUnavailable',
+  504: 'GatewayTimeout',
+};
+
 /** "503 ServiceUnavailable": status and code only, never the response body. */
 function failureLabel(error) {
   const { status, code } = failureDetails(error);
-  return [status, code].filter(Boolean).join(' ') || 'no response';
+  const name = code || (status && STATUS_NAMES[status]);
+  return [status, name].filter(Boolean).join(' ') || 'no response';
+}
+
+/**
+ * The Graph client's own refusals (`utils/graph-api.js`), thrown before any
+ * request is sent: fixed text naming a bad ID or link, with nothing from a
+ * response in it.
+ */
+const LOCAL_REFUSAL =
+  /^(?:Invalid resource path: |Refusing to call non-Graph URL: )/;
+
+/**
+ * The message of one of the Graph client's own refusals, which a tool may show
+ * as it is, or null for anything else (a Graph failure, a network error, or
+ * an unrecognised error), which a tool reports by `failureLabel` only (#408).
+ * @param {unknown} error - The failure
+ * @returns {string|null}
+ */
+function localRefusal(error) {
+  if (!(error instanceof Error) || error.status) return null;
+  return LOCAL_REFUSAL.test(error.message) ? error.message : null;
+}
+
+/** Next step for a 403. */
+const FORBIDDEN_NEXT_STEP =
+  'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
+
+/** Message and next step of `forbiddenError`. */
+function forbiddenParts(error, sharedMailbox, what) {
+  const label = failureLabel(error);
+  const message = sharedMailbox
+    ? `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
+    : `Microsoft Graph refused this ${what} (${label}).`;
+  return { message, nextStep: FORBIDDEN_NEXT_STEP };
 }
 
 /**
@@ -84,18 +138,8 @@ function failureLabel(error) {
  * @param {string} [what] - What was refused, as the message names it
  */
 function forbiddenError(error, sharedMailbox, what = 'search') {
-  const label = failureLabel(error);
-  const nextStep =
-    'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
-  if (sharedMailbox) {
-    return toolError(
-      `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`,
-      { nextStep }
-    );
-  }
-  return toolError(`Microsoft Graph refused this ${what} (${label}).`, {
-    nextStep,
-  });
+  const { message, nextStep } = forbiddenParts(error, sharedMailbox, what);
+  return toolError(message, { nextStep });
 }
 
 /**
@@ -113,10 +157,376 @@ function accessError(error, sharedMailbox, what) {
   return null;
 }
 
+/** Next step for a failure that may pass: throttling, an outage, a timeout. */
+const RETRY_NEXT_STEP =
+  'This is often temporary (throttling, a timeout or a Microsoft Graph outage): wait a minute, then retry. If it keeps failing, run `auth` with action=about to check the account.';
+
+/** Next step for a 4xx other than 401/403/404: the request itself was refused. */
+const BAD_REQUEST_NEXT_STEP =
+  'Microsoft Graph refused the request as sent: check the IDs and values (take IDs from the matching list or search tool), then retry once. Run `auth` with action=about if it keeps failing.';
+
+/** Next step for a bad or stale message ID. */
+const FRESH_MESSAGE_ID_NEXT_STEP =
+  'Use `search-emails` to find a current message ID, then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
+
+/** Next step for a 404. */
+const NOT_FOUND_NEXT_STEP =
+  'It may have been moved or deleted: look up a current ID with the matching list or search tool, then retry.';
+
+/**
+ * Next step for a folder ID Graph answered 404 or 400 for (P4, #416): the
+ * parameter that carried it, and where to find current IDs.
+ * @param {string|null} [param] - The caller's parameter, e.g. `folderId`
+ * @returns {string}
+ */
+function folderIdNextStep(param) {
+  const where = param ? `the folder ID in \`${param}\`` : 'the folder ID';
+  const retry = param ? `retry with one in \`${param}\`` : 'retry';
+  return `${where[0].toUpperCase()}${where.slice(1)} may be stale or malformed: run \`folders\` action=list for current folder IDs and paths, then ${retry}.`;
+}
+
+/**
+ * `graphFailureError` options for a call scoped to a folder the caller gave
+ * as an ID (P4): a 404 or 400 is then about that ID.
+ * @param {boolean} isId - Whether the folder was given as an ID
+ * @param {string} param - The parameter that carried it
+ * @returns {{byStatus?: Object<number, string>}}
+ */
+function folderIdOptions(isId, param) {
+  if (!isId) return {};
+  const step = folderIdNextStep(param);
+  return { byStatus: { 400: step, 404: step } };
+}
+
+/** Next step for a local filesystem failure (the error names a path). */
+const FILESYSTEM_NEXT_STEP =
+  'Check that the output folder exists and is writable, then retry.';
+
+/**
+ * An error whose message is our own text, safe to show as it is (#408): it
+ * names only what the caller passed or what we decided, never a Graph
+ * response. `graphFailureError` shows it after the lead phrase.
+ * @param {string} message - The text to show
+ * @param {{nextStep?: string, cause?: unknown, status?: number, graphCode?: string}} [options]
+ * @returns {Error}
+ */
+function ownError(message, { nextStep, cause, status, graphCode } = {}) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.ownMessage = true;
+  if (nextStep) error.nextStep = nextStep;
+  if (status) error.status = status;
+  if (graphCode) error.graphCode = graphCode;
+  return error;
+}
+
+/** Whether `error` came from `ownError`. */
+function isOwnError(error) {
+  return error instanceof Error && error.ownMessage === true;
+}
+
+/** Longest Retry-After the Graph client waits out itself (utils/graph-api.js). */
+const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
+
+/**
+ * A Retry-After in words (#419, N3): "61 seconds", "90 seconds", "120
+ * seconds (about 2 minutes)", "3600 seconds (about an hour)". Under two
+ * minutes, seconds only (no "about 2 minutes" for 90 seconds); then the
+ * nearest minute, or from an hour the nearest hour.
+ * @param {number} retryAfter - Graph's Retry-After, in seconds
+ * @returns {string}
+ */
+function throttleWait(retryAfter) {
+  // Whole seconds, rounded up: "121 seconds", never "120.5 seconds" (P10).
+  const seconds = Math.ceil(retryAfter);
+  if (seconds < 120) return `${seconds} seconds`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${seconds} seconds (about ${minutes} minutes)`;
+  const hours = Math.round(seconds / 3600);
+  return `${seconds} seconds (about ${hours === 1 ? 'an hour' : `${hours} hours`})`;
+}
+
+/**
+ * Throttled for longer than the client waits (#419): wait for the time Graph
+ * gave, not "a minute".
+ * @param {number} seconds - Graph's Retry-After
+ */
+function longThrottleNextStep(seconds) {
+  return `Microsoft Graph is throttling this account and asked to wait ${throttleWait(seconds)}: wait at least that long, then retry. Retrying sooner is refused the same way.`;
+}
+
+/** Whether a failure is a 429 asking for a longer wait than the client gives. */
+function isLongThrottle(error) {
+  return (
+    failureDetails(error).status === 429 &&
+    Number(error?.retryAfter) > CLIENT_MAX_RETRY_AFTER_SECONDS
+  );
+}
+
+/**
+ * The next step for a failure that may pass (throttling, an outage, a
+ * timeout): the wait Graph asked for when it is longer than the client
+ * waits itself (#419), else "wait a minute".
+ * @param {unknown} error - The failure
+ * @returns {string}
+ */
+function retryNextStep(error) {
+  return isLongThrottle(error)
+    ? longThrottleNextStep(error.retryAfter)
+    : RETRY_NEXT_STEP;
+}
+
+/** The next step for a failure no caller-specific step covers. */
+function defaultNextStep(status, error) {
+  if (status === 404) return NOT_FOUND_NEXT_STEP;
+  if (isLongThrottle(error)) return longThrottleNextStep(error.retryAfter);
+  const clientError =
+    status >= 400 && status < 500 && status !== 408 && status !== 429;
+  if (clientError) return BAD_REQUEST_NEXT_STEP;
+  if (!status && error?.path) return FILESYSTEM_NEXT_STEP;
+  return RETRY_NEXT_STEP;
+}
+
+/**
+ * Whether the request may have taken effect despite the error: a server
+ * error, a timeout, a network failure (no status) or an unreadable 2xx
+ * answer. Writes that notify people (send, book) must say to check before a
+ * retry only in these cases.
+ */
+function mayHaveHappened(status, error) {
+  if (status) return status >= 500 || status === 408;
+  return !error?.path;
+}
+
+/** A short reason for a failure, or '' when there is nothing safe to show. */
+function shortLabel(error) {
+  const { status, code } = failureDetails(error);
+  return status || code ? failureLabel(error) : '';
+}
+
+/** Messages the Graph client builds around a response or a socket error. */
+const CLIENT_MESSAGE =
+  /^(?:API call failed with status|MIME export failed with status|Network error during|Error parsing API response)/;
+
+/**
+ * Whether an error came from a Graph call (it has a status, or carries one
+ * of the client's messages, which can quote the response), so its message
+ * must not be shown (#408). Our own errors and validation messages don't.
+ * @param {unknown} error - The failure
+ * @returns {boolean}
+ */
+function isGraphFailure(error) {
+  if (isOwnError(error)) return false;
+  return (
+    Boolean(failureDetails(error).status) ||
+    CLIENT_MESSAGE.test(String(error?.message || ''))
+  );
+}
+
+/** Longest own message a batch item line shows. */
+const MAX_REASON_CHARS = 200;
+
+/**
+ * A short reason for one failed item in a batch result (#408): our own
+ * refusal's message (`ownError`, first line, at most 200 characters), else
+ * the Graph client's own refusal, else status and code (or an errno code),
+ * else "failed". Never the message of a Graph failure or a filesystem error.
+ * @param {unknown} error - The failure
+ * @returns {string}
+ */
+function failureReason(error) {
+  if (isOwnError(error)) {
+    const line = error.message.split('\n')[0];
+    return line.length > MAX_REASON_CHARS
+      ? `${line.slice(0, MAX_REASON_CHARS - 1)}…`
+      : line;
+  }
+  return localRefusal(error) || shortLabel(error) || 'failed';
+}
+
+/**
+ * The next step our own refusal (`ownError`) carries, or null. A batch shows
+ * it once for all its items (#416 review).
+ * @param {unknown} error - The failure
+ * @returns {string|null}
+ */
+function failureNextStep(error) {
+  return isOwnError(error) && error.nextStep ? error.nextStep : null;
+}
+
+/**
+ * The tool error for a caught failure around Microsoft Graph calls (#408).
+ * The Graph client's message carries the response body, which must never
+ * reach the model, so the error says what failed by status and Graph code
+ * (or a network/filesystem errno code) only; the detail goes to the debug
+ * log, redacted. In order:
+ * - signed out (`ensureAuthenticated`) → the sign-in error;
+ * - the Graph client's own pre-request refusal (`localRefusal`), or an
+ *   error made by `ownError` (our own text, e.g. "Folder … not found") →
+ *   "<what>: <message>";
+ * - 401/403 → `accessError` (403 names `refused` and the shared mailbox);
+ * - everything else → "<what> (<label>)." plus a next step: `byCode[code]`,
+ *   then `byStatus[status]`, then `nextStep`, then a default by status.
+ *
+ * Callers keep their own messages for errors they raise themselves
+ * (validation, `OutputPathError`, `DraftGuardError`): those never carry a
+ * Graph body. This helper echoes no message except a refusal or an
+ * `ownError`.
+ * @param {unknown} error - The caught failure
+ * @param {string} what - Lead phrase, e.g. "Failed to update rule"
+ * @param {object} [options]
+ * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 text)
+ * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
+ * @param {string} [options.nextStep] - Next step for an unclassified failure
+ * @param {string} [options.uncertainNextStep] - Next step when the request
+ *   may have taken effect (5xx, 408, network error, unreadable answer)
+ * @param {Object<number, string>} [options.byStatus] - Next step per HTTP status
+ * @param {Object<string, string>} [options.byCode] - Next step per Graph code
+ * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
+ */
+function graphFailureError(error, what, options = {}) {
+  const { message, nextStep } = failureParts(error, what, options);
+  return toolError(message, { nextStep });
+}
+
+/** The message and next step `graphFailureError` gives for a failure. */
+function failureParts(
+  error,
+  what,
+  {
+    sharedMailbox = null,
+    refused = 'request',
+    nextStep,
+    uncertainNextStep,
+    byStatus = {},
+    byCode = {},
+  } = {}
+) {
+  const signedOut = {
+    message: 'Authentication required.',
+    nextStep: AUTH_NEXT_STEP,
+  };
+  if (error?.message === 'Authentication required') return signedOut;
+
+  const { status, code, message } = failureDetails(error);
+  const label = shortLabel(error);
+  log.debug(
+    `${what}${label ? ` (${label})` : ''}: ${redact(message || String(error))}`
+  );
+
+  const refusal = localRefusal(error);
+  if (refusal) {
+    return {
+      message: `${what}: ${refusal}`,
+      nextStep: byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
+    };
+  }
+
+  const kind = classifyFailure(error);
+  if (kind === 'auth') return signedOut;
+  if (kind === 'forbidden') {
+    return forbiddenParts(error, sharedMailbox, refused);
+  }
+
+  let step =
+    (code && byCode[code]) ||
+    (status && byStatus[status]) ||
+    (uncertainNextStep && mayHaveHappened(status, error)
+      ? uncertainNextStep
+      : null) ||
+    // A long throttle's wait beats a caller's generic step (#419, N3).
+    (isLongThrottle(error) ? longThrottleNextStep(error.retryAfter) : null) ||
+    nextStep;
+  if (isOwnError(error)) {
+    return {
+      message: `${what}: ${error.message}`,
+      nextStep:
+        error.nextStep ||
+        step ||
+        (status ? defaultNextStep(status, error) : undefined),
+    };
+  }
+  if (!step) step = defaultNextStep(status, error);
+  return { message: `${what}${label ? ` (${label})` : ''}.`, nextStep: step };
+}
+
+/**
+ * The next steps for the failed items of a batch (#420): each failure's
+ * step as `graphFailureError` gives it, each step once, in order, for
+ * `nextStepText` to put one per line (P9). Long throttles share one step,
+ * with the longest wait Graph asked for, which replaces the generic retry
+ * step. Null when no failure has a step.
+ * @param {unknown[]} errors - The failed items' errors
+ * @param {object} [options] - As for `graphFailureError`
+ * @returns {string[]|null}
+ */
+function batchNextSteps(errors, options = {}) {
+  const waits = errors.filter(isLongThrottle).map((e) => e.retryAfter);
+  const longest = waits.length > 0 ? Math.max(...waits) : 0;
+  const steps = errors.map((error) => {
+    const { nextStep } = failureParts(error, 'Batch item', options);
+    return isLongThrottle(error) &&
+      nextStep === longThrottleNextStep(error.retryAfter)
+      ? longThrottleNextStep(longest)
+      : nextStep;
+  });
+  let unique = [...new Set(steps.filter(Boolean))];
+  // With a wait to give, "wait a minute" would contradict it (review).
+  if (longest > 0) unique = unique.filter((step) => step !== RETRY_NEXT_STEP);
+  return unique.length > 0 ? unique : null;
+}
+
+/** Most failed items `batchFailureError` lists one by one. */
+const MAX_BATCH_LINES = 10;
+
+/**
+ * The tool error for a batch in which every item failed (#420): what
+ * happened, one line per item (status and code only), and one next step.
+ * A batch where some items succeeded keeps its result and adds
+ * `batchNextStep` instead.
+ * @param {string} summary - What happened, e.g. "No message was flagged"
+ * @param {Array<{label: string, error: unknown}>} failures - Each failed item
+ * @param {object} [options] - As for `graphFailureError`
+ * @param {string} [note] - A paragraph after the item lines
+ * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
+ */
+function batchFailureError(summary, failures, options = {}, note = '') {
+  const lines = failures
+    .slice(0, MAX_BATCH_LINES)
+    .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
+  if (failures.length > MAX_BATCH_LINES) {
+    lines.push(`- ... and ${failures.length - MAX_BATCH_LINES} more`);
+  }
+  const nextStep = batchNextSteps(
+    failures.map((f) => f.error),
+    options
+  );
+  const text = `${summary}.\n${lines.join('\n')}`;
+  return toolError(note ? `${text}\n\n${note}` : text, {
+    nextStep: nextStep || undefined,
+  });
+}
+
 module.exports = {
   failureDetails,
   classifyFailure,
   failureLabel,
+  localRefusal,
   forbiddenError,
   accessError,
+  graphFailureError,
+  batchNextSteps,
+  batchFailureError,
+  ownError,
+  isOwnError,
+  shortLabel,
+  failureReason,
+  failureNextStep,
+  isGraphFailure,
+  isLongThrottle,
+  throttleWait,
+  retryNextStep,
+  RETRY_NEXT_STEP,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+  folderIdNextStep,
+  folderIdOptions,
 };

@@ -6,6 +6,7 @@ const {
   handleDeleteFolder,
   folderTools,
 } = require('../../folder');
+const { ownError } = require('../../utils/graph-failure');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolder, listChildFolders } = require('../../folder/resolve');
@@ -54,6 +55,11 @@ describe('handleListFolders', () => {
     const result = await handleListFolders({});
 
     expect(result.content[0].text).toContain('Found 2 folders');
+    listChildFolders.mockResolvedValue([mockFolders[0]]);
+    expect((await handleListFolders({})).content[0].text).toContain(
+      'Found 1 folder:'
+    );
+    listChildFolders.mockResolvedValue(mockFolders);
     expect(result.content[0].text).toContain('Inbox');
     expect(result.content[0].text).toContain('Sent Items');
     // #216: folder IDs surfaced so callers can address folders directly.
@@ -114,13 +120,22 @@ describe('handleListFolders', () => {
           childFolderCount: 2,
         },
       ])
-      .mockRejectedValueOnce(new Error('403 Access is denied'));
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            'API call failed with status 403: {"error":{"code":"ErrorAccessDenied","message":"secret body text"}}'
+          ),
+          { status: 403, graphCode: 'ErrorAccessDenied' }
+        )
+      );
 
     const result = await handleListFolders({});
 
     expect(result._meta.partial).toBe(true);
     expect(result._meta.warnings[0]).toContain('Secret');
-    expect(result._meta.warnings[0]).toContain('Access is denied');
+    // Status and code only, never the Graph body (#408).
+    expect(result._meta.warnings[0]).toContain('403 ErrorAccessDenied');
+    expect(JSON.stringify(result)).not.toContain('secret body text');
     expect(result.content[0].text).toContain('Partial listing');
   });
 
@@ -160,11 +175,21 @@ describe('handleListFolders', () => {
   });
 
   it('should handle API error', async () => {
-    listChildFolders.mockRejectedValue(new Error('API Error'));
+    listChildFolders.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleListFolders({});
 
-    expect(result.content[0].text).toBe('Error listing folders: API Error');
+    expect(result.content[0].text).toMatch(
+      /^Error listing folders \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -222,7 +247,7 @@ describe('handleCreateFolder', () => {
 
   it('should handle missing parent folder', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "NonExistent" not found. Use `folders` action=list ...')
+      ownError('Folder "NonExistent" not found. Use `folders` action=list ...')
     );
 
     const result = await handleCreateFolder({
@@ -236,8 +261,29 @@ describe('handleCreateFolder', () => {
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
+  it("keeps the resolver's own next step for an ambiguous parent (#416 review)", async () => {
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Archive" is ambiguous — 2 folders match:', {
+        nextStep:
+          'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
+      })
+    );
+
+    const result = await handleCreateFolder({
+      name: 'Child',
+      parentFolder: 'Archive',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      'Next step: Disambiguate with one of the folder paths above'
+    );
+    expect(result.content[0].text).not.toContain('find the parent');
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
   it('marks an ambiguous parent as a refusal, without attempting a write', async () => {
-    resolveFolder.mockRejectedValue(new Error('Folder name is ambiguous'));
+    resolveFolder.mockRejectedValue(ownError('Folder name is ambiguous'));
 
     const result = await handleCreateFolder({
       name: 'Child',
@@ -277,11 +323,43 @@ describe('handleCreateFolder', () => {
 
   it('should handle API error', async () => {
     listChildFolders.mockResolvedValue([]);
-    callGraphAPI.mockRejectedValue(new Error('Create failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleCreateFolder({ name: 'Test' });
 
-    expect(result.content[0].text).toBe('Error creating folder: Create failed');
+    expect(result.content[0].text).toMatch(
+      /^Error creating folder \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
+  });
+
+  it('reports a Graph failure while resolving the parent by status (#408)', async () => {
+    resolveFolder.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+        ),
+        { status: 404, graphCode: 'ErrorItemNotFound' }
+      )
+    );
+
+    const result = await handleCreateFolder({
+      name: 'Test',
+      parentFolderId: 'p1',
+    });
+
+    expect(result.content[0].text).toContain(
+      'Error creating folder (404 ErrorItemNotFound).'
+    );
+    expect(result.content[0].text).toContain('`folders` action=list');
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -324,12 +402,13 @@ describe('handleMoveEmails', () => {
       name: '',
       id: 'abc123',
       mailbox: null,
+      params: { path: 'targetFolder', id: 'targetFolderId' },
     });
   });
 
   it('should handle target folder not found', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "NonExistent" not found. Use `folders` action=list ...')
+      ownError('Folder "NonExistent" not found. Use `folders` action=list ...')
     );
 
     const result = await handleMoveEmails({
@@ -338,11 +417,30 @@ describe('handleMoveEmails', () => {
     });
 
     expect(result.content[0].text).toContain('not found');
+    // #416: nothing was moved, so it is an error with the resolver's step.
+    expect(result.isError).toBe(true);
+  });
+
+  it("passes the resolver's next step on when the target isn't found (#416)", async () => {
+    resolveFolder.mockRejectedValue(
+      ownError('Folder "Nope" not found.', { nextStep: 'List folders first.' })
+    );
+
+    const result = await handleMoveEmails({
+      emailIds: 'msg-1',
+      targetFolder: 'Nope',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(
+      'Folder "Nope" not found.\n\nNext step: List folders first.'
+    );
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should surface an ambiguity error from the resolver', async () => {
     resolveFolder.mockRejectedValue(
-      new Error(
+      ownError(
         'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)'
       )
     );
@@ -356,6 +454,30 @@ describe('handleMoveEmails', () => {
     expect(result.content[0].text).toContain('Triage/Delete');
   });
 
+  it('refuses an ambiguous target with its next step and moves nothing (#416 review)', async () => {
+    resolveFolder.mockRejectedValue(
+      ownError(
+        'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)',
+        {
+          nextStep:
+            'Disambiguate with one of the folder paths above (e.g. "Parent/Child") or its folderId.',
+        }
+      )
+    );
+
+    const result = await handleMoveEmails({
+      emailIds: 'msg-1,msg-2',
+      targetFolder: 'Delete',
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('Old/Delete');
+    expect(result.content[0].text).toContain(
+      '\n\nNext step: Disambiguate with one of the folder paths above'
+    );
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
   it('should handle partial failures', async () => {
     resolveFolder.mockResolvedValue({
       id: 'target-id',
@@ -365,7 +487,14 @@ describe('handleMoveEmails', () => {
     });
     callGraphAPI
       .mockResolvedValueOnce({}) // First email succeeds
-      .mockRejectedValueOnce(new Error('Move failed')); // Second fails
+      .mockRejectedValueOnce(
+        Object.assign(
+          new Error(
+            'API call failed with status 404: {"error":{"code":"ErrorItemNotFound","message":"secret body text"}}'
+          ),
+          { status: 404, graphCode: 'ErrorItemNotFound' }
+        )
+      ); // Second fails
 
     const result = await handleMoveEmails({
       emailIds: 'msg-1,msg-2',
@@ -374,6 +503,11 @@ describe('handleMoveEmails', () => {
 
     expect(result.content[0].text).toContain('Successfully moved 1');
     expect(result.content[0].text).toContain('Failed to move 1');
+    // Per message: status and code only (#408), numbered by its place in
+    // `emailIds`: the second email failed (P6).
+    expect(result.content[0].text).toContain('Email 2: 404 ErrorItemNotFound');
+    expect(result.content[0].text).not.toContain('Email 1:');
+    expect(JSON.stringify(result)).not.toContain('secret body text');
   });
 
   it('should surface the NEW message ID returned by the move', async () => {
@@ -494,13 +628,14 @@ describe('handleGetFolderStats', () => {
       name: 'Triage/Delete',
       id: '',
       mailbox: null,
+      params: { path: 'folder', id: 'folderId' },
     });
     expect(result._meta.folderId).toBe('nested-id');
   });
 
   it('should handle folder not found', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "NonExistent" not found. Use `folders` action=list ...')
+      ownError('Folder "NonExistent" not found. Use `folders` action=list ...')
     );
 
     const result = await handleGetFolderStats({ folder: 'NonExistent' });
@@ -545,13 +680,21 @@ describe('handleGetFolderStats', () => {
       path: 'Inbox',
       parentId: null,
     });
-    callGraphAPI.mockRejectedValueOnce(new Error('Stats failed'));
+    callGraphAPI.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetFolderStats({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting folder stats: Stats failed'
+    expect(result.content[0].text).toMatch(
+      /^Error getting folder stats \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -609,7 +752,7 @@ describe('handleDeleteFolder', () => {
 
   it('surfaces a resolver not-found error', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "Ghost" not found. Use `folders` action=list ...')
+      ownError('Folder "Ghost" not found. Use `folders` action=list ...')
     );
 
     const result = await handleDeleteFolder({ folderName: 'Ghost' });

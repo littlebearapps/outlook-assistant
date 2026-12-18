@@ -3,17 +3,33 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit, formatRuleDryRunPreview } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  formatRuleDryRunPreview,
+} = require('../utils/safety');
 const { getInboxRules } = require('./list');
 const {
   buildConditions,
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  checkRuleValues,
+  ruleFolderNextStep,
   hasAnyCondition,
   hasAnyAction,
 } = require('./rule-builder');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 on a rule write: Graph refused the rule's shape (#408). */
+const RULE_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
+const {
+  readBackSequence,
+  describeSequence,
+  DRY_RUN_SEQUENCE_NOTE,
+} = require('./sequence');
 
 /**
  * Create rule handler
@@ -38,6 +54,12 @@ async function handleCreateRule(args) {
     );
   }
 
+  // A condition, exception or action that parsed to nothing refuses the
+  // rule, dry runs included: it would be saved matching more mail (or all
+  // of it), or not doing what was asked (#423).
+  const conditionError = checkRuleValues(args, { dryRun });
+  if (conditionError) return conditionError;
+
   if (!hasAnyAction(args)) {
     return toolError(
       'At least one action is required. Available actions: moveToFolder, copyToFolder, markAsRead, markImportance, forwardTo, redirectTo, assignCategories, stopProcessingRules, deleteMessage.'
@@ -48,25 +70,45 @@ async function handleCreateRule(args) {
   const recipientError = checkRuleRecipients(args, { dryRun });
   if (recipientError) return recipientError;
 
+  // A blocked or used-up limit refuses before any Graph read (#376); dry
+  // runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('manage-rules');
+    if (limitError) return limitError;
+  }
+
   try {
     const accessToken = await ensureAuthenticated();
 
     // Build rule components
     const { conditions, warnings: condWarnings } = buildConditions(args);
-    const { actions, warnings: actWarnings } = await buildActions(
-      args,
-      accessToken
-    );
+    // Last line of defence, before any Graph request: never send a rule
+    // with no conditions (#423). checkRuleValues refuses every known case.
+    if (Object.keys(conditions).length === 0) {
+      return toolError(
+        `${dryRun ? 'DRY RUN — rule would be refused' : 'Rule refused'}: it has no conditions, so it would apply to every incoming message. Nothing was created.`,
+        {
+          nextStep: 'Add at least one condition with a real value, then retry.',
+        }
+      );
+    }
+    const {
+      actions,
+      warnings: actWarnings,
+      folderErrors,
+      failedFolderParams,
+    } = await buildActions(args, accessToken);
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
 
     const allWarnings = [...condWarnings, ...actWarnings, ...excWarnings];
 
     // Check for fatal warnings (folder not found = no valid action)
-    const folderNotFound = actWarnings.some((w) => w.includes('not found'));
-    if (folderNotFound && Object.keys(actions).length === 0) {
-      return toolError(
-        actWarnings.filter((w) => w.includes('not found')).join('\n')
-      );
+    // Decided by the folders that failed, never by warning text: a 400
+    // reads "isn't a valid folder ID", not "not found" (P5 review).
+    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
+      return toolError(folderErrors.join('\n'), {
+        nextStep: ruleFolderNextStep(failedFolderParams),
+      });
     }
 
     // Determine sequence
@@ -105,9 +147,8 @@ async function handleCreateRule(args) {
     if (dryRun) {
       const preview = formatRuleDryRunPreview(rule);
       let text = `Rule preview (not created):\n\n${preview}`;
-      if (allWarnings.length > 0) {
-        text += `\n\nWarnings:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
-      }
+      const notes = [...allWarnings, DRY_RUN_SEQUENCE_NOTE];
+      text += `\n\nWarnings:\n${notes.map((w) => `- ${w}`).join('\n')}`;
       return {
         content: [{ type: 'text', text }],
       };
@@ -129,7 +170,16 @@ async function handleCreateRule(args) {
       // F-43: include the rule ID. update/delete accept ruleName so this
       // is workable, but ID is more reliable when names contain unicode
       // or duplicates exist.
-      let text = `Successfully created rule "${name}" with sequence ${ruleSequence}.\n\n**ID**: ${response.id}`;
+      // Report what Exchange stored, read back from the rule list, never
+      // the number we asked for (#372). An automatic number isn't quoted.
+      const { number, note } = describeSequence(
+        await readBackSequence(accessToken, response.id, response),
+        sequence ? ruleSequence : undefined
+      );
+      const created = number
+        ? `Successfully created rule "${name}" with sequence ${number}.${note}`
+        : `Successfully created rule "${name}".${note}`;
+      let text = `${created}\n\n**ID**: ${response.id}`;
       if (allWarnings.length > 0) {
         text += `\n\nNotes:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
       }
@@ -147,11 +197,11 @@ async function handleCreateRule(args) {
       "Failed to create rule. The server didn't return a rule ID."
     );
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error creating rule: ${error.message}`);
+    // Status and code only: a 400 body is not echoed (#408).
+    return graphFailureError(error, 'Error creating rule', {
+      refused: 'rule creation',
+      byStatus: { 400: RULE_REFUSED_NEXT_STEP },
+    });
   }
 }
 

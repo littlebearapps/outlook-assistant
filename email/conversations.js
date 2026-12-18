@@ -22,6 +22,7 @@ const {
   OutputPathError,
 } = require('../utils/safe-write');
 const { escapeODataString } = require('../utils/odata-helpers');
+const { readReceivedWindow } = require('../utils/date-filter');
 const {
   formatEmailContent,
   formatEmailsAsCSV,
@@ -29,8 +30,16 @@ const {
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { accessError } = require('../utils/graph-failure');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
+
+/** A 400 on a conversation read: the ID is likely stale or malformed. */
+const CONVERSATION_ID_NEXT_STEP =
+  'Take a current conversation ID from the conversation listing or `read-email`, then retry.';
 // Note: buildFromFilter/buildToFilter from search.js use OData $filter which causes
 // InefficientFilter on personal accounts with $orderby. Client-side filtering used instead.
 
@@ -69,6 +78,10 @@ function sanitizeForFilename(str, maxLength = 50) {
  * @returns {object} - MCP response with conversation list
  */
 async function handleListConversations(args) {
+  // An invalid date must not be ignored: that would widen the listing. (#402)
+  const dates = readReceivedWindow(args);
+  if (dates.error) return dates.error;
+  const { receivedAfter, receivedBefore } = dates.window;
   const folder = args.folder || 'inbox';
   const count = Math.min(args.count || 20, 50);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
@@ -112,21 +125,13 @@ async function handleListConversations(args) {
     if (args.hasAttachments === true) {
       serverFilterConditions.push('hasAttachments eq true');
     }
-    if (args.receivedAfter) {
-      try {
-        const afterDate = new Date(args.receivedAfter).toISOString();
-        serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedAfter) {
+      const afterDate = new Date(receivedAfter).toISOString();
+      serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
     }
-    if (args.receivedBefore) {
-      try {
-        const beforeDate = new Date(args.receivedBefore).toISOString();
-        serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedBefore) {
+      const beforeDate = new Date(receivedBefore).toISOString();
+      serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
     }
 
     if (serverFilterConditions.length > 0) {
@@ -243,12 +248,12 @@ async function handleListConversations(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    const denied = accessError(error, sharedMailbox, 'listing');
-    if (denied) return denied;
-    return toolError(`Error listing conversations: ${error.message}`);
+    // A 404/400 on a folder given as an ID names `folder` (P4).
+    return graphFailureError(error, 'Error listing conversations', {
+      sharedMailbox,
+      refused: 'listing',
+      ...folderIdOptions(looksLikeFolderId(folder), 'folder'),
+    });
   }
 }
 
@@ -425,10 +430,11 @@ async function handleGetConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting conversation: ${error.message}`);
+    return graphFailureError(error, 'Error getting conversation', {
+      sharedMailbox,
+      refused: 'read',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 
@@ -770,10 +776,16 @@ async function handleExportConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return toolError(error.message, { nextStep: error.nextStep });
     }
-    return toolError(`Error exporting conversation: ${error.message}`);
+    // Graph failures by status and code; a file-write failure by its errno
+    // code, without the local path (#408).
+    return graphFailureError(error, 'Error exporting conversation', {
+      sharedMailbox,
+      refused: 'export',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 

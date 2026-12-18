@@ -321,6 +321,36 @@ describe('callGraphAPI', () => {
       expect(error.graphCode).toBe('ErrorAccessDenied');
     });
 
+    it.each([
+      ['a code with spaces and text', 'Access denied for alice@example.com'],
+      ['an over-long code', 'A'.repeat(101)],
+      ['an empty code', ''],
+      ['a code with markup', '<b>Code</b>'],
+    ])(
+      'drops %s from graphCode, which tool errors show (#408)',
+      async (_label, code) => {
+        mockHttpsRequest(400, JSON.stringify({ error: { code } }));
+
+        const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+          (e) => e
+        );
+
+        expect(error.status).toBe(400);
+        expect(error.graphCode).toBeUndefined();
+      }
+    );
+
+    it('keeps a 100-character code with dots, dashes and underscores', async () => {
+      const code = `Error.Item_Not-Found${'x'.repeat(80)}`;
+      mockHttpsRequest(404, JSON.stringify({ error: { code } }));
+
+      const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+        (e) => e
+      );
+
+      expect(error.graphCode).toBe(code);
+    });
+
     it('carries the status with no code when the body is not Graph JSON', async () => {
       mockHttpsRequest(502, '<html>Bad Gateway</html>');
 
@@ -564,6 +594,67 @@ describe('callGraphAPIPaginated', () => {
     const result = await callGraphAPIPaginated('token', 'GET', 'me/messages');
 
     expect(result.value).toEqual([]);
+  });
+
+  it('a later page that fails: the error carries the pages already read (#413 R1)', async () => {
+    jest.spyOn(console, 'error').mockImplementation();
+    let callCount = 0;
+    https.request.mockImplementation((_url, _options, callback) => {
+      const mockReq = new EventEmitter();
+      mockReq.write = jest.fn();
+      mockReq.end = jest.fn();
+      const mockRes = new EventEmitter();
+      mockRes.statusCode = callCount === 0 ? 200 : 500;
+      mockRes.setEncoding = jest.fn();
+      const body =
+        callCount === 0
+          ? {
+              value: [{ id: '1' }, { id: '2' }],
+              '@odata.nextLink':
+                'https://graph.microsoft.com/v1.0/me/messages?$skip=2',
+            }
+          : { error: { code: 'InternalServerError', message: 'x' } };
+      callCount++;
+      process.nextTick(() => {
+        callback(mockRes);
+        mockRes.emit('data', JSON.stringify(body));
+        mockRes.emit('end');
+      });
+      return mockReq;
+    });
+
+    const error = await callGraphAPIPaginated(
+      'token',
+      'GET',
+      'me/messages',
+      { $top: 2 },
+      10
+    ).catch((e) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain('500');
+    expect(error.partial).toEqual({
+      value: [{ id: '1' }, { id: '2' }],
+      pages: 1,
+    });
+    console.error.mockRestore();
+  });
+
+  it('a first page that fails carries no partial read', async () => {
+    jest.spyOn(console, 'error').mockImplementation();
+    mockHttpsRequest(500, {
+      error: { code: 'InternalServerError', message: 'x' },
+    });
+
+    const error = await callGraphAPIPaginated(
+      'token',
+      'GET',
+      'me/messages'
+    ).catch((e) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error.partial).toBeUndefined();
+    console.error.mockRestore();
   });
 
   it('should propagate errors from callGraphAPI', async () => {

@@ -15,7 +15,27 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const {
+  failureDetails,
+  graphFailureError,
+  failureReason,
+} = require('../utils/graph-failure');
+
+/** A 400 or 404 on a draft action: the draft or message ID is stale. */
+const DRAFT_ID_NEXT_STEP =
+  'The draft or message may have been sent, moved or deleted: find a current ID with `search-emails` (folder=drafts for a draft), then retry.';
+
+/**
+ * A non-draft ID given to draft update/send/delete (#416): what to use
+ * instead, by what the caller was after.
+ */
+const NOT_A_DRAFT_NEXT_STEP =
+  'To send a new message, use `send-email`. To reply to or forward this message, run `draft` with action=reply, reply-all or forward and its ID, then use the draft ID that returns. Find other drafts with `search-emails` with folder=drafts.';
+
+/** A draft send may have gone through before a timeout or server error. */
+const DRAFT_SEND_RETRY_NEXT_STEP =
+  'A timeout or server error can come after the draft was sent: check Sent Items (`search-emails` with folder=sent) before retrying.';
 
 /**
  * Format comma-separated email string into Graph API recipient objects
@@ -115,7 +135,16 @@ function formatDraftResponse(draft, actionLabel) {
  * unsent draft. Carries the user-facing message; handleError turns it into
  * a tool error without the generic "Error ..." prefix.
  */
-class DraftGuardError extends Error {}
+class DraftGuardError extends Error {
+  /**
+   * @param {string} message - What was refused, shown as it is
+   * @param {string} nextStep - What to do instead (#416)
+   */
+  constructor(message, nextStep) {
+    super(message);
+    this.nextStep = nextStep;
+  }
+}
 
 /**
  * Refuse to mutate anything that is not an unsent draft. Graph's PATCH,
@@ -141,9 +170,12 @@ async function assertIsDraft(accessToken, id, action, extraFields = []) {
       }
     );
   } catch (error) {
-    if (/status 404\b|ErrorItemNotFound/.test(error.message)) {
+    // By the Graph status and code, never by text in the message (#408).
+    const { status, code } = failureDetails(error);
+    if (status === 404 || code === 'ErrorItemNotFound') {
       throw new DraftGuardError(
-        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong.`
+        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong.`,
+        DRAFT_ID_NEXT_STEP
       );
     }
     throw error;
@@ -152,7 +184,8 @@ async function assertIsDraft(accessToken, id, action, extraFields = []) {
   if (message?.isDraft !== true) {
     const subject = message?.subject ? ` ("${message.subject}")` : '';
     throw new DraftGuardError(
-      `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`
+      `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`,
+      NOT_A_DRAFT_NEXT_STEP
     );
   }
   return message;
@@ -329,6 +362,9 @@ async function handleSendDraft(args) {
     return toolError('Draft ID (id) is required for send.');
   }
 
+  // Only a failure of the send POST itself may have sent the draft; a failed
+  // lookup or check before it gets the ordinary retry step.
+  let sendAttempted = false;
   try {
     const accessToken = await ensureAuthenticated();
     // Fetch the recipients as they are now: the draft may have been edited
@@ -354,6 +390,7 @@ async function handleSendDraft(args) {
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
+    sendAttempted = true;
     await callGraphAPI(accessToken, 'POST', `me/messages/${id}/send`);
     return {
       content: [
@@ -364,7 +401,7 @@ async function handleSendDraft(args) {
       ],
     };
   } catch (error) {
-    return handleError('sending draft', error);
+    return handleError('sending draft', error, { sendAttempted });
   }
 }
 
@@ -502,7 +539,7 @@ async function refuseBlockedReply(accessToken, draft, actionName) {
       'Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.';
   } catch (error) {
     // Unchecked recipients are treated like blocked ones.
-    reason = `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${error.message}).`;
+    reason = `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`;
     nextStep = 'Try the call again.';
   }
 
@@ -510,7 +547,7 @@ async function refuseBlockedReply(accessToken, draft, actionName) {
     await callGraphAPI(accessToken, 'DELETE', `me/messages/${draft.id}`);
   } catch (error) {
     const stillThere = toolError(
-      `${reason} The draft Graph created could not be deleted (${error.message}), so it is still in Drafts with ID \`${draft.id}\`. Do not send it.`,
+      `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in Drafts with ID \`${draft.id}\`. Do not send it.`,
       {
         nextStep: `Delete it with draft action=delete id=${draft.id} (or in Outlook). ${nextStep}`,
       }
@@ -587,20 +624,22 @@ async function handleForwardDraft(args) {
 
 /**
  * Standard error handler
+ * @param {string} actionLabel - What failed, e.g. "sending draft"
+ * @param {unknown} error - The caught failure
+ * @param {{sendAttempted?: boolean}} [options] - sendAttempted: the send POST
+ *   ran, so a timeout or server error may have sent the draft
  */
-function handleError(actionLabel, error) {
+function handleError(actionLabel, error, { sendAttempted = false } = {}) {
   if (error instanceof DraftGuardError) {
-    return {
-      content: [{ type: 'text', text: error.message }],
-      isError: true,
-    };
+    return toolError(error.message, { nextStep: error.nextStep });
   }
 
-  if (error.message === 'Authentication required') {
-    return authRequiredError();
-  }
-
-  return toolError(`Error ${actionLabel}: ${error.message}`);
+  // Status and code only, never the Graph body (#408).
+  return graphFailureError(error, `Error ${actionLabel}`, {
+    refused: 'draft request',
+    byStatus: { 400: DRAFT_ID_NEXT_STEP, 404: DRAFT_ID_NEXT_STEP },
+    ...(sendAttempted && { uncertainNextStep: DRAFT_SEND_RETRY_NEXT_STEP }),
+  });
 }
 
 module.exports = handleDraft;

@@ -54,6 +54,26 @@ afterEach(() => {
   console.error.mockRestore();
 });
 
+describe('date-filter validation', () => {
+  test.each([
+    ['receivedAfter', 'not-a-date'],
+    ['receivedBefore', 'not-a-date'],
+    ['receivedAfter', '2026-13-01'],
+    ['receivedBefore', '2026-02-30T25:00:00Z'],
+  ])('rejects invalid %s before reading the mailbox', async (field, value) => {
+    const result = await handleSearchEmails({
+      query: 'confidential',
+      receivedAfter: '2026-01-01',
+      [field]: value,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(field);
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(resolveFolderPath).not.toHaveBeenCalled();
+    expect(callGraphAPIPaginated).not.toHaveBeenCalled();
+  });
+});
+
 // ──────────────────────────────────────────────────
 // classifyEmailFilter
 // ──────────────────────────────────────────────────
@@ -72,6 +92,39 @@ describe('classifyEmailFilter', () => {
 
   test('should classify plain name', () => {
     expect(classifyEmailFilter('John')).toBe('name');
+  });
+
+  // A domain is hostname-shaped; anything else with a dot is a name (N1).
+  test.each([
+    ['example.com', 'domain'],
+    ['@example.com', 'domain'],
+    ['mail.example-corp.com.au', 'domain'],
+    ['@examplecorp', 'domain'], // a leading @ says domain, as before
+    ['Booking.com', 'domain'],
+    ['bob@x.com', 'email'],
+    ['BOB@X.COM', 'email'],
+    ['J. Smith', 'name'],
+    ['M.J. Watson', 'name'],
+    ['Acme Co.', 'name'],
+    ['Acme Co', 'name'],
+    ['Hotel Sol via Booking.com', 'name'],
+    ['example.com.', 'name'],
+    ['José.García', 'domain'], // hostname-shaped, so the `to` name test keeps it
+    ['münchen.de', 'domain'],
+    ['@münchen.de', 'domain'],
+    ['@my_host.example.com', 'domain'],
+    ["@d'angelo.com", 'domain'], // any `@` prefix, as v3.14.2
+    // Whatever follows a leading `@`, as v3.14.2: the address is searched
+    // for the rest, so "@<address>" finds that sender (#413 O1).
+    ['@alice@example.com', 'domain'],
+    ['@@example.com', 'domain'],
+    ['@', 'domain'],
+    ['@ Acme', 'domain'],
+    ['@example.com ', 'domain'],
+    ['Bob <bob@x.com>', 'name'],
+    ['examplecorp', 'name'],
+  ])('%s is a %s', (value, type) => {
+    expect(classifyEmailFilter(value)).toBe(type);
   });
 });
 
@@ -110,9 +163,12 @@ describe('buildFromFilter', () => {
     );
   });
 
-  test('should escape single quotes in a domain', () => {
+  // A quote is not hostname-shaped, so the value is a name (N1).
+  test('should escape single quotes in a dotted value', () => {
     const filter = buildFromFilter("d'angelo.com");
-    expect(filter).toBe("contains(from/emailAddress/address, 'd''angelo.com')");
+    expect(filter).toBe(
+      "(contains(from/emailAddress/name, 'd''angelo.com') or contains(from/emailAddress/address, 'd''angelo.com'))"
+    );
   });
 
   test('should neutralise an OData injection attempt', () => {
@@ -168,10 +224,11 @@ describe('buildToFilter', () => {
     );
   });
 
-  test('should escape single quotes in a domain', () => {
+  // A quote is not hostname-shaped, so the value is a name (N1).
+  test('should escape single quotes in a dotted value', () => {
     const filter = buildToFilter("d'angelo.com");
     expect(filter).toBe(
-      "toRecipients/any(r: contains(r/emailAddress/address, 'd''angelo.com'))"
+      "toRecipients/any(r: contains(r/emailAddress/name, 'd''angelo.com') or contains(r/emailAddress/address, 'd''angelo.com'))"
     );
   });
 
@@ -241,6 +298,52 @@ describe('filterToClientSide', () => {
   test('should return empty array when no match', () => {
     const result = filterToClientSide(messages, 'nonexistent@nowhere.com');
     expect(result).toHaveLength(0);
+  });
+
+  // As permissive as buildToFilter, never narrower (wave N review).
+  test('an @domain matches a subdomain address, as Graph does', () => {
+    const sub = [
+      mockEmail({
+        id: 's',
+        toRecipients: [
+          { emailAddress: { name: 'A', address: 'alice@mail.example.com' } },
+        ],
+      }),
+    ];
+    expect(filterToClientSide(sub, '@example.com')).toHaveLength(1);
+    expect(filterToClientSide(sub, 'example.com')).toHaveLength(1);
+    expect(
+      filterToClientSide(messages, '@bristax.com.au').map((m) => m.id)
+    ).toEqual(['1', '3']);
+  });
+
+  // On a personal account the local match alone decides `to`, so it is never
+  // narrower than v3.14.2's (a substring of the address or the name) (N1).
+  test('a domain also matches a display name containing it, as v3.14.2 did', () => {
+    const named = [
+      mockEmail({
+        id: 'n',
+        toRecipients: [
+          { emailAddress: { name: 'team example.com', address: 'x@y.org' } },
+        ],
+      }),
+    ];
+    expect(filterToClientSide(named, 'example.com')).toHaveLength(1);
+  });
+
+  test('an address is a substring of the address or name, as v3.14.2 did', () => {
+    expect(
+      filterToClientSide(messages, 'blake@bristax.com.au').map((m) => m.id)
+    ).toEqual(['1']);
+  });
+
+  test('a name matches the display name or the address', () => {
+    expect(filterToClientSide(messages, 'charlie').map((m) => m.id)).toEqual([
+      '3',
+    ]);
+    expect(filterToClientSide(messages, 'Blake').map((m) => m.id)).toEqual([
+      '1',
+    ]);
   });
 });
 
@@ -505,10 +608,10 @@ describe('handleSearchEmails — kqlQuery silent-drop prevention (#169)', () => 
       kqlQuery: 'badly-formed:::query',
     });
 
-    expect(result._meta.returned).toBe(0);
-    // Final strategy should be the raw-kql-error marker, not a
-    // misleading "combined-search" line.
-    expect(result._meta.searchMetadata.finalStrategy).toBe('raw-kql-error');
+    // Its only request failed, so it is an error (#413), and nothing fell
+    // through to a broader search.
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Couldn't search the mailbox");
     expect(callGraphAPIPaginated).toHaveBeenCalledTimes(1);
   });
 });
@@ -1284,6 +1387,144 @@ describe('filterFromClientSide', () => {
   });
 });
 
+// ──────────────────────────────────────────────────
+// Local `to` / `from` matching by value class (#413 ninth pass, N1)
+// ──────────────────────────────────────────────────
+describe('local to/from matching: every value class, never narrower than v3.14.2', () => {
+  // One person per message, as both the sender and the only recipient.
+  const PEOPLE = [
+    ['bob', 'Bob Jones', 'bob@x.com'],
+    ['bbob', 'Bobby B', 'bbob@x.com'],
+    ['sub', 'Alice', 'alice@mail.example.com'],
+    ['team', 'Team example.com', 'x@y.org'],
+    ['initial', 'J. Smith', 'jsmith@corp.com'],
+    ['initials', 'M.J. Watson', 'mj@w.org'],
+    ['co', 'Acme Co.', 'hello@acme-mail.net'],
+    ['via', 'Hotel Sol via Booking.com', 'noreply@guest.example.net'],
+    ['uni', 'José García', 'jose@uni.es'],
+    ['mu', 'Müller', 'x@mail.münchen.de'],
+    ['us', 'Underscore', 'y@my_host.example.com'],
+    ['da', "D'Angelo", "z@d'angelo.com"],
+  ];
+  const rows = PEOPLE.map(([id, name, address]) =>
+    mockEmail({
+      id,
+      from: { emailAddress: { name, address } },
+      toRecipients: [{ emailAddress: { name, address } }],
+    })
+  );
+  const ids = (list) => list.map((m) => m.id);
+
+  // v3.14.2's matchers, verbatim in effect: `to` a substring of either field;
+  // `from` by the old classification (any dot without @ was a domain).
+  const v3142Class = (v) => {
+    if (v.startsWith('@') || (!v.includes('@') && v.includes('.'))) {
+      return 'domain';
+    }
+    return v.includes('@') ? 'email' : 'name';
+  };
+  const v3142To = (list, v) =>
+    list.filter((m) =>
+      m.toRecipients.some((r) =>
+        `${r.emailAddress.address}\u0000${r.emailAddress.name}`
+          .toLowerCase()
+          .includes(v.toLowerCase())
+      )
+    );
+  const v3142From = (list, v) => {
+    const t = v3142Class(v);
+    const lower = v.toLowerCase();
+    return list.filter((m) => {
+      const addr = m.from.emailAddress.address.toLowerCase();
+      const name = m.from.emailAddress.name.toLowerCase();
+      if (t === 'domain') {
+        return addr.includes(lower.startsWith('@') ? lower.slice(1) : lower);
+      }
+      if (t === 'email') return addr === lower;
+      return name.includes(lower) || addr.includes(lower);
+    });
+  };
+
+  test.each([
+    // [class, value, to ids, from ids]
+    ['full address', 'bob@x.com', ['bob', 'bbob'], ['bob']],
+    ['mixed-case address', 'BOB@X.COM', ['bob', 'bbob'], ['bob']],
+    ['@domain', '@example.com', ['sub', 'us'], ['sub', 'us']],
+    ['bare domain', 'example.com', ['sub', 'team', 'us'], ['sub', 'us']],
+    ['unicode @domain', '@münchen.de', ['mu'], ['mu']],
+    ['unicode bare domain', 'münchen.de', ['mu'], ['mu']],
+    ['@domain with _', '@my_host.example.com', ['us'], ['us']],
+    ["@domain with '", "@d'angelo.com", ['da'], ['da']],
+    ['subdomain recipient', 'mail.example.com', ['sub'], ['sub']],
+    ['name with an initial', 'J. Smith', ['initial'], ['initial']],
+    ['dotted initials', 'M.J. Watson', ['initials'], ['initials']],
+    ['"Co."', 'Acme Co.', ['co'], ['co']],
+    ['name with spaces', 'Sol via Booking.com', ['via'], ['via']],
+    ['hostname-shaped name', 'Booking.com', ['via'], []],
+    ['local part', 'jsmith', ['initial'], ['initial']],
+    ['plain name', 'smith', ['initial'], ['initial']],
+    ['unicode name', 'josé garcía', ['uni'], ['uni']],
+    // `to` as v3.14.2 (a substring of either field) plus the address without
+    // the `@`; `from` as v3.14.2, the address without the `@` (#413 O1).
+    ['@ + full address', '@bob@x.com', ['bob', 'bbob'], ['bob', 'bbob']],
+  ])('%s (%s)', (_class, value, to, from) => {
+    expect(ids(filterToClientSide(rows, value))).toEqual(to);
+    expect(ids(filterFromClientSide(rows, value))).toEqual(from);
+  });
+
+  // The server-side filters give the same domain match (wave O review).
+  test.each([
+    ['@münchen.de', 'münchen.de'],
+    ['münchen.de', 'münchen.de'],
+    ['@my_host.example.com', 'my_host.example.com'],
+    ["@d'angelo.com", "d''angelo.com"],
+    ['@bob@x.com', 'bob@x.com'], // #413 O1
+    ['@@x.com', '@x.com'],
+  ])('%s is a domain server-side too', (value, needle) => {
+    expect(buildFromFilter(value)).toBe(
+      `contains(from/emailAddress/address, '${needle}')`
+    );
+    expect(buildToFilter(value)).toBe(
+      `toRecipients/any(r: contains(r/emailAddress/address, '${needle}'))`
+    );
+  });
+
+  test.each(
+    [
+      'bob@x.com',
+      'BOB@X.COM',
+      '@x.com',
+      'x.com',
+      '@example.com',
+      'example.com',
+      'J. Smith',
+      'j. smith',
+      'M.J.',
+      'Acme Co.',
+      'Co.',
+      'Booking.com',
+      'via Booking.com',
+      'jsmith',
+      'Smith',
+      'José',
+      '@examplecorp',
+      'Bob <bob@x.com>',
+      'example.com.',
+      '@münchen.de',
+      'münchen.de',
+      '@my_host.example.com',
+      "@d'angelo.com",
+    ].map((v) => [v])
+  )('%s finds everything v3.14.2 found', (value) => {
+    const toNow = ids(filterToClientSide(rows, value));
+    const fromNow = ids(filterFromClientSide(rows, value));
+    for (const id of ids(v3142To(rows, value))) expect(toNow).toContain(id);
+    for (const id of ids(v3142From(rows, value))) {
+      expect(fromNow).toContain(id);
+    }
+  });
+});
+
 describe('filterSubjectClientSide', () => {
   const messages = [
     mockEmail({ id: 'a', subject: 'Your Order Confirmation' }),
@@ -1510,9 +1751,13 @@ describe('handleSearchEmails — field-scoped searchExpression (#217)', () => {
       searchExpression: 'invoice OR receipt',
     });
 
+    // Its only request failed (a 400 Graph gave no recognised reason for),
+    // so it is an error (#413).
     expect(callGraphAPIPaginated).toHaveBeenCalledTimes(1);
-    expect(result._meta.searchMetadata.finalStrategy).toBe('raw-kql-error');
-    expect(result._meta.returned).toBe(0);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      "Couldn't search the mailbox: no request to Microsoft Graph succeeded (400)."
+    );
   });
 
   test('should surface the original error when the translated retry finds nothing', async () => {
@@ -4262,8 +4507,6 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
   test.each([
     [{}, BETWEEN],
     [{ receivedAfter: '2021-01-01' }, BETWEEN],
-    [{ receivedBefore: '2022-01-01' }, BETWEEN],
-    [{ receivedAfter: '2021-01-01', receivedBefore: '2022-01-01' }, BETWEEN],
   ])(
     'no match with window %j: both ends were read, so it says %s',
     async (window, advice) => {
@@ -4282,6 +4525,37 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
       expect(text).toContain('the newest and the oldest');
       expect(text).toContain(advice);
       expect(text).not.toContain('narrow with `receivedAfter`');
+    }
+  );
+
+  // A window before the 600 recent messages holds only the 62 invoices: the
+  // `to` scan reads all of them, which settles it (eighth live pass, S1).
+  test.each([
+    [{ receivedBefore: '2022-01-01' }, 62],
+    [{ receivedAfter: '2021-01-01', receivedBefore: '2022-01-01' }, 62],
+  ])(
+    'no match with window %j: the scan read the whole window, so it says none matched',
+    async (window, n) => {
+      mockPersonalMailbox(buildMailbox());
+
+      const result = await handleSearchEmails({
+        subject: 'invoice',
+        to: 'nobody-at-all',
+        searchAllFolders: true,
+        count: 25,
+        ...window,
+      });
+
+      const text = result.content[0].text;
+      expect(result._meta.returned).toBe(0);
+      expect(text).toContain(
+        'All folders were searched and every message in the date window was checked, so no message in that window matches these filters'
+      );
+      expect(text).toContain(
+        `all ${n} messages in the date window were checked, and none matched`
+      );
+      expect(text).not.toContain('the newest and the oldest');
+      expect(text).not.toContain('may still exist');
     }
   );
 
@@ -4306,7 +4580,7 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
 
       const text = result.content[0].text;
       expect(result._meta.returned).toBe(0);
-      expect(text).toContain('hitting the 500 scan limit');
+      expect(text).toContain('the scan stopped at its limit of 500');
       expect(text).toContain(advice);
       expect(text).not.toContain('narrow with `receivedAfter`');
     }
@@ -4353,10 +4627,11 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     const text = result.content[0].text;
     expect(result._meta.returned).toBe(0);
     expect(text).not.toContain(DEFINITIVE);
-    expect(text).toContain('so a match may still exist');
-    expect(text).toContain(
-      'A request to Microsoft Graph failed (502 UnknownError)'
+    // The lead says it; no scope line repeats it as a filter limit.
+    expect(text).toMatch(
+      /^Search incomplete: a request to Microsoft Graph failed \(502 UnknownError\), so an email matching your filters may exist/
     );
+    expect(text).not.toContain('some filters could only be checked');
     expect(result._meta.searchMetadata.incomplete).toBe(true);
   });
 
@@ -4372,27 +4647,55 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
       'an unreadable response',
       'Error parsing API response: Unexpected end of JSON input',
     ],
-  ])('%s on a server-side step softens the wording', async (_name, message) => {
-    callGraphAPIPaginated.mockRejectedValue(new Error(message));
+  ])(
+    '%s on every step is an error, not an empty result (#413)',
+    async (_name, message) => {
+      callGraphAPIPaginated.mockRejectedValue(new Error(message));
+
+      const result = await handleSearchEmails({
+        subject: 'zzzqqq',
+        searchAllFolders: true,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Couldn't search the mailbox");
+      expect(result.content[0].text).not.toContain(DEFINITIVE);
+      expect(result.content[0].text).not.toContain('No emails found');
+    }
+  );
+
+  test('a failed server-side step softens the wording when a later one answers', async () => {
+    // A failure before any answer stops the ladder (#419), so one answers first.
+    callGraphAPIPaginated
+      .mockResolvedValueOnce({ value: [] })
+      .mockRejectedValueOnce(new Error('API call failed with status 503: x'))
+      .mockResolvedValue({ value: [] });
 
     const result = await handleSearchEmails({
+      from: 'john',
       subject: 'zzzqqq',
       searchAllFolders: true,
     });
 
+    expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(0);
     expect(result.content[0].text).not.toContain(DEFINITIVE);
-    expect(result.content[0].text).toContain('so a match may still exist');
+    expect(result.content[0].text).toContain(
+      'so an email matching your filters may exist that was not checked'
+    );
   });
 
   test('results from a fallback after a failed step are marked incomplete', async () => {
-    callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) =>
-      params.$search
-        ? transient()
-        : Promise.resolve({
-            value: [mockEmail({ id: 's1', subject: 'Invoice' })],
-          })
-    );
+    // `$search` answers with nothing, the subject filter fails, the local
+    // scan finds the message. (A failure before any answer would stop the
+    // ladder, #419.)
+    callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
+      if (params.$search) return Promise.resolve({ value: [] });
+      if (params.$filter) return transient();
+      return Promise.resolve({
+        value: [mockEmail({ id: 's1', subject: 'Invoice' })],
+      });
+    });
 
     const result = await handleSearchEmails({
       query: 'invoice',
@@ -4400,7 +4703,7 @@ describe('handleSearchEmails — a failed request is not proof of absence (N2)',
     });
 
     expect(result._meta.returned).toBe(1);
-    expect(result._meta.searchMetadata.finalStrategy).toBe('single-term-query');
+    expect(result._meta.searchMetadata.finalStrategy).toBe('client-side-query');
     expect(result._meta.searchMetadata.incomplete).toBe(true);
     expect(result._meta.searchMetadata.partialCoverage).toBe(true);
     expect(result.content[0].text).toContain(
@@ -4469,11 +4772,19 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   const isLambda = (p) => (p.$filter || '').includes('toRecipients/any(');
   const isScan = (p) =>
     p.$orderby && !/contains\(|from\//.test(p.$filter || '');
+  // A scan that reads its limit and matches nothing, so the subject step
+  // still runs (an empty scan would be an empty mailbox).
+  const scanMiss = () =>
+    Promise.resolve({
+      value: Array.from({ length: 500 }, (_, i) =>
+        row(`news-${i}`, at(2026, 6, 1), 'me@example.com', 'Newsletter')
+      ),
+    });
 
   test('a match on the newest page and one on the oldest page both come back, flagged partial', async () => {
     callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
       if (isLambda(params)) return lambdaRejected();
-      if (isScan(params)) return Promise.resolve({ value: [] });
+      if (isScan(params)) return scanMiss();
       return Promise.resolve(
         params.$orderby && !/ asc$/.test(params.$orderby)
           ? {
@@ -4512,7 +4823,7 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   test('a page that was the whole answer is not read twice', async () => {
     callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) => {
       if (isLambda(params)) return lambdaRejected();
-      if (isScan(params)) return Promise.resolve({ value: [] });
+      if (isScan(params)) return scanMiss();
       return Promise.resolve({
         value: [row('only', at(2026, 5, 1), 'a@empresio.example')],
       });

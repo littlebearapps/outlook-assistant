@@ -118,7 +118,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
-| `manage-contact` | Full CRUD: `list` (default), `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed) |
+| `manage-contact` | Full CRUD: `list` (default), `list-folders`, `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `folder` (list: contact folder ID from `list-folders`) or `folderName` (list: exact folder name, any case; a shared name is refused with the IDs), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed). `list-folders` shows each folder's name, ID and parent path, 5 levels deep |
 | `search-people` | Relevance-based search (People API) | read-only | `query`, `count` |
 
 ## Categories (3 tools)
@@ -126,7 +126,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
 | `manage-category` | CRUD: `list` (default), `create`, `update`/`set` (deprecated alias; the result says so), `delete` | **destructive** (`delete`) | `action`, `displayName`, `color`, `id` (or deprecated alias `categoryId`) |
-| `apply-category` | Apply/add/remove categories on messages (`messageIds`: one request per message). With `sharedMailbox`, category names must already exist in that mailbox's master list (`manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
+| `apply-category` | Apply/add/remove categories on messages (`messageIds`: one request per message). Any name is applied; names missing from the mailbox's master list are noted (shown without a colour; `manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
 | `manage-focused-inbox` | Focused Inbox overrides: `list` (default), `set`, `delete` | **destructive** (`delete`) | `action`, `emailAddress`, `name`, `classifyAs`, `outputVerbosity` |
 
 ### Category colours

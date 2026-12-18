@@ -14,7 +14,8 @@ const {
 const { getEmailFields } = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { failureDetails, graphFailureError } = require('../utils/graph-failure');
 
 /**
  * Extract the mailbox segment (`me` or `users/{address}`) from a delta/
@@ -148,6 +149,15 @@ function changedFields(email) {
   return fields.length > 0 ? fields.join(', ') : 'properties not returned';
 }
 
+// Graph reports a message moved to another folder the same way as a deleted
+// one (`@removed`), so the label can't say which (#376).
+const REMOVED_LABEL = 'Removed from this folder (moved or deleted)';
+
+// After the first sync Graph doesn't say whether an item is new or changed,
+// so both count as `updated` (#376).
+const UPDATED_NOTE =
+  'New and changed messages both count as Created/Updated (`_meta.changesSummary.updated`): Graph does not say which.';
+
 const PARTIAL_NOTE =
   'Graph returns only the changed properties of an updated message, so items marked `changed:` have no subject or sender here; read one by ID for the rest.';
 
@@ -222,8 +232,8 @@ async function handleListEmailsDelta(args) {
       const resolved = await resolveFolder(
         accessToken,
         looksLikeFolderId(folder)
-          ? { id: folder, mailbox: sharedMailbox }
-          : { name: folder, mailbox: sharedMailbox }
+          ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
+          : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
       endpoint = `${prefix}/mailFolders/${resolved.id}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.
@@ -311,7 +321,7 @@ async function handleListEmailsDelta(args) {
         }
       }
       if (removed.length > 0) {
-        resultText += `\n**Removed (${removed.length})**: `;
+        resultText += `\n**${REMOVED_LABEL}** (${removed.length}): `;
         resultText += removed.map((e) => `\`${e.id}\``).join(', ');
         resultText += '\n';
       }
@@ -333,11 +343,14 @@ async function handleListEmailsDelta(args) {
       resultText += `|-------------|-------|\n`;
       if (!isInitialSync) {
         resultText += `| Created/Updated | ${changesSummary.updated} |\n`;
-        resultText += `| Deleted | ${changesSummary.deleted} |\n`;
+        resultText += `| Removed (moved or deleted) | ${changesSummary.deleted} |\n`;
       } else {
         resultText += `| Synced | ${changesSummary.created} |\n`;
       }
       resultText += `| Total | ${processedEmails.length} |\n`;
+      if (!isInitialSync && changesSummary.updated > 0) {
+        resultText += `\n${UPDATED_NOTE}\n`;
+      }
 
       // Emails list (non-deleted only)
       const activeEmails = processedEmails.filter(
@@ -366,10 +379,10 @@ async function handleListEmailsDelta(args) {
         resultText += `\n${PARTIAL_NOTE}\n`;
       }
 
-      // Deleted items
+      // Removed items (moved out of the folder or deleted)
       const deletedEmails = processedEmails.filter((e) => e.removed);
       if (deletedEmails.length > 0) {
-        resultText += `\n### Deleted Items (${deletedEmails.length})\n\n`;
+        resultText += `\n### ${REMOVED_LABEL}: ${deletedEmails.length}\n\n`;
         for (const del of deletedEmails.slice(0, 10)) {
           resultText += `- ID: \`${del.id}\`\n`;
         }
@@ -418,21 +431,22 @@ async function handleListEmailsDelta(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    // Handle expired delta token
-    if (
-      error.message.includes('410') ||
-      error.message.includes('resyncRequired')
-    ) {
+    // Expired delta token, by the Graph status or code, never by text that
+    // happens to contain "410" (#341, #408). The body is never shown.
+    const { status, code } = failureDetails(error);
+    if (status === 410 || /^(resyncRequired|SyncStateNotFound)$/i.test(code)) {
       return toolError(
-        `## Delta Token Expired\n\nThe provided delta token has expired. Please start a new initial sync by calling without a deltaToken.\n\n**Error:** ${error.message}`
+        `## Delta Token Expired\n\nThe provided delta token has expired (${status || code}).`,
+        {
+          nextStep: 'Start a new initial sync by calling without a deltaToken.',
+        }
       );
     }
 
-    return toolError(`Delta sync failed: ${error.message}`);
+    return graphFailureError(error, 'Delta sync failed', {
+      sharedMailbox,
+      refused: 'sync',
+    });
   }
 }
 

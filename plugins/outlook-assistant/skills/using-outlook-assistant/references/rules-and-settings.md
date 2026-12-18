@@ -21,9 +21,11 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 - Rules apply to the signed-in user's own inbox.
 - Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview.
 - `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did. If it says it couldn't list the rules afterwards, run action=`list` and tell the user the order.
-- On `update`, passing any condition replaces all conditions, and passing any action replaces all actions. They are not merged. Run `list` with `includeDetails: true` first, then pass the complete set you want.
+- On `update`, passing any condition replaces all conditions, passing any action replaces all actions, and passing any `except*` value replaces all exceptions. They are not merged. Run `list` with `includeDetails: true` first, then pass the complete set you want.
+- A condition, exception or action given with no usable value (an empty list such as `","`) refuses the whole `create` or `update`, dry runs included. Fix the value or leave the parameter out; a rule is never saved without it.
 - `deleteMessage: true` moves matches to Deleted Items. There is no permanent-delete action.
 - Lower `sequence` runs first. `stopProcessingRules: true` stops later rules from running on that message.
+- Exchange decides the stored `sequence` and may renumber rules, so the number in a preview is only the one requested. After `create`, `update` or `reorder`, tell the user the sequence the result reports as stored. If it says it couldn't confirm the number, don't quote the requested one as fact.
 - Changes may count towards a per-session cap. A `Rate limit reached` refusal is final until the server restarts. A limit of 0 (`manage-rules is blocked`) means rule changes are switched off.
 
 ### Forwarding and redirecting

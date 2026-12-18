@@ -66,7 +66,7 @@ Outlook Assistant connects AI assistants to your Microsoft Outlook account throu
 |--------|------:|-----------------|
 | **Email** | 8 | `search-emails` (list/search/delta/conversations), `read-email` (content + forensic headers), `send-email` (with dry-run + mail tips), `draft` (create/update/send/delete/reply/reply-all/forward), `update-email` (read status, flags), `attachments`, `export`, `get-mail-tips` |
 | **Calendar** | 3 | `list-events` (upcoming by default; `startAfter`/`startBefore`/`subject` filters), `create-event`, `manage-event` (update/decline/cancel/delete) |
-| **Contacts** | 2 | `manage-contact` (list/search/get/create/update/delete), `search-people` |
+| **Contacts** | 2 | `manage-contact` (list/list-folders/search/get/create/update/delete; `list` takes a folder by ID or `folderName`), `search-people` |
 | **Categories** | 3 | `manage-category` (CRUD), `apply-category`, `manage-focused-inbox` |
 | **Settings** | 1 | `mailbox-settings` (get/set auto-replies/set working hours) |
 | **Folder** | 1 | `folders` (list/create/move/stats/delete) — nested folders addressable by path (`Parent/Child`) or ID |
@@ -182,7 +182,7 @@ npx @littlebearapps/outlook-assistant
 To check which version you have, or to see the available options:
 
 ```bash
-outlook-assistant --version     # prints e.g. 3.14.2
+outlook-assistant --version     # prints e.g. 3.14.3
 outlook-assistant --help        # usage, options and key environment variables
 ```
 
@@ -622,7 +622,7 @@ USE_TEST_MODE=true npm start
 | [Supported Clients](docs/how-to/getting-started/supported-clients.md) | Install per client, what the skill and safety hook do in each, and known limits |
 | [Azure Setup Guide](docs/guides/azure-setup.md) | Azure account creation, app registration, permissions, and secrets |
 | [How-To Guides](docs/how-to/index.md) | 30 practical guides for email, calendar, contacts, and settings |
-| [Roadmap](ROADMAP.md) | Active milestones (v3.14.2, v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
+| [Roadmap](ROADMAP.md) | Active milestones (v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
 | [Troubleshooting](docs/troubleshooting.md) | Known errors and fixes, including auth, search, export and shared mailboxes |
 | [FAQ](docs/faq/faq.md) | Install, accounts, permissions, tokens, updates, uninstall |
 | [Tools Reference](docs/quickrefs/tools-reference.md) | All 22 tools with parameters |

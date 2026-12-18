@@ -13,9 +13,17 @@ const { log } = require('./logger');
 const FIELD_PRESETS = {
   /**
    * Minimal fields for listing/scanning emails
-   * Use case: Quick folder scan, batch operations needing just IDs
+   * Use case: Quick folder scan, batch operations needing just IDs.
+   * `hasAttachments` drives the 📎 marker at standard verbosity. (#367)
    */
-  list: ['id', 'subject', 'from', 'receivedDateTime', 'isRead'],
+  list: [
+    'id',
+    'subject',
+    'from',
+    'receivedDateTime',
+    'isRead',
+    'hasAttachments',
+  ],
 
   /**
    * Minimal fields for reading a single email
@@ -148,7 +156,8 @@ const FIELD_PRESETS = {
 
   /**
    * Delta query fields (for incremental sync)
-   * Use case: Tracking changes in folder
+   * Use case: Tracking changes in folder.
+   * `hasAttachments` drives the 📎 marker at standard verbosity. (#367)
    */
   delta: [
     'id',
@@ -156,6 +165,7 @@ const FIELD_PRESETS = {
     'from',
     'receivedDateTime',
     'isRead',
+    'hasAttachments',
     'parentFolderId',
     'changeKey',
   ],

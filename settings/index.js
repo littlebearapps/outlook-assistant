@@ -7,7 +7,13 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { stripODataKeys } = require('../utils/odata-helpers');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 on a settings write: Graph refused the values as sent (#408). */
+const SETTINGS_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the settings as sent: check the values (dates, times, time zone; personal accounts support fewer options), preview with dryRun: true where offered, then retry.';
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { DEFAULT_TIMEZONE } = require('../config');
 const { toUtcIso, formatLocal } = require('../calendar/list');
@@ -160,7 +166,7 @@ function describeSchedule(start, end) {
  * @param {object} current - The current automaticRepliesSetting
  */
 function previewAutomaticReplies(changes, current) {
-  const effective = { ...current, ...changes };
+  const effective = stripODataKeys({ ...current, ...changes });
   const unchanged = (field) => !(field in changes);
   const lines = [];
 
@@ -293,14 +299,13 @@ async function handleGetMailboxSettings(args) {
         },
       ],
       _meta: {
-        settings,
+        settings: stripODataKeys(settings),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting mailbox settings: ${error.message}`);
+    return graphFailureError(error, 'Error getting mailbox settings', {
+      refused: 'settings read',
+    });
   }
 }
 
@@ -473,14 +478,14 @@ async function handleSetAutomaticReplies(args) {
         },
       ],
       _meta: {
-        settings: updated,
+        settings: stripODataKeys(updated),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error setting automatic replies: ${error.message}`);
+    return graphFailureError(error, 'Error setting automatic replies', {
+      refused: 'settings update',
+      byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
+    });
   }
 }
 
@@ -568,14 +573,14 @@ async function handleSetWorkingHours(args) {
         },
       ],
       _meta: {
-        settings: updated,
+        settings: stripODataKeys(updated),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error setting working hours: ${error.message}`);
+    return graphFailureError(error, 'Error setting working hours', {
+      refused: 'settings update',
+      byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
+    });
   }
 }
 
@@ -597,13 +602,12 @@ async function handleGetAutomaticReplies() {
 
     return {
       content: [{ type: 'text', text: output.join('\n') }],
-      _meta: { settings },
+      _meta: { settings: stripODataKeys(settings) },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting automatic replies: ${error.message}`);
+    return graphFailureError(error, 'Error getting automatic replies', {
+      refused: 'settings read',
+    });
   }
 }
 
@@ -625,13 +629,12 @@ async function handleGetWorkingHours() {
 
     return {
       content: [{ type: 'text', text: output.join('\n') }],
-      _meta: { settings },
+      _meta: { settings: stripODataKeys(settings) },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting working hours: ${error.message}`);
+    return graphFailureError(error, 'Error getting working hours', {
+      refused: 'settings read',
+    });
   }
 }
 

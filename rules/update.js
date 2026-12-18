@@ -3,15 +3,39 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit, formatRuleDryRunPreview } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  formatRuleDryRunPreview,
+} = require('../utils/safety');
 const { getInboxRules } = require('./list');
 const {
   buildConditions,
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  checkRuleValues,
+  ruleFolderNextStep,
 } = require('./rule-builder');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** Dry-run notes only, left out of a real update's result (#376). */
+const CONDITIONS_REPLACED = 'Conditions replaced (not merged).';
+const ACTIONS_REPLACED = 'Actions replaced (not merged).';
+const EXCEPTIONS_REPLACED = 'Exceptions replaced (not merged).';
+
+/** A 400 on a rule write: Graph refused the rule's shape (#408). */
+const RULE_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
+const {
+  readBackRules,
+  pickStoredSequence,
+  renumberNote,
+  describeSequence,
+  describeUnlistedSequence,
+  DRY_RUN_SEQUENCE_NOTE,
+} = require('./sequence');
 
 /**
  * Update rule handler — modify an existing rule by name or ID.
@@ -39,6 +63,22 @@ async function handleUpdateRule(args) {
   });
   if (recipientError) return recipientError;
 
+  // A condition, exception or action that parsed to nothing refuses the
+  // update: each set is replaced whole, so the rule would match more mail
+  // or lose its actions (#423).
+  const conditionError = checkRuleValues(args, {
+    operation: 'update',
+    dryRun,
+  });
+  if (conditionError) return conditionError;
+
+  // A blocked or used-up limit refuses before any Graph read (#376); dry
+  // runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('manage-rules');
+    if (limitError) return limitError;
+  }
+
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -56,7 +96,10 @@ async function handleUpdateRule(args) {
     }
 
     if (!currentRule) {
-      return toolError(`Rule "${ruleName || ruleId}" not found.`);
+      return toolError(`Rule "${ruleName || ruleId}" not found.`, {
+        nextStep:
+          'Run `manage-rules` action=list to see the rules, their exact names and IDs.',
+      });
     }
 
     // Build PATCH payload — only include fields the user provided
@@ -71,37 +114,39 @@ async function handleUpdateRule(args) {
     const { conditions, warnings: condWarnings } = buildConditions(args);
     if (Object.keys(conditions).length > 0) {
       patch.conditions = conditions;
-      allWarnings.push(
-        'Conditions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      // Shown only in the dry-run preview, so it no longer says to use one
+      // (#376); a real update leaves these notes out.
+      allWarnings.push(CONDITIONS_REPLACED);
     }
     allWarnings.push(...condWarnings);
 
     // Build actions if any action param was provided
-    const { actions, warnings: actWarnings } = await buildActions(
-      args,
-      accessToken
-    );
+    const {
+      actions,
+      warnings: actWarnings,
+      folderErrors,
+      failedFolderParams,
+    } = await buildActions(args, accessToken);
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
-      allWarnings.push(
-        'Actions replaced (not merged). Use dryRun=true to preview before updating.'
-      );
+      allWarnings.push(ACTIONS_REPLACED);
     }
     allWarnings.push(...actWarnings);
 
     // Check for fatal folder-not-found
-    const folderNotFound = actWarnings.some((w) => w.includes('not found'));
-    if (folderNotFound && Object.keys(actions).length === 0) {
-      return toolError(
-        actWarnings.filter((w) => w.includes('not found')).join('\n')
-      );
+    // Decided by the folders that failed, never by warning text: a 400
+    // reads "isn't a valid folder ID", not "not found" (P5 review).
+    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
+      return toolError(folderErrors.join('\n'), {
+        nextStep: ruleFolderNextStep(failedFolderParams),
+      });
     }
 
     // Build exceptions if any except* param was provided
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
     if (Object.keys(exceptions).length > 0) {
       patch.exceptions = exceptions;
+      allWarnings.push(EXCEPTIONS_REPLACED);
     }
     allWarnings.push(...excWarnings);
 
@@ -121,8 +166,11 @@ async function handleUpdateRule(args) {
       let text = `Update preview for "${currentRule.displayName}" (not applied):\n\n`;
       text += `CURRENT:\n${currentPreview}\n\n`;
       text += `AFTER UPDATE:\n${updatedPreview}`;
-      if (allWarnings.length > 0) {
-        text += `\n\nWarnings:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
+      const notes = patch.sequence
+        ? [...allWarnings, DRY_RUN_SEQUENCE_NOTE]
+        : allWarnings;
+      if (notes.length > 0) {
+        text += `\n\nWarnings:\n${notes.map((w) => `- ${w}`).join('\n')}`;
       }
       return {
         content: [{ type: 'text', text }],
@@ -133,13 +181,29 @@ async function handleUpdateRule(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    // Execute PATCH
-    await callGraphAPI(
+    // Execute PATCH; Graph returns the updated rule
+    const updated = await callGraphAPI(
       accessToken,
       'PATCH',
       `me/mailFolders/inbox/messageRules/${resolvedId}`,
       patch
     );
+
+    // Report what Exchange stored, read back from the rule list, never the
+    // number we asked for (#372). Only when the sequence was changed.
+    // The same listing names any other rule Exchange renumbered (#410).
+    // Without it, one note covers both the number and the other rules.
+    let sequenceReport = null;
+    if (patch.sequence) {
+      const after = await readBackRules(accessToken);
+      const stored = pickStoredSequence(after, resolvedId, updated);
+      if (after) {
+        sequenceReport = describeSequence(stored, patch.sequence);
+        sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
+      } else {
+        sequenceReport = describeUnlistedSequence(stored, patch.sequence);
+      }
+    }
 
     const changedFields = Object.keys(patch)
       .map((k) => {
@@ -154,7 +218,9 @@ async function handleUpdateRule(args) {
           return `isEnabled: ${currentRule.isEnabled} → ${patch.isEnabled}`;
         }
         if (k === 'sequence') {
-          return `sequence: ${currentRule.sequence} → ${patch.sequence}`;
+          return sequenceReport.number
+            ? `sequence: ${currentRule.sequence} → ${sequenceReport.number}`
+            : `sequence: ${currentRule.sequence} → not confirmed (requested ${patch.sequence})`;
         }
         if (k === 'conditions') return 'conditions updated';
         if (k === 'actions') return 'actions updated';
@@ -164,9 +230,13 @@ async function handleUpdateRule(args) {
       .join(', ');
 
     let text = `Successfully updated rule "${currentRule.displayName}": ${changedFields}.`;
+    if (sequenceReport) text += sequenceReport.note;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
-      (w) => !w.includes('replaced (not merged)')
+      (w) =>
+        w !== CONDITIONS_REPLACED &&
+        w !== ACTIONS_REPLACED &&
+        w !== EXCEPTIONS_REPLACED
     );
     if (relevantWarnings.length > 0) {
       text += `\n\nNotes:\n${relevantWarnings.map((w) => `- ${w}`).join('\n')}`;
@@ -176,11 +246,11 @@ async function handleUpdateRule(args) {
       content: [{ type: 'text', text }],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error updating rule: ${error.message}`);
+    // Status and code only: a 400 body is not echoed (#408).
+    return graphFailureError(error, 'Error updating rule', {
+      refused: 'rule update',
+      byStatus: { 400: RULE_REFUSED_NEXT_STEP },
+    });
   }
 }
 

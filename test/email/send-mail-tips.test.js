@@ -259,6 +259,8 @@ describe('send-email acknowledgeWarnings', () => {
       expect(text).toMatch(/acknowledged/i);
       expect(text).toMatch(pattern);
       expect(result._meta.mailTips.issues.length).toBeGreaterThan(0);
+      // #376: tips came back, so the "M365-only … return none" line is wrong.
+      expect(text).not.toMatch(/M365-only|return none/);
     }
   );
 });
@@ -284,6 +286,8 @@ describe('send-email without warnings', () => {
     expect(sendMailCalls()[0][3]).toEqual(expected);
     expect(result.content[0].text).toContain('Email sent successfully!');
     expect(result.content[0].text).toMatch(/not proof/i);
+    // #376: tips came back, so don't say the account returns none.
+    expect(result.content[0].text).not.toMatch(/M365-only|return none/);
   });
 
   it('sends when a personal account returns no tips, and says so', async () => {

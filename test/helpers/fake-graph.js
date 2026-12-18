@@ -11,6 +11,13 @@
  * - date windows are evaluated, and results page by `@odata.nextLink`.
  *
  * `opts.fail(n, params, endpoint)` may return an Error to throw for request `n`.
+ * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
+ * page `k` (k ≥ 1) of a multi-page read: the error is thrown carrying the
+ * pages already read (`partial`), as `callGraphAPIPaginated` does (#413 R1).
+ * `size` sets those pages' length (Graph may return a short page with a
+ * nextLink, which the client follows within the same call).
+ * With `opts.select`, rows come back with only the fields named in `$select`
+ * (next pages keep the first request's), as Graph returns them.
  */
 function makeGraph(mailbox, opts = {}) {
   const calls = [];
@@ -60,18 +67,25 @@ function makeGraph(mailbox, opts = {}) {
   }
   const pages = new Map();
   let linkN = 0;
-  function page(rows, top, max) {
+  const project = (rows, select) => {
+    if (!opts.select || !select) return rows;
+    const keep = String(select).split(',');
+    return rows.map((m) =>
+      Object.fromEntries(keep.filter((k) => k in m).map((k) => [k, m[k]]))
+    );
+  };
+  function page(rows, top, max, select) {
     // mimic callGraphAPIPaginated: gather pages of `top` until >= max
     const take = Math.max(top, Math.ceil(max / top) * top);
     const got = rows.slice(0, take);
     const rest = rows.slice(take);
     const out = {
-      value: max > 0 ? got.slice(0, max) : got,
+      value: project(max > 0 ? got.slice(0, max) : got, select),
       hasMore: got.length > max || rest.length > 0,
     };
     if (rest.length > 0 && got.length <= max) {
       const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;
-      pages.set(link, { rows: rest, top });
+      pages.set(link, { rows: rest, top, select });
       out['@odata.nextLink'] = link;
     }
     if (!out.hasMore) out['@odata.count'] = out.value.length;
@@ -89,14 +103,16 @@ function makeGraph(mailbox, opts = {}) {
     }
     if (endpoint.startsWith('http')) {
       const p = pages.get(endpoint);
-      return page(p.rows, p.top, max);
+      return page(p.rows, p.top, max, p.select);
     }
     const top = Number(params.$top) || 10;
     if (params.$search) {
       if (params.$filter) throw bad('SearchWithFilter');
       if (params.$orderby) throw bad('SearchWithOrderBy');
       const raw = params.$search.replace(/^"|"$/g, '');
-      if (opts.search) return page(opts.search(raw, mailbox), top, max);
+      if (opts.search) {
+        return page(opts.search(raw, mailbox), top, max, params.$select);
+      }
       if (!/^".*"$/.test(params.$search) && /[:<>=]/.test(raw)) {
         throw new Error(
           'API call failed with status 400: {"error":{"code":"BadRequest","message":"Syntax error: character \':\' is not valid"}}'
@@ -113,7 +129,7 @@ function makeGraph(mailbox, opts = {}) {
         )
         .sort((a, b) => t(b) - t(a))
         .slice(0, opts.searchCap || 275);
-      return page(rows, top, max);
+      return page(rows, top, max, params.$select);
     }
     let rows = mailbox;
     if (params.$filter) {
@@ -135,11 +151,28 @@ function makeGraph(mailbox, opts = {}) {
       ? !/ asc$/.test(params.$orderby)
       : Boolean(opts.unsortedNewest); // unsorted = oldest first (live)
     rows = [...rows].sort((a, b) => (newestFirst ? t(b) - t(a) : t(a) - t(b)));
-    return page(rows, top, max);
+    return page(rows, top, max, params.$select);
+  };
+  // A later page of a multi-page read fails: the pages before it answered.
+  const respondPaged = (endpoint, params, max) => {
+    const n = calls.length;
+    const out = respond(endpoint, params, max);
+    const spec = opts.failPage && opts.failPage(n, params, endpoint);
+    const top = endpoint.startsWith('http')
+      ? pages.get(endpoint)?.top || 10
+      : Number(params.$top) || 10;
+    const size = spec?.size || top;
+    if (spec && spec.page >= 1 && spec.page * size < out.value.length) {
+      const read = out.value.slice(0, spec.page * size);
+      throw Object.assign(new Error(spec.error.message), spec.error, {
+        partial: { value: read, pages: spec.page },
+      });
+    }
+    return out;
   };
   // Rejections, not synchronous throws, as the real client gives.
   const fn = (_tok, _m, endpoint, params = {}, max = 0) =>
-    Promise.resolve().then(() => respond(endpoint, params, max));
+    Promise.resolve().then(() => respondPaged(endpoint, params, max));
   fn.calls = calls;
   return fn;
 }

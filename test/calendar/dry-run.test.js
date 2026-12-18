@@ -120,6 +120,57 @@ describe('create-event dryRun', () => {
     expect(result._meta.dryRun).toBe(true);
   });
 
+  test('shows a Z or offset time as local time in the named zone (#376)', async () => {
+    const result = await handleCreateEvent({
+      subject: 'Team sync',
+      start: {
+        dateTime: '2026-12-15T01:00:00Z',
+        timeZone: 'Australia/Melbourne',
+      },
+      end: {
+        dateTime: '2026-12-15T13:00:00+11:00',
+        timeZone: 'Australia/Melbourne',
+      },
+      dryRun: true,
+    });
+
+    const text = textOf(result);
+    expect(text).toContain(
+      "Creates 'Team sync' on 15 Dec 2026, 12:00 pm GMT+11:00 to 15 Dec 2026, 1:00 pm GMT+11:00 (Australia/Melbourne)"
+    );
+    expect(text).not.toContain('01:00:00Z');
+  });
+
+  test('a zone it cannot format keeps the self-describing instant, unlabelled (#376)', async () => {
+    const result = await handleCreateEvent({
+      subject: 'Team sync',
+      start: {
+        dateTime: '2026-12-15T01:00:00Z',
+        timeZone: 'AUS Eastern Standard Time',
+      },
+      end: {
+        dateTime: '2026-12-15T02:00:00Z',
+        timeZone: 'AUS Eastern Standard Time',
+      },
+      dryRun: true,
+    });
+
+    expect(textOf(result)).toContain(
+      "Creates 'Team sync' on 2026-12-15T01:00:00Z to 2026-12-15T02:00:00Z in your calendar"
+    );
+  });
+
+  test('says only you are invited when you are the only attendee (#376)', async () => {
+    mockReads(null);
+    const result = await handleCreateEvent({
+      ...args,
+      attendees: ['me@company.com'],
+    });
+    expect(textOf(result)).toContain(
+      'Only you are an attendee, so no invitations are sent.'
+    );
+  });
+
   test('says nobody is invited when there are no attendees', async () => {
     const result = await handleCreateEvent({ ...args, attendees: undefined });
 
@@ -209,6 +260,22 @@ describe('manage-event cancel dryRun', () => {
     const result = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
 
     expect(textOf(result)).toContain('nobody is emailed');
+  });
+
+  test('says only you are an attendee when you are the only one (#376)', async () => {
+    mockReads({ ...EVENT, attendees: [attendee('me@company.com')] });
+
+    const cancel = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(cancel)).toContain(
+      'Only you are an attendee, so nobody else is emailed.'
+    );
+    expect(textOf(cancel)).not.toMatch(/no attendees/);
+
+    const del = await handleDeleteEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(del)).toContain(
+      'Nobody else is emailed: only you are an attendee.'
+    );
+    expect(textOf(del)).not.toMatch(/no attendees/);
   });
 });
 

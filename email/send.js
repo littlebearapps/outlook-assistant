@@ -10,7 +10,33 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/**
+ * Next steps for the sendMail refusals worth a curated hint (#408). The Graph
+ * body is never shown; a policy block is final, as the server rules say.
+ */
+const SEND_HINTS = {
+  ErrorInvalidRecipients:
+    'Check each recipient address (`get-mail-tips` can validate them), then retry.',
+  ErrorMessageSizeExceeded:
+    'The message is over the size limit: shorten it or remove attachments, then retry.',
+  ErrorQuotaExceeded:
+    'The mailbox is over its storage quota: free space in Outlook, then retry.',
+  ErrorMessageSubmissionBlocked:
+    'Microsoft blocked this account from sending (an outbound-spam or policy block). Report it to the user; do not retry through another tool.',
+  ErrorSendAsDenied:
+    'The account may not send as that address. Report it to the user; do not retry through another tool.',
+};
+
+/** A send may have gone through before a timeout or a server error. */
+const SEND_RETRY_NEXT_STEP =
+  'A timeout or server error can come after the message was sent: check Sent Items (`search-emails` with folder=sent) before retrying.';
+
+/** A 400 on sendMail: the message as sent was refused. */
+const SEND_REFUSED_NEXT_STEP =
+  'Microsoft Graph refused the message as sent: check the recipients and content. A policy (DLP) block is final: report it, and do not route around it.';
 
 /**
  * Mail-tip issues that stop a send until the caller passes
@@ -25,8 +51,10 @@ const BLOCKING_TIP_LABELS = {
   externalMembers: 'group with external members',
 };
 
+// Only for a check that came back with tips and no warnings (#376): when no
+// tips come back, the tips text already says Mail Tips is M365-only.
 const DELIVERY_CAVEAT =
-  'Mail tips are M365-only: personal Outlook.com accounts return none, and no warnings is not proof the email will be delivered.';
+  'Graph flagged no warnings, which is not proof the email will be delivered.';
 
 /**
  * One line per blocking issue, e.g. "- a@b.com: mailbox full".
@@ -209,8 +237,12 @@ async function handleSendEmail(args) {
       return { content: [{ type: 'text', text: sentText }] };
     }
 
-    // Empty tips already carry their own M365-only note; don't repeat it.
-    const caveat = mailTips.meta?.allEmpty ? '' : `\n\n${DELIVERY_CAVEAT}`;
+    // Empty tips already carry their own M365-only note; tips with warnings
+    // need no caveat (#376).
+    const caveat =
+      mailTips.meta?.allEmpty || mailTips.meta?.warningCount > 0
+        ? ''
+        : `\n\n${DELIVERY_CAVEAT}`;
     const acknowledged =
       mailTips.blocking.length > 0
         ? `\n\nSent with ${mailTips.blocking.length} acknowledged warning(s):\n${formatBlockingIssues(mailTips.blocking)}`
@@ -225,11 +257,16 @@ async function handleSendEmail(args) {
       _meta: { mailTips: mailTips.meta },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error sending email: ${error.message}`);
+    return graphFailureError(error, 'Error sending email', {
+      refused: 'send',
+      byCode: SEND_HINTS,
+      byStatus: {
+        400: SEND_REFUSED_NEXT_STEP,
+        404: SEND_REFUSED_NEXT_STEP,
+        413: SEND_HINTS.ErrorMessageSizeExceeded,
+      },
+      uncertainNextStep: SEND_RETRY_NEXT_STEP,
+    });
   }
 }
 

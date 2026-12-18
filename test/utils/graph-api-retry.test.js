@@ -256,6 +256,15 @@ describe('callGraphAPI retries', () => {
     expect(https.request).toHaveBeenCalledTimes(1);
   });
 
+  it('carries the Retry-After it gave up on, as seconds (#419)', async () => {
+    script({ status: 429, headers: { 'retry-after': '120' }, body: THROTTLED });
+    const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+      (e) => e
+    );
+    expect(error.status).toBe(429);
+    expect(error.retryAfter).toBe(120);
+  });
+
   it('never retries 401 (stays UNAUTHORIZED)', async () => {
     script({ status: 401, body: 'nope' }, { status: 200, body: {} });
     await expect(callGraphAPI('token', 'GET', 'me/messages')).rejects.toThrow(
@@ -454,14 +463,14 @@ describe('writes are not retried after network failures', () => {
 });
 
 describe('Retry-After parsing', () => {
-  it('falls back to backoff for a non-numeric (HTTP-date) Retry-After', async () => {
+  const NOW = new Date('2026-11-17T00:00:00Z');
+  const httpDate = (secondsAhead) =>
+    new Date(NOW.getTime() + secondsAhead * 1000).toUTCString();
+
+  it('falls back to backoff for an unreadable Retry-After', async () => {
     jest.spyOn(Math, 'random').mockReturnValue(0.5);
     script(
-      {
-        status: 429,
-        headers: { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' },
-        body: THROTTLED,
-      },
+      { status: 429, headers: { 'retry-after': 'soon' }, body: THROTTLED },
       { status: 200, body: { ok: 3 } }
     );
     const state = track(callGraphAPI('token', 'GET', 'me/messages'));
@@ -470,6 +479,104 @@ describe('Retry-After parsing', () => {
     await jest.advanceTimersByTimeAsync(1);
     expect(https.request).toHaveBeenCalledTimes(2);
     expect(state.value).toEqual({ ok: 3 });
+  });
+
+  // Fifth live pass P10: an HTTP date was treated as missing.
+  it('waits until an HTTP-date Retry-After (RFC 7231)', async () => {
+    jest.setSystemTime(NOW);
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    script(
+      { status: 429, headers: { 'retry-after': httpDate(5) }, body: THROTTLED },
+      { status: 200, body: { ok: 4 } }
+    );
+    const state = track(callGraphAPI('token', 'GET', 'me/messages'));
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(https.request).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(https.request).toHaveBeenCalledTimes(2);
+    expect(state.value).toEqual({ ok: 4 });
+  });
+
+  it('fails fast on an HTTP date over 60 s away, carrying the wait in seconds', async () => {
+    jest.setSystemTime(NOW);
+    script({
+      status: 429,
+      headers: { 'retry-after': httpDate(120) },
+      body: THROTTLED,
+    });
+    const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+      (e) => e
+    );
+    expect(https.request).toHaveBeenCalledTimes(1);
+    expect(error.retryAfter).toBe(120);
+  });
+
+  // "0" sent four attempts within 35 ms: a zero, negative or past wait
+  // keeps the client's normal backoff instead, with a 1 s floor (review).
+  it.each([
+    ['"0"', '0'],
+    ['a negative number', '-5'],
+    ['an HTTP date in the past', httpDate(-30)],
+  ])('%s waits at least 1 s, then the normal backoff', async (_n, value) => {
+    jest.setSystemTime(NOW);
+    // Full jitter could give 0 ms; the floor holds it to 1 s.
+    jest.spyOn(Math, 'random').mockReturnValue(0);
+    script(
+      { status: 429, headers: { 'retry-after': value }, body: THROTTLED },
+      { status: 429, headers: { 'retry-after': value }, body: THROTTLED },
+      { status: 200, body: { ok: 5 } }
+    );
+    const state = track(callGraphAPI('token', 'GET', 'me/messages'));
+    await jest.advanceTimersByTimeAsync(999);
+    expect(https.request).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(https.request).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(999);
+    expect(https.request).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(https.request).toHaveBeenCalledTimes(3);
+    expect(state.value).toEqual({ ok: 5 });
+  });
+
+  it('a backoff longer than the floor is kept', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.99);
+    script(
+      { status: 429, headers: { 'retry-after': '0' }, body: THROTTLED },
+      { status: 429, headers: { 'retry-after': '0' }, body: THROTTLED },
+      { status: 200, body: { ok: 7 } }
+    );
+    const state = track(callGraphAPI('token', 'GET', 'me/messages'));
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(https.request).toHaveBeenCalledTimes(2);
+    // Second retry: 0.99 * 2000 = 1980 ms, above the floor.
+    await jest.advanceTimersByTimeAsync(1979);
+    expect(https.request).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(state.value).toEqual({ ok: 7 });
+  });
+
+  it('waits a decimal Retry-After to the millisecond', async () => {
+    script(
+      { status: 429, headers: { 'retry-after': '1.5' }, body: THROTTLED },
+      { status: 200, body: { ok: 6 } }
+    );
+    const state = track(callGraphAPI('token', 'GET', 'me/messages'));
+    await jest.advanceTimersByTimeAsync(1499);
+    expect(https.request).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(state.value).toEqual({ ok: 6 });
+  });
+
+  it('carries a decimal Retry-After rounded up to whole seconds', async () => {
+    script({
+      status: 429,
+      headers: { 'retry-after': '120.5' },
+      body: THROTTLED,
+    });
+    const error = await callGraphAPI('token', 'GET', 'me/messages').catch(
+      (e) => e
+    );
+    expect(error.retryAfter).toBe(121);
   });
 });
 

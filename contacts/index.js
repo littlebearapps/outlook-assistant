@@ -10,9 +10,29 @@ const {
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
-const { log } = require('../utils/logger');
+const { log, redact } = require('../utils/logger');
+const {
+  failureDetails,
+  failureLabel,
+  graphFailureError,
+} = require('../utils/graph-failure');
+
+/** A 400 or 404 on a contact: the ID is stale or malformed (#408). */
+const CONTACT_ID_NEXT_STEP =
+  'Take a current contact ID from manage-contact action=list or action=search, then retry.';
+const CONTACT_ID_STEPS = {
+  400: CONTACT_ID_NEXT_STEP,
+  404: CONTACT_ID_NEXT_STEP,
+};
+const {
+  LIST_FOLDERS_HINT,
+  folderIdProblem,
+  badFolderIdError,
+  resolveContactFolderName,
+  listContactFolders,
+} = require('./folders');
 
 /**
  * Contact field presets for different use cases
@@ -130,12 +150,43 @@ function formatContact(contact, verbosity = 'standard') {
 async function handleListContacts(args) {
   const count = Math.min(args.count || 50, 100);
   const verbosity = args.outputVerbosity || 'standard';
-  const folder = args.folder || null; // null = default contacts folder
+  // null = default contacts folder; an empty string means not given. An
+  // empty or blank folderName is refused (resolveContactFolderName).
+  let folder = args.folder || null;
+  const folderName = args.folderName ?? undefined;
 
   const skip = args.skip || 0;
 
+  // One way to pick the folder (#250)
+  if (folder !== null && folderName !== undefined) {
+    return toolError(
+      'Pass `folder` (a contact folder ID) or `folderName`, not both.',
+      {
+        nextStep:
+          'Keep `folder` if you have the ID from action=`list-folders`; otherwise keep `folderName`.',
+      }
+    );
+  }
+  if (folder !== null) {
+    // The ID goes into the path as one segment (#250)
+    const problem = folderIdProblem(folder);
+    if (problem) return badFolderIdError(problem);
+  }
+
   try {
     const accessToken = await ensureAuthenticated();
+
+    let folderLabel = null;
+    let folderNote = null;
+    if (folderName !== undefined) {
+      const resolved = await resolveContactFolderName(accessToken, folderName);
+      if (resolved.error) return resolved.error;
+      if (resolved.folder) {
+        folder = resolved.folder.id;
+        folderLabel = resolved.folder.path;
+      }
+      folderNote = resolved.note;
+    }
 
     const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
     const endpoint = folder
@@ -150,25 +201,57 @@ async function handleListContacts(args) {
     };
     if (skip > 0) queryParams.$skip = skip;
 
-    const response = await callGraphAPI(
-      accessToken,
-      'GET',
-      endpoint,
-      null,
-      queryParams
-    );
+    let response;
+    try {
+      response = await callGraphAPI(
+        accessToken,
+        'GET',
+        endpoint,
+        null,
+        queryParams
+      );
+    } catch (error) {
+      // A 400/404 on a folder's contacts means the folder ID is wrong: the
+      // original #250 failure was a display name passed as `folder`.
+      const { status } = failureDetails(error);
+      if (folder && (status === 400 || status === 404)) {
+        log.debug(`Contact folder not found: ${redact(error.message)}`);
+        return toolError(
+          folderLabel
+            ? `No contact folder with that ID: "${folderLabel}" was found by name, but Graph couldn't open it (${failureLabel(error)}). It may have just been moved or deleted.`
+            : `No contact folder with that ID (${failureLabel(error)}).`,
+          {
+            nextStep: `${LIST_FOLDERS_HINT} Pass an ID from there as \`folder\`, or a folder's name as \`folderName\`.`,
+          }
+        );
+      }
+      throw error;
+    }
     const contacts = response.value || [];
-    const totalAvailable = response['@odata.count'];
+    // Past the end of the list Graph answers `@odata.count` with `$skip`
+    // itself, not the real total (live F2), so an empty page at an offset
+    // states no total.
+    const pastTheEnd = contacts.length === 0 && skip > 0;
+    const totalAvailable = pastTheEnd ? undefined : response['@odata.count'];
     const hasMore = Boolean(response['@odata.nextLink']);
+
+    // A folder ID alone means nothing to the user: name it (#412).
+    if (folder && !folderLabel) {
+      folderLabel = await contactFolderDisplayName(accessToken, folder);
+    }
 
     const output = [];
     output.push(`# Contacts\n`);
+    if (folderLabel) output.push(`**Folder**: ${folderLabel}`);
+    if (folderNote) output.push(`**Note**: ${folderNote}`);
     if (typeof totalAvailable === 'number') {
       output.push(
         `**Showing**: ${contacts.length} of ${totalAvailable}${skip > 0 ? ` (offset ${skip})` : ''}`
       );
     } else {
-      output.push(`**Showing**: ${contacts.length}`);
+      output.push(
+        `**Showing**: ${contacts.length}${skip > 0 ? ` (offset ${skip})` : ''}`
+      );
     }
     // F-22: surface pagination cue when more results exist so callers
     // know to ask for the next page instead of assuming "Total: 50"
@@ -180,6 +263,9 @@ async function handleListContacts(args) {
       output.push(
         `**More available**: pass \`skip: ${skip + contacts.length}\` to fetch the next page (or \`count\` to raise the page size up to 100).`
       );
+    }
+    if (contacts.length === 0) {
+      output.push(emptyListNote({ folder, folderLabel, skip }));
     }
     output.push('');
 
@@ -198,10 +284,63 @@ async function handleListContacts(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error listing contacts: ${error.message}`);
+    // Status and code only, with the shared next steps (#412); the Graph
+    // body goes to the debug log.
+    return graphFailureError(error, 'Error listing contacts', {
+      refused: 'contact listing',
+    });
+  }
+}
+
+/**
+ * A contact folder's display name, or null when it can't be read. One small
+ * GET; a failure only leaves the name out, never fails the listing (#412).
+ * @param {string} accessToken
+ * @param {string} folderId - Already checked by `folderIdProblem`
+ * @returns {Promise<string|null>}
+ */
+async function contactFolderDisplayName(accessToken, folderId) {
+  try {
+    const found = await callGraphAPI(
+      accessToken,
+      'GET',
+      `me/contactFolders/${folderId}`,
+      null,
+      { $select: 'displayName' }
+    );
+    const name = found?.displayName;
+    return typeof name === 'string' && name.trim() ? name : null;
+  } catch (error) {
+    log.debug(`Contact folder name lookup failed: ${redact(error?.message)}`);
+    return null;
+  }
+}
+
+/**
+ * What an empty contact page means, in words (#412): a page past the end,
+ * or a folder (named where known) with no contacts. No total for a page
+ * past the end: Graph's count there is the offset, not the total.
+ */
+function emptyListNote({ folder, folderLabel, skip }) {
+  if (skip > 0) {
+    return `No contacts at offset ${skip} (past the end of the list).`;
+  }
+  if (folderLabel) return `No contacts in the folder "${folderLabel}".`;
+  if (folder) return `No contacts in the folder with ID \`${folder}\`.`;
+  return 'No contacts in the default Contacts folder.';
+}
+
+/**
+ * List contact folders handler (#250)
+ */
+async function handleListContactFolders() {
+  try {
+    const accessToken = await ensureAuthenticated();
+    return await listContactFolders(accessToken);
+  } catch (error) {
+    return graphFailureError(error, 'Error listing contact folders', {
+      refused: 'contact folder listing',
+    });
   }
 }
 
@@ -287,10 +426,9 @@ async function handleSearchContacts(args) {
       _meta: { query, count: contacts.length },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error searching contacts: ${error.message}`);
+    return graphFailureError(error, 'Error searching contacts', {
+      refused: 'contact search',
+    });
   }
 }
 
@@ -327,10 +465,10 @@ async function handleGetContact(args) {
       _meta: { contactId: contact.id },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting contact: ${error.message}`);
+    return graphFailureError(error, 'Error getting contact', {
+      refused: 'contact read',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -418,10 +556,9 @@ async function handleCreateContact(args) {
       _meta: { contactId: contact.id },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error creating contact: ${error.message}`);
+    return graphFailureError(error, 'Error creating contact', {
+      refused: 'contact creation',
+    });
   }
 }
 
@@ -518,10 +655,10 @@ async function handleUpdateContact(args) {
       _meta: { contactId: contact.id, updatedFields },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error updating contact: ${error.message}`);
+    return graphFailureError(error, 'Error updating contact', {
+      refused: 'contact update',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -581,10 +718,10 @@ async function handleDeleteContact(args) {
       _meta: { contactId, deleted: true },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting contact: ${error.message}`);
+    return graphFailureError(error, 'Error deleting contact', {
+      refused: 'contact deletion',
+      byStatus: CONTACT_ID_STEPS,
+    });
   }
 }
 
@@ -663,10 +800,9 @@ async function handleSearchPeople(args) {
       _meta: { query, count: people.length },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error searching people: ${error.message}`);
+    return graphFailureError(error, 'Error searching people', {
+      refused: 'people search',
+    });
   }
 }
 
@@ -675,14 +811,22 @@ const contactsTools = [
   {
     name: 'manage-contact',
     description:
-      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete` action). action=`list` (default) returns contacts with pagination via `skip`/`count` (default 50). action=`search` returns contacts matching `query` against name/email (default 25). action=`get` returns full contact detail by `id`. action=`create` adds a new contact and returns its `id`. action=`update` patches the given fields by `id` (only fields passed are changed). action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. Use `outputVerbosity` (minimal/standard/full) on list/search to control field count. Searches only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
+      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id`. action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
     ...toolMetadata('manage-contact', 'Contacts'),
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'search', 'get', 'create', 'update', 'delete'],
+          enum: [
+            'list',
+            'list-folders',
+            'search',
+            'get',
+            'create',
+            'update',
+            'delete',
+          ],
           description: 'Action to perform (default: list)',
         },
         // list params
@@ -698,7 +842,13 @@ const contactsTools = [
         },
         folder: {
           type: 'string',
-          description: 'Contact folder ID (action=list)',
+          description:
+            'Contact folder ID from action=`list-folders` (action=list; default: the default Contacts folder). Not with `folderName`.',
+        },
+        folderName: {
+          type: 'string',
+          description:
+            'Contact folder display name, matched exactly at any level, ignoring case (action=list). A name two folders share is refused with both IDs. "Contacts" with no folder of that name is the default folder. Not with `folder`.',
         },
         outputVerbosity: {
           type: 'string',
@@ -785,9 +935,11 @@ const contactsTools = [
           return handleDeleteContact(args);
         case 'list':
           return handleListContacts(args);
+        case 'list-folders':
+          return handleListContactFolders(args);
         default:
           return toolError(
-            `Unknown action '${action}'. Valid actions: list, search, get, create, update, delete.`
+            `Unknown action '${action}'. Valid actions: list, list-folders, search, get, create, update, delete.`
           );
       }
     },
@@ -819,6 +971,7 @@ const contactsTools = [
 module.exports = {
   contactsTools,
   handleListContacts,
+  handleListContactFolders,
   handleSearchContacts,
   handleGetContact,
   handleCreateContact,

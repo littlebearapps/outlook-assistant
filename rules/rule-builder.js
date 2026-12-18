@@ -5,6 +5,16 @@
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { checkRecipientAllowlist } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
+const {
+  failureDetails,
+  isOwnError,
+  ownError,
+  shortLabel,
+} = require('../utils/graph-failure');
+
+/** A forward/redirect the allowlist refuses: final, never routed around. */
+const ALLOWLIST_NEXT_STEP =
+  'Use only allowed recipients, or ask the user to add these to OUTLOOK_ALLOWED_RECIPIENTS.';
 
 const VALID_IMPORTANCE = ['low', 'normal', 'high'];
 const VALID_SENSITIVITY = ['normal', 'personal', 'private', 'confidential'];
@@ -34,46 +44,92 @@ function formatRecipientObjects(emailString) {
 }
 
 /**
+ * Set a comma-separated text list on `target`, or record the parameter as
+ * dropped when it holds no value (",", " , "). An empty list is never sent:
+ * Graph would store a rule without that condition (#423).
+ */
+function setTextList(target, key, raw, param, dropped) {
+  if (!raw) return;
+  const values = parseCommaSeparated(String(raw));
+  if (values.length > 0) target[key] = values;
+  else dropped.push(param);
+}
+
+/** As `setTextList`, for address lists (recipient objects). */
+function setAddressList(target, key, raw, param, dropped) {
+  if (!raw) return;
+  const recipients = formatRecipientObjects(String(raw));
+  if (recipients.length > 0) target[key] = recipients;
+  else dropped.push(param);
+}
+
+/**
  * Build a Graph API conditions object from flat tool parameters.
+ * `dropped` names every condition parameter that was given but produced no
+ * condition (an empty list, an invalid enum value). create/update refuse
+ * the rule when it isn't empty: a rule saved without a condition the caller
+ * asked for matches more mail than intended, and one with no conditions at
+ * all matches every incoming message (#423).
  * @param {object} args - Tool arguments
- * @returns {{ conditions: object, warnings: string[] }}
+ * @returns {{ conditions: object, warnings: string[], dropped: string[] }}
  */
 function buildConditions(args) {
   const conditions = {};
   const warnings = [];
+  const dropped = [];
 
   // String collections (comma-separated → array with OR logic)
-  if (args.containsSubject) {
-    conditions.subjectContains = parseCommaSeparated(args.containsSubject);
-  }
-  if (args.bodyContains) {
-    conditions.bodyContains = parseCommaSeparated(args.bodyContains);
-  }
-  if (args.bodyOrSubjectContains) {
-    conditions.bodyOrSubjectContains = parseCommaSeparated(
-      args.bodyOrSubjectContains
-    );
-  }
-  if (args.senderContains) {
-    conditions.senderContains = parseCommaSeparated(args.senderContains);
-  }
-  if (args.recipientContains) {
-    conditions.recipientContains = parseCommaSeparated(args.recipientContains);
-  }
+  setTextList(
+    conditions,
+    'subjectContains',
+    args.containsSubject,
+    'containsSubject',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'bodyContains',
+    args.bodyContains,
+    'bodyContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'bodyOrSubjectContains',
+    args.bodyOrSubjectContains,
+    'bodyOrSubjectContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'senderContains',
+    args.senderContains,
+    'senderContains',
+    dropped
+  );
+  setTextList(
+    conditions,
+    'recipientContains',
+    args.recipientContains,
+    'recipientContains',
+    dropped
+  );
 
   // Recipient collections (comma-separated emails → recipient objects)
-  if (args.fromAddresses) {
-    const recipients = formatRecipientObjects(args.fromAddresses);
-    if (recipients.length > 0) {
-      conditions.fromAddresses = recipients;
-    }
-  }
-  if (args.sentToAddresses) {
-    const recipients = formatRecipientObjects(args.sentToAddresses);
-    if (recipients.length > 0) {
-      conditions.sentToAddresses = recipients;
-    }
-  }
+  setAddressList(
+    conditions,
+    'fromAddresses',
+    args.fromAddresses,
+    'fromAddresses',
+    dropped
+  );
+  setAddressList(
+    conditions,
+    'sentToAddresses',
+    args.sentToAddresses,
+    'sentToAddresses',
+    dropped
+  );
 
   // Boolean conditions
   if (args.hasAttachments === true) conditions.hasAttachments = true;
@@ -88,6 +144,7 @@ function buildConditions(args) {
       warnings.push(
         `Invalid importance "${args.importance}". Must be: ${VALID_IMPORTANCE.join(', ')}`
       );
+      dropped.push('importance');
     } else {
       conditions.importance = args.importance;
     }
@@ -97,12 +154,105 @@ function buildConditions(args) {
       warnings.push(
         `Invalid sensitivity "${args.sensitivity}". Must be: ${VALID_SENSITIVITY.join(', ')}`
       );
+      dropped.push('sensitivity');
     } else {
       conditions.sensitivity = args.sensitivity;
     }
   }
 
-  return { conditions, warnings };
+  return { conditions, warnings, dropped };
+}
+
+/**
+ * Action parameters given with no usable value: an empty category or
+ * address list, an invalid `markImportance` (#423 review). Folder actions
+ * are not covered here: they need Graph, and create/update refuse a rule
+ * left with no action by a folder that didn't resolve.
+ * @param {object} args - Tool arguments
+ * @returns {{ dropped: string[], warnings: string[] }}
+ */
+function droppedActions(args) {
+  const dropped = [];
+  const warnings = [];
+  if (
+    args.assignCategories &&
+    parseCommaSeparated(String(args.assignCategories)).length === 0
+  ) {
+    dropped.push('assignCategories');
+  }
+  for (const param of RECIPIENT_ACTIONS) {
+    if (
+      args[param] &&
+      formatRecipientObjects(String(args[param])).length === 0
+    ) {
+      dropped.push(param);
+    }
+  }
+  if (args.markImportance && !VALID_IMPORTANCE.includes(args.markImportance)) {
+    dropped.push('markImportance');
+    warnings.push(
+      `Invalid markImportance "${args.markImportance}". Must be: ${VALID_IMPORTANCE.join(', ')}`
+    );
+  }
+  return { dropped, warnings };
+}
+
+/**
+ * The refusal for a rule with a condition, exception or action parameter
+ * that produced nothing (#423), or null. Runs before sign-in and any Graph
+ * request, for dry runs too, so a preview never shows a rule that would
+ * match all mail or lose its actions.
+ * @param {object} args - Tool arguments
+ * @param {{ operation?: 'create'|'update', dryRun?: boolean }} [options]
+ * @returns {object|null} tool error, or null when nothing was dropped
+ */
+function checkRuleValues(args, { operation = 'create', dryRun } = {}) {
+  const conditions = buildConditions(args);
+  const matching = [...conditions.dropped, ...buildExceptions(args).dropped];
+  const actions = droppedActions(args);
+  const dropped = [...matching, ...actions.dropped];
+  if (dropped.length === 0) return null;
+
+  const isUpdate = operation === 'update';
+  const names = dropped.map((p) => `\`${p}\``).join(', ');
+  const subject = isUpdate ? 'Rule update' : 'Rule';
+  const lead = dryRun
+    ? `DRY RUN — ${subject.toLowerCase()} would be refused`
+    : `${subject} refused`;
+  const only = dropped.length === 1;
+  const details = [...conditions.warnings, ...actions.warnings]
+    .map((w) => ` ${w}.`)
+    .join('');
+  const reasons = [];
+  if (matching.length > 0) {
+    reasons.push(
+      isUpdate
+        ? 'conditions and exceptions are replaced whole, so the rule would match more mail than asked for'
+        : 'a rule saved without a condition or exception matches more mail than asked for, and one with no conditions matches every incoming message'
+    );
+  }
+  if (actions.dropped.length > 0) {
+    reasons.push(
+      isUpdate
+        ? 'actions are replaced whole, so the rule would lose the actions it has and not do what was asked'
+        : 'a rule saved without an action would not do what was asked'
+    );
+  }
+  return toolError(
+    `${lead}: ${names} ${only ? 'has' : 'have'} no usable value.${details} Nothing was ${isUpdate ? 'changed' : 'created'}: ${reasons.join('; ')}.`,
+    {
+      nextStep: `Give ${only ? 'that parameter a real value' : 'those parameters real values'} (text, category names or addresses separated by commas; importance and markImportance: ${VALID_IMPORTANCE.join(', ')}; sensitivity: ${VALID_SENSITIVITY.join(', ')}) or leave ${only ? 'it' : 'them'} out, then retry.`,
+    }
+  );
+}
+
+/**
+ * Where to find a folder when the resolver gave no step of its own, naming
+ * the one rule parameter used (review).
+ * @param {string} param - e.g. `moveToFolder`
+ */
+function folderHint(param) {
+  return `Use \`folders\` action=list to see folders (with IDs and full paths), then pass its path (e.g. "Parent/Child") or ID in \`${param}\`.`;
 }
 
 /**
@@ -114,35 +264,50 @@ function buildConditions(args) {
  * @param {string} accessToken - Graph API access token
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
- * @returns {Promise<{ folderId?: string, warning?: string }>}
+ * @param {string} param - The rule parameter, e.g. `moveToFolder`
+ * @returns {Promise<{ folderId?: string, warning?: string, nextStep?: string }>}
  */
-async function resolveRuleFolder(accessToken, folder, label) {
+async function resolveRuleFolder(accessToken, folder, label, param) {
+  // The resolver's steps name the rule parameter, which takes a path or an
+  // ID (#416, live F5).
+  const params = { path: param };
   const spec = looksLikeFolderId(folder)
-    ? { id: folder.trim() }
-    : { name: folder };
+    ? { id: folder.trim(), params }
+    : { name: folder, params };
   try {
     const resolved = await resolveFolder(accessToken, spec);
     return { folderId: resolved.id };
   } catch (error) {
-    const message = error.message || '';
-    if (message.includes('ambiguous')) {
+    const own = isOwnError(error);
+    const message = own ? error.message : '';
+    // The resolver's own next step (#416), kept apart from the message so a
+    // refused rule can show one step of its own.
+    const nextStep = (own && error.nextStep) || folderHint(param);
+    // Decided by the resolver's kind of refusal, not its wording (review).
+    if (own && error.stepKind === 'ambiguous') {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
+        nextStep,
       };
     }
-    if (
-      message.includes('not found') ||
-      message.startsWith('Invalid folder path') ||
-      /status (400|404):/.test(message)
-    ) {
-      // The resolver's reason follows (an empty path segment, Graph's 400 text);
-      // its own not-found message already carries the action=list guidance.
-      const hint = message.includes('action=list')
-        ? ''
-        : ' Use `folders` action=list to see folders (with IDs and full paths), or pass a path like "Parent/Child" or a folderId.';
+    // A Graph 400/404 (the resolver passes one on for an ID, P4) by status
+    // and code only, never its body (#408), inside the sentence (P5). A 400
+    // is Graph refusing the ID itself, not a missing folder.
+    const { status } = failureDetails(error);
+    if (status === 400 || status === 404) {
+      const what = status === 400 ? "isn't a valid folder ID" : 'not found';
       return {
-        warning: `${label} "${folder}" not found. ${message}${hint}`,
+        warning: `${label} "${folder}" ${what} (${shortLabel(error)}).`,
+        nextStep,
       };
+    }
+    // Not found, or a name or path it can't use (an empty segment).
+    if (own && (error.stepKind === 'list' || error.stepKind === 'pathOrId')) {
+      // The resolver's own reason follows when it adds something (an empty
+      // path segment), not a second "not found".
+      const plainNotFound = /^Folder ".*" not found\.$/s.test(message);
+      const reason = plainNotFound ? '' : ` ${message}`;
+      return { warning: `${label} "${folder}" not found.${reason}`, nextStep };
     }
     throw error;
   }
@@ -153,11 +318,16 @@ async function resolveRuleFolder(accessToken, folder, label) {
  * Async because folder resolution requires API calls.
  * @param {object} args - Tool arguments
  * @param {string} accessToken - Graph API access token
- * @returns {Promise<{ actions: object, warnings: string[] }>}
+ * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[] }>}
  */
 async function buildActions(args, accessToken) {
   const actions = {};
   const warnings = [];
+  // Folders that didn't resolve, without their next steps, and their
+  // parameters: a create/update left with no action shows these and
+  // ruleFolderNextStep (#416).
+  const folderErrors = [];
+  const failedFolderParams = [];
 
   // Folder-based actions (ID, alias, nested path or name → ID)
   const folderActions = [
@@ -166,15 +336,18 @@ async function buildActions(args, accessToken) {
   ];
   for (const [param, label] of folderActions) {
     if (args[param]) {
-      const { folderId, warning } = await resolveRuleFolder(
+      const { folderId, warning, nextStep } = await resolveRuleFolder(
         accessToken,
         args[param],
-        label
+        label,
+        param
       );
       if (folderId) {
         actions[param] = folderId;
       } else {
-        warnings.push(warning);
+        folderErrors.push(warning);
+        failedFolderParams.push(param);
+        warnings.push(`${warning} ${nextStep}`);
       }
     }
   }
@@ -205,8 +378,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.forwardTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`
+        throw ownError(
+          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.forwardTo = recipients;
@@ -219,8 +393,9 @@ async function buildActions(args, accessToken) {
     const recipients = formatRecipientObjects(args.redirectTo);
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
-        throw new Error(
-          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`
+        throw ownError(
+          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`,
+          { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
       actions.redirectTo = recipients;
@@ -231,11 +406,13 @@ async function buildActions(args, accessToken) {
   }
 
   // Category actions
+  // Never an empty list: create/update refuse one up front (#423).
   if (args.assignCategories) {
-    actions.assignCategories = parseCommaSeparated(args.assignCategories);
+    const categories = parseCommaSeparated(String(args.assignCategories));
+    if (categories.length > 0) actions.assignCategories = categories;
   }
 
-  return { actions, warnings };
+  return { actions, warnings, folderErrors, failedFolderParams };
 }
 
 /** Rule actions that send matching mail to other people. */
@@ -279,34 +456,47 @@ function checkRuleRecipients(args, { operation = 'create', dryRun } = {}) {
 /**
  * Build a Graph API exceptions object from except* prefixed parameters.
  * @param {object} args - Tool arguments
- * @returns {{ exceptions: object, warnings: string[] }}
+ * `dropped` names each except* parameter given with no usable value (#423).
+ * @returns {{ exceptions: object, warnings: string[], dropped: string[] }}
  */
 function buildExceptions(args) {
   const exceptions = {};
   const warnings = [];
+  const dropped = [];
 
-  if (args.exceptFromAddresses) {
-    const recipients = formatRecipientObjects(args.exceptFromAddresses);
-    if (recipients.length > 0) {
-      exceptions.fromAddresses = recipients;
-    }
-  }
-  if (args.exceptSubjectContains) {
-    exceptions.subjectContains = parseCommaSeparated(
-      args.exceptSubjectContains
-    );
-  }
-  if (args.exceptSenderContains) {
-    exceptions.senderContains = parseCommaSeparated(args.exceptSenderContains);
-  }
-  if (args.exceptBodyContains) {
-    exceptions.bodyContains = parseCommaSeparated(args.exceptBodyContains);
-  }
+  setAddressList(
+    exceptions,
+    'fromAddresses',
+    args.exceptFromAddresses,
+    'exceptFromAddresses',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'subjectContains',
+    args.exceptSubjectContains,
+    'exceptSubjectContains',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'senderContains',
+    args.exceptSenderContains,
+    'exceptSenderContains',
+    dropped
+  );
+  setTextList(
+    exceptions,
+    'bodyContains',
+    args.exceptBodyContains,
+    'exceptBodyContains',
+    dropped
+  );
   if (args.exceptHasAttachments === true) {
     exceptions.hasAttachments = true;
   }
 
-  return { exceptions, warnings };
+  return { exceptions, warnings, dropped };
 }
 
 /**
@@ -352,7 +542,22 @@ function hasAnyAction(args) {
   );
 }
 
+/**
+ * The next step when a rule's folder action didn't resolve and nothing was
+ * saved (#416), naming only the folder parameters that failed (N4).
+ * @param {string[]} params - e.g. ['moveToFolder']
+ * @returns {string}
+ */
+function ruleFolderNextStep(params) {
+  const both = params.length > 1;
+  const names = params.map((p) => `\`${p}\``).join(' and ');
+  return both
+    ? `Nothing was saved. Run \`folders\` action=list to find the folders, then retry with their paths (e.g. "Parent/Child") or IDs in ${names}.`
+    : `Nothing was saved. Run \`folders\` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in ${names}.`;
+}
+
 module.exports = {
+  ruleFolderNextStep,
   VALID_IMPORTANCE,
   VALID_SENSITIVITY,
   parseCommaSeparated,
@@ -361,6 +566,7 @@ module.exports = {
   buildActions,
   buildExceptions,
   checkRuleRecipients,
+  checkRuleValues,
   hasAnyCondition,
   hasAnyAction,
 };

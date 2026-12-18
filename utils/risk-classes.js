@@ -138,6 +138,7 @@ const TOOL_RISK = {
   'manage-contact': {
     actions: {
       list: 'read',
+      'list-folders': 'read',
       search: 'read',
       get: 'read',
       create: 'reversible',

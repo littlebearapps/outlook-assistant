@@ -41,8 +41,10 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── rule-builder.js     # Shared condition/action/exception builders
   ├── create.js           # Rule creation with all Graph API conditions/actions
   ├── update.js           # Rule modification (rename, conditions, actions, exceptions)
+  ├── sequence.js         # Reads a rule's stored sequence back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
-contacts/             # 2 tools: manage-contact (full CRUD), search-people
+contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
@@ -58,7 +60,8 @@ utils/
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
-  ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403
+  ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
+  ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
   ├── field-presets.js    # Field selections for token efficiency
@@ -125,7 +128,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 | list-attachments, download-attachment, get-attachment-content | `attachments` | `action` param |
 | export-email, batch-export-emails, export-conversation, get-mime-content | `export` | `target` param |
 | decline-event, cancel-event, delete-event | `manage-event` | `action` param |
-| list/search/get/create/update/delete-contact | `manage-contact` | `action` param |
+| list/search/get/create/update/delete-contact | `manage-contact` | `action` param (`list`, `list-folders`, `search`, `get`, `create`, `update`, `delete`; `list-folders` new in v3.14.3, #250) |
 | list/create/update/delete-category | `manage-category` | `action` param |
 | get/set-focused-inbox-overrides | `manage-focused-inbox` | `action` param |
 | get-mailbox-settings, get/set-automatic-replies, get/set-working-hours | `mailbox-settings` | `action` param |
@@ -136,6 +139,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 ## History
 
+- **v3.14.3**: `graphFailureError` (`utils/graph-failure.js`) turns every caught Graph failure into a tool error by status and code with a next step, never the response body, and `ownError` marks messages that are our own text (`test/dispatcher/no-graph-body.test.js` checks every tool and action); `utils/date-filter.js` validates received dates for search, conversations and export; `rules/sequence.js` reads the stored sequence back after a rule write; `contacts/folders.js` backs `manage-contact` `list-folders` and `folderName`; `stripODataKeys` (`utils/odata-helpers.js`) and `countOf` (`utils/response-formatter.js`) are shared helpers; `peekRateLimit` (`utils/safety.js`) checks a session limit without taking a slot; CI tests on Node 24.
 - **v3.14.2**: `email/search.js` sends `$search` alone for `query` and narrows the results locally, reading up to 250 rows (`narrowSearchPage`, `collectNarrowed`; with `from`/`to`/`subject` those go as the `$filter` and `narrowStructuredPage` matches `query` locally); `email/export.js` builds the search export as one `$filter`; `advanced/index.js` pages `places` and calls beta `findRooms` explicitly; the Dockerfile copies every runtime entry in `package.json` `files` (`test/package-files.test.js`); `scripts/release-check.js` holds the release workflows' version decisions; `email/search.js` sorts `subject`, `from` and boolean-only searches by leading the `$filter` with `receivedDateTime` (`receivedFirstClauses`, shared with the export search) and sends a `searchExpression` as one quoted string (`quoteSearchExpression` in `utils/odata-helpers.js`); CI builds the Docker image and runs `scripts/docker-smoke.js` against it.
 - **v3.14.1**: session limits resolved in `utils/safety.js` (`resolveSessionLimit`: unset = no limit, `0` or a non-whole number blocks; `describeSessionLimits` and `blockedTools` feed `auth action=about`, the startup log and the server `instructions`); `calendar/preview.js` `describeUpdateRecipients` for `manage-event` update dry runs; `email/delta.js` tracks continuation-token phases; rule predicates use Graph's `hasAttachments`.
 - **v3.14.0**: `utils/risk-classes.js` drives every tool's annotations and top-level `title`; the tool list moves to `tools.js` and server construction to `server.js`; protocol errors are real JSON-RPC errors; handler errors go through `utils/tool-error.js`. Then server `instructions` (`utils/server-instructions.js`), the `OUTLOOK_READ_ONLY` gate (`utils/read-only.js`), the stderr logger (`utils/logger.js`) and calendar `dryRun` previews (`calendar/preview.js`), with `dryRun` refused on calls that can't preview. The recipient allowlist extends to draft reply/reply-all/send and calendar attendees and accepts only single plain addresses; exports and downloads are confined to allowed folders, and `export` replaces an existing file only with `overwrite: true`. The plugin gains the `using-outlook-assistant` skill, the `outlook-gate.js` hook for Claude Code, Copilot and Cursor (with `risk-map.json` generated by `scripts/sync-risk-map.js`) and a `.cursor-plugin` manifest; `scripts/skill-evals.js` runs prompt-injection evals.

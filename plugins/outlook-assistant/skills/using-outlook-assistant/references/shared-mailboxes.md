@@ -43,7 +43,7 @@ Message, attachment and folder IDs are scoped to the mailbox they came from. Onc
 - A move, flag, category or folder change in a shared mailbox is seen by everyone who uses it. A folder delete removes it for all of them (see [contacts-folders-categories](contacts-folders-categories.md)).
 - Confirm shared-mailbox changes with the mailbox named explicitly ("in support@…").
 - A shared-mailbox write stays in that mailbox. Without the write scope it fails (usually 403) rather than falling back to the user's own mailbox. Treat the 403 as final.
-- Category names must already exist in the shared mailbox's own master list; `manage-category` only manages the user's.
+- `apply-category` applies any name; one missing from the shared mailbox's own master list shows without a colour, and `manage-category` only manages the user's list.
 
 ## Privacy
 

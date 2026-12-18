@@ -140,11 +140,79 @@ describe('resolveFolderPath', () => {
     callGraphAPI.mockRejectedValue(serverError());
 
     await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
-      'Error resolving folder "Projects": API call failed with status 500'
+      'Error resolving folder "Projects" (500 InternalServerError).'
     );
-    await expect(resolveFolderPath('token', 'Projects')).rejects.toThrow(
-      'Use the folders tool (action=list) to see available folders.'
-    );
+    // A 500 may pass: retry, not the folders advice (#416).
+    await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+      nextStep: expect.stringContaining('wait a minute'),
+    });
+  });
+});
+
+test('resolveFolderPath: a long 429 says how long to wait (#419, N3)', async () => {
+  callGraphAPI.mockRejectedValue(
+    Object.assign(serverError(), {
+      status: 429,
+      graphCode: 'TooManyRequests',
+      message: 'API call failed with status 429: {}',
+      retryAfter: 600,
+    })
+  );
+
+  await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+    nextStep: expect.stringContaining(
+      'asked to wait 600 seconds (about 10 minutes)'
+    ),
+  });
+});
+
+describe('folder-not-found steps name the folder parameter (#416, N4)', () => {
+  test('resolveFolderPath names `folder` by default', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    await expect(resolveFolderPath('token', 'Projects')).rejects.toMatchObject({
+      nextStep: expect.stringContaining('or its ID in `folder`.'),
+    });
+  });
+
+  test('search-emails (not delta mode) names `folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    const result = await searchEmails({ folder: 'Projects', subject: 'x' });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('or its ID in `folder`.');
+  });
+
+  test('search-emails groupByConversation names `folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+
+    const result = await searchEmails({
+      folder: 'Projects',
+      groupByConversation: true,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('or its ID in `folder`.');
+  });
+
+  test('a batch export search names `searchQuery.folder`', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-n4-'));
+    try {
+      const result = await handleBatchExportEmails({
+        target: 'messages',
+        searchQuery: { folder: 'Projects', subject: 'x' },
+        outputDir,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(
+        'or its ID in `searchQuery.folder`.'
+      );
+    } finally {
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -178,15 +246,16 @@ describe('search-emails: a plain listing', () => {
     expect(result.content[0].text).toContain(ABOUT);
   });
 
-  test('any other failure keeps its text (control)', async () => {
+  test('any other failure gives status and code, not the body (control, #408)', async () => {
     failEverything(serverError);
 
     const result = await searchEmails({});
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(
-      'Error listing emails: API call failed with status 500: {"error":{"code":"InternalServerError","message":"x"}}'
+    expect(result.content[0].text).toMatch(
+      /^Error listing emails \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('API call failed');
   });
 
   test('a listing that succeeds is unchanged (control)', async () => {
@@ -301,14 +370,15 @@ describe('export: the search behind a batch export', () => {
     expect(fs.readdirSync(outputDir)).toEqual([]);
   });
 
-  test('any other failure keeps its text (control)', async () => {
+  test('any other failure gives status and code, not the body (control, #408)', async () => {
     failEverything(serverError);
 
     const result = await exportFrom();
 
     expect(result.content[0].text).toMatch(
-      /^Batch export failed: API call failed with status 500/
+      /^Batch export failed \(500 InternalServerError\)\./
     );
+    expect(result.content[0].text).not.toContain('API call failed');
   });
 });
 
@@ -403,7 +473,7 @@ describe('a folder name that looks like a status is not one', () => {
     const result = await searchEmails({ folder: 'status 403' });
 
     expect(result.content[0].text).toContain(
-      'Error resolving folder "status 403": API call failed with status 500'
+      'Error resolving folder "status 403" (500 InternalServerError).'
     );
     expect(result.content[0].text).not.toContain('refused');
   });
@@ -415,7 +485,7 @@ describe('a folder name that looks like a status is not one', () => {
     ],
     [
       'MIME export failed with status 403: Forbidden',
-      'Microsoft Graph refused this listing (403).',
+      'Microsoft Graph refused this listing (403 Forbidden).',
     ],
   ])(
     'the client’s own message without the properties still counts: %s',

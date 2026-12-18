@@ -33,6 +33,7 @@ const ARGS = {
   'folders stats': { folderId: 'f1' },
   'folders delete': { folderId: 'f1' },
   'manage-contact list': {},
+  'manage-contact list-folders': {},
   'manage-contact search': { query: 'Ann' },
   'manage-contact get': { id: 'c1' },
   'manage-contact create': { displayName: 'Ann', email: 'ann@example.com' },

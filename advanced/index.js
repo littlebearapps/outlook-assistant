@@ -23,7 +23,67 @@ const {
   zonedWallTimeToUtcMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
+const {
+  failureDetails,
+  failureLabel,
+  failureReason,
+  graphFailureError,
+  batchNextSteps,
+  batchFailureError,
+  isOwnError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+
+/** A 400 or 404 on a message: the ID is stale or malformed (#408). */
+const MESSAGE_ID_STEPS = {
+  400: FRESH_MESSAGE_ID_NEXT_STEP,
+  404: FRESH_MESSAGE_ID_NEXT_STEP,
+};
+
+/**
+ * "Couldn't flag the message" / "Couldn't flag any of the 3 messages":
+ * a batch in which every message failed (#420).
+ * @param {string} verb - e.g. "flag"
+ * @param {number} count - Messages in the batch
+ * @param {string} [after] - Words after the object, e.g. " complete"
+ */
+function noMessageUpdated(verb, count, after = '') {
+  const object = count === 1 ? 'the message' : `any of the ${count} messages`;
+  return `Couldn't ${verb} ${object}${after}`;
+}
+
+/**
+ * Per-message flag results (#420): every message failed → the tool error
+ * with the failures' next step; some failed → the result, its error lines
+ * and one next step for them.
+ */
+function flagBatchResult(output, results, errors, failures, meta, opts) {
+  const { summary, failureOptions } = opts;
+  if (results.length === 0 && failures.length > 0) {
+    return {
+      ...batchFailureError(summary, failures, failureOptions),
+      _meta: meta,
+    };
+  }
+  if (errors.length > 0) {
+    output.push(`\n${errors.length} error(s):`);
+    errors.forEach((e) => {
+      output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
+    });
+    const step = nextStepText(
+      batchNextSteps(
+        failures.map((f) => f.error),
+        failureOptions
+      )
+    );
+    if (step) output.push(`\n${step}`);
+  }
+  return {
+    content: [{ type: 'text', text: output.join('\n') }],
+    _meta: meta,
+  };
+}
 
 /**
  * Format an email for display (simplified)
@@ -79,7 +139,8 @@ async function handleAccessSharedMailbox(args) {
   try {
     mailboxPrefix = buildMailboxPrefix(sharedMailbox);
   } catch (error) {
-    return toolError(error.message);
+    // An ownError: our own text, with the same next step as every tool.
+    return toolError(error.message, { nextStep: error.nextStep });
   }
   if (mailboxPrefix === 'me') {
     return toolError(
@@ -109,21 +170,30 @@ async function handleAccessSharedMailbox(args) {
         id: folderId,
         name: mailFolder,
         mailbox: sharedMailbox,
+        params: { path: 'folder', id: 'folderId' },
       });
       resolvedFolder = resolved.id;
     } catch (resolveError) {
-      // Only resolution failures get the discovery hint — a Graph error
-      // (access denied, 5xx) must fall through to the generic handler below
-      // rather than masquerading as "folder not found".
-      if (!/not found|ambiguous/i.test(resolveError.message)) {
+      // Only the resolver's own not-found/ambiguous messages get the
+      // discovery hint — a Graph error (access denied, 5xx) must fall
+      // through to the generic handler below rather than masquerading as
+      // "folder not found" (#408: recognised by origin, not by text).
+      // A Graph 404 for a folder the caller named (a stale folderId, a
+      // well-known folder this mailbox lacks) is a folder problem too,
+      // reported by status and code.
+      const folderGone =
+        (folderId || folder) && failureDetails(resolveError).status === 404;
+      if (!isOwnError(resolveError) && !folderGone) {
         throw resolveError;
       }
-      return toolError(
-        `${resolveError.message}\n\n` +
-          `Searched in ${sharedMailbox}. List its folders first to get exact names/IDs:\n` +
-          '- `access-shared-mailbox` with `listFolders: true`, or\n' +
-          `- \`folders\` tool with \`action: list\`, \`sharedMailbox: "${sharedMailbox}"\``
-      );
+      const reason = folderGone
+        ? `Folder "${folderId || mailFolder}" not found (${failureLabel(resolveError)}).`
+        : resolveError.message;
+      return toolError(`${reason}\n\nSearched in ${sharedMailbox}.`, {
+        nextStep:
+          'List its folders first to get exact names/IDs: `access-shared-mailbox` with `listFolders: true`, or the ' +
+          `\`folders\` tool with \`action: list\`, \`sharedMailbox: "${sharedMailbox}"\`.`,
+      });
     }
 
     // Build endpoint for shared mailbox
@@ -175,8 +245,9 @@ async function handleAccessSharedMailbox(args) {
           msg.from?.emailAddress?.address ||
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
+        const attach = msg.hasAttachments ? ' 📎' : ''; // #367
         output.push(
-          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''} | ${from.substring(0, 20)} | ${date} | ${read} |`
+          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''}${attach} | ${from.substring(0, 20)} | ${date} | ${read} |`
         );
       });
     }
@@ -203,26 +274,22 @@ async function handleAccessSharedMailbox(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    if (
-      error.message.includes('Access is denied') ||
-      error.message.includes('403')
-    ) {
+    // By the Graph status, never by text in the message; a 401/403 gets
+    // the shared access error, anything else status and code only (#408).
+    if (failureDetails(error).status === 404) {
       return toolError(
-        `Access denied to shared mailbox "${sharedMailbox}".\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
+        `Shared mailbox "${sharedMailbox}" not found, or you can't access it. Please verify the email address.`,
+        {
+          nextStep:
+            'Check the address with the user. Run `auth` with action=about to check the granted shared-mailbox scopes.',
+        }
       );
     }
 
-    if (error.message.includes('not found') || error.message.includes('404')) {
-      return toolError(
-        `Shared mailbox "${sharedMailbox}" not found, or you can't access it. Please verify the email address.`
-      );
-    }
-
-    return toolError(`Error accessing shared mailbox: ${error.message}`);
+    return graphFailureError(error, 'Error accessing shared mailbox', {
+      sharedMailbox,
+      refused: 'shared mailbox read',
+    });
   }
 }
 
@@ -314,20 +381,12 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    if (
-      error.message.includes('Access is denied') ||
-      error.message.includes('403')
-    ) {
-      return toolError(
-        `Access denied to shared mailbox "${sharedMailbox}".\n\n**Possible causes:**\n- You don't have delegate access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
-      );
-    }
-
-    return toolError(`Error listing shared mailbox folders: ${error.message}`);
+    // A 401/403 by status gets the shared access error; anything else
+    // status and code only (#408).
+    return graphFailureError(error, 'Error listing shared mailbox folders', {
+      sharedMailbox,
+      refused: 'shared mailbox folder listing',
+    });
   }
 }
 
@@ -430,6 +489,7 @@ async function handleSetMessageFlag(args) {
     // Process all messages
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -438,7 +498,9 @@ async function handleSetMessageFlag(args) {
         });
         results.push({ id, success: true });
       } catch (err) {
-        errors.push({ id, error: err.message });
+        // Status and code only, never the Graph body (#408).
+        errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
     }
 
@@ -455,32 +517,27 @@ async function handleSetMessageFlag(args) {
       }
     }
 
-    if (errors.length > 0) {
-      output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
+    return flagBatchResult(
+      output,
+      results,
+      errors,
+      failures,
+      { successful: results.length, failed: errors.length, results, errors },
+      {
+        summary: noMessageUpdated('flag', ids.length),
+        failureOptions: {
+          sharedMailbox: args.sharedMailbox || args.email || null,
+          refused: 'flag update',
+          byStatus: MESSAGE_ID_STEPS,
         },
-      ],
-      _meta: {
-        successful: results.length,
-        failed: errors.length,
-        results,
-        errors,
-      },
-    };
+      }
+    );
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error setting message flag: ${error.message}`);
+    return graphFailureError(error, 'Error setting message flag', {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'flag update',
+      byStatus: MESSAGE_ID_STEPS,
+    });
   }
 }
 
@@ -517,6 +574,7 @@ async function handleClearMessageFlag(args) {
     // Process all messages
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -525,7 +583,9 @@ async function handleClearMessageFlag(args) {
         });
         results.push({ id, success: true });
       } catch (err) {
-        errors.push({ id, error: err.message });
+        // Status and code only, never the Graph body (#408).
+        errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
     }
 
@@ -536,33 +596,35 @@ async function handleClearMessageFlag(args) {
       output.push(`${results.length} message(s) ${action}`);
     }
 
-    if (errors.length > 0) {
-      output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
-        },
-      ],
-      _meta: {
+    return flagBatchResult(
+      output,
+      results,
+      errors,
+      failures,
+      {
         action: markComplete ? 'complete' : 'cleared',
         successful: results.length,
         failed: errors.length,
         results,
         errors,
       },
-    };
+      {
+        summary: markComplete
+          ? noMessageUpdated('mark', ids.length, ' complete')
+          : noMessageUpdated('clear the flag on', ids.length),
+        failureOptions: {
+          sharedMailbox: args.sharedMailbox || args.email || null,
+          refused: 'flag update',
+          byStatus: MESSAGE_ID_STEPS,
+        },
+      }
+    );
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error clearing message flag: ${error.message}`);
+    return graphFailureError(error, 'Error clearing message flag', {
+      sharedMailbox: args.sharedMailbox || args.email || null,
+      refused: 'flag update',
+      byStatus: MESSAGE_ID_STEPS,
+    });
   }
 }
 
@@ -580,12 +642,6 @@ const FIND_ROOMS_BETA_URL = 'https://graph.microsoft.com/beta/me/findRooms';
 const PLACE_SCOPE_NOTE =
   "Listing rooms through Graph `places` needs the Place.Read.All permission (admin consent), and this server doesn't request that scope yet (tracked in #337)";
 
-/** HTTP status from a callGraphAPI error message, or null. */
-function graphErrorStatus(error) {
-  const match = /status (\d{3})/.exec(error?.message || '');
-  return match ? Number(match[1]) : null;
-}
-
 /**
  * Graph says so outright for a personal account (live, 2026-10-08):
  * `400 … This API is not supported for MSA accounts`.
@@ -597,7 +653,7 @@ function isPersonalAccountError(error) {
 /** A refusal for want of permission: missing Place.Read.All consent. */
 function isPermissionError(error) {
   return (
-    graphErrorStatus(error) === 403 ||
+    failureDetails(error).status === 403 ||
     /ErrorAccessDenied|Authorization_RequestDenied|Forbidden/i.test(
       error?.message || ''
     )
@@ -660,7 +716,7 @@ async function handleFindMeetingRooms(args) {
       }
       const placesWhy = isPermissionError(placesError)
         ? `${PLACE_SCOPE_NOTE}, so Graph refused it.`
-        : `Graph \`places\` failed: ${placesError.message}`;
+        : `Graph \`places\` failed (${failureReason(placesError)}).`;
       try {
         const roomsResponse = await callGraphAPI(
           accessToken,
@@ -680,7 +736,7 @@ async function handleFindMeetingRooms(args) {
           ? `Couldn't list meeting rooms. ${PLACE_SCOPE_NOTE}, so Graph refused it (403).`
           : `Couldn't list meeting rooms. ${placesWhy}`;
         return toolError(
-          `${explanation}\n\nThe fallback, the beta \`findRooms\` call (needs only User.Read), also failed: ${findRoomsError.message}`,
+          `${explanation}\n\nThe fallback, the beta \`findRooms\` call (needs only User.Read), also failed (${failureReason(findRoomsError)}).`,
           {
             nextStep:
               "If you know the room's email address, add it to `create-event` as an attendee with type `resource`.",
@@ -819,10 +875,9 @@ async function handleFindMeetingRooms(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error finding meeting rooms: ${error.message}`);
+    return graphFailureError(error, 'Error finding meeting rooms', {
+      refused: 'room lookup',
+    });
   }
 }
 

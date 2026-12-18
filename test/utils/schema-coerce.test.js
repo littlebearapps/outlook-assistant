@@ -148,6 +148,62 @@ describe('schema-coerce', () => {
         expect(coerceValue('', { type: 'string' }, 'to')).toBe('');
       });
 
+      test('the array hint uses the values given, not email addresses (#376)', () => {
+        expect(() =>
+          coerceValue(
+            ['invoice', 'receipt'],
+            { type: 'string' },
+            'containsSubject'
+          )
+        ).toThrow(
+          'containsSubject: expected comma-separated string, got array — pass "invoice,receipt" instead of ["invoice","receipt"]'
+        );
+        expect(() =>
+          coerceValue([1, { a: 2 }], { type: 'string' }, 'containsSubject')
+        ).toThrow(/pass a comma-separated string instead of an array/);
+      });
+
+      test('a value with a comma gets no comma-string hint (#376 review)', () => {
+        let message;
+        try {
+          coerceValue(
+            ['Smith, John', 'Lee'],
+            { type: 'string' },
+            'containsSubject'
+          );
+        } catch (e) {
+          message = e.message;
+        }
+        expect(message).toContain('["Smith, John","Lee"]');
+        expect(message).not.toContain('"Smith, John,Lee"');
+        expect(message).toMatch(/would be split/);
+      });
+
+      test('the echoed values are capped (#376 review)', () => {
+        const long = 'x'.repeat(100);
+        let message;
+        try {
+          coerceValue(
+            [long, 'b', 'c', 'd', 'e'],
+            { type: 'string' },
+            'containsSubject'
+          );
+        } catch (e) {
+          message = e.message;
+        }
+        expect(message).toContain(`"${'x'.repeat(40)}…,b,c,…"`);
+        expect(message).not.toContain('x'.repeat(41));
+        expect(message).not.toContain('"d"');
+
+        expect(() =>
+          coerceValue(
+            JSON.stringify([long, 'b', 'c', 'd']),
+            { type: 'string' },
+            'to'
+          )
+        ).toThrow(/JSON-encoded array — pass "x{40}…,b,c,…"/);
+      });
+
       test('rejects array passed to string-typed param with helpful hint', () => {
         expect(() =>
           coerceValue(['a@example.com'], { type: 'string' }, 'to')

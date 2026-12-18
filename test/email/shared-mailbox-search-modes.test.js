@@ -59,6 +59,7 @@ describe('delta initial sync — shared-mailbox routing', () => {
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'Vendors',
       mailbox: MAILBOX,
+      params: { path: 'folder' },
     });
     expect(endpointOfCall()).toBe(
       `users/${MAILBOX}/mailFolders/${RESOLVED_REF}/messages/delta`
@@ -79,6 +80,7 @@ describe('delta initial sync — shared-mailbox routing', () => {
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'inbox',
       mailbox: null,
+      params: { path: 'folder' },
     });
     expect(endpointOfCall()).toBe(
       `me/mailFolders/${RESOLVED_REF}/messages/delta`
@@ -163,7 +165,9 @@ describe('delta initial sync — shared-mailbox routing', () => {
   });
 
   test('surfaces the resolver error instead of querying Graph', async () => {
-    resolveFolder.mockRejectedValue(new Error('Folder "Nope" not found.'));
+    resolveFolder.mockRejectedValue(
+      require('../../utils/graph-failure').ownError('Folder "Nope" not found.')
+    );
     const result = await handleListEmailsDelta({
       folder: 'Nope',
       sharedMailbox: MAILBOX,
@@ -240,6 +244,7 @@ describe('search-emails list-mode fallthrough — shared-mailbox routing', () =>
     expect(resolveFolder).toHaveBeenCalledWith(TOKEN, {
       name: 'Inbox/Vendors',
       mailbox: MAILBOX,
+      params: { path: 'folder' },
     });
     expect(callGraphAPIPaginated.mock.calls[0][2]).toBe(
       `users/${MAILBOX}/mailFolders/sub-id/messages`

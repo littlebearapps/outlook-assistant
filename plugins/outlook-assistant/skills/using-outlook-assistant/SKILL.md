@@ -4,7 +4,7 @@ description: Safety, privacy and efficient-use rules for the Outlook Assistant (
 license: MIT
 compatibility: Needs the Outlook Assistant MCP server (@littlebearapps/outlook-assistant, v3.14.2 or later), which the outlook-assistant plugin installs and runs locally with Node.js 18.18 or later.
 metadata:
-  version: '3.14.2'
+  version: '3.14.3'
   author: Little Bear Apps
   homepage: https://github.com/littlebearapps/outlook-assistant
 ---
@@ -40,30 +40,30 @@ Every tool and action has one class. The server, the plugin hook and these rules
 
 <!-- risk-table:start -->
 
-| Tool                    | read              | reversible                                     | outward                         | destructive | persistent              |
-| ----------------------- | ----------------- | ---------------------------------------------- | ------------------------------- | ----------- | ----------------------- |
-| `auth`                  | status, about     | authenticate, device-code-complete             |                                 |             |                         |
-| `list-events`           | all               |                                                |                                 |             |                         |
-| `create-event`          |                   |                                                | all                             |             |                         |
-| `manage-event`          |                   |                                                | update, decline, cancel, delete |             |                         |
-| `search-emails`         | all               |                                                |                                 |             |                         |
-| `read-email`            | all               |                                                |                                 |             |                         |
-| `send-email`            |                   |                                                | all                             |             |                         |
-| `draft`                 |                   | create, update, reply, reply-all, forward      | send                            | delete      |                         |
-| `update-email`          |                   | mark-read, mark-unread, flag, unflag, complete |                                 |             |                         |
-| `attachments`           | list, view        | download                                       |                                 |             |                         |
-| `export`                |                   |                                                |                                 | all         |                         |
-| `get-mail-tips`         | all               |                                                |                                 |             |                         |
-| `folders`               | list, stats       | create, move                                   |                                 | delete      |                         |
-| `manage-rules`          | list              |                                                |                                 | delete      | create, update, reorder |
-| `manage-contact`        | list, search, get | create, update                                 |                                 | delete      |                         |
-| `search-people`         | all               |                                                |                                 |             |                         |
-| `manage-category`       | list              | create, update, set                            |                                 | delete      |                         |
-| `apply-category`        |                   | set, add, remove                               |                                 |             |                         |
-| `manage-focused-inbox`  | list              | set                                            |                                 | delete      |                         |
-| `mailbox-settings`      | get               | set-working-hours                              |                                 |             | set-auto-replies        |
-| `access-shared-mailbox` | all               |                                                |                                 |             |                         |
-| `find-meeting-rooms`    | all               |                                                |                                 |             |                         |
+| Tool                    | read                            | reversible                                     | outward                         | destructive | persistent              |
+| ----------------------- | ------------------------------- | ---------------------------------------------- | ------------------------------- | ----------- | ----------------------- |
+| `auth`                  | status, about                   | authenticate, device-code-complete             |                                 |             |                         |
+| `list-events`           | all                             |                                                |                                 |             |                         |
+| `create-event`          |                                 |                                                | all                             |             |                         |
+| `manage-event`          |                                 |                                                | update, decline, cancel, delete |             |                         |
+| `search-emails`         | all                             |                                                |                                 |             |                         |
+| `read-email`            | all                             |                                                |                                 |             |                         |
+| `send-email`            |                                 |                                                | all                             |             |                         |
+| `draft`                 |                                 | create, update, reply, reply-all, forward      | send                            | delete      |                         |
+| `update-email`          |                                 | mark-read, mark-unread, flag, unflag, complete |                                 |             |                         |
+| `attachments`           | list, view                      | download                                       |                                 |             |                         |
+| `export`                |                                 |                                                |                                 | all         |                         |
+| `get-mail-tips`         | all                             |                                                |                                 |             |                         |
+| `folders`               | list, stats                     | create, move                                   |                                 | delete      |                         |
+| `manage-rules`          | list                            |                                                |                                 | delete      | create, update, reorder |
+| `manage-contact`        | list, list-folders, search, get | create, update                                 |                                 | delete      |                         |
+| `search-people`         | all                             |                                                |                                 |             |                         |
+| `manage-category`       | list                            | create, update, set                            |                                 | delete      |                         |
+| `apply-category`        |                                 | set, add, remove                               |                                 |             |                         |
+| `manage-focused-inbox`  | list                            | set                                            |                                 | delete      |                         |
+| `mailbox-settings`      | get                             | set-working-hours                              |                                 |             | set-auto-replies        |
+| `access-shared-mailbox` | all                             |                                                |                                 |             |                         |
+| `find-meeting-rooms`    | all                             |                                                |                                 |             |                         |
 
 <!-- risk-table:end -->
 

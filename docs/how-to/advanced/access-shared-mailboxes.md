@@ -132,7 +132,7 @@ A shared-mailbox write always stays in the shared mailbox. If the token lacks `M
 
 With `OUTLOOK_SHARED_MAILBOX=send`, `send-email` and every `draft` action accept `sharedMailbox` (these two tools take no `email` alias). `send` is the only mode that requests `Mail.Send.Shared`; `read` and `true` refuse these calls before any request, dry runs included, and never fall back to your own mailbox. A `sharedMailbox` that is blank or `me` is refused too.
 
-Set `OUTLOOK_SEND_AS_MAILBOXES` to the mailboxes that may be sent as (comma-separated, case-insensitive). With it set, a call as any other mailbox is refused before sign-in or any request, on every `draft` action and on dry runs; the refusal doesn't list the allowed mailboxes. It has no effect on reading. We recommend setting it whenever `send` is on: without it, any mailbox your account holds "Send As" or "Send on Behalf" on can be used. `auth action=about` shows whether a list is set and how many mailboxes it holds.
+Set `OUTLOOK_SEND_AS_MAILBOXES` to the mailboxes that may be sent as (comma-separated, case-insensitive). With it set, a call as any other mailbox is refused before sign-in or any request, on every `draft` action and on dry runs; the refusal doesn't list the allowed mailboxes. Addresses are compared as written (case aside), so list the address you pass as `sharedMailbox`: an alias of a listed mailbox is refused. It has no effect on reading. We recommend setting it whenever `send` is on: without it, any mailbox your account holds "Send As" or "Send on Behalf" on can be used. `auth action=about` shows whether a list is set and how many mailboxes it holds.
 
 > "Reply to the supplier from the team address"
 

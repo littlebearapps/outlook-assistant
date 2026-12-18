@@ -710,6 +710,20 @@ describe('reasons', () => {
     ).toBe(
       "Outlook Assistant: Sends an email as the shared mailbox team@x.com to a@x.com, subject «Hi». It can't be unsent."
     );
+    expect(
+      reason(pre('draft', { action: 'send', id: 'AAMk1', email: 'team@x.com' }))
+    ).toMatch(
+      /Sends the draft .* as the shared mailbox team@x\.com to everyone/
+    );
+    expect(
+      reason(
+        pre('draft', {
+          action: 'delete',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toMatch(/Deletes the draft .* in the shared mailbox team@x\.com\.$/);
   });
 
   // The reason said "until switched off" for every call, a scheduled window

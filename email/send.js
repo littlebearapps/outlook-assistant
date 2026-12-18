@@ -13,7 +13,11 @@ const {
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  sharedSendError,
+} = require('../utils/graph-failure');
+const { resolveSendMailbox, sharedFrom } = require('../utils/mailbox');
 
 /**
  * Next steps for the sendMail refusals worth a curated hint (#408). The Graph
@@ -32,9 +36,17 @@ const SEND_HINTS = {
     'The account may not send as that address. Report it to the user; do not retry through another tool.',
 };
 
-/** A send may have gone through before a timeout or a server error. */
-const SEND_RETRY_NEXT_STEP =
-  'A timeout or server error can come after the message was sent: check Sent Items (`search-emails` with folder=sent) before retrying.';
+/**
+ * A send may have gone through before a timeout or a server error. A shared
+ * send keeps its copy in the shared mailbox's Sent Items.
+ * @param {string|null} sharedMailbox
+ */
+function sendRetryNextStep(sharedMailbox) {
+  const where = sharedMailbox
+    ? `folder=sent and sharedMailbox=${sharedMailbox}`
+    : 'folder=sent';
+  return `A timeout or server error can come after the message was sent: check Sent Items (\`search-emails\` with ${where}) before retrying.`;
+}
 
 /** A 400 on sendMail: the message as sent was refused. */
 const SEND_REFUSED_NEXT_STEP =
@@ -103,6 +115,16 @@ async function handleSendEmail(args) {
     return toolError('Body content is required.');
   }
 
+  // Refused before any request, dry runs included, while the opt-in is off.
+  let prefix, sharedMailbox;
+  try {
+    ({ prefix, sharedMailbox } = resolveSendMailbox(args));
+  } catch (error) {
+    return toolError(`Email not sent: ${error.message}`, {
+      nextStep: error.nextStep,
+    });
+  }
+
   try {
     // Format recipients
     const toRecipients = to.split(',').map((email) => {
@@ -158,6 +180,7 @@ async function handleSendEmail(args) {
         ccRecipients: ccRecipients.length > 0 ? ccRecipients : undefined,
         bccRecipients: bccRecipients.length > 0 ? bccRecipients : undefined,
         importance,
+        from: sharedFrom(sharedMailbox),
       },
       saveToSentItems,
     };
@@ -174,9 +197,10 @@ async function handleSendEmail(args) {
     let mailTips = null;
     if (checkRecipients) {
       const allAddresses = allRecipients.map((r) => r.emailAddress.address);
-      const tipsResult = await handleGetMailTips({
-        recipients: allAddresses,
-      });
+      const tipsResult = await handleGetMailTips(
+        { recipients: allAddresses },
+        { prefix, sharedMailbox }
+      );
 
       const tipsText = tipsResult.content[0]?.text || '';
       const blocking = (tipsResult._meta?.issues || []).filter(
@@ -244,12 +268,13 @@ async function handleSendEmail(args) {
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
-    // Make API call to send email
+    // Make API call to send email. For a shared mailbox, `users/{mailbox}`
+    // saves the sent copy (by default) in that mailbox's Sent Items.
     await writeWithSlot('send-email', () =>
-      callGraphAPI(accessToken, 'POST', 'me/sendMail', emailObject)
+      callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
     );
 
-    const sentText = `Email sent successfully!\n\nSubject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nMessage Length: ${body.length} characters`;
+    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nMessage Length: ${body.length} characters`;
 
     if (!mailTips) {
       return { content: [{ type: 'text', text: sentText }] };
@@ -275,7 +300,11 @@ async function handleSendEmail(args) {
       _meta: { mailTips: mailTips.meta },
     };
   } catch (error) {
+    const denied = sharedSendError(error, sharedMailbox, 'sending email');
+    if (denied) return denied;
+
     return graphFailureError(error, 'Error sending email', {
+      sharedMailbox,
       refused: 'send',
       byCode: SEND_HINTS,
       byStatus: {
@@ -283,7 +312,7 @@ async function handleSendEmail(args) {
         404: SEND_REFUSED_NEXT_STEP,
         413: SEND_HINTS.ErrorMessageSizeExceeded,
       },
-      uncertainNextStep: SEND_RETRY_NEXT_STEP,
+      uncertainNextStep: sendRetryNextStep(sharedMailbox),
     });
   }
 }

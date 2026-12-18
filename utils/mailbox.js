@@ -23,8 +23,9 @@ const { ownError } = require('./graph-failure');
 
 const SHARED_MAILBOX_DISABLED_MESSAGE =
   'Shared-mailbox support is turned off. It is opt-in and work/school only: ' +
-  'set OUTLOOK_SHARED_MAILBOX=read (read) or OUTLOOK_SHARED_MAILBOX=true ' +
-  '(read and organise) in the MCP server environment, restart the server, then ' +
+  'set OUTLOOK_SHARED_MAILBOX=read (read), OUTLOOK_SHARED_MAILBOX=true ' +
+  '(read and organise) or OUTLOOK_SHARED_MAILBOX=send (also send as the ' +
+  'shared mailbox) in the MCP server environment, restart the server, then ' +
   're-authenticate with `auth action=authenticate force=true` so the token ' +
   'carries the shared-mailbox scopes.';
 

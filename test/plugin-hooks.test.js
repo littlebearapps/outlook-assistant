@@ -698,6 +698,20 @@ describe('reasons', () => {
     ).toMatch(/in the shared mailbox team@x\.com/);
   });
 
+  test('sending as a shared mailbox names it as the sender', () => {
+    expect(
+      reason(
+        pre('send-email', {
+          to: 'a@x.com',
+          subject: 'Hi',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toBe(
+      "Outlook Assistant: Sends an email as the shared mailbox team@x.com to a@x.com, subject «Hi». It can't be unsent."
+    );
+  });
+
   // The reason said "until switched off" for every call, a scheduled window
   // included. Each case follows settings/schedule.js, and
   // test/plugin-hook-auto-replies.test.js holds the two together.

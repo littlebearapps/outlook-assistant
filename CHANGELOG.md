@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `OUTLOOK_SHARED_MAILBOX=send` mode requests `Mail.Send.Shared` on top of
   the read and organise scopes. `send-email` and every `draft` action
   (create, update, send, delete, reply, reply-all, forward) then accept
-  `sharedMailbox` (alias `email`): requests go to `users/{mailbox}/…`, so
+  `sharedMailbox` (no `email` alias on these two tools; a blank or `me`
+  value is refused): requests go to `users/{mailbox}/…`, so
   the mail goes out from the shared address, drafts live in that mailbox's
   Drafts, and sent mail is saved to its Sent Items by default. Only
   `send-email` can skip that, with `saveToSentItems: false`, and an
@@ -26,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setting unset, nothing changes: same scopes, same consent prompt, and a
   `sharedMailbox` on these tools is refused before any request. Switching
   from `true` to `send` needs `auth action=authenticate force=true`.
+- **`OUTLOOK_SEND_AS_MAILBOXES`**: an optional, comma-separated list of the
+  mailboxes `send-email` and `draft` may act as in `send` mode (compared
+  case-insensitively). Any other mailbox is refused before sign-in or any
+  request, dry runs included, without listing the allowed ones.
+  `auth action=about` shows whether a list is set and how many it holds.
+- `draft action=send` refuses a shared draft whose From isn't the mailbox
+  the call names; `draft action=update` as that mailbox sets it back.
+- A recipient check (`checkRecipients`) that fails outright is now an error
+  in `send-email` dry runs and in `draft` create, which saves nothing.
 
 ## [3.14.3] - 2026-12-18
 

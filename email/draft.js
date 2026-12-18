@@ -303,6 +303,19 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     );
     const tipsText = tipsResult.content[0]?.text || '';
 
+    // The caller asked for a check, so a failed check saves nothing; a dry
+    // run reports it as an error too.
+    if (tipsResult.isError) {
+      return toolError(
+        `Draft not saved: the recipient check failed.\n\n${tipsText}`,
+        tipsText.includes('Next step:')
+          ? {}
+          : {
+              nextStep: `Retry the call, or call draft action=create${sharedMailboxArg(sharedMailbox)} without checkRecipients to save it without the check.`,
+            }
+      );
+    }
+
     if (dryRun) {
       const preview = formatDryRunPreview({ message, isDraft: true });
       return {
@@ -370,6 +383,9 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   }
 
   const message = buildMessageObject(args);
+  // An update as a shared mailbox also sets From back to it, so a draft
+  // refused on send for its From can be fixed here.
+  if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
 
   // Check recipient allowlist if recipients changed
   const allRecipients = [
@@ -424,8 +440,19 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       prefix,
       id,
       'send',
-      RECIPIENT_FIELDS
+      sharedMailbox ? [...RECIPIENT_FIELDS, 'from'] : RECIPIENT_FIELDS
     );
+    // A shared draft whose From was changed (in Outlook, say) would go out
+    // as someone else while the call names this mailbox (#422).
+    const from = draft.from?.emailAddress?.address;
+    if (sharedMailbox && from?.toLowerCase() !== sharedMailbox.toLowerCase()) {
+      return toolError(
+        `Draft not sent: it is from ${from || 'no one'}, not ${sharedMailbox}, the mailbox this call sends as. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+        {
+          nextStep: `Show this to the user. To send it as ${sharedMailbox}, set its From with draft action=update${sharedMailboxArg(sharedMailbox)} id=${id}, then send again; otherwise change it in Outlook.`,
+        }
+      );
+    }
     const blocked = findBlockedRecipients(recipientsOf(draft));
     if (blocked) {
       return toolError(

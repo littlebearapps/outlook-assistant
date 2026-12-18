@@ -698,6 +698,15 @@ describe('reasons', () => {
     ).toMatch(/in the shared mailbox team@x\.com/);
   });
 
+  test('send tools take no email alias, so it names no shared sender', () => {
+    for (const [tool, input] of [
+      ['send-email', { to: 'a@x.com', subject: 'Hi', email: 'team@x.com' }],
+      ['draft', { action: 'send', id: 'd-1', email: 'team@x.com' }],
+    ]) {
+      expect(reason(pre(tool, input))).not.toMatch(/shared mailbox/);
+    }
+  });
+
   test('sending as a shared mailbox names it as the sender', () => {
     expect(
       reason(
@@ -711,7 +720,13 @@ describe('reasons', () => {
       "Outlook Assistant: Sends an email as the shared mailbox team@x.com to a@x.com, subject «Hi». It can't be unsent."
     );
     expect(
-      reason(pre('draft', { action: 'send', id: 'AAMk1', email: 'team@x.com' }))
+      reason(
+        pre('draft', {
+          action: 'send',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
     ).toMatch(
       /Sends the draft .* as the shared mailbox team@x\.com to everyone/
     );

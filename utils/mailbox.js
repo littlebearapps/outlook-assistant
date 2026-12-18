@@ -43,6 +43,26 @@ const SHARED_MAILBOX_SEND_DISABLED_MESSAGE =
   'Mail.Send.Shared. Your account also needs Full Access to the shared ' +
   'mailbox in Exchange, plus "Send As" or "Send on Behalf" on it.';
 
+const SEND_AS_NOT_LISTED_NEXT_STEP =
+  'This refusal is final: do not retry as another mailbox. If the user wants to send as it, ask them to add it to OUTLOOK_SEND_AS_MAILBOXES and restart the server.';
+
+const SHARED_MAILBOX_ME_NEXT_STEP =
+  "Pass the shared mailbox's full email address, or leave `sharedMailbox` out to send or draft as the signed-in account.";
+
+/**
+ * The mailboxes send-email and draft may act as (OUTLOOK_SEND_AS_MAILBOXES),
+ * lower-cased. Read per call, like the recipient allowlist.
+ * @returns {string[]|null} - Exact addresses, or null when none are set
+ *   (no extra restriction)
+ */
+function getSendAsMailboxes() {
+  const list = (process.env.OUTLOOK_SEND_AS_MAILBOXES || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.length > 0 ? list : null;
+}
+
 /**
  * Validate a mailbox and build its Graph resource prefix, WITHOUT checking
  * whether shared-mailbox support is enabled. Only use at validation sites;
@@ -106,18 +126,41 @@ function buildSendMailboxPrefix(mailbox) {
       nextStep: SHARED_MAILBOX_DISABLED_NEXT_STEP,
     });
   }
+  const allowed = getSendAsMailboxes();
+  if (
+    prefix !== 'me' &&
+    allowed &&
+    !allowed.includes(prefix.slice('users/'.length).toLowerCase())
+  ) {
+    // The list itself is not echoed back to the model.
+    throw ownError(
+      `Sending or drafting as ${prefix.slice('users/'.length)} is not allowed: it is not on the OUTLOOK_SEND_AS_MAILBOXES list.`,
+      { nextStep: SEND_AS_NOT_LISTED_NEXT_STEP }
+    );
+  }
   return prefix;
 }
 
 /**
- * The mailbox send-email/draft act as, from `sharedMailbox` (alias `email`).
+ * The mailbox send-email/draft act as, from `sharedMailbox`. These tools
+ * take no `email` alias: on a compose tool it reads like a recipient (#422).
  * @param {object} args - Tool arguments
  * @returns {{prefix: string, sharedMailbox: string|null}} Graph prefix, and
  *   the shared address (null for the signed-in user)
- * @throws {Error} If the address is invalid, or shared sending is off
+ * @throws {Error} If the address is invalid, shared sending is off, the
+ *   mailbox is not on OUTLOOK_SEND_AS_MAILBOXES, or `sharedMailbox` is given
+ *   but names the signed-in account (blank or `me`)
  */
 function resolveSendMailbox(args) {
-  const prefix = buildSendMailboxPrefix(args.sharedMailbox || args.email);
+  const given = args.sharedMailbox;
+  const prefix = buildSendMailboxPrefix(given);
+  // A call that names a shared mailbox must never go out as the user.
+  if (prefix === 'me' && given !== undefined && given !== null) {
+    throw ownError(
+      `sharedMailbox "${given}" does not name a shared mailbox (blank and \`me\` mean the signed-in account).`,
+      { nextStep: SHARED_MAILBOX_ME_NEXT_STEP }
+    );
+  }
   return {
     prefix,
     sharedMailbox: prefix === 'me' ? null : prefix.slice('users/'.length),
@@ -140,6 +183,7 @@ function sharedFrom(sharedMailbox) {
 module.exports = {
   buildMailboxPrefix,
   buildSendMailboxPrefix,
+  getSendAsMailboxes,
   resolveSendMailbox,
   sharedFrom,
   validateMailboxPrefix,

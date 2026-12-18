@@ -196,6 +196,19 @@ async function handleSendEmail(args) {
         (issue) => BLOCKING_TIP_LABELS[issue.type]
       );
 
+      // The caller asked for a check, so a failed check stops the send; a
+      // dry run reports it as an error too.
+      if (tipsResult.isError) {
+        return toolError(
+          `Email not sent: the recipient check failed.\n\n${tipsText}`,
+          tipsText.includes('Next step:')
+            ? {}
+            : {
+                nextStep:
+                  'Retry the call, or call send-email without checkRecipients to send without the check.',
+              }
+        );
+      }
       // In dry-run mode, always include mail tips in the preview
       if (dryRun) {
         const preview = formatDryRunPreview(emailObject);
@@ -212,19 +225,6 @@ async function handleSendEmail(args) {
           ],
           _meta: { mailTips: tipsResult._meta },
         };
-      }
-
-      // The caller asked for a check, so a failed check stops the send.
-      if (tipsResult.isError) {
-        return toolError(
-          `Email not sent: the recipient check failed.\n\n${tipsText}`,
-          tipsText.includes('Next step:')
-            ? {}
-            : {
-                nextStep:
-                  'Retry the call, or call send-email without checkRecipients to send without the check.',
-              }
-        );
       }
 
       if (blocking.length > 0 && !acknowledgeWarnings) {

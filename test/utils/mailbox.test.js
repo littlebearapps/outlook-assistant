@@ -245,19 +245,98 @@ describe('sending as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send)', () => {
     });
   });
 
-  test('resolveSendMailbox takes sharedMailbox, else its email alias', () => {
+  test('resolveSendMailbox takes sharedMailbox only, never an email alias', () => {
     config.SHARED_MAILBOX_MODE = 'send';
-    expect(resolveSendMailbox({ sharedMailbox: 'team@contoso.com' })).toEqual({
-      prefix: 'users/team@contoso.com',
-      sharedMailbox: 'team@contoso.com',
-    });
-    expect(resolveSendMailbox({ email: ' team@contoso.com ' })).toEqual({
-      prefix: 'users/team@contoso.com',
-      sharedMailbox: 'team@contoso.com',
+    expect(resolveSendMailbox({ sharedMailbox: ' team@contoso.com ' })).toEqual(
+      {
+        prefix: 'users/team@contoso.com',
+        sharedMailbox: 'team@contoso.com',
+      }
+    );
+    // On a compose tool `email` reads like a recipient (#422).
+    expect(resolveSendMailbox({ email: 'team@contoso.com' })).toEqual({
+      prefix: 'me',
+      sharedMailbox: null,
     });
     expect(() => resolveSendMailbox({ sharedMailbox: 'a@b.c/../x' })).toThrow(
       /Invalid mailbox/
     );
+  });
+
+  test.each(['', '  ', 'me'])(
+    'a sharedMailbox of %p that means the signed-in account is refused',
+    (value) => {
+      for (const mode of ['off', 'send']) {
+        config.SHARED_MAILBOX_MODE = mode;
+        let error;
+        try {
+          resolveSendMailbox({ sharedMailbox: value, email: 'team@x.com' });
+        } catch (e) {
+          error = e;
+        }
+        expect(error.ownMessage).toBe(true);
+        expect(error.message).toMatch(/does not name a shared mailbox/);
+        expect(error.nextStep).toMatch(/leave `sharedMailbox` out/);
+      }
+    }
+  );
+
+  describe('OUTLOOK_SEND_AS_MAILBOXES', () => {
+    const { getSendAsMailboxes } = require('../../utils/mailbox');
+    const savedList = process.env.OUTLOOK_SEND_AS_MAILBOXES;
+    beforeEach(() => {
+      config.SHARED_MAILBOX_MODE = 'send';
+    });
+    afterEach(() => {
+      if (savedList === undefined) delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+      else process.env.OUTLOOK_SEND_AS_MAILBOXES = savedList;
+    });
+
+    test('unset, empty or separators only means no extra restriction', () => {
+      for (const value of [undefined, '', ' , ,']) {
+        if (value === undefined) delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+        else process.env.OUTLOOK_SEND_AS_MAILBOXES = value;
+        expect(getSendAsMailboxes()).toBeNull();
+        expect(buildSendMailboxPrefix('any@contoso.com')).toBe(
+          'users/any@contoso.com'
+        );
+      }
+    });
+
+    test('a listed mailbox passes, in any case', () => {
+      process.env.OUTLOOK_SEND_AS_MAILBOXES = ' Team@Contoso.com ,b@x.test';
+      expect(getSendAsMailboxes()).toEqual(['team@contoso.com', 'b@x.test']);
+      expect(buildSendMailboxPrefix('team@contoso.com')).toBe(
+        'users/team@contoso.com'
+      );
+      expect(buildSendMailboxPrefix('TEAM@CONTOSO.COM')).toBe(
+        'users/TEAM@CONTOSO.COM'
+      );
+    });
+
+    test('an unlisted mailbox is refused as final, without the list', () => {
+      process.env.OUTLOOK_SEND_AS_MAILBOXES = 'team@contoso.com';
+      let error;
+      try {
+        buildSendMailboxPrefix('ceo@contoso.com');
+      } catch (e) {
+        error = e;
+      }
+      expect(error.ownMessage).toBe(true);
+      expect(error.message).toMatch(
+        /ceo@contoso\.com is not allowed: it is not on the OUTLOOK_SEND_AS_MAILBOXES list/
+      );
+      expect(error.message).not.toContain('team@contoso.com');
+      expect(error.nextStep).toMatch(/final.*OUTLOOK_SEND_AS_MAILBOXES/s);
+    });
+
+    test('the signed-in mailbox and reads are not affected', () => {
+      process.env.OUTLOOK_SEND_AS_MAILBOXES = 'team@contoso.com';
+      expect(buildSendMailboxPrefix(null)).toBe('me');
+      expect(buildMailboxPrefix('ceo@contoso.com')).toBe(
+        'users/ceo@contoso.com'
+      );
+    });
   });
 
   test('sharedFrom sets from only for a shared mailbox', () => {

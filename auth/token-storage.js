@@ -599,9 +599,8 @@ class TokenStorage {
       log.debug(
         `Error processing token exchange response: ${e.name} (status ${statusCode}; fields: ${fields.join(', ') || 'none'})`
       );
-      throw new Error(`Error processing token response (${e.name}).`, {
-        cause: e,
-      });
+      // eslint-disable-next-line preserve-caught-error -- it quotes the body
+      throw new Error(`Error processing token response (${e.name}).`);
     }
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error exchanging code for tokens:', responseBody);

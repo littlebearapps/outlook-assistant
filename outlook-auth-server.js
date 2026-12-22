@@ -369,11 +369,22 @@ function exchangeCodeForTokens(code) {
             reject(new Error(`Error parsing token response: ${error.message}`));
           }
         } else {
-          reject(
-            new Error(
-              `Token exchange failed with status ${res.statusCode}: ${data}`
-            )
-          );
+          try {
+            // The OAuth fields only, never the body.
+            const { error, error_description: description } =
+              parseSignInResponse(data, res.statusCode);
+            const reason = [error, description]
+              .filter((field) => typeof field === 'string')
+              .map((field) => `: ${field}`)
+              .join('');
+            reject(
+              new Error(
+                `Token exchange failed with status ${res.statusCode}${reason}`
+              )
+            );
+          } catch (error) {
+            reject(error);
+          }
         }
       });
     });

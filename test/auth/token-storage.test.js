@@ -322,6 +322,8 @@ describe('TokenStorage', () => {
         'Error processing token response (SyntaxError).'
       );
       await expect(exchangePromise).rejects.not.toThrow('secret body text');
+      // The parser's own error quotes the body.
+      await expect(exchangePromise).rejects.not.toHaveProperty('cause');
     });
 
     it('debug-logs only the status and field names of an unparseable response (#408)', async () => {

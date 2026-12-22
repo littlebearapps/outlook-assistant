@@ -5,7 +5,7 @@
  * Returns only changes since last sync, with deltaToken for next call.
  */
 const config = require('../config');
-const { callGraphAPI } = require('../utils/graph-api');
+const { assertSafeResourcePath, callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
@@ -30,11 +30,11 @@ const DELTA_FUNCTION = /^(microsoft\.graph\.)?delta(\(\))?$/i;
 
 /**
  * The path segments a delta token asks Graph for, below `/v1.0/`, decoded
- * once. A full link is read by the same URL parser that sends it, so dot
- * segments and backslashes are already resolved the way the request will be.
- * A relative path isn't decoded, because the Graph client encodes it.
+ * once. A full link is read by the same URL parser that sends it. A relative
+ * path isn't decoded, because the Graph client encodes it.
  * @param {string} token
- * @returns {string[]|null} - null when it isn't a Graph v1.0 URL
+ * @returns {string[]|null} - null when it isn't a Graph v1.0 URL, or its path
+ *   has dot segments, which Graph never writes and the Graph client refuses
  */
 function tokenSegments(token) {
   if (!/^https?:\/\//.test(token)) return token.split('/');
@@ -49,13 +49,16 @@ function tokenSegments(token) {
     ) {
       return null;
     }
+    assertSafeResourcePath(
+      token.slice(token.indexOf('//') + 2).split(/[?#]/)[0]
+    );
     // Decoded after splitting, so an encoded slash stays inside its segment.
     return url.pathname
       .slice(base.pathname.length)
       .split('/')
       .map(decodeURIComponent);
   } catch {
-    return null; // not a URL, or a broken percent-escape
+    return null; // not a URL, a dot segment or a broken percent-escape
   }
 }
 

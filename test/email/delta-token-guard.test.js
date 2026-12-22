@@ -192,7 +192,6 @@ const OTHER_MAILBOX = [
   `${V1}/users('${ADDRESS}')/mailFolders('${FOLDER}')/messages/delta?$deltatoken=a`,
   `${V1}/users(%27someone%40example.com%27)/messages/delta?$deltatoken=a`,
   `${V1}/%75sers/${ADDRESS}/messages/delta?$deltatoken=a`,
-  `${V1}/me/../users/${ADDRESS}/messages/delta?$deltatoken=a`,
 ];
 /** By object ID: Graph can return these for a shared mailbox. */
 const OTHER_BY_ID = [
@@ -205,6 +204,17 @@ const OTHER_BY_ID = [
 describe('a link naming another mailbox follows the opt-in (#338)', () => {
   test.each([...OTHER_MAILBOX, ...OTHER_BY_ID])('off: refuses %s', (token) =>
     expectRefused(token, OPT_IN)
+  );
+
+  test.each(['off', 'read', 'readwrite'])(
+    'opt-in %s: refuses a full link that climbs to it',
+    async (mode) => {
+      config.SHARED_MAILBOX_MODE = mode;
+      await expectRefused(
+        `${V1}/me/../users/${ADDRESS}/messages/delta?$deltatoken=a`,
+        NOT_DELTA
+      );
+    }
   );
 
   test('off: refuses a relative path to another mailbox', () =>

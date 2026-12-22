@@ -149,6 +149,8 @@ function respond(method, path) {
   const p = String(path);
   if (recordGraph(method, path)) return { ...MESSAGE, id: 'new' };
   if (/getMailTips$/.test(p)) return { value: [] };
+  // Draft send compares the draft's From with the signed-in account (#476)
+  if (p === 'me') return { id: 'u1', mail: 'me@example.com' };
   if (/messageRules\/r1/.test(p)) return RULE;
   if (/messageRules/.test(p)) return { value: [RULE] };
   if (/events\//.test(p)) return EVENT;

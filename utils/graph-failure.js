@@ -522,7 +522,54 @@ function batchFailureError(summary, failures, options = {}, note = '') {
   });
 }
 
+/**
+ * Next steps for the sendMail refusals worth a curated hint (#408). The Graph
+ * body is never shown; a policy block is final, as the server rules say.
+ */
+const SEND_HINTS = {
+  ErrorInvalidRecipients:
+    'Check each recipient address (`get-mail-tips` can validate them), then retry.',
+  ErrorMessageSizeExceeded:
+    'The message is over the size limit: shorten it or remove attachments, then retry.',
+  ErrorQuotaExceeded:
+    'The mailbox is over its storage quota: free space in Outlook, then retry.',
+  ErrorMessageSubmissionBlocked:
+    'Microsoft blocked this account from sending (an outbound-spam or policy block). Report it to the user; do not retry through another tool.',
+  ErrorSendAsDenied:
+    'The account may not send as that address. Report it to the user; do not retry through another tool.',
+};
+
+/**
+ * Graph refused a send, draft or recipient check as a shared mailbox: a 403,
+ * or a send-as denial under any status. Null for every other error, and for
+ * calls on the signed-in user's own mailbox, which the handler reports in its
+ * own words. A 403 for a block on the message or the account (`SEND_HINTS`)
+ * gets that code's next step, not advice about permissions.
+ * @param {Error} error - The failed call
+ * @param {string|null} sharedMailbox - The shared mailbox the call acted as
+ * @param {string} what - What was refused, e.g. "sending email"
+ * @returns {object|null}
+ */
+function sharedSendError(error, sharedMailbox, what) {
+  if (!sharedMailbox) return null;
+  const { status, code } = failureDetails(error);
+  if (status !== 403 && code !== 'ErrorSendAsDenied') return null;
+  const refused = `Microsoft Graph refused this call (${what}) as shared mailbox "${sharedMailbox}" (${failureLabel(error)}).`;
+  if (code !== 'ErrorSendAsDenied' && Object.hasOwn(SEND_HINTS, code)) {
+    return toolError(refused, { nextStep: SEND_HINTS[code] });
+  }
+  return toolError(
+    `${refused}\n\n**Possible causes:**\n- Your account lacks Full Access to this mailbox in Exchange, or has neither "Send As" nor "Send on Behalf" on it (sending as a shared mailbox needs Full Access plus one of the two)\n- The token lacks the shared-mailbox scopes (Mail.Read.Shared, Mail.ReadWrite.Shared, Mail.Send.Shared)\n- The address is wrong`,
+    {
+      nextStep:
+        'Run `auth` with action=about to check the granted scopes; re-authenticate with `auth action=authenticate force=true` if one is missing. Otherwise an Exchange admin has to grant Full Access plus "Send As" (mail shows the shared address as sender) or "Send on Behalf" (mail shows "you on behalf of the shared address"). A 403 is final: report it, and do not resend from another mailbox or tool.',
+    }
+  );
+}
+
 module.exports = {
+  SEND_HINTS,
+  sharedSendError,
   failureDetails,
   classifyFailure,
   failureLabel,

@@ -505,3 +505,66 @@ describe('different steps go on their own lines (P9)', () => {
     expect(text).not.toContain('Next steps:');
   });
 });
+
+describe('sharedSendError', () => {
+  const { sharedSendError } = require('../../utils/graph-failure');
+  const graphError = (status, code) =>
+    Object.assign(
+      new Error(
+        `API call failed with status ${status}: {"error":{"code":"${code}","message":"PRIVATE"}}`
+      ),
+      { status, graphCode: code }
+    );
+
+  it.each([
+    [403, 'ErrorAccessDenied'],
+    [400, 'ErrorSendAsDenied'],
+  ])(
+    'a %i %s as a shared mailbox names the Exchange permissions',
+    (status, code) => {
+      const result = sharedSendError(
+        graphError(status, code),
+        'team@contoso.com',
+        'sending email'
+      );
+      const text = result.content[0].text;
+      expect(result.isError).toBe(true);
+      expect(text).toContain(
+        'refused this call (sending email) as shared mailbox "team@contoso.com"'
+      );
+      expect(text).toContain(`${status} ${code}`);
+      expect(text).toMatch(/Full Access.*Send As.*Send on Behalf/s);
+      expect(text).toContain('A 403 is final');
+      expect(text).not.toContain('PRIVATE');
+    }
+  );
+
+  // A block on the message or the account is not a missing permission.
+  it.each([
+    ['ErrorMessageSubmissionBlocked', 'Microsoft blocked this account'],
+    ['ErrorQuotaExceeded', 'over its storage quota'],
+  ])('a 403 %s keeps its own next step', (code, hint) => {
+    const { text } = sharedSendError(
+      graphError(403, code),
+      'team@contoso.com',
+      'sending email'
+    ).content[0];
+    expect(text).toContain('as shared mailbox "team@contoso.com"');
+    expect(text).toContain(`403 ${code}`);
+    expect(text).toContain(hint);
+    expect(text).not.toMatch(/Full Access|force=true|PRIVATE/);
+  });
+
+  it('is null for the signed-in mailbox and for other failures', () => {
+    expect(
+      sharedSendError(graphError(403, 'ErrorAccessDenied'), null, 'x')
+    ).toBeNull();
+    expect(
+      sharedSendError(
+        graphError(500, 'InternalServerError'),
+        'team@contoso.com',
+        'x'
+      )
+    ).toBeNull();
+  });
+});

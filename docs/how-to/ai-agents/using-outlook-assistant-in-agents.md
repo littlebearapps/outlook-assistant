@@ -201,7 +201,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 - Use `searchExpression` (formerly `kqlQuery`) for boolean searches (`AND`/`OR`/`NOT`, `received>=…`), standard params for simple filters — since v3.14.2 KQL works on personal accounts too; structured filters match substrings and cover every folder
 - After any search, check `_meta.searchMetadata`: `finalStrategy` names the rung that answered, and `droppedFilters` lists any filter that could not be honoured. Treat a non-empty `droppedFilters` as "these results are broader than I asked for" and narrow again rather than acting on them
 - Batch operations (`ids`, `messageIds`, `emailIds`) reduce API calls
-- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. Sending and drafting always use the signed-in user's own mailbox
+- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. `send-email` and `draft` use the user's own mailbox unless you pass `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`)
 
 ## Related
 

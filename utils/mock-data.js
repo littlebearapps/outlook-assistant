@@ -94,6 +94,15 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
   log.debug(`Simulating response for: ${method} ${path}`);
 
   if (method === 'GET') {
+    if (path === 'me') {
+      // The signed-in user: a personal account, by its 16-digit hex ID
+      return {
+        id: '0123456789abcdef',
+        displayName: 'Test User',
+        mail: 'user@example.com',
+        userPrincipalName: 'user@example.com',
+      };
+    }
     if (path.includes('messages') && !path.includes('sendMail')) {
       // Simulate a successful email list/search response
       if (path.includes('/messages/')) {

@@ -63,15 +63,15 @@ function safeAttachmentFilename(name) {
 
 /**
  * The contents of a file attachment. An empty file is a file like any other
- * (#491), whether Graph sends its content as '' or leaves it out.
+ * (#491): Graph sends its content as '', with a `size` of a few hundred bytes
+ * of overhead, so `size` can't tell.
  * @param {object} att - Attachment from Graph
  * @returns {Buffer|null} null when Graph sent no content for it
  */
 function attachmentBytes(att) {
-  if (typeof att.contentBytes === 'string') {
-    return Buffer.from(att.contentBytes, 'base64');
-  }
-  return isFileAttachment(att) && att.size === 0 ? Buffer.alloc(0) : null;
+  return typeof att.contentBytes === 'string'
+    ? Buffer.from(att.contentBytes, 'base64')
+    : null;
 }
 
 /** Whether an attachment is a file, not a forwarded item or a cloud link. */

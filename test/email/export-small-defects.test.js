@@ -31,12 +31,13 @@ const EMAIL = {
   body: { contentType: 'text', content: 'hi' },
   hasAttachments: true,
 };
+// As Graph sends an empty file: `size` counts overhead, not the content.
 const EMPTY = {
   '@odata.type': '#microsoft.graph.fileAttachment',
   id: 'a1',
   name: 'empty.txt',
   contentType: 'text/plain',
-  size: 0,
+  size: 272,
   contentBytes: '',
 };
 
@@ -95,24 +96,22 @@ const filesBelow = () =>
 
 describe('an empty file is a file', () => {
   test.each(EXPORTS)('%s: it is saved', async (_label, run) => {
-    // Graph may leave the content out rather than send ''.
-    for (const attachment of [EMPTY, { ...EMPTY, contentBytes: null }]) {
-      mockGraph({ attachment });
-      const result = await run();
-      expect(result.content[0].text).not.toContain("aren't files");
-    }
+    const result = await run();
+    expect(result.content[0].text).not.toContain("aren't files");
     const saved = filesBelow().filter((name) => name.includes('empty'));
-    expect(saved).toHaveLength(2);
+    expect(saved).toHaveLength(1);
   });
 
   test.each(EXPORTS)(
     '%s: one whose content is missing is a failure, not "not a file"',
     async (_label, run) => {
-      mockGraph({ attachment: { ...EMPTY, size: 900, contentBytes: null } });
-      const { text } = (await run()).content[0];
+      for (const size of [272, 0]) {
+        mockGraph({ attachment: { ...EMPTY, size, contentBytes: null } });
+        const { text } = (await run()).content[0];
 
-      expect(text).not.toContain("aren't files");
-      expect(text).toContain('Microsoft Graph sent no content');
+        expect(text).not.toContain("aren't files");
+        expect(text).toContain('Microsoft Graph sent no content');
+      }
       expect(filesBelow().join()).not.toContain('empty');
     }
   );

@@ -5,6 +5,7 @@ const https = require('https');
 const querystring = require('querystring');
 const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
 const { resolveClientId } = require('./client-config');
+const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { writePrivateFile, restrictToOwner } = require('../utils/private-file');
 
@@ -38,6 +39,68 @@ function resolveRefreshScopes(tokens, configScopes) {
     : [...scopes, 'offline_access'];
 }
 
+/** A timeout is not an expired session: signing in again wouldn't help (#428). */
+const TOKEN_TIMEOUT_NEXT_STEP =
+  'You are still signed in, so do not re-authenticate: wait a minute, then retry this call. If it keeps failing, check that this machine can reach login.microsoftonline.com (network, proxy or firewall).';
+
+/**
+ * How long a token request may take, connecting included. The same limit as
+ * the device-code requests (#213).
+ */
+const TOKEN_REQUEST_TIMEOUT_MS = 15000;
+
+/**
+ * POST a form to the token endpoint. Always settles: without a limit, an
+ * endpoint that accepts the connection and never answers would hang every
+ * later call that needs a token (#428).
+ * @param {string} url
+ * @param {string} postData - URL-encoded form data
+ * @param {number} timeoutMs - Limit for the whole request
+ * @returns {Promise<{statusCode: number, data: string}>}
+ * @throws {Error} The socket error, or our own (`ownError`) on a timeout;
+ *   both timeouts have code `ETIMEDOUT`
+ */
+function postTokenRequest(url, postData, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = ownError(
+        "Microsoft's sign-in service did not answer in time, so the access token could not be renewed.",
+        { nextStep: TOKEN_TIMEOUT_NEXT_STEP }
+      );
+      error.code = 'ETIMEDOUT';
+      reject(error);
+      req.destroy(error);
+    }, timeoutMs);
+    const fail = (error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+
+    const req = https.request(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(postData),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('error', fail);
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolve({ statusCode: res.statusCode, data });
+        });
+      }
+    );
+    req.on('error', fail);
+    req.write(postData);
+    req.end();
+  });
+}
+
 class TokenStorage {
   constructor(config) {
     this.config = {
@@ -59,6 +122,7 @@ class TokenStorage {
         process.env.MS_TOKEN_ENDPOINT ||
         'https://login.microsoftonline.com/common/oauth2/v2.0/token',
       refreshTokenBuffer: 5 * 60 * 1000, // 5 minutes buffer for token refresh
+      tokenRequestTimeoutMs: TOKEN_REQUEST_TIMEOUT_MS,
       ...config, // Allow overriding default config
     };
     this.tokens = null;
@@ -180,6 +244,8 @@ class TokenStorage {
         } catch (refreshError) {
           log.note('auth', authErrorLogLabel('refresh-failed', refreshError));
           log.debug('Failed to refresh access token:', refreshError);
+          // No answer says nothing about the session, so it is kept (#428).
+          if (isOwnError(refreshError)) throw refreshError;
           // Drop the in-memory tokens so callers re-authenticate. The save
           // below is intentionally a no-op — `_saveTokensToFile` returns early
           // when `tokens` is null — which is the behaviour we want: a transient
@@ -233,85 +299,58 @@ class TokenStorage {
     if (!isDeviceCode) {
       refreshParams.client_secret = this.config.clientSecret;
     }
-    const postData = querystring.stringify(refreshParams);
-
-    const requestOptions = {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(postData),
-      },
-    };
-
-    this._refreshPromise = new Promise((resolve, reject) => {
-      const req = https.request(
-        this.config.tokenEndpoint,
-        requestOptions,
-        (res) => {
-          let data = '';
-          res.on('data', (chunk) => (data += chunk));
-          res.on('end', async () => {
-            try {
-              const responseBody = JSON.parse(data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                this.tokens.access_token = responseBody.access_token;
-                // Microsoft Graph API refresh tokens may or may not return a new refresh_token
-                if (responseBody.refresh_token) {
-                  this.tokens.refresh_token = responseBody.refresh_token;
-                }
-                this.tokens.expires_in = responseBody.expires_in;
-                this.tokens.expires_at =
-                  Date.now() + responseBody.expires_in * 1000;
-                try {
-                  await this._saveTokensToFile();
-                  log.debug('Access token refreshed and saved successfully.');
-                  resolve(this.tokens);
-                } catch (saveError) {
-                  log.debug('Failed to save refreshed tokens:', saveError);
-                  // Even if save fails, tokens are updated in memory.
-                  // Depending on desired strictness, could reject here.
-                  // For now, resolve with in-memory tokens but log critical error.
-                  // Or, to be stricter and align with re-throwing:
-                  reject(
-                    new Error(
-                      `Access token refreshed but failed to save: ${saveError.message}`
-                    )
-                  );
-                }
-              } else {
-                log.debug('Error refreshing token:', responseBody);
-                reject(
-                  new Error(
-                    describeAuthError(
-                      responseBody.error_description ||
-                        `Token refresh failed with status ${res.statusCode}`
-                    )
-                  )
-                );
-              }
-            } catch (e) {
-              // Catch any error during parsing or saving
-              log.debug(
-                'Error processing refresh token response or saving tokens:',
-                e
-              );
-              reject(e);
-            } finally {
-              this._refreshPromise = null; // Clear promise after completion
-            }
-          });
-        }
-      );
-      req.on('error', (error) => {
-        log.debug('HTTP error during token refresh:', error);
-        reject(error);
-        this._refreshPromise = null; // Clear promise on error
-      });
-      req.write(postData);
-      req.end();
+    this._refreshPromise = this._requestRefresh(
+      querystring.stringify(refreshParams)
+    ).finally(() => {
+      this._refreshPromise = null;
     });
 
     return this._refreshPromise.then((tokens) => tokens.access_token);
+  }
+
+  /**
+   * Send the refresh request, then update and save the tokens.
+   * @param {string} postData - URL-encoded form data
+   * @returns {Promise<object>} The refreshed tokens
+   */
+  async _requestRefresh(postData) {
+    try {
+      const { statusCode, data } = await postTokenRequest(
+        this.config.tokenEndpoint,
+        postData,
+        this.config.tokenRequestTimeoutMs
+      );
+      const responseBody = JSON.parse(data);
+      if (statusCode < 200 || statusCode >= 300) {
+        log.debug('Error refreshing token:', responseBody);
+        throw new Error(
+          describeAuthError(
+            responseBody.error_description ||
+              `Token refresh failed with status ${statusCode}`
+          )
+        );
+      }
+      this.tokens.access_token = responseBody.access_token;
+      // Microsoft may or may not return a new refresh token.
+      if (responseBody.refresh_token) {
+        this.tokens.refresh_token = responseBody.refresh_token;
+      }
+      this.tokens.expires_in = responseBody.expires_in;
+      this.tokens.expires_at = Date.now() + responseBody.expires_in * 1000;
+      try {
+        await this._saveTokensToFile();
+      } catch (saveError) {
+        throw new Error(
+          `Access token refreshed but failed to save: ${saveError.message}`,
+          { cause: saveError }
+        );
+      }
+      log.debug('Access token refreshed and saved successfully.');
+      return this.tokens;
+    } catch (error) {
+      log.debug('Error refreshing or saving tokens:', error);
+      throw error;
+    }
   }
 
   async exchangeCodeForTokens(authCode) {
@@ -332,93 +371,62 @@ class TokenStorage {
       scope: requestedScopes.join(' '),
     });
 
-    const requestOptions = {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(postData),
-      },
-    };
-
-    return new Promise((resolve, reject) => {
-      const req = https.request(
-        this.config.tokenEndpoint,
-        requestOptions,
-        (res) => {
-          let data = '';
-          res.on('data', (chunk) => (data += chunk));
-          res.on('end', async () => {
-            try {
-              const responseBody = JSON.parse(data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                this.tokens = {
-                  access_token: responseBody.access_token,
-                  refresh_token: responseBody.refresh_token,
-                  expires_in: responseBody.expires_in,
-                  expires_at: Date.now() + responseBody.expires_in * 1000,
-                  scope: responseBody.scope,
-                  // Persist granted scopes so refresh re-requests exactly what
-                  // was granted (mirrors the device-code path). If the token
-                  // response omits `scope`, fall back to what we requested.
-                  granted_scopes:
-                    typeof responseBody.scope === 'string' &&
-                    responseBody.scope.trim()
-                      ? responseBody.scope.split(' ').filter(Boolean)
-                      : requestedScopes,
-                  token_type: responseBody.token_type,
-                };
-                try {
-                  await this._saveTokensToFile();
-                  log.debug('Tokens exchanged and saved successfully.');
-                  resolve(this.tokens);
-                } catch (saveError) {
-                  log.debug('Failed to save exchanged tokens:', saveError);
-                  // Similar to refresh, tokens are in memory but not persisted.
-                  // Rejecting to indicate the operation wasn't fully successful.
-                  reject(
-                    new Error(
-                      `Tokens exchanged but failed to save: ${saveError.message}`
-                    )
-                  );
-                }
-              } else {
-                log.debug('Error exchanging code for tokens:', responseBody);
-                reject(
-                  new Error(
-                    describeAuthError(
-                      responseBody.error_description ||
-                        `Token exchange failed with status ${res.statusCode}`
-                    )
-                  )
-                );
-              }
-            } catch (e) {
-              // Catch any error during parsing or saving. Never log or show
-              // the raw response or a parse message that quotes it: it can
-              // hold tokens, and a truncated one may slip past redact()
-              // (#408). Status, error type and field names only.
-              const fields = [...data.matchAll(/"([A-Za-z_]+)"\s*:/g)].map(
-                (m) => m[1]
-              );
-              log.debug(
-                `Error processing token exchange response or saving tokens: ${e.code || e.name} (status ${res.statusCode}; fields: ${fields.join(', ') || 'none'})`
-              );
-              reject(
-                new Error(
-                  `Error processing token response (${e.code || e.name || 'error'}).`
-                )
-              );
-            }
-          });
-        }
+    const { statusCode, data } = await postTokenRequest(
+      this.config.tokenEndpoint,
+      postData,
+      this.config.tokenRequestTimeoutMs
+    );
+    let responseBody;
+    try {
+      responseBody = JSON.parse(data);
+    } catch (e) {
+      // Never log or show the raw response or a parse message that quotes it:
+      // it can hold tokens, and a truncated one may slip past redact()
+      // (#408). Status, error type and field names only.
+      const fields = [...data.matchAll(/"([A-Za-z_]+)"\s*:/g)].map((m) => m[1]);
+      log.debug(
+        `Error processing token exchange response: ${e.name} (status ${statusCode}; fields: ${fields.join(', ') || 'none'})`
       );
-      req.on('error', (error) => {
-        log.debug('HTTP error during code exchange:', error);
-        reject(error);
+      throw new Error(`Error processing token response (${e.name}).`, {
+        cause: e,
       });
-      req.write(postData);
-      req.end();
-    });
+    }
+    if (statusCode < 200 || statusCode >= 300) {
+      log.debug('Error exchanging code for tokens:', responseBody);
+      throw new Error(
+        describeAuthError(
+          responseBody.error_description ||
+            `Token exchange failed with status ${statusCode}`
+        )
+      );
+    }
+    this.tokens = {
+      access_token: responseBody.access_token,
+      refresh_token: responseBody.refresh_token,
+      expires_in: responseBody.expires_in,
+      expires_at: Date.now() + responseBody.expires_in * 1000,
+      scope: responseBody.scope,
+      // Persist granted scopes so refresh re-requests exactly what was
+      // granted (mirrors the device-code path). If the token response omits
+      // `scope`, fall back to what we requested.
+      granted_scopes:
+        typeof responseBody.scope === 'string' && responseBody.scope.trim()
+          ? responseBody.scope.split(' ').filter(Boolean)
+          : requestedScopes,
+      token_type: responseBody.token_type,
+    };
+    try {
+      await this._saveTokensToFile();
+    } catch (saveError) {
+      log.debug('Failed to save exchanged tokens:', saveError);
+      // The tokens are in memory but not on disk: say it didn't fully work.
+      throw new Error(
+        `Tokens exchanged but failed to save: ${saveError.message}`,
+        { cause: saveError }
+      );
+    }
+    log.debug('Tokens exchanged and saved successfully.');
+    return this.tokens;
   }
 
   // Utility to clear tokens, e.g., for logout or forcing re-auth

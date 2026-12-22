@@ -19,15 +19,18 @@ const ENTRY = path.join(__dirname, '..', '..', 'outlook-auth-server.js');
 const SECRET = 'super-secret-client-value';
 const ADDRESS = 'jane.doe@example.com';
 
-/** Answers every HTTPS request from the child with a token response. */
+/**
+ * Answers every HTTPS request from the child with a token response, or an
+ * error for a request with no time limit (#428).
+ */
 const STUB = `
 const https = require('https');
-https.request = (_options, cb) => ({
+https.request = (options, cb) => ({
   on() { return this; },
   write() {},
   end() {
     cb({
-      statusCode: 200,
+      statusCode: options.signal instanceof AbortSignal ? 200 : 500,
       on(event, fn) {
         if (event === 'data') fn(JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 }));
         if (event === 'end') fn();

@@ -26,6 +26,9 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
 };
 
+// Limit for the whole token exchange, as in auth/token-storage.js
+const TOKEN_REQUEST_TIMEOUT_MS = 15000;
+
 // Pending OAuth state tokens for CSRF validation
 const pendingStates = new Map();
 
@@ -320,6 +323,8 @@ function exchangeCodeForTokens(code) {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(postData),
       },
+      // Show the error page if the token endpoint never answers (#428).
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
     };
 
     const req = https.request(options, (res) => {

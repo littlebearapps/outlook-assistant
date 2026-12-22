@@ -24,7 +24,7 @@ const SKILL_DIR = path.join(
   'using-outlook-assistant'
 );
 const SKILL_MD = path.join(SKILL_DIR, 'SKILL.md');
-const pkg = require('../package.json');
+const plugin = require('../plugins/outlook-assistant/plugin.json');
 
 const files = [
   SKILL_MD,
@@ -109,8 +109,10 @@ describe('SKILL.md frontmatter (Agent Skills spec)', () => {
     expect(meta.metadata.version).toMatch(/^(['"])\d+\.\d+\.\d+\1$/);
   });
 
-  test('metadata.version matches the package (scripts/sync-version.js)', () => {
-    expect(meta.metadata.version.replace(/['"]/g, '')).toBe(pkg.version);
+  // The plugin's version is package.json's, or the last stable one while
+  // package.json is at a prerelease (#456; test/plugin-manifests.test.js).
+  test('metadata.version matches the plugin (scripts/sync-version.js)', () => {
+    expect(meta.metadata.version.replace(/['"]/g, '')).toBe(plugin.version);
   });
 });
 

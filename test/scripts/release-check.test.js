@@ -9,6 +9,7 @@ const {
   isPrerelease,
   decideRelease,
   planRelease,
+  pluginVersion,
 } = require('../../scripts/release-check');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'release-check.js');
@@ -212,6 +213,47 @@ describe('planRelease', () => {
     ['publish runs', { publishRuns: null }],
   ])('throws when the %s lookup is not a list', (_name, facts) => {
     expect(() => plan(facts)).toThrow(/not a list/);
+  });
+});
+
+// The marketplace serves the plugin from main, so a prerelease on main must
+// not become what plugin users run (#456).
+describe('pluginVersion', () => {
+  const HELD = { 'plugin.json': '3.14.4', 'SKILL.md': '3.14.4' };
+
+  test('a stable package version is the plugin version', () => {
+    expect(pluginVersion('3.15.0', HELD)).toBe('3.15.0');
+    // ...whatever the files hold, so a sync repairs any drift.
+    expect(pluginVersion('3.15.0', { 'plugin.json': undefined })).toBe(
+      '3.15.0'
+    );
+  });
+
+  test('a prerelease keeps the stable version the files hold', () => {
+    expect(pluginVersion('3.15.0-rc.1', HELD)).toBe('3.14.4');
+    expect(pluginVersion('3.15.0-rc.2', HELD)).toBe('3.14.4');
+  });
+
+  test.each([
+    ['disagree', { ...HELD, 'SKILL.md': '3.14.3' }],
+    ['are missing a version', { ...HELD, 'SKILL.md': undefined }],
+    [
+      'hold the prerelease',
+      { 'plugin.json': '3.15.0-rc.1', 'SKILL.md': '3.15.0-rc.1' },
+    ],
+    [
+      'hold a stable version that is not out yet',
+      { 'plugin.json': '3.15.0', 'SKILL.md': '3.15.0' },
+    ],
+    ['are not semver', { 'plugin.json': 'latest', 'SKILL.md': 'latest' }],
+    ['are not there', {}],
+  ])('throws, naming the files, when they %s', (_name, held) => {
+    expect(() => pluginVersion('3.15.0-rc.1', held)).toThrow(
+      /last stable version/
+    );
+    for (const file of Object.keys(held)) {
+      expect(() => pluginVersion('3.15.0-rc.1', held)).toThrow(file);
+    }
   });
 });
 

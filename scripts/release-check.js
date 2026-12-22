@@ -171,6 +171,39 @@ function planRelease({ tag, tagRefs, releases, publishRuns }) {
   };
 }
 
+/**
+ * The version the marketplace plugin should carry and pin. The marketplaces
+ * serve the plugin from main, so while package.json is at a prerelease the
+ * plugin stays on the last stable version (#456), which is the one its files
+ * already hold: `npm version` last wrote them at that release.
+ * @param {string} packageVersion - package.json's version
+ * @param {Record<string, string|undefined>} held - Version found in each
+ *   place that carries one
+ * @returns {string}
+ * @throws {Error} At a prerelease, when the files don't all hold one stable
+ *   version older than it
+ */
+function pluginVersion(packageVersion, held) {
+  if (!isPrerelease(packageVersion)) return packageVersion;
+  const versions = [...new Set(Object.values(held))];
+  const [version] = versions;
+  if (
+    versions.length === 1 &&
+    SEMVER.test(version) &&
+    !isPrerelease(version) &&
+    compareSemver(version, packageVersion) < 0
+  ) {
+    return version;
+  }
+  const found = Object.entries(held)
+    .map(([place, value]) => `  ${place}: ${value || 'none'}`)
+    .join('\n');
+  throw new Error(
+    `package.json is at the prerelease ${packageVersion}, so every plugin file must stay on the last stable version, but they hold:\n` +
+      `${found}\nSet them all to the last released stable version.`
+  );
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (command === 'compare' && args.length === 2) {
@@ -216,4 +249,10 @@ if (require.main === module) {
   }
 }
 
-module.exports = { compareSemver, isPrerelease, decideRelease, planRelease };
+module.exports = {
+  compareSemver,
+  isPrerelease,
+  decideRelease,
+  planRelease,
+  pluginVersion,
+};

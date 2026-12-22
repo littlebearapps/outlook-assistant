@@ -164,6 +164,8 @@ Not every target takes every format:
 | `messages` (batch, by IDs or search) | `mime` (or `eml`), `markdown`, `json`, `csv` |
 | `conversation` | `eml`, `mbox`, `markdown`, `json`, `html`, `csv` |
 
+An `html` export is safe to open in a browser: scripts in a message never run, and remote images, fonts and styles are not loaded, so opening the file doesn't tell the sender anything. Each formatted message sits in its own frame, sized from its text; scroll it, or drag its bottom corner if your browser shows a handle, to see more. Remote pictures and inline attachments show their description only, and links don't open: copy the link address if you need it. Open the message in Outlook to see it exactly as sent.
+
 Without a `format`, every target writes `markdown`. Any other pair is refused before anything is fetched or written, and the error lists the formats that target can write.
 
 ## Parameter Reference

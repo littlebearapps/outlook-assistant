@@ -14,6 +14,7 @@ const { ensureAuthenticated } = require('../auth');
 const { getEmailFields } = require('../utils/field-presets');
 const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
+const { conversationHtml } = require('./conversation-html');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
@@ -655,63 +656,9 @@ async function handleExportConversation(args) {
       }
 
       case 'html': {
-        // Export as HTML document
-        const htmlContent = [];
-
-        htmlContent.push('<!DOCTYPE html>');
-        htmlContent.push('<html><head>');
-        htmlContent.push(
-          `<title>${messages[0].subject || 'Email Conversation'}</title>`
-        );
-        htmlContent.push('<meta charset="utf-8">');
-        htmlContent.push('<style>');
-        htmlContent.push(
-          'body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }'
-        );
-        htmlContent.push(
-          '.message { border: 1px solid #ddd; margin: 20px 0; padding: 15px; border-radius: 5px; }'
-        );
-        htmlContent.push(
-          '.header { color: #666; font-size: 0.9em; margin-bottom: 10px; }'
-        );
-        htmlContent.push('.body { white-space: pre-wrap; }');
-        htmlContent.push('</style>');
-        htmlContent.push('</head><body>');
-        htmlContent.push(
-          `<h1>${messages[0].subject || 'Email Conversation'}</h1>`
-        );
-        htmlContent.push(
-          `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${new Date().toISOString()}</p>`
-        );
-        htmlContent.push('<hr>');
-
-        for (let i = 0; i < messages.length; i++) {
-          const msg = messages[i];
-          htmlContent.push('<div class="message">');
-          htmlContent.push('<div class="header">');
-          htmlContent.push(
-            `<strong>From:</strong> ${msg.from?.emailAddress?.name || ''} &lt;${msg.from?.emailAddress?.address || ''}&gt;<br>`
-          );
-          htmlContent.push(
-            `<strong>Date:</strong> ${msg.receivedDateTime}<br>`
-          );
-          htmlContent.push(
-            `<strong>Subject:</strong> ${msg.subject || '(no subject)'}`
-          );
-          htmlContent.push('</div>');
-          htmlContent.push('<div class="body">');
-
-          if (msg.body?.contentType === 'html') {
-            htmlContent.push(msg.body.content);
-          } else {
-            htmlContent.push(`<pre>${msg.body?.content || ''}</pre>`);
-          }
-
-          htmlContent.push('</div></div>');
-        }
-
-        htmlContent.push('</body></html>');
-        const content = htmlContent.join('\n');
+        // One self-contained page; message content can't run or load anything
+        // in it (#453).
+        const content = conversationHtml(messages, new Date().toISOString());
         const htmlPath = writeExport(
           resolvedDir,
           filenameBase,

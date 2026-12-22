@@ -204,6 +204,19 @@ function eventTitle(event) {
   return `${subject} ${eventWhen(event)}`;
 }
 
+/**
+ * A line for a cancel or decline preview of an event that is already
+ * cancelled, or none. What Graph does with the call then isn't documented, so
+ * the rest of the preview stays as it is.
+ */
+function alreadyCancelledLines(event) {
+  return event.isCancelled
+    ? [
+        'It is already cancelled. To take it off your calendar, use action=delete.',
+      ]
+    : [];
+}
+
 /** Read the fields a preview needs, with times in UTC. */
 function fetchEvent(accessToken, eventId) {
   return callGraphAPI(
@@ -324,11 +337,14 @@ async function previewCancelEvent(accessToken, { eventId, comment }) {
             : `Cancels ${title}. It has no attendees, so nobody is emailed.`,
         ];
 
-  return dryRunResult([...lines, ...recipientLines(summary)], {
-    ...meta,
-    notified: totals.notified,
-    external: summary.external,
-  });
+  return dryRunResult(
+    [...lines, ...alreadyCancelledLines(event), ...recipientLines(summary)],
+    {
+      ...meta,
+      notified: totals.notified,
+      external: summary.external,
+    }
+  );
 }
 
 /** Preview manage-event decline: whether the organiser is emailed. */
@@ -353,7 +369,10 @@ async function previewDeclineEvent(
 
   if (sendResponse === false) {
     return dryRunResult(
-      `Declines ${title} without notifying ${organiser} (sendResponse=false).`,
+      [
+        `Declines ${title} without notifying ${organiser} (sendResponse=false).`,
+        ...alreadyCancelledLines(event),
+      ],
       { ...meta, notified: 0 }
     );
   }
@@ -369,6 +388,7 @@ async function previewDeclineEvent(
     [
       `Declines ${title} and emails your response to ${organiser}${status}.`,
       messageLine(comment),
+      ...alreadyCancelledLines(event),
     ],
     { ...meta, notified: 1 }
   );

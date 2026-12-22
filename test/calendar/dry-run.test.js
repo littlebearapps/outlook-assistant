@@ -369,6 +369,44 @@ describe('manage-event delete dryRun', () => {
   });
 });
 
+describe('an event that is already cancelled (#458)', () => {
+  const ALREADY =
+    'It is already cancelled. To take it off your calendar, use action=delete.';
+
+  test('decline says so', async () => {
+    mockReads({ ...INVITE, isCancelled: true });
+    const result = await handleDeclineEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(result)).toContain(ALREADY);
+  });
+
+  test('decline without a response says so', async () => {
+    mockReads({ ...INVITE, isCancelled: true });
+    const result = await handleDeclineEvent({
+      eventId: 'evt-1',
+      sendResponse: false,
+      dryRun: true,
+    });
+    expect(textOf(result)).toContain(ALREADY);
+  });
+
+  test('cancel says so', async () => {
+    mockReads({ ...EVENT, isCancelled: true });
+    const result = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
+    expect(textOf(result)).toContain(ALREADY);
+  });
+
+  test('an event that is not cancelled brings no such line', async () => {
+    mockReads(EVENT);
+    const cancel = await handleCancelEvent({ eventId: 'evt-1', dryRun: true });
+    mockReads(INVITE);
+    const decline = await handleDeclineEvent({
+      eventId: 'evt-1',
+      dryRun: true,
+    });
+    expect(textOf(cancel) + textOf(decline)).not.toMatch(/already cancelled/);
+  });
+});
+
 describe('manage-event dryRun through the tool', () => {
   const manageEvent = calendarTools.find((t) => t.name === 'manage-event');
 

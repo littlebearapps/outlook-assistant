@@ -175,8 +175,9 @@ function clampPageSize(value) {
 /**
  * Sync phase of each continuation token this server issued (#262). A
  * `$skiptoken` page belongs to whichever sync produced it, initial or
- * incremental, and its URL doesn't say which, so remember it. Bounded; a
- * continuation token not in here (e.g. after a restart) has phase 'unknown'.
+ * incremental, and its URL doesn't say which, so remember it. Holds the 200
+ * tokens issued or used most recently; any other continuation token (after a
+ * restart, or once 200 newer ones have pushed it out) has phase 'unknown'.
  */
 const CONTINUATION_PHASES = new Map();
 const MAX_TRACKED_CONTINUATIONS = 200;
@@ -192,17 +193,20 @@ function rememberPhase(token, phase) {
 /**
  * 'initial' (no token, or a continuation of an initial sync), 'incremental'
  * (a delta token, or a continuation of one) or 'unknown' (a continuation
- * token this server didn't issue).
+ * token this server doesn't remember).
  * @param {string} [deltaToken]
  * @returns {'initial'|'incremental'|'unknown'}
  */
 function syncPhase(deltaToken) {
   if (!deltaToken) return 'initial';
   if (CONTINUATION_PHASES.has(deltaToken)) {
-    return CONTINUATION_PHASES.get(deltaToken);
+    const phase = CONTINUATION_PHASES.get(deltaToken);
+    rememberPhase(deltaToken, phase); // in use, so evicted last (#439)
+    return phase;
   }
-  // A continuation token this server didn't issue (e.g. from before a
-  // restart) can't be placed; any other token is a delta token.
+  // A continuation token this server doesn't remember (from before a
+  // restart, or pushed out by newer ones) can't be placed; any other token
+  // is a delta token.
   if (/[?&](\$|%24)skiptoken=/i.test(deltaToken)) return 'unknown';
   return 'incremental';
 }

@@ -1279,6 +1279,30 @@ describe('handleListEmailsDelta sync phase across pages (#262)', () => {
     expect(next._meta.changesSummary.updated).toBe(1);
   });
 
+  // The phase memory holds 200 tokens; using one keeps it (#439).
+  it('forgets the continuation tokens unused for longest, not the oldest', async () => {
+    const issue = async (n) => {
+      pages.push(page(n, { '@odata.nextLink': skip(n) }));
+      const started = await handleListEmailsDelta({ maxResults: 1 });
+      expect(started._meta.syncType).toBe('initial');
+    };
+    const phaseOf = async (n) => {
+      pages.push(page(n, { '@odata.deltaLink': delta }));
+      const result = await handleListEmailsDelta({ deltaToken: skip(n) });
+      return result._meta.syncType;
+    };
+
+    await issue(1000);
+    await issue(1001);
+    for (let n = 1002; n < 1200; n++) await issue(n); // 200 held
+    expect(await phaseOf(1000)).toBe('initial'); // used: now the newest
+    await issue(1200); // one too many: 1001 goes
+
+    expect(await phaseOf(1000)).toBe('initial');
+    expect(await phaseOf(1001)).toBe('unknown');
+    expect(await phaseOf(1002)).toBe('initial');
+  });
+
   it('says so when a continuation token was not issued by this server', async () => {
     pages.push(page(5, { '@odata.deltaLink': delta }));
     const result = await handleListEmailsDelta({ deltaToken: skip(99) });

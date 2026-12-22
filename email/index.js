@@ -565,7 +565,7 @@ const emailTools = [
           type: 'string',
           enum: ['mime', 'eml', 'markdown', 'json', 'mbox', 'html', 'csv'],
           description:
-            'Export format. Valid values vary by target: target=message accepts mime/eml/markdown/json/csv (mbox and html are conversation-only). target=conversation accepts eml/mbox/markdown/json/html/csv. target=messages (batch) accepts mime/eml/markdown/json (one file per message) or csv (one file). mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
+            'Export format (default: markdown). target=message: mime/eml/markdown/json/csv. target=messages: mime/eml/markdown/json/csv (csv: one file for all; otherwise one file per message). target=conversation: eml/mbox/markdown/json/html/csv. Any other pair is refused before anything is fetched or written. mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
         },
         savePath: {
           type: 'string',

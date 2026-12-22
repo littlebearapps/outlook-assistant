@@ -82,7 +82,8 @@ Format support varies by `target`:
 
 | Format | Extension | `target=message` (single) | `target=messages` (batch) | `target=conversation` (thread) |
 |--------|-----------|--------|--------|--------|
-| `mime` / `eml` | `.eml` | ✅ | – | ✅ |
+| `eml` | `.eml` | ✅ | ✅ | ✅ |
+| `mime` (alias for `eml`) | `.eml` | ✅ | ✅ | – |
 | `mbox` | `.mbox` | – | – | ✅ |
 | `markdown` | `.md` | ✅ | ✅ | ✅ |
 | `json` | `.json` | ✅ | ✅ | ✅ |

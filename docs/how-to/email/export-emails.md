@@ -156,7 +156,15 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 | `csv` | Spreadsheet import, bulk metadata analysis | `.csv` |
 | `target: "mime"` | Raw email content, forensics | returned in the response, no file (`format: "mime"` is an alias for `eml`) |
 
-Not every target takes every format. `mbox` and `html` are for `conversation` exports only, and a single-message export refuses them. For a batch (`messages`), use `mime` (or `eml`), `markdown`, `json` or `csv`.
+Not every target takes every format:
+
+| Target | Formats |
+|--------|---------|
+| `message` | `mime` (or `eml`), `markdown`, `json`, `csv` |
+| `messages` (batch, by IDs or search) | `mime` (or `eml`), `markdown`, `json`, `csv` |
+| `conversation` | `eml`, `mbox`, `markdown`, `json`, `html`, `csv` |
+
+Without a `format`, every target writes `markdown`. Any other pair is refused before anything is fetched or written, and the error lists the formats that target can write.
 
 ## Parameter Reference
 

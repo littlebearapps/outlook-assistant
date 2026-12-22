@@ -13,6 +13,7 @@ const {
 const { ensureAuthenticated } = require('../auth');
 const { getEmailFields } = require('../utils/field-presets');
 const { resolveFolderPath } = require('./folder-utils');
+const { formatRefusal } = require('./export-formats');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
@@ -460,13 +461,12 @@ async function handleExportConversation(args) {
   const sharedMailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(sharedMailbox);
 
+  // A format this target can't write is refused before anything else (#447).
+  const refusal = formatRefusal('conversation', format);
+  if (refusal) return refusal;
+
   if (!conversationId) {
     return toolError('Conversation ID is required.');
-  }
-
-  const validFormats = ['eml', 'mbox', 'markdown', 'json', 'html', 'csv'];
-  if (!validFormats.includes(format)) {
-    return toolError(`Invalid format. Use: ${validFormats.join(', ')}`);
   }
 
   // Resolve and check the directory before fetching anything; write only to

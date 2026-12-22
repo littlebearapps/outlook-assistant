@@ -85,11 +85,11 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Format | Use Case |
 |--------|----------|
-| `mime` / `eml` | Full MIME with headers — archival and forensics |
-| `mbox` | Unix MBOX archive — batch export conversations |
+| `mime` / `eml` | Full MIME with headers — archival and forensics (for `target=conversation`, use `eml`) |
+| `mbox` | Unix MBOX archive — `target=conversation` only |
 | `markdown` | Human-readable — paste into documents |
 | `json` | Structured data — programmatic processing |
-| `html` | Formatted — visual archival of threads |
+| `html` | Formatted — visual archival of threads, `target=conversation` only |
 | `csv` | Spreadsheet-friendly metadata export |
 
 > **Content-type handling**: The `attachments` tool handles text and binary content types. Text attachments (text/\*, application/json, application/xml) are displayed inline; binary attachments require download. The `contentType` field is included in attachment listings.

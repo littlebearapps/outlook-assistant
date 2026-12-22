@@ -689,12 +689,12 @@ function batchLimitNote(found, emailIds, searchQuery) {
   return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}export in date ranges with \`searchQuery.receivedAfter\`/\`receivedBefore\`.\n`;
 }
 
-/** Says that IDs given more than once were exported once, or ''. */
+/** Says that IDs given more than once were counted once, or ''. */
 function repeatedNote(repeated) {
   if (repeated === 0) return '';
   const were =
     repeated === 1 ? 'ID in `emailIds` was' : 'IDs in `emailIds` were';
-  return `\n> ${repeated} repeated ${were} exported once.\n`;
+  return `\n> ${repeated} repeated ${were} counted once.\n`;
 }
 
 /**

@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe('repeated emailIds', () => {
   const emailIds = ['id-1', 'id-2', 'id-1', 'id-1', 'id-3', 'id-2'];
-  const NOTE = '3 repeated IDs in `emailIds` were exported once.';
+  const NOTE = '3 repeated IDs in `emailIds` were counted once.';
 
   test.each(['json', 'markdown', 'csv'])(
     '%s: exported once',
@@ -71,8 +71,38 @@ describe('repeated emailIds', () => {
     });
     expect(result._meta.total).toBe(100);
     const text = result.content[0].text;
-    expect(text).toContain('1 repeated ID in `emailIds` was exported once.');
+    expect(text).toContain('1 repeated ID in `emailIds` was counted once.');
     expect(text).not.toContain('limit 100 per call');
+  });
+
+  test('a repeated ID that failed is not said to be exported', async () => {
+    callGraphAPI.mockImplementation((_token, _method, endpoint) =>
+      idOf(endpoint) === 'id-1'
+        ? Promise.reject(new Error('API call failed with status 404: gone'))
+        : Promise.resolve(message(idOf(endpoint)))
+    );
+    const result = await handleBatchExportEmails({
+      emailIds: ['id-1', 'id-1', 'id-2'],
+      format: 'json',
+      outputDir: tmpDir,
+    });
+    expect(result._meta).toMatchObject({ total: 2, successful: 1, failed: 1 });
+    const text = result.content[0].text;
+    expect(text).toContain('1 repeated ID in `emailIds` was counted once.');
+    expect(text).not.toContain('exported once');
+  });
+
+  test('nor is one beyond the first 100', async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `id-${i}`);
+    const result = await handleBatchExportEmails({
+      emailIds: [...ids, 'id-100'],
+      format: 'json',
+      outputDir: tmpDir,
+    });
+    const text = result.content[0].text;
+    expect(text).toContain('Exported the first 100 of 101 requested messages');
+    expect(text).toContain('1 repeated ID in `emailIds` was counted once.');
+    expect(text).not.toContain('exported once');
   });
 
   test('all failing: the error counts each message once', async () => {

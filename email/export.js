@@ -211,13 +211,14 @@ async function handleExportEmail(args) {
     }
 
     // Build response
+    const sizeBytes = Buffer.byteLength(content, 'utf8');
     let resultText = `## Export Complete\n\n`;
     resultText += `| Property | Value |\n`;
     resultText += `|----------|-------|\n`;
     resultText += `| File | \`${finalPath}\` |\n`;
     if (replaced) resultText += `| Replaced | yes (existing file) |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
-    resultText += `| Size | ${content.length.toLocaleString()} bytes |\n`;
+    resultText += `| Size | ${sizeBytes.toLocaleString()} bytes |\n`;
     resultText += `| Subject | ${email.subject} |\n`;
     resultText += `| From | ${email.from?.emailAddress?.name || email.from?.emailAddress?.address} |\n`;
     resultText += `| Date | ${new Date(email.receivedDateTime).toLocaleString('en-AU')} |\n`;
@@ -241,7 +242,7 @@ async function handleExportEmail(args) {
         filePath: finalPath,
         replaced,
         format: format,
-        sizeBytes: content.length,
+        sizeBytes,
         attachmentsSaved: attachmentsSaved.length,
         ...(attachmentOutcome.error && {
           attachmentsError: attachmentOutcome.error,
@@ -290,7 +291,9 @@ function outputPathError(error) {
  * @returns {object} - MCP response with batch export status
  */
 async function handleBatchExportEmails(args) {
-  const emailIds = args.emailIds || [];
+  // A repeated ID is exported, and counted, once (#458).
+  const emailIds = [...new Set(args.emailIds || [])];
+  const repeated = (args.emailIds || []).length - emailIds.length;
   // F-28: accept `query` as a top-level string alias for
   // `searchQuery: { subject }`. Lets callers use the same `query`
   // word they already know from search-emails.
@@ -363,6 +366,7 @@ async function handleBatchExportEmails(args) {
     // Limit batch size (per plan: max 100), and say so in the result (#279)
     const maxBatch = 100;
     const limitNote = batchLimitNote(idsToExport.length, emailIds, searchQuery);
+    const batchNotes = limitNote + repeatedNote(repeated);
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
@@ -423,7 +427,7 @@ async function handleBatchExportEmails(args) {
       resultText += `| Output File | \`${csvPath}\` |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-      resultText += limitNote;
+      resultText += batchNotes;
 
       if (failed.length > 0) {
         resultText += `\n### Failed Exports\n\n`;
@@ -489,7 +493,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += limitNote;
+    resultText += batchNotes;
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -684,6 +688,14 @@ function batchLimitNote(found, emailIds, searchQuery) {
   return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}export in date ranges with \`searchQuery.receivedAfter\`/\`receivedBefore\`.\n`;
 }
 
+/** Says that IDs given more than once were exported once, or ''. */
+function repeatedNote(repeated) {
+  if (repeated === 0) return '';
+  const were =
+    repeated === 1 ? 'ID in `emailIds` was' : 'IDs in `emailIds` were';
+  return `\n> ${repeated} repeated ${were} exported once.\n`;
+}
+
 /**
  * Search emails for batch export
  * @param {string} accessToken
@@ -740,7 +752,8 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 }
 
 /**
- * Export emails with concurrency limit
+ * Export emails with concurrency limit. Results are in the order of
+ * `emailIds`, whichever finishes first.
  */
 async function exportWithConcurrency(
   accessToken,
@@ -760,10 +773,10 @@ async function exportWithConcurrency(
   while (index < emailIds.length || inProgress.size > 0) {
     // Start new exports up to concurrency limit
     while (index < emailIds.length && inProgress.size < maxConcurrent) {
-      const emailId = emailIds[index];
+      const position = index;
       const promise = exportSingleForBatch(
         accessToken,
-        emailId,
+        emailIds[position],
         format,
         outputDir,
         includeAttachments,
@@ -771,7 +784,7 @@ async function exportWithConcurrency(
         claimedPaths
       ).then((result) => {
         inProgress.delete(promise);
-        results.push(result);
+        results[position] = result;
         return result;
       });
       inProgress.add(promise);
@@ -849,7 +862,7 @@ async function exportSingleForBatch(
       success: true,
       emailId: emailId,
       filePath: filePath,
-      sizeBytes: content.length,
+      sizeBytes: Buffer.byteLength(content, 'utf8'),
       attachments: attachmentOutcome.saved.length,
       attachmentsSkipped: attachmentOutcome.skipped,
       ...(attachmentOutcome.error && {

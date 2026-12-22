@@ -152,6 +152,9 @@ class TokenStorage {
     // Version of the token file `tokens` came from: null after our own save
     // (read it again next time), undefined while `tokens` isn't from the file.
     this._stamp = undefined;
+    // The session the token file held then: `tokens` itself, unless a refresh
+    // couldn't be saved.
+    this._fileSession = undefined;
     this._loadPromise = null;
     this._refreshPromise = null;
 
@@ -196,10 +199,21 @@ class TokenStorage {
     return this.config.clientId || resolveClientId();
   }
 
-  /** Use a session read from the token file, or none. */
-  _adopt({ tokens = null, stamp }) {
+  /** Use a session read from the token file or just saved to it, or none. */
+  _adopt({ tokens = null, stamp, fileSession = tokens }) {
     this.tokens = tokens;
     this._stamp = stamp;
+    this._fileSession = fileSession;
+  }
+
+  /** Whether `tokens` is a refresh that couldn't be saved over this session. */
+  _isUnsavedRefreshOf(session) {
+    return Boolean(
+      this.tokens &&
+      this._fileSession &&
+      this.tokens !== this._fileSession &&
+      isSameSession(session, this._fileSession)
+    );
   }
 
   /**
@@ -213,6 +227,8 @@ class TokenStorage {
     if (file.problem) {
       log.note('auth', 'token-cache-unreadable');
       log.debug('Error loading token cache:', file.problem);
+    } else if (file.tokens && this._isUnsavedRefreshOf(file.tokens)) {
+      this._stamp = file.stamp;
     } else {
       this._adopt(file);
     }
@@ -220,16 +236,18 @@ class TokenStorage {
   }
 
   /**
-   * Save `tokens`. A sign-in replaces whatever the file holds. A refresh
-   * passes the session it started from: if the file holds another by now (a
-   * new sign-in, or another process's refresh), that one is adopted instead,
-   * and if the file is gone the user has signed out (#424).
+   * Save a session and use it from then on. A sign-in replaces whatever the
+   * file holds. A refresh passes the session it started from: if the file
+   * holds another by now (a new sign-in, or another process's refresh), that
+   * one is adopted instead, and if the file is gone the user has signed out
+   * (#424). Until the save is done, `this.tokens` stays as it was: it may
+   * already be a newer sign-in.
    * @param {object} [options]
+   * @param {object} [options.tokens] - Default: the current session
    * @param {object} [options.refreshedFrom]
    * @returns {Promise<boolean>} false when `tokens` was not saved
    */
-  async _saveTokensToFile({ refreshedFrom } = {}) {
-    const { tokens } = this;
+  async _saveTokensToFile({ tokens = this.tokens, refreshedFrom } = {}) {
     if (!tokens) {
       return false;
     }
@@ -283,8 +301,7 @@ class TokenStorage {
    * file is not touched.
    */
   forgetCachedSession() {
-    this.tokens = null;
-    this._stamp = undefined;
+    this._adopt({ stamp: undefined });
   }
 
   getExpiryTime() {
@@ -369,15 +386,19 @@ class TokenStorage {
   async _refreshSession() {
     for (let round = 0; round < MAX_REFRESH_ROUNDS; round++) {
       const session = this.tokens;
-      const inFile = this._stamp !== undefined;
+      const fileSession =
+        this._stamp === undefined ? undefined : this._fileSession;
       try {
         const refreshed = await this._requestRefresh(session);
-        this.tokens = refreshed;
-        const saved = await this._saveRefreshed(inFile ? session : undefined);
-        if (saved) return refreshed;
+        if (await this._saveRefreshed(refreshed, session, fileSession)) {
+          return refreshed;
+        }
         log.debug('The token file changed during the refresh; following it.');
       } catch (error) {
-        if (!inFile || !(await this._adoptNewerSession(session, error))) {
+        if (
+          !fileSession ||
+          !(await this._adoptNewerSession(fileSession, error))
+        ) {
           throw error;
         }
       }
@@ -392,23 +413,47 @@ class TokenStorage {
     throw new Error('The token file kept changing during the refresh.');
   }
 
-  /** Save the refreshed `tokens`; see `_saveTokensToFile`. */
-  async _saveRefreshed(refreshedFrom) {
+  /**
+   * Save a refreshed session; see `_saveTokensToFile`. If nothing can be
+   * written it is still good, so it is used from memory, unless the file or
+   * another call has moved on to a different session meanwhile.
+   * @param {object} refreshed
+   * @param {object} session - What was refreshed
+   * @param {object} [fileSession] - What the token file held then, if anything
+   * @returns {Promise<boolean>} Whether to use `refreshed`, not `this.tokens`
+   */
+  async _saveRefreshed(refreshed, session, fileSession) {
     try {
-      return (await this._saveTokensToFile({ refreshedFrom })) !== false;
-    } catch (saveError) {
-      throw new Error(
-        `Access token refreshed but failed to save: ${saveError.message}`,
-        { cause: saveError }
-      );
+      const saved = await this._saveTokensToFile({
+        tokens: refreshed,
+        refreshedFrom: fileSession,
+      });
+      return saved !== false;
+    } catch {
+      // Logged by _saveTokensToFile.
     }
+    let stamp;
+    if (fileSession) {
+      const file = await readTokenFile(this.config.tokenStorePath);
+      if (
+        file.missing ||
+        (file.tokens && !isSameSession(file.tokens, fileSession))
+      ) {
+        this._adopt(file);
+        return false;
+      }
+      stamp = file.stamp ?? null;
+    }
+    if (!this.tokens || !isSameSession(this.tokens, session)) return false;
+    this._adopt({ tokens: refreshed, stamp, fileSession });
+    return true;
   }
 
   /**
    * After a failed refresh: use the session in the token file if it isn't the
    * one that failed. A rejected refresh token may just have been used by
    * another process that hasn't saved its answer yet, so look twice.
-   * @param {object} failed
+   * @param {object} failed - What the token file held when it was refreshed
    * @param {Error} error
    * @returns {Promise<boolean>} Whether another session was adopted
    */

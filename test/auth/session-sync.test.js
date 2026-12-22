@@ -267,6 +267,90 @@ describe('a refresh never overwrites another session', () => {
     expect(await token).toBe('access-B');
     expect(readFile().access_token).toBe('access-B');
   });
+
+  test('the old account is never handed out while the refresh waits to save', async () => {
+    const { storage, token, finish } = await refreshInFlight();
+    await saveSignIn(TOKEN_PATH, session('B'));
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+
+    const used = new Set();
+    await withTokenFileLock(TOKEN_PATH, async () => {
+      finish();
+      const until = Date.now() + 100;
+      while (Date.now() < until) {
+        used.add(await storage.getValidAccessToken());
+        await new Promise(setImmediate);
+      }
+    });
+    expect([...used]).toEqual(['access-B']);
+    expect(await token).toBe('access-B');
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+  });
+});
+
+describe('when the refreshed session cannot be saved', () => {
+  /** Session A expires, and nothing can be written until `restore`. */
+  async function refreshWithoutSaving(beforeFailure = () => {}) {
+    writeFile(expired('A'));
+    const realWrite = fs.writeFileSync;
+    const full = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+      full.mockImplementation(realWrite);
+      beforeFailure();
+      full.mockImplementation(() => {
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      });
+      return fs.writeFileSync();
+    });
+    const storage = newProcess();
+    const token = await storage.getValidAccessToken();
+    return { storage, token, restore: () => full.mockRestore() };
+  }
+
+  test('it is used from memory, and not refreshed again at every call', async () => {
+    const { storage, token } = await refreshWithoutSaving();
+    expect(token).toBe('refresh-A>access');
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(sent).toEqual(['refresh-A']);
+    expect(readFile().access_token).toBe('access-A');
+  });
+
+  test('the next refresh starts from it and saves', async () => {
+    const { storage, restore } = await refreshWithoutSaving();
+    restore();
+    storage.tokens.expires_at = Date.now() - 1000;
+    expect(await storage.getValidAccessToken()).toBe(
+      'refresh-A>refresh>access'
+    );
+    expect(sent).toEqual(['refresh-A', 'refresh-A>refresh']);
+    expect(readFile().access_token).toBe('refresh-A>refresh>access');
+  });
+
+  test('a file touched without a new sign-in does not bring the old tokens back', async () => {
+    const { storage, restore } = await refreshWithoutSaving();
+    restore();
+    writeFile(readFile());
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+
+  test('a later sign-in replaces it', async () => {
+    const { storage, restore } = await refreshWithoutSaving();
+    restore();
+    await saveSignIn(TOKEN_PATH, session('B'));
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+  });
+
+  test('a sign-in that landed in the meantime wins', async () => {
+    const { storage, token } = await refreshWithoutSaving(() =>
+      writeFile(session('B'))
+    );
+    expect(token).toBe('access-B');
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+  });
+
+  test('a file deleted in the meantime still means signed out', async () => {
+    const { token } = await refreshWithoutSaving(() => fs.rmSync(TOKEN_PATH));
+    expect(token).toBeNull();
+  });
 });
 
 describe('two processes refreshing at the same time', () => {
@@ -334,6 +418,15 @@ describe('the lock', () => {
     fs.writeFileSync(LOCK_PATH, '');
     const longAgo = new Date(Date.now() - 60 * 1000);
     fs.utimesSync(LOCK_PATH, longAgo, longAgo);
+    await saveSignIn(TOKEN_PATH, session('A'));
+    expect(readFile().access_token).toBe('access-A');
+    expect(fs.existsSync(LOCK_PATH)).toBe(false);
+  });
+
+  test('dated in the future (the clock was set back) is taken over', async () => {
+    fs.writeFileSync(LOCK_PATH, '');
+    const later = new Date(Date.now() + HOUR);
+    fs.utimesSync(LOCK_PATH, later, later);
     await saveSignIn(TOKEN_PATH, session('A'));
     expect(readFile().access_token).toBe('access-A');
     expect(fs.existsSync(LOCK_PATH)).toBe(false);

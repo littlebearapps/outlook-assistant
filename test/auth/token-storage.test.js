@@ -453,7 +453,7 @@ describe('TokenStorage', () => {
       expect(requestBody.refresh_token).toBe('valid_refresh_token');
     });
 
-    it('should reject if saving refreshed token fails', async () => {
+    it('should use the refreshed token even if saving it fails', async () => {
       const saveError = new Error('Failed to save disk');
       // Mock _saveTokensToFile to throw an error *after* a successful API response
       jest
@@ -473,10 +473,10 @@ describe('TokenStorage', () => {
       };
       mockHttpsRequest.callback(mockRes);
 
-      await expect(refreshPromise).rejects.toThrow(
-        `Access token refreshed but failed to save: ${saveError.message}`
+      // Signing in again would not help: the session itself is fine.
+      expect(await refreshPromise).toBe(
+        mockSuccessfulRefreshResponse.access_token
       );
-      // Ensure tokens in memory are updated despite save failure, as per current logic before rejection
       expect(tokenStorage.tokens.access_token).toBe(
         mockSuccessfulRefreshResponse.access_token
       );

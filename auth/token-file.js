@@ -84,7 +84,9 @@ async function readTokenFile(filePath) {
 /** Remove a lock left behind by a crash. */
 function removeStaleLock(lockPath) {
   try {
-    if (Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
+    // Either way: a lock from the future means the clock was set back.
+    const age = Math.abs(Date.now() - fs.statSync(lockPath).mtimeMs);
+    if (age > LOCK_STALE_MS) {
       fs.rmSync(lockPath, { force: true });
     }
   } catch {

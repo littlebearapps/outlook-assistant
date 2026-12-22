@@ -29,6 +29,18 @@ const HANDLERS = {
     Promise.reject(SECRET);
     return after(60000);
   },
+  // A broken pipe that isn't the client's, and a failed stdout that is
+  // not a broken pipe
+  attachments: () => {
+    setTimeout(() => {
+      throw Object.assign(new Error(SECRET), { code: 'EPIPE' });
+    }, 10);
+    return after(60000);
+  },
+  folders: () => {
+    process.stdout.destroy(Object.assign(new Error(SECRET), { code: 'EIO' }));
+    return after(60000);
+  },
 };
 
 for (const tool of TOOLS) {

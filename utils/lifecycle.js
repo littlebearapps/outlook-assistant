@@ -6,6 +6,8 @@
  * - SIGTERM or SIGINT: take no new calls, let the ones in progress answer for
  *   up to STOP_LIMIT_MS, then exit 0 (being stopped is not a failure). A
  *   second signal exits at once with the shell's 128 + signal number.
+ * - The client closes stdout, so an answer can't be written (EPIPE): stop the
+ *   same way and exit 0. The client going away is not a crash.
  * - An uncaught exception or unhandled rejection: one log line, then exit 1,
  *   which is Node's own outcome. The state is unknown, so it never carries on.
  */
@@ -53,16 +55,30 @@ function finish() {
 
 let stopping = false;
 
-function stop(signal) {
-  if (stopping) process.exit(128 + os.constants.signals[signal]);
+function stop(reason) {
   stopping = true;
-  log.info(`${signal} received; stopping`);
+  log.info(`${reason}; stopping`);
   process.stdin.pause(); // no new calls
   setTimeout(finish, STOP_LIMIT_MS);
   // The SDK writes the answer just after the handler settles; the empty write
   // calls back once everything before it has gone out.
   whenIdle = () => setImmediate(() => process.stdout.write('', finish));
   if (callsInProgress === 0) whenIdle();
+}
+
+function onSignal(signal) {
+  if (stopping) process.exit(128 + os.constants.signals[signal]);
+  stop(`${signal} received`);
+}
+
+function onStdoutError(error) {
+  if (error.code !== 'EPIPE') crash(error, 'uncaughtException');
+  if (!stopping) stop('Client disconnected');
+}
+
+/** A client that is gone doesn't read the log either: carry on without it. */
+function onStderrError(error) {
+  if (error.code !== 'EPIPE') crash(error, 'uncaughtException');
 }
 
 /**
@@ -118,10 +134,12 @@ function crash(error, origin) {
   }
 }
 
-/** Install the signal and crash handlers. Called once, by index.js. */
+/** Install the signal, disconnect and crash handlers. Called once, by index.js. */
 function installProcessHandlers() {
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  process.stdout.on('error', onStdoutError);
+  process.stderr.on('error', onStderrError);
   // Node hands unhandled rejections to this handler too, with their origin.
   process.on('uncaughtException', crash);
 }

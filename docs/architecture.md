@@ -62,7 +62,7 @@ utils/
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
   ├── read-only.js        # OUTLOOK_READ_ONLY gate: refuses any call not classed read (auth sign-in exempt)
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
-  ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, one redacted line on a crash
+  ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text

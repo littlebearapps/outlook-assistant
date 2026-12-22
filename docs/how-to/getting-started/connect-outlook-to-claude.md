@@ -183,6 +183,8 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 3. Enter the code, sign in with your Microsoft account, and grant permissions.
 
+> **Using a password manager?** Type your email address yourself instead of letting it fill in the email page. If it uses a saved passkey there, it can skip the later steps and leave you on a page telling you to close the browser and try again, with sign-in unfinished. If that happens, open the URL again and enter the same code; it lasts about 15 minutes.
+
 ![Microsoft permissions consent screen during OAuth](../../assets/screenshots/connect-outlook-to-claude-02.png)
 
 4. Tell your AI assistant you've completed sign-in. It will call `auth` with `action: device-code-complete` to finish authentication. Tokens are saved to `~/.outlook-assistant-tokens.json`.

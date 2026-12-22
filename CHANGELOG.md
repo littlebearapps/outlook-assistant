@@ -155,6 +155,9 @@ updating, and read the other upgrade notes if you keep HTML exports, set
 ### Documentation
 
 - `draft` send doesn't check mail tips; run `get-mail-tips` first (#434).
+- Device code sign-in: a password manager that fills in a passkey on Microsoft's email page can
+  leave sign-in unfinished. The guides now say so, and no longer say the "wrongplace" page always
+  means sign-in completed (#480).
 
 ## [3.14.3] - 2026-12-18
 

@@ -72,7 +72,7 @@ params:
 |-----------|-------------|-----------|
 | `action` | `list`, `set`, or `delete` | All |
 | `emailAddress` | Sender email address | `set`, `delete` |
-| `name` | Sender display name (optional) | `set` |
+| `name` | Sender display name (optional; without it, an override you update keeps its name) | `set` |
 | `classifyAs` | `focused` or `other` | `set` |
 
 ## Tips

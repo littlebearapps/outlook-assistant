@@ -194,7 +194,8 @@ async function handleListConversations(args) {
 
       const conv = conversations.get(convId);
       conv.messages.push(msg);
-      conv.lastDate = msg.receivedDateTime;
+      // Messages arrive newest first, so each later one is the oldest so far.
+      conv.firstDate = msg.receivedDateTime;
       if (msg.from?.emailAddress?.address) {
         conv.participants.add(msg.from.emailAddress.address);
       }

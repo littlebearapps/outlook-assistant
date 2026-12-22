@@ -14,6 +14,7 @@ const path = require('path');
 const {
   handleGetConversation,
   handleExportConversation,
+  handleListConversations,
 } = require('../../email/conversations');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
@@ -306,5 +307,41 @@ describe('Graph errors', () => {
     expect(text).toContain('InefficientFilter');
     expect(text).not.toMatch(/personal Microsoft account/i);
     expect(fs.readdirSync(outputDir)).toEqual([]);
+  });
+});
+
+describe('conversation list (groupByConversation)', () => {
+  // Graph returns the newest message first.
+  const inThread = (conversationId, id, date) => ({
+    ...msg(id, date),
+    subject: conversationId,
+    conversationId,
+  });
+
+  beforeEach(() => {
+    callGraphAPI.mockResolvedValue({
+      value: [
+        inThread('active', 'a2', '2026-12-20T12:00:00Z'),
+        inThread('quiet', 'q1', '2026-12-10T12:00:00Z'),
+        inThread('active', 'a1', '2026-01-01T12:00:00Z'),
+      ],
+    });
+  });
+
+  test('sorts threads by their newest message and shows dates oldest to newest', async () => {
+    const { text } = (await handleListConversations({})).content[0];
+
+    expect(text.indexOf('## 1. active')).toBeGreaterThan(-1);
+    expect(text.indexOf('## 2. quiet')).toBeGreaterThan(-1);
+    expect(text).toMatch(
+      /1\. active[\s\S]*?\*\*Date Range\*\*: 2026-01-01.* → 2026-12-20/
+    );
+  });
+
+  test('a recently active old thread is not cut off by `count`', async () => {
+    const { text } = (await handleListConversations({ count: 1 })).content[0];
+
+    expect(text).toContain('## 1. active');
+    expect(text).not.toContain('quiet');
   });
 });

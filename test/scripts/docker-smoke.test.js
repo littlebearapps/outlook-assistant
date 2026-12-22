@@ -24,28 +24,15 @@ const ROOT = path.join(__dirname, '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'docker-smoke.js');
 const NODE = process.execPath;
 
+const FAKE_SERVER = path.join(
+  __dirname,
+  '..',
+  'helpers',
+  'fake-stdio-server.js'
+);
+
 /** A stdio "server" that answers both requests with the given values. */
-function fakeServer({ name = SERVER_NAME, version = pkg.version, tools = 22 }) {
-  const source = `
-    let buffer = '';
-    process.stdin.on('data', (chunk) => {
-      buffer += chunk;
-      let i;
-      while ((i = buffer.indexOf('\\n')) !== -1) {
-        const message = JSON.parse(buffer.slice(0, i));
-        buffer = buffer.slice(i + 1);
-        if (message.id === 1) {
-          console.log(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { serverInfo: { name: ${JSON.stringify(name)}, version: ${JSON.stringify(version)} } } }));
-        }
-        if (message.id === 2) {
-          console.log(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: Array.from({ length: ${tools} }, (_, n) => ({ name: 't' + n })) } }));
-        }
-      }
-    });
-    process.stdin.on('end', () => process.exit(0));
-  `;
-  return [NODE, '-e', source];
-}
+const fakeServer = (values) => [NODE, FAKE_SERVER, JSON.stringify(values)];
 
 const options = (command, extra = {}) => ({
   runtime: 'docker',
@@ -257,11 +244,10 @@ describe('runSmoke', () => {
 
   test('a clean-up command that hangs is cut off, and the result still stands', async () => {
     // A fake runtime: `run …` answers like the server, `rm …` never returns.
+    // Linked into the temp folder because `runtime` is split on spaces, which
+    // the checkout's own path may contain.
     const runtime = path.join(home, 'fake-runtime.js');
-    fs.writeFileSync(
-      runtime,
-      `if (process.argv[2] === 'rm') { setInterval(() => {}, 1000); } else { ${fakeServer({})[2]} }`
-    );
+    fs.symlinkSync(FAKE_SERVER, runtime);
 
     const started = Date.now();
     const result = await runSmoke(

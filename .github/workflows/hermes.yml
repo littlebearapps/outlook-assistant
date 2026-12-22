@@ -2,11 +2,12 @@ name: Hermes Agent
 
 # Hermes Agent scans a plugin folder at install and at plugin-catalog
 # admission; a "dangerous" verdict blocks install even with --force (#309).
-# This runs Hermes's own validator, pinned to a release, on both plugins
+# This runs Hermes's own validator, at two pinned releases, on both plugins
 # (the portable outlook-assistant and the native outlook-assistant-guard,
 # #310), the guard's Python tests, and an install-and-call smoke test with
-# the server in test mode. Bump HERMES_SHA deliberately (release tags only)
-# and refresh test/fixtures/hermes-injection-patterns.json at the same time.
+# the server in test mode. Move the pins deliberately (release tags only) and
+# refresh test/fixtures/hermes-scan-patterns.json at the same time;
+# test/hermes/test_scan_patterns.py fails while it lacks one of their patterns.
 
 on:
   push:
@@ -36,13 +37,19 @@ on:
 permissions:
   contents: read
 
-env:
-  # v0.21.5 (tag v2026.9.24)
-  HERMES_SHA: f97608f178d1ffeca59860195ab7da295f7c8e5f
-
 jobs:
   validate:
-    name: Validate and smoke-test plugins (Hermes v0.21.5)
+    # The oldest release the plugins support (requires_hermes) and the newest
+    # one checked. Both must pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - hermes: '0.21.5' # tag v2026.9.24
+            sha: f97608f178d1ffeca59860195ab7da295f7c8e5f
+          - hermes: '1.0.8' # tag v1.0.8
+            sha: a6a705983d77be85fa50121eb5f7768f4f6c321d
+    name: Validate and smoke-test plugins (Hermes v${{ matrix.hermes }})
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +62,8 @@ jobs:
       - run: npm ci
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Install Hermes Agent
+        env:
+          HERMES_SHA: ${{ matrix.sha }}
         run: |
           git init -q "$RUNNER_TEMP/hermes"
           git -C "$RUNNER_TEMP/hermes" fetch -q --depth 1 https://github.com/NousResearch/hermes-agent "$HERMES_SHA"

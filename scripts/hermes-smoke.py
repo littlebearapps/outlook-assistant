@@ -55,10 +55,12 @@ def stage(tmp: Path) -> Path:
     """A git repo holding both plugins, the server one rewired to test mode."""
     repo = tmp / "repo"
     for name in ("outlook-assistant", "outlook-assistant-guard"):
-        shutil.copytree(ROOT / "plugins" / name, repo / "plugins" / name)
+        # Local bytecode isn't in the repository, so a real install never has it.
+        shutil.copytree(ROOT / "plugins" / name, repo / "plugins" / name,
+                        ignore=shutil.ignore_patterns("__pycache__"))
     home = tmp / "home"
     home.mkdir()
-    token = home / ".outlook-assistant-tokens.json"
+    token = home / ".outlook-assistant-test-tokens.json"  # test mode's own file
     token.write_text(json.dumps({
         "access_token": "test_access_token_hermes",
         "refresh_token": "test_refresh_token_hermes",
@@ -140,13 +142,22 @@ def main() -> int:
         check("requires approval" in out and "x@example.com" in out,
               "a forwarding rule waits for approval", out[:400])
 
+        # Hermes gives hooks {} for arguments that aren't an object, so the
+        # server must get {} too (here: list the rules), or the guard would
+        # have checked a different call.
+        out = call("manage_rules", ["delete"])
+        check("inbox rules (sorted" in out, "arguments that aren't an object run as none at all", out[:400])
+
         run(str(HERMES), "config", "set",
             "plugins.entries.outlook-assistant-guard.settings.confirm_level", "block")
         out = call("send_email", {"to": "bob@example.com", "subject": "Hi", "body": "x"})
         check("confirm_level is block" in out and "Email sent" not in out,
               "confirm_level block refuses the send", out[:400])
 
-        from tools.mcp_tool_lifecycle import shutdown_mcp_servers
+        try:
+            from tools.mcp.runtime import shutdown_mcp_servers  # Hermes 1.x
+        except ImportError:
+            from tools.mcp_tool_lifecycle import shutdown_mcp_servers  # 0.21
         shutdown_mcp_servers()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

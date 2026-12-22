@@ -286,7 +286,7 @@ async function resolveByName(accessToken, name, mailbox) {
 async function resolvePath(accessToken, segments, mailbox) {
   let current;
   const first = segments[0];
-  if (WELL_KNOWN[first.toLowerCase()]) {
+  if (Object.hasOwn(WELL_KNOWN, first.toLowerCase())) {
     current = await resolveWellKnown(accessToken, first.toLowerCase(), mailbox);
   } else {
     const top = await listChildFolders(accessToken, null, undefined, mailbox);
@@ -434,7 +434,7 @@ async function resolveFolderSpec(accessToken, spec) {
     }
     return resolvePath(accessToken, segments, mailbox);
   }
-  if (WELL_KNOWN[name.toLowerCase()]) {
+  if (Object.hasOwn(WELL_KNOWN, name.toLowerCase())) {
     return resolveWellKnown(accessToken, name.toLowerCase(), mailbox);
   }
   return resolveByName(accessToken, name, mailbox);

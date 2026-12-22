@@ -14,6 +14,8 @@ const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
   formatEmailsAsCSV,
+  codeSpan,
+  oneLine,
   VERBOSITY,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
@@ -905,6 +907,9 @@ async function exportSingleForBatch(
   }
 }
 
+/** Longest name shown for an attachment that isn't a file. */
+const MAX_SKIPPED_NAME = 200;
+
 /**
  * Save email attachments to directory
  * @param {string} accessToken
@@ -959,7 +964,9 @@ async function saveAttachments(
 
   for (const att of response?.value || []) {
     if (!att.contentBytes) {
-      skipped.push(att.name || att.id || 'unnamed attachment');
+      // Display only: a forwarded item is named after its subject.
+      const name = clipText(oneLine(att.name), { units: MAX_SKIPPED_NAME });
+      skipped.push(name || att.id || 'unnamed attachment');
       continue;
     }
     // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
@@ -1042,7 +1049,7 @@ function attachmentProblemsText({
   }
   if (error && nextStep) text += `\n${nextStepText(nextStep)}\n`;
   if (skipped.length > 0) {
-    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;
+    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map(codeSpan).join(', ')}.\n`;
   }
   return text;
 }

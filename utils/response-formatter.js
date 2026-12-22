@@ -575,6 +575,36 @@ function truncateText(text, maxLength) {
   return `${text.substring(0, maxLength - 3)}...`;
 }
 
+/**
+ * Text from someone else (a header, an attachment's name) on one line: line
+ * breaks and other control characters become a space.
+ * @param {string} text
+ * @returns {string}
+ */
+function oneLine(text) {
+  return (
+    String(text ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ')
+      .trim()
+  );
+}
+
+/**
+ * A Markdown code span that `text` can't close or run out of: one line, in
+ * more backticks than it has in a row itself.
+ * @param {string} text
+ * @returns {string}
+ */
+function codeSpan(text) {
+  const line = oneLine(text);
+  const runs = (line.match(/`+/g) || []).map((run) => run.length);
+  const fence = '`'.repeat(Math.max(0, ...runs) + 1);
+  // A backtick at either end needs a space, which Markdown doesn't show.
+  const pad = /^`|`$/.test(line) ? ' ' : '';
+  return `${fence}${pad}${line}${pad}${fence}`;
+}
+
 const HTML_ENTITIES = {
   // A no-break space, so `layoutText` can tell an `&nbsp;` line from an
   // empty one; it shows as a plain space.
@@ -1713,6 +1743,8 @@ module.exports = {
   formatEmailAddress,
   formatRecipients,
   truncateText,
+  oneLine,
+  codeSpan,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

@@ -31,6 +31,7 @@ const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
 const {
   formatEmailContent,
+  codeSpan,
   formatEmailsAsCSV,
   stripHtml,
   VERBOSITY,
@@ -761,7 +762,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     lines.push(
       `\n${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`,
       ...capLines(
-        skipped.map((s) => `- \`${s.name}\` (message ${s.number})`),
+        skipped.map((s) => `- ${codeSpan(s.name)} (message ${s.number})`),
         MAX_FAILURE_LINES
       )
     );

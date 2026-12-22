@@ -66,12 +66,16 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   refresh overwrote the new sign-in. Deleting the token file now signs you
   out without a restart. If a renewed session can't be saved, for example
   on a full disk, it keeps working from memory and is saved as soon as the
-  file can be written.
+  file can be written. A token file that can't be read is left alone.
 - **`auth` `action=authenticate force=true` really starts over** (#430).
   Without `force`, a working session is reported and kept. Giving a client
-  ID always starts a new sign-in.
+  ID always starts a new sign-in. The old session works until the new one is
+  saved.
 - **A sign-in service that doesn't answer no longer blocks later calls**
-  (#428). The call gives up after 15 seconds and says to retry.
+  (#428). The call gives up after 15 seconds. If the service can't be reached
+  or is having problems, tools now say you're still signed in and to try
+  again, instead of asking you to sign in. A reply without tokens, or one
+  cut off part-way, is an error and nothing is saved.
 - **Browser sign-ins set up with `MS_CLIENT_SECRET` keep working** (#426).
   The older name was ignored on refresh, so they stopped after about an
   hour.

@@ -95,6 +95,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `auth/client-config.js` | Runtime client ID: GUID validation, `~/.outlook-assistant-config.json` read/save, env → saved resolution (must not require `config.js`) |
 | `auth/token-storage.js` | Token storage with auto-refresh at `~/.outlook-assistant-tokens.json` (includes `auth_method` field); follows changes other processes make to the file |
 | `auth/token-file.js` | The shared token file: change stamp, save lock, and the check that a refresh never overwrites a newer sign-in (#424) |
+| `auth/sign-in-response.js` | Reads sign-in replies: cut-off or token-less replies are errors, sent secrets are masked (#428) |
 | `utils/private-file.js` | Owner-only (0600) atomic file writes for sign-in state (#429) |
 | `utils/test-mode.js` | Test-mode file names and the block on real network calls (#425) |
 | `utils/graph-path.js` | `idSegment(id)`: marks an ID in a Graph path, so the client can tell a slash inside it from a separator and refuse it |
@@ -170,7 +171,7 @@ Common errors (auth, device code, search, timezones) and fixes live in [`docs/tr
 ## Testing
 
 ```bash
-npm test                    # Jest unit tests (@@S@@ suites / @@T@@ tests at v3.14.4)
+npm test                    # Jest unit tests (147 suites / 7838 tests at v3.14.4)
 npm run lint                # ESLint (0 errors expected)
 npm run format:check        # Prettier (CI runs this)
 node scripts/e2e-stdio.js <tool> '<argsJson>'  # Fresh stdio server: initialize + one tools/call

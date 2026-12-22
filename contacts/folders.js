@@ -9,6 +9,7 @@
  * left out, and `possiblyIncomplete` when it stopped without knowing.
  */
 const { callGraphAPIPaginated } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { toolError } = require('../utils/tool-error');
 
 /** Deepest level listed (top-level folders are level 1). */
@@ -82,7 +83,7 @@ async function anyHasChildren(accessToken, parents) {
       const page = await callGraphAPIPaginated(
         accessToken,
         'GET',
-        `me/contactFolders/${parent.id}/childFolders`,
+        `me/contactFolders/${idSegment(parent.id)}/childFolders`,
         { $select: 'id', $top: 1 },
         1
       );
@@ -136,7 +137,7 @@ async function collectContactFolders(accessToken) {
         const page = await callGraphAPIPaginated(
           accessToken,
           'GET',
-          `me/contactFolders/${parent.id}/childFolders`,
+          `me/contactFolders/${idSegment(parent.id)}/childFolders`,
           FOLDER_PARAMS,
           MAX_FOLDERS
         );

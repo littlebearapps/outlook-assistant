@@ -5,6 +5,7 @@ const { handleListRules, getInboxRules } = require('./list');
 const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
@@ -97,7 +98,7 @@ async function handleDeleteRule(args) {
       callGraphAPI(
         accessToken,
         'DELETE',
-        `me/mailFolders/inbox/messageRules/${resolvedId}`
+        `me/mailFolders/inbox/messageRules/${idSegment(resolvedId)}`
       )
     );
 
@@ -161,7 +162,7 @@ async function handleEditRuleSequence(args) {
       callGraphAPI(
         accessToken,
         'PATCH',
-        `me/mailFolders/inbox/messageRules/${rule.id}`,
+        `me/mailFolders/inbox/messageRules/${idSegment(rule.id)}`,
         { sequence }
       )
     );

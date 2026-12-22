@@ -2,6 +2,7 @@
  * Update rule functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
@@ -188,7 +189,7 @@ async function handleUpdateRule(args) {
       callGraphAPI(
         accessToken,
         'PATCH',
-        `me/mailFolders/inbox/messageRules/${resolvedId}`,
+        `me/mailFolders/inbox/messageRules/${idSegment(resolvedId)}`,
         patch
       )
     );

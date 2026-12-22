@@ -53,6 +53,7 @@ settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|s
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
 utils/
+  ├── graph-path.js       # idSegment(): an ID as exactly one segment of a Graph path
   ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment and Graph-host guards, throttling retries, timeout, concurrency gate
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
   ├── schema-coerce.js    # MCP-boundary param coercion and validation
@@ -61,7 +62,7 @@ utils/
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
   ├── read-only.js        # OUTLOOK_READ_ONLY gate: refuses any call not classed read (auth sign-in exempt)
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
-  ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, one redacted line on a crash
+  ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text

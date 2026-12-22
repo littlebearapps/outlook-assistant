@@ -120,12 +120,36 @@ function graphUrlFor(encodedPath, queryString = '') {
   return queryString ? `${built}?${queryString}` : built;
 }
 
-/** Percent-encode each segment of a relative path. */
+/**
+ * Percent-encode each segment of a relative path. A `%2F` or `%25` in it was
+ * put there by `idSegment` (`graph-path.js`) for a `/` or `%` inside an ID,
+ * and stays as it is.
+ */
 function encodePath(path) {
   return path
     .split('/')
-    .map((segment) => encodeURIComponent(segment))
+    .map((segment) => encodeURIComponent(segment).replace(/%25(2F|25)/g, '%$1'))
     .join('/');
+}
+
+/** A slash or backslash inside a segment, however deeply it is encoded. */
+const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
+
+/**
+ * Refuse to delete by an ID with a slash in it. Elsewhere such an ID is sent
+ * as one encoded segment and Graph answers that there is no such item. A
+ * delete can't be undone, so it doesn't rely on how Graph reads `%2F`; the IDs
+ * Graph's REST API returns contain no slash.
+ * @param {string} method
+ * @param {string} encodedPath - Percent-encoded path or URL, without a query
+ * @throws {Error} If the method is DELETE and the path has an encoded slash
+ */
+function assertDeletable(method, encodedPath) {
+  if (/^delete$/i.test(method) && ENCODED_SLASH.test(encodedPath)) {
+    throw new Error(
+      'Invalid resource path: the ID of an item to delete must not contain a slash or backslash'
+    );
+  }
 }
 
 /**
@@ -134,7 +158,8 @@ function encodePath(path) {
  * callers that reuse the object always see the original `$filter`.
  * Host and dot-segment guards run here, once, before any attempt.
  * @param {string} path - Relative resource path without a query string (use
- *   `queryParams`), or a full nextLink/deltaLink URL
+ *   `queryParams`), with every ID put in through `idSegment`, or a full
+ *   nextLink/deltaLink URL
  * @param {object} [queryParams] - Query parameters (`$filter` gets OData-safe encoding)
  * @returns {string} Absolute URL
  * @throws {Error} If the full URL is not Graph, or the path has dot segments
@@ -172,17 +197,20 @@ function buildGraphUrl(path, queryParams = {}) {
 /**
  * The URL of a `$batch` sub-request, as sent: relative, with a leading slash.
  * It goes to Graph as written, so unlike `callGraphAPI`'s path it may carry a
- * query string, and the caller must already have encoded any ID in it.
+ * query string, and the caller must already have encoded any ID in it with
+ * `encodeURIComponent`.
  * @param {string} url - e.g. `/me/messages/<id>?$select=subject`
+ * @param {string} [method] - The sub-request's method
  * @returns {string}
  * @throws {Error} If a URL parser would read a different path from it
  */
-function batchUrl(url) {
+function batchUrl(url, method = 'GET') {
   const relative = String(url).replace(/^\//, '');
   const mark = relative.indexOf('?');
   const path = mark === -1 ? relative : relative.slice(0, mark);
   assertSafeResourcePath(path);
   graphUrlFor(path);
+  assertDeletable(method, path);
   return `/${relative}`;
 }
 
@@ -473,6 +501,7 @@ async function callGraphAPI(
   let finalUrl;
   try {
     finalUrl = buildGraphUrl(path, queryParams);
+    assertDeletable(method, finalUrl.split('?')[0]);
   } catch (error) {
     log.debug('Error calling Graph API:', error);
     throw error;
@@ -683,7 +712,7 @@ async function callGraphAPIBatch(accessToken, requests) {
     requests: requests.map((req) => ({
       id: req.id,
       method: req.method,
-      url: batchUrl(req.url),
+      url: batchUrl(req.url, req.method),
       ...(req.body && { body: req.body }),
       ...(req.headers && { headers: req.headers }),
     })),

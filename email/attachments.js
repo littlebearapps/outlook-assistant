@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
@@ -83,7 +84,7 @@ async function handleListAttachments(args) {
     const accessToken = await ensureAuthenticated();
 
     // Call Graph API to get attachments
-    const endpoint = `${prefix}/messages/${messageId}/attachments`;
+    const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments`;
     const params = {
       $select: 'id,name,contentType,size,isInline',
     };
@@ -167,7 +168,7 @@ async function handleDownloadAttachment(args) {
     const accessToken = await ensureAuthenticated();
 
     // First, get attachment metadata to get the filename and content
-    const metadataEndpoint = `${prefix}/messages/${messageId}/attachments/${attachmentId}`;
+    const metadataEndpoint = `${prefix}/messages/${idSegment(messageId)}/attachments/${idSegment(attachmentId)}`;
     log.debug(`Fetching attachment metadata: ${attachmentId}`);
 
     const metadata = await callGraphAPI(
@@ -266,7 +267,7 @@ async function handleGetAttachmentContent(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const endpoint = `${prefix}/messages/${messageId}/attachments/${attachmentId}`;
+    const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments/${idSegment(attachmentId)}`;
     log.debug(`Fetching attachment content: ${attachmentId}`);
 
     const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {});

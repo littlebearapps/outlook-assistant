@@ -5,6 +5,7 @@
  * Supports outputVerbosity for token-efficient responses.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -57,7 +58,7 @@ async function handleGetFolderStats(args) {
     const folder = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}`,
+      `${prefix}/mailFolders/${idSegment(folderId)}`,
       null,
       {
         // Note: sizeInBytes is NOT available on mailFolder resource type
@@ -107,7 +108,7 @@ async function getEmailDateRange(accessToken, folderId, mailbox = null) {
     const newestResponse = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}/messages`,
+      `${prefix}/mailFolders/${idSegment(folderId)}/messages`,
       null,
       {
         $select: 'receivedDateTime',
@@ -120,7 +121,7 @@ async function getEmailDateRange(accessToken, folderId, mailbox = null) {
     const oldestResponse = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}/messages`,
+      `${prefix}/mailFolders/${idSegment(folderId)}/messages`,
       null,
       {
         $select: 'receivedDateTime',

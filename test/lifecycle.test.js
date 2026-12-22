@@ -142,6 +142,46 @@ test('closing stdin ends the server with 0, after a call in progress', async () 
   expect(run.replies()[0].id).toBe(7);
 });
 
+describe('the client goes away during a call', () => {
+  const GONE = 'Client disconnected; stopping';
+
+  test.each([
+    ['only stdout closes', []],
+    ['stdin closes too', ['stdin']],
+    ['every stream closes', ['stdin', 'stderr']],
+  ])('%s: a clean stop, not a crash', async (_label, others) => {
+    const run = await start();
+    await startCall(run, 7, 'list-events');
+    for (const name of ['stdout', ...others]) child[name].destroy();
+    expect(await run.exited).toMatchObject({ code: 0, signal: null });
+    if (!others.includes('stderr')) expect(run.stderr).toContain(GONE);
+    expect(run.stderr).not.toMatch(/crash|EPIPE|unfinished/i);
+  });
+
+  test('another call gets the same short wait as for a signal', async () => {
+    const run = await start();
+    await startCall(run, 7, 'search-people');
+    await startCall(run, 8, 'list-events');
+    child.stdout.destroy();
+    await run.sees(/Client disconnected/);
+    const goneAt = Date.now();
+    const { code, at } = await run.exited;
+    expect(code).toBe(0);
+    expect(at - goneAt).toBeLessThan(3000);
+    expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
+  });
+
+  test('after a stop signal it changes nothing', async () => {
+    const run = await start();
+    await startCall(run, 7, 'list-events');
+    child.kill('SIGTERM');
+    await run.sees(/stopping/);
+    child.stdout.destroy();
+    expect(await run.exited).toMatchObject({ code: 0, signal: null });
+    expect(run.stderr).not.toMatch(/crash|disconnected/i);
+  });
+});
+
 describe('crashes', () => {
   const CASES = [
     [
@@ -158,6 +198,16 @@ describe('crashes', () => {
       'a rejection with something other than an Error',
       'find-meeting-rooms',
       /^Server crashed: unhandledRejection \w+ ERR_UNHANDLED_REJECTION$/,
+    ],
+    [
+      "a broken pipe that is not the client's",
+      'attachments',
+      /^Server crashed: uncaughtException Error EPIPE at test\/helpers\/lifecycle-preload\.js:\d+$/,
+    ],
+    [
+      'any other error on stdout',
+      'folders',
+      /^Server crashed: uncaughtException Error EIO at test\/helpers\/lifecycle-preload\.js:\d+$/,
     ],
   ];
 

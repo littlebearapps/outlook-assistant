@@ -28,6 +28,7 @@
  * their type (#249).
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
 const {
@@ -209,9 +210,15 @@ async function handleUpdateEvent(args) {
       // same event again. Actual updates retain their minimal lookup.
       const current = dryRun
         ? await fetchEvent(accessToken, eventId)
-        : await callGraphAPI(accessToken, 'GET', `me/events/${eventId}`, null, {
-            $select: 'attendees',
-          });
+        : await callGraphAPI(
+            accessToken,
+            'GET',
+            `me/events/${idSegment(eventId)}`,
+            null,
+            {
+              $select: 'attendees',
+            }
+          );
       if (dryRun) previewEvent = current;
       patch.attendees = buildAttendees(untypedAttendees, current?.attendees);
     }
@@ -249,7 +256,7 @@ async function handleUpdateEvent(args) {
     }
 
     accessToken = accessToken || (await ensureAuthenticated());
-    const endpoint = `me/events/${eventId}`;
+    const endpoint = `me/events/${idSegment(eventId)}`;
 
     const response = await callGraphAPI(accessToken, 'PATCH', endpoint, patch);
 

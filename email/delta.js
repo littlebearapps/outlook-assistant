@@ -6,6 +6,7 @@
  */
 const config = require('../config');
 const { assertSafeResourcePath, callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
@@ -326,7 +327,7 @@ async function handleListEmailsDelta(args) {
           ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
           : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
-      endpoint = `${prefix}/mailFolders/${resolved.id}/messages/delta`;
+      endpoint = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.
       queryParams = { $select: getEmailFields('delta') };
     }

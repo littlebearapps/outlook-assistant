@@ -559,14 +559,14 @@ function ask(reason, client = 'claude') {
  * The call's arguments as an object, or null if they can't be read, which
  * asks (#454): treating them as empty would check the tool's default action,
  * often a read, instead of the action the call runs. A JSON string is parsed
- * once (Cursor sends one). A missing or empty tool_input means no arguments,
- * which is how a client may report a plain read such as `folders` list.
+ * once (Cursor sends one). A missing, null or empty tool_input means no
+ * arguments, as it does to the server (utils/schema-coerce.js), and is how a
+ * client may report a plain read such as `folders` list.
  * @param {*} toolInput
  * @returns {object|null}
  */
 function readInput(toolInput) {
-  if (toolInput === undefined || toolInput === '') return {};
-  let input = toolInput;
+  let input = toolInput === '' ? null : toolInput;
   if (typeof input === 'string') {
     try {
       input = JSON.parse(input);
@@ -574,9 +574,8 @@ function readInput(toolInput) {
       return null;
     }
   }
-  const isObject =
-    input !== null && typeof input === 'object' && !Array.isArray(input);
-  return isObject ? input : null;
+  if (input == null) return {};
+  return typeof input === 'object' && !Array.isArray(input) ? input : null;
 }
 
 /**

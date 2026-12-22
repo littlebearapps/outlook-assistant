@@ -1035,12 +1035,10 @@ describe('tool_input that is not an object (#454)', () => {
       ['an array', [{ action: 'delete' }]],
       ['a number', 7],
       ['a boolean', true],
-      ['null', null],
       ['a string that is not JSON', 'action=delete'],
       ['a blank string', '  '],
       ['a JSON array string', '[{"action":"delete"}]'],
       ['a JSON number string', '7'],
-      ['a JSON null string', 'null'],
       [
         'a double-encoded string',
         JSON.stringify(JSON.stringify({ action: 'delete' })),
@@ -1056,6 +1054,9 @@ describe('tool_input that is not an object (#454)', () => {
     test.each([
       ['a missing tool_input', {}],
       ['an empty string', { tool_input: '' }],
+      // The server treats null arguments as {}; Cursor would send 'null'.
+      ['null', { tool_input: null }],
+      ['a JSON null string', { tool_input: 'null' }],
     ])('%s means no arguments', (_label, rest) => {
       // A read by default stays silent; the rest are judged as they were.
       for (const tool of [...READ_BY_DEFAULT, 'list-events']) {

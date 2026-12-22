@@ -276,9 +276,9 @@ const EXPORT_CONVERSATION_MESSAGE_LIMIT = 1000;
  * Graph rejects `$filter=conversationId eq '…'` combined with `$orderby` on
  * personal Microsoft accounts (400 InefficientFilter), so the query carries no
  * `$orderby`: the pages are fetched and the messages are sorted here. Paging
- * stops at the caller's `limit` or if Graph repeats a nextLink; either
- * way the result is marked truncated. (callGraphAPIPaginated stops the same
- * way and reports `hasMore` since #279; this loop predates that.)
+ * stops once message `limit + 1` has been read, or if Graph repeats a
+ * nextLink; either way the result is marked truncated. A nextLink alone
+ * proves nothing: Graph sends one after any full page, even the last (#486).
  * @param {string} accessToken - Access token
  * @param {string} prefix - Mailbox prefix (`me` or `users/{mailbox}`)
  * @param {string} conversationId - Conversation ID
@@ -302,7 +302,9 @@ async function fetchConversationMessages(
   let queryParams = {
     $select: selectFields,
     $filter: `conversationId eq '${escapeODataString(String(conversationId))}'`,
-    $top: Math.min(100, limit),
+    // One more than a round number, so a thread of exactly `limit` ends on a
+    // page that isn't full and costs no extra request.
+    $top: Math.min(100, limit) + 1,
   };
 
   while (url) {
@@ -320,7 +322,7 @@ async function fetchConversationMessages(
       truncated = true;
       break;
     }
-    if (nextLink && (messages.length >= limit || seenLinks.has(nextLink))) {
+    if (nextLink && seenLinks.has(nextLink)) {
       truncated = true;
       break;
     }

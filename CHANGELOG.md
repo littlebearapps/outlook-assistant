@@ -26,9 +26,12 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
 - **`USE_TEST_MODE=true` is now fully separate from your account** (#425).
   If it was left on while you were signed in, calls were still reaching your
   real mailbox. They now go to the mock mailbox, where a send only pretends.
-  Remove the setting to use your real mailbox.
+  Test mode has its own sign-in, so calls answer "Authentication required"
+  until you run `auth action=authenticate` in it. Remove the setting to use
+  your real mailbox.
 - **Automatic replies need a whole schedule** (#443, #444). Give both a
-  start and an end, or neither. A time with no zone is now read in
+  start and an end, or neither, and give each as a date with a time: a date
+  on its own is now refused. A time with no zone is now read in
   `OUTLOOK_DEFAULT_TIMEZONE`, not the zone of the computer the server runs
   on.
 - **`export` refuses formats a target can't write** (#447). A batch export
@@ -73,6 +76,8 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   hour.
 - **`send-email` with `checkRecipients` stops when a recipient couldn't be
   checked** (#432), until you repeat it with `acknowledgeWarnings: true`.
+  Personal Outlook.com accounts usually return empty mail tips, which don't
+  stop a send.
 - **A refused write no longer uses up a session limit** (#431). A sign-in
   failure or a request Microsoft rejects gives the slot back. A timeout or
   server error still counts, because the change may have gone through.
@@ -87,20 +92,22 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   `constructor` is an ordinary folder.
 - **`mailbox-settings` refuses half, reversed or unreadable automatic-reply
   schedules** (#443). Before, a start with no end switched replies on at
-  once.
+  once. The dry run also lists messages and audience settings that are saved
+  while replies are off.
 - **Automatic-reply times use your default zone** (#444), and the reply says
   which one. A mistyped `OUTLOOK_DEFAULT_TIMEZONE` is refused by name.
 - **`manage-contact` search finds contacts by email address** (#445), also
-  when pasted as `Name <address>`. When Microsoft refuses the filter, up to
-  2,000 contacts are checked instead of 100, and the result says if it
-  stopped early or if more match than `count`. Sign-in and server errors
-  are no longer shown as "Found: 0".
+  when pasted as `Name <address>`. When Microsoft refuses the filter or it
+  finds nothing, or for part of an address, up to 2,000 contacts are checked
+  one by one (it was 100). The result says if that stopped early or if more
+  match than `count`. Sign-in and server errors are no longer shown as
+  "Found: 0".
 - **A delta continuation token in use keeps its label** (#439) when many
   other syncs run.
 - **The plugin's safety hook asks when it can't read a call** (#454)
   instead of treating the arguments as empty. Its automatic-reply prompt
-  now says how long replies will run, or that the server will refuse the
-  call.
+  now says how long replies will run, which messages are saved or cleared,
+  or that the server will refuse the call.
 - **The server stops cleanly** on SIGTERM, SIGINT and `docker stop`, and
   logs one line without personal data if it crashes (#457). A client that
   disconnects during a call is no longer logged as a crash.

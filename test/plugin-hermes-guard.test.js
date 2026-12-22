@@ -73,14 +73,14 @@ describe('the Hermes guard answers as the plugin’s hook does', () => {
         );
         expect({
           ...call,
-          asks: actual !== null,
-          reason: actual?.message,
+          asks: 'action' in actual,
+          reason: actual.message,
         }).toEqual({
           ...call,
           asks: expected !== null,
           reason: expected?.hookSpecificOutput.permissionDecisionReason,
         });
-        if (actual) {
+        if (actual.action) {
           expect(actual.action).toBe('approve');
           expect(actual.rule_key).toMatch(/^outlook:[a-z-]+:[0-9a-f]{16}$/);
         }
@@ -95,7 +95,7 @@ describe('the Hermes guard answers as the plugin’s hook does', () => {
       const riskClass = entry.actions?.[action] ?? entry.default;
       const input = entry.actions ? { action } : {};
       const out = run(guard, 'hermes', 'PreToolUse', hermesName(tool), input);
-      return [riskClass, out !== null];
+      return [riskClass, 'action' in out];
     });
     for (const [riskClass, asks] of answers) {
       if (['outward', 'destructive', 'persistent'].includes(riskClass)) {
@@ -111,6 +111,6 @@ describe('the Hermes guard answers as the plugin’s hook does', () => {
   test.each(Object.keys(TOOL_RISK))('the note after %s', (tool) => {
     const expected = run(hook, 'claude', 'PostToolUse', claudeName(tool), {});
     const actual = run(guard, 'hermes', 'PostToolUse', hermesName(tool), {});
-    expect(actual?.note).toBe(expected?.hookSpecificOutput.additionalContext);
+    expect(actual.note).toBe(expected?.hookSpecificOutput.additionalContext);
   });
 });

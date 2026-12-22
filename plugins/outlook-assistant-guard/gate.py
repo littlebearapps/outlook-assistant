@@ -65,6 +65,8 @@ def confirm_level() -> str:
             value = _get_config("confirm_level")
         except Exception:
             value = None
+    if value is False:  # YAML reads an unquoted `off` as false
+        return "off"
     if value is None:
         value = os.environ.get("OUTLOOK_CONFIRM_LEVEL")
     level = str(value or "").strip().lower()
@@ -84,9 +86,9 @@ def _unchecked(problem: str) -> dict:
     }
 
 
-def _run(event: str, payload: dict, level: str) -> Optional[dict]:
-    """The gate's answer for one call: a dict, or None for no opinion.
-    Raises on anything the caller should treat as a failure."""
+def _run(event: str, payload: dict, level: str) -> dict:
+    """The gate's answer for one call; an empty dict is no opinion. Raises on
+    anything else, silence included: it means the hook never ran."""
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("node was not found on PATH")
@@ -107,7 +109,7 @@ def _run(event: str, payload: dict, level: str) -> Optional[dict]:
         raise RuntimeError(f"the hook exited with status {completed.returncode}")
     out = completed.stdout.strip()
     if not out:
-        return None
+        raise ValueError("the hook gave no answer")
     answer = json.loads(out)
     if not isinstance(answer, dict):
         raise ValueError("the hook's answer wasn't an object")
@@ -143,7 +145,7 @@ def pre_tool_call(tool_name: Any = None, args: Any = None, **_: Any) -> Optional
         answer = _unchecked(f"no answer within {TIMEOUT_SECONDS} seconds")
     except Exception as exc:  # fail closed on anything else
         answer = _unchecked(f"{type(exc).__name__}: {str(exc)[:120]}")
-    if answer is None:
+    if not answer:
         return None
     message = answer.get("message")
     if answer.get("action") != "approve" or not isinstance(message, str) or not message:
@@ -171,7 +173,7 @@ def transform_tool_result(tool_name: Any = None, result: Any = None, **_: Any) -
     payload = {"hook_event_name": "PostToolUse", "tool_name": tool_name}
     try:
         answer = _run("PostToolUse", payload, confirm_level())
-        note = answer.get("note") if answer else None
+        note = answer.get("note")
     except Exception:
         # Fail closed: an unchecked result gets the note anyway.
         note = (

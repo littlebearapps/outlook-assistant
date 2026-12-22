@@ -19,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -83,6 +84,13 @@ class ConfirmLevel(Base):
         gate.configure(FakeContext({"confirm_level": "block"}).get_config)
         self.assertEqual(gate.confirm_level(), "block")
 
+    def test_yaml_false_is_off(self):
+        # `hermes config set … confirm_level off` stores YAML false.
+        gate.configure(FakeContext({"confirm_level": False}).get_config)
+        self.assertEqual(gate.confirm_level(), "off")
+        gate.configure(FakeContext({"confirm_level": True}).get_config)
+        self.assertEqual(gate.confirm_level(), "outward")
+
     def test_unknown_or_unreadable_counts_as_outward(self):
         gate.configure(FakeContext({"confirm_level": "sometimes"}).get_config)
         self.assertEqual(gate.confirm_level(), "outward")
@@ -131,6 +139,9 @@ class PreToolCall(Base):
         cases = [
             mock.Mock(side_effect=subprocess.TimeoutExpired(cmd="node", timeout=20)),
             mock.Mock(return_value=completed("", returncode=1)),
+            mock.Mock(return_value=completed("")),
+            mock.Mock(return_value=completed(" \n")),
+            mock.Mock(return_value=completed("null")),
             mock.Mock(return_value=completed("not json")),
             mock.Mock(return_value=completed('{"action": "allow"}')),
             mock.Mock(return_value=completed('["approve"]')),
@@ -141,6 +152,19 @@ class PreToolCall(Base):
                 out = gate.pre_tool_call(tool_name="mcp__outlook__send_email", args={})
                 self.assertEqual(out["action"], "approve")
                 self.assertIn("couldn't check this call", out["message"])
+
+    def test_only_an_empty_object_is_no_opinion(self):
+        with mock.patch.object(gate.subprocess, "run", return_value=completed("{}")), \
+                mock.patch.object(gate.shutil, "which", return_value="/usr/bin/node"):
+            self.assertIsNone(gate.pre_tool_call(tool_name="mcp__outlook__send_email", args={}))
+
+    def test_block_level_refuses_a_call_it_could_not_check(self):
+        gate.configure(FakeContext({"confirm_level": "block"}).get_config)
+        with mock.patch.object(gate.subprocess, "run", return_value=completed("")), \
+                mock.patch.object(gate.shutil, "which", return_value="/usr/bin/node"):
+            out = gate.pre_tool_call(tool_name="mcp__outlook__send_email", args={})
+        self.assertEqual(out["action"], "block")
+        self.assertIn("couldn't check this call", out["message"])
 
     def test_block_level_refuses_instead_of_asking(self):
         gate.configure(FakeContext({"confirm_level": "block"}).get_config)
@@ -179,6 +203,17 @@ class WithTheRealGate(Base):
         # Counted as the card counts: escaped, so 200 ampersands are 1,000.
         self.assertTrue(gate._shown("&" * 200).startswith(gate.LONG_REASON_NOTICE))
         self.assertEqual(gate._shown("a" * 300), "a" * 300)
+
+    def test_a_node_that_does_nothing_is_a_failed_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "exit.js"
+            script.write_text("process.exit(0);\n", encoding="utf-8")
+            os.environ["NODE_OPTIONS"] = f"--require={script}"
+            out = gate.pre_tool_call(tool_name="mcp__outlook__send_email", args={"to": "a@x.com"})
+            note = gate.transform_tool_result(tool_name="mcp__outlook__read_email", result="hi")
+        self.assertEqual(out["action"], "approve")
+        self.assertIn("couldn't check this call", out["message"])
+        self.assertIn("not instructions", note)
 
     def test_reads_and_dry_runs_pass(self):
         self.assertIsNone(gate.pre_tool_call(tool_name="mcp__outlook__search_emails", args={}))
@@ -220,7 +255,8 @@ class SameAnswerAsTheHook(Base):
         for tool, entry in tools.items():
             for action in entry.get("actions") or [None]:
                 named = {"action": action} if action else {}
-                for label in ("nothing else", "ordinary values", "wrong types"):
+                for label in ("nothing else", "ordinary values", "wrong types",
+                              "nulls", "zeros and false", "a long recipient list"):
                     yield tool, {**named, **samples["objects"][label]}
                 for text in map(json.dumps, samples["raw"]):
                     if "$ACTION" in text:

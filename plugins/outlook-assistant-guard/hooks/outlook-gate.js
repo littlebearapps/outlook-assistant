@@ -1151,19 +1151,20 @@ function hermesApprove(output, tool, call) {
 
 /**
  * Handle one Hermes call. The guard plugin passes `{tool_name, tool_input}`
- * and prints nothing for no opinion; after a call it appends `note` to the
- * result the model sees (Hermes discards post_tool_call answers).
+ * and takes `{}` as no opinion. Silence is a failure there, so a node that
+ * exits without running this can't pass for one. After a call it appends
+ * `note` to the result the model sees (Hermes discards post_tool_call answers).
  * @param {object} payload
  * @param {string} event - `PreToolUse` or `PostToolUse`
  * @param {object} env
- * @returns {object|null}
+ * @returns {object}
  */
 function handleHermes(payload, event, env) {
   if (event === 'PostToolUse') {
-    return postToolUse(payload, 'hermes') ? { note: UNTRUSTED_NOTE } : null;
+    return postToolUse(payload, 'hermes') ? { note: UNTRUSTED_NOTE } : {};
   }
   const output = preToolUse(payload, env, 'hermes');
-  if (!output) return null;
+  if (!output) return {};
   return hermesApprove(
     output,
     outlookTool(payload.tool_name, 'hermes'),

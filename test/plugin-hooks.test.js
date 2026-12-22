@@ -409,22 +409,23 @@ describe('Hermes mode (plugins/outlook-assistant-guard)', () => {
     expect(b.rule_key).not.toBe(a.rule_key);
   });
 
+  // An explicit {}, never silence: the guard takes silence as a failure.
   test('reads, genuine dry runs, off and other tools get no opinion', () => {
-    expect(hermes(name('search-emails'))).toBeNull();
-    expect(
-      hermes(name('send-email'), { to: 'a@x.com', dryRun: true })
-    ).toBeNull();
+    expect(hermes(name('search-emails'))).toEqual({});
+    expect(hermes(name('send-email'), { to: 'a@x.com', dryRun: true })).toEqual(
+      {}
+    );
     expect(
       hermes(name('send-email'), { to: 'a@x.com' }, 'PreToolUse', {
         OUTLOOK_CONFIRM_LEVEL: 'off',
       })
-    ).toBeNull();
-    expect(hermes('mcp__github__create_issue')).toBeNull();
+    ).toEqual({});
+    expect(hermes('mcp__github__create_issue')).toEqual({});
   });
 
   test('all-writes also asks before reversible calls', () => {
     const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
-    expect(hermes(name('update-email'), { action: 'flag' })).toBeNull();
+    expect(hermes(name('update-email'), { action: 'flag' })).toEqual({});
     expect(
       hermes(name('update-email'), { action: 'flag' }, 'PreToolUse', env).action
     ).toBe('approve');
@@ -451,7 +452,7 @@ describe('Hermes mode (plugins/outlook-assistant-guard)', () => {
     expect(hermes(name('read-email'), {}, 'PostToolUse')).toEqual({
       note: UNTRUSTED_NOTE,
     });
-    expect(hermes(name('auth'), {}, 'PostToolUse')).toBeNull();
+    expect(hermes(name('auth'), {}, 'PostToolUse')).toEqual({});
     expect(handle('{not json', 'PostToolUse', {}, 'hermes')).toEqual({
       note: UNTRUSTED_NOTE,
     });

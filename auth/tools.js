@@ -22,6 +22,8 @@ const {
 const {
   signInId,
   getPendingCode,
+  hasSignedInElsewhere,
+  hasFinishedSignIn,
   isPending,
   hasNewerCode,
   savePendingCode,
@@ -665,6 +667,26 @@ function forgetSharedSession() {
 }
 
 /**
+ * The answer once the sign-in with `code` is saved. A newer code is kept: it
+ * may be for another account or client ID, or already entered (#427).
+ * @param {object} code
+ * @returns {object} - MCP response
+ */
+function deviceCodeSuccess(code) {
+  const newerNote = hasNewerCode(code)
+    ? ' This was an earlier device code: a newer one is still waiting. Ignore it, unless it was meant for a different account or client ID; then finish it with `auth` action=device-code-complete.'
+    : '';
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${newerNote}`,
+      },
+    ],
+  };
+}
+
+/**
  * The error for a sign-in that ended without tokens. If a newer code was
  * issued meanwhile, that one can still be finished (#427).
  * @param {string} message
@@ -689,6 +711,16 @@ function deviceCodeFailure(message, code, nextStep) {
  */
 async function handleDeviceCodeComplete() {
   const pending = await getPendingCode();
+  if (!pending && (await hasFinishedSignIn())) {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'Sign-in already worked: the saved session came from this device code. You can now use Outlook tools.',
+        },
+      ],
+    };
+  }
   if (!pending) {
     return toolError('No pending device code flow.', {
       nextStep: 'Start one with the `auth` tool with action=authenticate.',
@@ -765,20 +797,15 @@ async function handleDeviceCodeComplete() {
 
     log.debug('[AUTH] Device code flow completed successfully.');
 
-    // Signed in with an earlier code. The newer one is kept: it may be for
-    // another account or client ID, or already entered (#427).
-    const newerNote = hasNewerCode(pending)
-      ? ' This was an earlier device code: a newer one is still waiting. Ignore it, unless it was meant for a different account or client ID; then finish it with `auth` action=device-code-complete.'
-      : '';
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Authentication successful! Tokens saved. You can now use Outlook tools.${newerNote}`,
-        },
-      ],
-    };
+    return deviceCodeSuccess(pending);
   } catch (error) {
+    // Another call polled the same code and was given the tokens (#490).
+    if (await hasSignedInElsewhere(pending, error)) {
+      await clearPendingCode(pending);
+      forgetSharedSession();
+      return deviceCodeSuccess(pending);
+    }
+
     // Scope-consent rejection while attempting the FULL set → re-issue with
     // base scopes. This is the personal-account path: one extra device code.
     // Only meaningful when shared-mailbox support is on: with the flag off the

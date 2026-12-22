@@ -309,8 +309,8 @@ describe('a code another process has finished with is not polled again', () => {
     mockPoll.mockClear();
   });
 
-  test('and nothing is pending', async () => {
-    expect(await first.complete()).toMatch(/No pending device code flow/);
+  test('and the reply says that sign-in worked (#490)', async () => {
+    expect(await first.complete()).toMatch(/Sign-in already worked/);
     expect(mockPoll).not.toHaveBeenCalled();
   });
 
@@ -320,8 +320,30 @@ describe('a code another process has finished with is not polled again', () => {
       TOKEN_PATH,
       JSON.stringify({ ...session, access_token: 'x', refresh_token: 'y' })
     );
-    expect(await first.complete()).toMatch(/No pending device code flow/);
+    expect(await first.complete()).toMatch(/Sign-in already worked/);
     expect(mockPoll).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another sign-in replaced it', { sign_in_id: 'other' }],
+    ['it has no ID, as from an older version', { sign_in_id: undefined }],
+  ])('but not when %s', async (_name, change) => {
+    const session = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'));
+    // The own code ends here too, so that nothing is pending.
+    await first.complete();
+    fs.writeFileSync(TOKEN_PATH, JSON.stringify({ ...session, ...change }));
+    expect(await first.complete()).toMatch(/No pending device code flow/);
+  });
+
+  test('nor after signing out', async () => {
+    await first.complete();
+    fs.rmSync(TOKEN_PATH);
+    expect(await first.complete()).toMatch(/No pending device code flow/);
+  });
+
+  test('nor after starting over', async () => {
+    await first.authenticate({ method: 'browser' });
+    expect(await first.complete()).toMatch(/No pending device code flow/);
   });
 
   test('a newer one in the file is used instead', async () => {
@@ -405,7 +427,7 @@ describe('when the file cannot be written', () => {
     const { result, resolve } = await startPoll(server, 'code-1');
     resolve();
     expect(await result).toMatch(/Authentication successful/);
-    expect(await server.complete()).toMatch(/No pending device code flow/);
+    expect(await server.complete()).toMatch(/Sign-in already worked/);
   });
 
   test('it beats an older one left in the file', async () => {
@@ -500,4 +522,101 @@ test('no lock file is left behind', async () => {
   resolve();
   await result;
   expect(fs.readdirSync(HOME)).toEqual(['.outlook-assistant-tokens.json']);
+});
+
+describe('two calls that poll the same code (#490)', () => {
+  // As pollForToken reports them.
+  const usedCode = (error = 'invalid_grant') =>
+    Object.assign(
+      new Error('AADSTS54005: already redeemed'),
+      error === 'expired_token' ? { code: error } : { oauth: { error } }
+    );
+  let calls;
+
+  beforeEach(() => {
+    calls = [];
+    mockPoll.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          calls.push({ resolve: () => resolve(tokensFor('code-1')), reject });
+        })
+    );
+  });
+
+  /** Two calls polling code-1: [{ result, resolve, reject }, …]. */
+  async function twoPolls(first, second) {
+    await first.authenticate();
+    const results = [];
+    for (const server of [first, second]) {
+      results.push(server.complete());
+      while (calls.length < results.length) await settle();
+    }
+    return calls.map((poll, i) => ({ ...poll, result: results[i] }));
+  }
+
+  describe.each([
+    ['in one process', (first) => first],
+    ['in two processes', () => newServer()],
+  ])('%s', (_name, other) => {
+    let winner;
+    let loser;
+
+    beforeEach(async () => {
+      const first = newServer();
+      [winner, loser] = await twoPolls(first, other(first));
+    });
+
+    test.each(['invalid_grant', 'expired_token', 'bad_verification_code'])(
+      'both report success when one is told %s',
+      async (error) => {
+        winner.resolve();
+        await winner.result;
+        loser.reject(usedCode(error));
+        expect(await loser.result).toMatch(/Authentication successful/);
+        expect(savedToken()).toBe('access-code-1');
+      }
+    );
+
+    test.each(['invalid_grant', 'expired_token', 'bad_verification_code'])(
+      'also when it is told %s before the tokens are saved',
+      async (error) => {
+        loser.reject(usedCode(error));
+        await settle();
+        winner.resolve();
+        expect(await loser.result).toMatch(/Authentication successful/);
+        expect(await winner.result).toMatch(/Authentication successful/);
+      }
+    );
+
+    test('a refusal stays one when neither signs in', async () => {
+      for (const poll of [winner, loser]) {
+        poll.reject(usedCode());
+        expect(await poll.result).toMatch(/Authentication failed: AADSTS54005/);
+      }
+    });
+
+    test('and so does one while a different sign-in is saved', async () => {
+      // From another code, the browser, or a refresh of the old session.
+      fs.writeFileSync(
+        TOKEN_PATH,
+        JSON.stringify({ access_token: 'other', sign_in_id: 'other' })
+      );
+      loser.reject(usedCode());
+      expect(await loser.result).toMatch(/Authentication failed/);
+      expect(savedToken()).toBe('other');
+    });
+  });
+
+  test('tokens that could not be saved are not reported as success', async () => {
+    const server = newServer();
+    const [winner, loser] = await twoPolls(server, server);
+    const full = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    });
+    winner.resolve();
+    expect(await winner.result).toMatch(/Authentication failed: disk full/);
+    loser.reject(usedCode());
+    expect(await loser.result).toMatch(/Authentication failed/);
+    full.mockRestore();
+  });
 });

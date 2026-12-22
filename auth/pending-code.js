@@ -27,6 +27,8 @@ const DEFAULT_LIFETIME_SECONDS = 900;
 
 /** The code this process was issued last, until its sign-in ends. */
 let own = null;
+/** The same code, remembered after its sign-in has ended. */
+let lastIssued = null;
 
 const withLock = (fn) => withTokenFileLock(PENDING_PATH, fn);
 
@@ -87,6 +89,32 @@ async function hasSignedIn(code) {
   return tokens?.sign_in_id === signInId(code);
 }
 
+/** What Microsoft may answer for a code that has been used. */
+const USED_CODE_ERRORS = new Set([
+  'invalid_grant',
+  'expired_token',
+  'bad_verification_code',
+]);
+/** For the other call to save the tokens it was given. */
+const SAVE_WAIT_MS = 500;
+
+/**
+ * After polling `code` failed: whether another call polling it signed in
+ * (#490). Only a session that came from this very code counts, and
+ * `getPendingCode` found none before the poll, so a real refusal stays one.
+ * @param {object} code
+ * @param {Error} error - What ended the poll
+ * @returns {Promise<boolean>}
+ */
+async function hasSignedInElsewhere(code, error) {
+  if (await hasSignedIn(code)) return true;
+  if (!USED_CODE_ERRORS.has(error.oauth?.error || error.code)) return false;
+  await new Promise((resolve) => {
+    setTimeout(resolve, SAVE_WAIT_MS);
+  });
+  return hasSignedIn(code);
+}
+
 /**
  * The code to finish signing in with: this process's own, or else the file's.
  * An own code is returned even if it has expired, so the caller can say so.
@@ -101,6 +129,15 @@ async function getPendingCode() {
     await clearPendingCode(code);
   }
   return null;
+}
+
+/**
+ * Whether the saved session came from the code this process was issued last,
+ * whichever call finished it (#490).
+ * @returns {Promise<boolean>}
+ */
+function hasFinishedSignIn() {
+  return lastIssued ? hasSignedIn(lastIssued) : Promise.resolve(false);
 }
 
 /** Whether `code` is still the one this process would finish. */
@@ -124,6 +161,7 @@ function savePendingCode(code, replaces) {
   return withLock(() => {
     if (replaces && !isPending(replaces)) return false;
     own = code;
+    lastIssued = code;
     const inFile = readFile().code;
     if (replaces && inFile && !isSameCode(inFile, replaces)) return true;
     try {
@@ -149,12 +187,15 @@ async function clearPendingCode(code) {
 /** Forget whichever code is pending: the user is starting over. */
 async function dropPendingCode() {
   own = null;
+  lastIssued = null;
   await withLock(deleteFile);
 }
 
 module.exports = {
   signInId,
   getPendingCode,
+  hasSignedInElsewhere,
+  hasFinishedSignIn,
   isPending,
   hasNewerCode,
   savePendingCode,

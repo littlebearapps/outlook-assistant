@@ -10,6 +10,7 @@
 const https = require('https');
 const querystring = require('querystring');
 const config = require('../config');
+const { refuseNetworkInTestMode } = require('../utils/test-mode');
 
 // Fail fast if the OAuth endpoint is unreachable (e.g. blocked outbound
 // egress in a sandboxed connector) instead of hanging indefinitely. (#213)
@@ -22,6 +23,7 @@ const REQUEST_TIMEOUT_MS = 15000;
  * @returns {Promise<{statusCode: number, body: object}>}
  */
 function postRequest(url, postData) {
+  refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
     const req = https.request(
       url,

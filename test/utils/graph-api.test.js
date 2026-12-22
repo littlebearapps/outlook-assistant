@@ -66,7 +66,7 @@ describe('callGraphAPI', () => {
   });
 
   describe('test mode', () => {
-    it('should return mock data when USE_TEST_MODE is true and token starts with test_access_token_', async () => {
+    it('should return mock data when USE_TEST_MODE is true', async () => {
       config.USE_TEST_MODE = true;
       const spy = jest
         .spyOn(mockData, 'simulateGraphAPIResponse')
@@ -83,12 +83,13 @@ describe('callGraphAPI', () => {
       spy.mockRestore();
     });
 
-    it('should make real API call even in test mode if token does not start with test_access_token_', async () => {
+    it('should return mock data in test mode for a real token too (#425)', async () => {
       config.USE_TEST_MODE = true;
       mockHttpsRequest(200, { value: ['real'] });
 
       const result = await callGraphAPI('real_token', 'GET', 'me/messages');
-      expect(result).toEqual({ value: ['real'] });
+      expect(result.value).not.toContain('real');
+      expect(https.request).not.toHaveBeenCalled();
     });
   });
 

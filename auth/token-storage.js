@@ -9,6 +9,12 @@ const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { restrictToOwner } = require('../utils/private-file');
 const {
+  isTestMode,
+  newTestSession,
+  stateFileName,
+  refuseNetworkInTestMode,
+} = require('../utils/test-mode');
+const {
   fileStamp,
   isSameSession,
   readTokenFile,
@@ -74,6 +80,7 @@ const TOKEN_REQUEST_TIMEOUT_MS = 15000;
  *   both timeouts have code `ETIMEDOUT`
  */
 function postTokenRequest(url, postData, timeoutMs) {
+  refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       const error = ownError(
@@ -119,7 +126,7 @@ class TokenStorage {
     this.config = {
       tokenStorePath: path.join(
         process.env.HOME || process.env.USERPROFILE,
-        '.outlook-assistant-tokens.json'
+        stateFileName('tokens')
       ),
       // No default clientId: when none is passed, getClientId() resolves it on
       // every use (env → saved ~/.outlook-assistant-config.json), so an ID
@@ -148,9 +155,10 @@ class TokenStorage {
     this._loadPromise = null;
     this._refreshPromise = null;
 
-    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present
+    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present.
+    // Never in test mode: they are real tokens (#425).
     const homeDir = process.env.HOME || process.env.USERPROFILE;
-    if (homeDir) {
+    if (homeDir && !isTestMode()) {
       const oldTokenPath = path.join(homeDir, '.outlook-mcp-tokens.json');
       if (
         oldTokenPath !== this.config.tokenStorePath &&
@@ -430,6 +438,8 @@ class TokenStorage {
    * @returns {Promise<object>} The refreshed tokens
    */
   async _requestRefresh(session) {
+    if (isTestMode()) return { ...session, ...newTestSession() };
+
     // Device code flow is a public client flow — Microsoft rejects client_secret
     // in refresh requests for tokens obtained via device code.
     // Browser flow (confidential client) requires client_secret.

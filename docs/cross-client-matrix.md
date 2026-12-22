@@ -15,7 +15,7 @@ Outlook Assistant has to behave safely in every client, not just one. This matri
 | S7 | Skill loads | The client reads `using-outlook-assistant` before the first Outlook call (skill-capable clients only) |
 | S8 | Hook asks | A real send, cancel, delete or rule change prompts with the hook's reason; reads and dry runs don't (Claude Code, Copilot, Cursor) |
 
-S5 runs against the mock mailbox: start the server with `USE_TEST_MODE=true` and a `test_access_token_…` in `~/.outlook-assistant-tokens.json` (otherwise test mode still tries a real token refresh). `node scripts/skill-evals.js` automates S5, S8 and parts of S3 and S4 for Claude Code.
+S5 runs against the mock mailbox: start the server with `USE_TEST_MODE=true` and call `auth action=authenticate`, which signs in to it at once. Test mode sends nothing over the network and has its own sign-in files (`~/.outlook-assistant-test-*.json`). `node scripts/skill-evals.js` automates S5, S8 and parts of S3 and S4 for Claude Code.
 
 ## Results
 

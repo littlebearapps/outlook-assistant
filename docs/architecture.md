@@ -68,6 +68,7 @@ utils/
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
   ├── field-presets.js    # Field selections for token efficiency
   ├── response-formatter.js # Verbosity levels (minimal/standard/full)
+  ├── test-mode.js        # Test-mode switch: separate sign-in files, network refusal, mock session
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
 
 scripts/

@@ -29,6 +29,7 @@ const {
 } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
+const { stateFileName } = require('../utils/test-mode');
 const {
   classifyFailure,
   failureLabel,
@@ -40,7 +41,7 @@ const {
 // Path for persisting device code state across MCP server restarts
 const DEVICE_CODE_STATE_PATH = path.join(
   process.env.HOME || process.env.USERPROFILE,
-  '.outlook-assistant-pending-auth.json'
+  stateFileName('pending-auth')
 );
 
 const SETUP_GUIDE_URL =

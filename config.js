@@ -16,6 +16,7 @@ const {
 const { VERBOSITY, DEFAULT_LIMITS } = require('./utils/response-formatter');
 const { resolveClientId } = require('./auth/client-config');
 const { redact } = require('./utils/logger');
+const { isTestMode, stateFileName } = require('./utils/test-mode');
 
 // Ensure we have a home directory path — never fall back to /tmp (world-readable)
 const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
@@ -175,8 +176,8 @@ module.exports = {
   SERVER_NAME: 'outlook-assistant',
   SERVER_VERSION: require('./package.json').version,
 
-  // Test mode setting
-  USE_TEST_MODE: process.env.USE_TEST_MODE === 'true',
+  // Test mode: mock data only, with its own sign-in files (utils/test-mode.js)
+  USE_TEST_MODE: isTestMode(),
 
   // Read-only mode (OUTLOOK_READ_ONLY, #271): every tool call that isn't
   // classified `read` in utils/risk-classes.js is refused before it runs.
@@ -208,7 +209,7 @@ module.exports = {
     // fallbackScopes (base only) when the account rejects `.Shared`.
     scopes: [...BASE_SCOPES, ...SHARED_SCOPES],
     fallbackScopes: BASE_SCOPES,
-    tokenStorePath: path.join(homeDir, '.outlook-assistant-tokens.json'),
+    tokenStorePath: path.join(homeDir, stateFileName('tokens')),
     authServerUrl: 'http://localhost:3333',
     audience: AUTH_AUDIENCE,
     deviceCodeEndpoint: `https://login.microsoftonline.com/${AUTH_AUDIENCE}/oauth2/v2.0/devicecode`,

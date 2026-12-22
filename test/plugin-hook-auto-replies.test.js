@@ -158,7 +158,7 @@ async function serverPatch(args) {
 /** What the hook must say about each message, from the PATCH. */
 function savedMessages(patch) {
   return ['internal', 'external']
-    .filter((who) => patch[`${who}ReplyMessage`] !== undefined)
+    .filter((who) => patch[`${who}ReplyMessage`] != null)
     .map((who) =>
       patch[`${who}ReplyMessage`]
         ? `saves a new ${who} reply message`

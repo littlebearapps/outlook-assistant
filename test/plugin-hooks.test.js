@@ -432,13 +432,22 @@ describe('dry runs', () => {
     (tool, action) => {
       const out = pre(tool, { ...(action && { action }), dryRun: true });
       expect(decision(out)).toBe('ask');
+      expect(reason(out)).toMatch(
+        /will refuse this and change nothing: .* has no dryRun preview\.$/
+      );
     }
   );
 
-  test('only a literal true counts as a dry run', () => {
-    expect(decision(pre('send-email', { to: 'a@x.com', dryRun: 'true' }))).toBe(
-      'ask'
-    );
+  test('dryRun is read as the server coerces it (#299)', () => {
+    for (const dryRun of ['true', 1, '1']) {
+      expect(pre('send-email', { to: 'a@x.com', dryRun })).toBeNull();
+    }
+    // Anything else is no preview: the server sends, or refuses the value.
+    for (const dryRun of [false, 'false', 0, '', null, 'yes', 'True', [true]]) {
+      expect(decision(pre('send-email', { to: 'a@x.com', dryRun }))).toBe(
+        'ask'
+      );
+    }
   });
 });
 
@@ -607,9 +616,15 @@ describe('reasons', () => {
       'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there.'
     );
     expect(
-      reason(pre('export', { target: 'messages', emailIds: ['a', 'b'] }))
+      reason(
+        pre('export', {
+          target: 'messages',
+          emailIds: ['a', 'b'],
+          outputDir: '~/Downloads',
+        })
+      )
     ).toBe(
-      'Outlook Assistant: Writes 2 emails to your temp folder on this computer.'
+      'Outlook Assistant: Writes 2 emails to «~/Downloads» on this computer.'
     );
   });
 

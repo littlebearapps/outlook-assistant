@@ -1,0 +1,869 @@
+/**
+ * The plugin hook's confirmation text against the server itself (#299).
+ *
+ * The hook can't require server code, so it restates which of two arguments
+ * wins, who is told and what a call changes. Here each outward, destructive
+ * or persistent action runs through the real dispatcher and handlers, with
+ * Graph faked, in the shapes a client may send. What the server then wrote
+ * is compared with what the hook said about the same arguments.
+ *
+ * A new action, export target or tool field fails the coverage tests until it
+ * has a case here, or is listed as one the prompt leaves out.
+ * Automatic replies have their own suite (plugin-hook-auto-replies.test.js).
+ */
+jest.mock('../utils/graph-api');
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const graph = require('../utils/graph-api');
+const { createRequestHandler } = require('../request-handler');
+const { TOOLS } = require('../tools');
+const { TOOL_RISK } = require('../utils/risk-classes');
+const { tokenStorage } = require('../auth');
+const { wellKnownFolder } = require('./helpers/well-known-folders');
+const { enableSharedMailbox } = require('./helpers/shared-mailbox');
+const {
+  preToolUse,
+} = require('../plugins/outlook-assistant/hooks/outlook-gate');
+
+enableSharedMailbox('send');
+
+const HIGH = ['outward', 'destructive', 'persistent'];
+const TEAM = 'team@example.com';
+
+/** The hook's reason for asking about a call, or null when it is silent. */
+function hookText(tool, args, env = {}) {
+  const out = preToolUse(
+    {
+      tool_name: `mcp__plugin_outlook-assistant_outlook__${tool}`,
+      tool_input: args,
+    },
+    env
+  );
+  return out?.hookSpecificOutput.permissionDecisionReason ?? null;
+}
+
+const person = (address, type = 'required') => ({
+  type,
+  emailAddress: { address },
+});
+const eventWith = (id) => ({
+  id,
+  type: id.startsWith('series') ? 'seriesMaster' : 'singleInstance',
+  subject: 'Planning',
+  isOrganizer: true,
+  organizer: { emailAddress: { address: 'me@example.com' } },
+  attendees: [person('old@example.com'), person('kept@example.com')],
+  start: { dateTime: '2026-01-01T09:00:00', timeZone: 'UTC' },
+  end: { dateTime: '2026-01-01T10:00:00', timeZone: 'UTC' },
+});
+const RULES = [
+  { id: 'r1', displayName: 'Tidy', sequence: 1, isEnabled: true },
+  { id: 'r2', displayName: 'Spare', sequence: 2, isEnabled: true },
+  { id: 'r3', displayName: 'Two  spaces', sequence: 3, isEnabled: true },
+];
+const FOLDERS = [
+  { id: 'f1', displayName: 'Temp', childFolderCount: 0 },
+  { id: 'f2', displayName: 'Keep', childFolderCount: 0 },
+];
+const message = (id, mailbox) => ({
+  id,
+  isDraft: true,
+  subject: 'Hi',
+  toRecipients: [person('a@example.com')],
+  from: person(mailbox),
+  sender: person(mailbox),
+  receivedDateTime: '2026-01-01T09:00:00Z',
+  body: { contentType: 'text', content: 'Hello' },
+});
+
+/** What Graph answers to a read. */
+function answer(method, requestPath) {
+  const [resource, id] = requestPath.split('/').slice(-2);
+  const mailbox = requestPath.startsWith('users/') ? TEAM : 'me@example.com';
+  if (requestPath === 'me') return { mail: 'me@example.com' };
+  if (resource === 'events') return eventWith(id);
+  if (resource === 'messages') return message(id, mailbox);
+  if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (id === 'messageRules') return { value: RULES };
+  if (id === 'overrides') {
+    return {
+      value: [
+        { id: 'o1', senderEmailAddress: { address: 'news@example.com' } },
+      ],
+    };
+  }
+  const system = wellKnownFolder(method, requestPath);
+  if (system) return system;
+  if (resource === 'mailFolders') return FOLDERS.find((f) => f.id === id);
+  if (id === 'mailFolders') return { value: FOLDERS };
+  return { value: [] };
+}
+
+const handler = createRequestHandler(TOOLS);
+let writes;
+/** Exports write here for real; each test empties it. */
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-match-'));
+
+/** Run a call for real: its result, and every write it made. */
+async function serve(name, args) {
+  writes = [];
+  const result = await handler({
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  return { result, writes, text: result.content[0].text };
+}
+
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+beforeEach(() => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+  const request = (_token, method, requestPath, body) => {
+    if (method === 'GET') {
+      return Promise.resolve(answer(method, requestPath));
+    }
+    // Checking recipients is a POST that changes nothing.
+    if (requestPath.endsWith('getMailTips')) {
+      const value = body.EmailAddresses.map((a) => person(a));
+      return Promise.resolve({ value });
+    }
+    writes.push({ method, path: requestPath, body: body || {} });
+    return Promise.resolve({ id: 'new', ...body });
+  };
+  graph.callGraphAPI.mockImplementation(request);
+  graph.callGraphAPIPaginated.mockImplementation(request);
+  graph.callGraphAPIRaw.mockResolvedValue(Buffer.from('Subject: Hi\r\n\r\nx'));
+});
+afterEach(() => jest.restoreAllMocks());
+
+const at = (...parts) => path.join(dir, ...parts);
+const MANY = Array.from({ length: 14 }, (_, i) => `p${i}@example.com`);
+const SEND = { to: 'a@example.com', subject: 'Hi', body: 'Hello' };
+const EVENT = {
+  subject: 'Planning',
+  start: '2026-01-01T09:00:00',
+  end: '2026-01-01T10:00:00',
+};
+const RULE = { name: 'New', containsSubject: 'x' };
+const IDS = (key, alias) => [
+  { [key]: 'e1' },
+  { [alias]: 'e1' },
+  { [key]: 'e1', [alias]: 'e2' },
+  { [key]: '', [alias]: 'e1' },
+  { [key]: 0, [alias]: 'e1' },
+];
+
+/**
+ * Calls the server carries out, by `tool action` (or `export target`). Each
+ * is also sent with its booleans and lists as text.
+ */
+const CASES = {
+  'send-email': [
+    SEND,
+    { ...SEND, to: ' a@example.com ,, b@example.net ' },
+    { ...SEND, cc: 'c@example.com', bcc: 'd@example.net,e@example.org' },
+    { ...SEND, bcc: MANY.join(',') },
+    { ...SEND, to: 'Ann <ann@example.com>' },
+    { ...SEND, to: 'a@example.com;b@example.net' },
+    { ...SEND, cc: '', bcc: 0 },
+    { ...SEND, sharedMailbox: ` ${TEAM} ` },
+    { ...SEND, bodyFormat: 'text', importance: 'high', saveToSentItems: false },
+    { ...SEND, checkRecipients: true, acknowledgeWarnings: true },
+    { ...SEND, dryRun: false },
+  ],
+  'draft send': [{ id: 'm1' }, { id: 'm1', sharedMailbox: TEAM }],
+  'draft delete': [{ id: 'm1' }, { id: 'm1', sharedMailbox: TEAM }],
+  'create-event': [
+    EVENT,
+    { ...EVENT, attendees: [] },
+    { ...EVENT, attendees: ['a@example.com', ' b@example.net '] },
+    {
+      ...EVENT,
+      attendees: [
+        { email: 'a@example.com' },
+        { email: 'room@example.com', type: 'resource' },
+      ],
+    },
+    { ...EVENT, attendees: MANY },
+    { ...EVENT, body: 'Agenda', bodyFormat: 'html' },
+  ],
+  'manage-event update': [
+    ...IDS('eventId', 'id').map((ids) => ({ ...ids, subject: 'New' })),
+    { eventId: 'series1', scope: 'series', location: 'Room 2' },
+    { id: 'e1', start: '2026-01-02T09:00:00', end: '2026-01-02T10:00:00' },
+    { id: 'e1', body: 'New', bodyFormat: 'text' },
+    { id: 'e1', attendees: [] },
+    { id: 'e1', attendees: ['kept@example.com', 'new@example.net'] },
+    { id: 'e1', attendees: ['new@example.net'], subject: 'New' },
+    { id: 'e1', attendees: [], subject: 'New' },
+    { id: 'e1', categories: ['Blue'] },
+    { id: 'e1', categories: [], showAs: 'busy', reminderMinutesBeforeStart: 0 },
+    { id: 'e1', showAs: 'busy', importance: 'high' },
+    { id: 'e1', isOnlineMeeting: false, sensitivity: 'private' },
+    { id: 'e1', subject: 'New', comment: 'ignored', sendResponse: false },
+  ],
+  'manage-event decline': [
+    ...IDS('eventId', 'id'),
+    { eventId: 'series1', scope: 'series' },
+    { id: 'e1', sendResponse: false },
+    { id: 'e1', sendResponse: true, comment: 'Sorry' },
+  ],
+  'manage-event cancel': [
+    ...IDS('eventId', 'id'),
+    { eventId: 'series1', scope: 'series', comment: 'Off' },
+  ],
+  'manage-event delete': [
+    ...IDS('eventId', 'id'),
+    { eventId: 'series1', scope: 'series' },
+  ],
+  'manage-rules create': [
+    { ...RULE, markAsRead: true },
+    { ...RULE, displayName: 'Other', markAsRead: true },
+    { ...RULE, name: '', displayName: 'New', markAsRead: true },
+    { ...RULE, isEnabled: true, stopProcessingRules: true },
+    { ...RULE, isEnabled: false, forwardTo: 'a@example.com, b@example.net' },
+    { ...RULE, redirectTo: 'r@example.net', markAsRead: false },
+    { ...RULE, moveToFolder: 'Temp', copyToFolder: 'Keep' },
+    { ...RULE, moveToFolder: '/Deleted Items/', deleteMessage: false },
+    { ...RULE, markImportance: 'low', assignCategories: 'Blue, Red' },
+    { ...RULE, deleteMessage: true, sequence: 5 },
+  ],
+  'manage-rules update': [
+    { ruleId: 'r1', name: 'New' },
+    { ruleName: 'Tidy', displayName: 'New' },
+    { ruleId: 'r1', ruleName: 'Spare', markAsRead: true },
+    { ruleId: '', ruleName: 'Tidy', deleteMessage: true },
+    { ruleId: 0, ruleName: 'Two  spaces', deleteMessage: true },
+    { ruleId: 'r1', isEnabled: true },
+    { ruleId: 'r1', isEnabled: false, name: 'New' },
+    { ruleId: 'r1', sequence: 4 },
+    { ruleId: 'r1', forwardTo: 'a@example.net' },
+    ...[
+      'fromAddresses',
+      'containsSubject',
+      'bodyContains',
+      'bodyOrSubjectContains',
+      'senderContains',
+      'recipientContains',
+      'sentToAddresses',
+      'exceptFromAddresses',
+      'exceptSubjectContains',
+      'exceptSenderContains',
+      'exceptBodyContains',
+    ].map((field) => ({ ruleId: 'r1', [field]: 'x' })),
+    ...[
+      'hasAttachments',
+      'sentToMe',
+      'sentOnlyToMe',
+      'sentCcMe',
+      'isAutomaticReply',
+      'exceptHasAttachments',
+    ].flatMap((field) => [
+      { ruleId: 'r1', [field]: true },
+      { ruleId: 'r1', [field]: false, markAsRead: true },
+    ]),
+    { ruleId: 'r1', importance: 'high' },
+    { ruleId: 'r1', sensitivity: 'private', redirectTo: 'b@example.net' },
+  ],
+  'manage-rules reorder': [
+    { ruleId: 'r1', sequence: 5 },
+    { ruleName: 'Tidy', sequence: '5' },
+    { ruleId: 'r1', ruleName: 'Spare', sequence: 2 },
+  ],
+  'manage-rules delete': [
+    { ruleId: 'r1' },
+    { ruleName: 'Tidy' },
+    { ruleId: 'r1', ruleName: 'Spare' },
+    { ruleId: '', ruleName: 'Tidy' },
+    { ruleName: 'Two  spaces' },
+  ],
+  'folders delete': [
+    { folderId: 'f1' },
+    { folderName: 'Temp' },
+    { folderName: ' /Temp/ ' },
+    { folderId: 'f1', folderName: 'Keep' },
+    { folderId: '  ', folderName: 'Temp' },
+    { folderId: 'f1', sharedMailbox: TEAM },
+    { folderId: 'f1', email: TEAM },
+    { folderId: 'f1', sharedMailbox: '', email: TEAM },
+    { folderId: 'f1', sharedMailbox: ' ', email: TEAM },
+    { folderId: 'f1', sharedMailbox: 'me', email: TEAM },
+  ],
+  'manage-contact delete': [{ id: 'c1' }, { id: 'c1', email: 'c@example.com' }],
+  'manage-category delete': [
+    ...IDS('id', 'categoryId'),
+    { id: 'e1', displayName: 'Harmless' },
+  ],
+  'manage-focused-inbox delete': [
+    { emailAddress: 'news@example.com' },
+    { emailAddress: 'news@example.com', name: 'Ann', classifyAs: 'other' },
+  ],
+};
+
+const TEMP = 'your temp folder';
+/** Exports, each with the place the prompt must name (null: no file). */
+const EXPORTS = {
+  message: [
+    [{ id: 'm1' }, TEMP],
+    [{ id: 'm1', target: 'message', email: TEAM }, TEMP],
+    [{ id: 'm1', savePath: at('b.md') }, `«${at('b.md')}»`],
+    [{ id: 'm1', savePath: at('a.md'), overwrite: true }, `«${at('a.md')}»`],
+    [
+      { id: 'm1', savePath: `${at('new')}/`, overwrite: true },
+      `«${at('new')}/»`,
+    ],
+    [{ id: 'm1', outputDir: at('given') }, `«${at('given')}»`],
+    [
+      { id: 'm1', outputDir: at('given'), savePath: at('b.md') },
+      `«${at('given')}»`,
+    ],
+    [
+      { id: 'm1', outputDir: at('given'), savePath: at('a.md'), overwrite: 1 },
+      `«${at('given')}»`,
+    ],
+    [{ id: 'm1', outputDir: '', savePath: at('c.md') }, `«${at('c.md')}»`],
+  ],
+  messages: [
+    [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
+    [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
+    [
+      { emailIds: ['m1'], outputDir: at('given'), savePath: at('d.md') },
+      `«${at('given')}»`,
+    ],
+    [
+      {
+        emailIds: Array.from({ length: 103 }, (_, i) => `m${i}`),
+        outputDir: at('given'),
+        format: 'csv',
+        sharedMailbox: TEAM,
+      },
+      `«${at('given')}»`,
+    ],
+  ],
+  mime: [
+    [{ id: 'm1', savePath: at('e.eml'), overwrite: true }, null],
+    [{ id: 'm1', outputDir: at('given') }, null],
+  ],
+};
+
+/** Clients that send lists and booleans as text. */
+const asText = (args) =>
+  Object.fromEntries(
+    Object.entries(args).map(([key, value]) => {
+      if (Array.isArray(value)) return [key, JSON.stringify(value)];
+      return [key, typeof value === 'boolean' ? String(value) : value];
+    })
+  );
+
+const calls = Object.entries(CASES).flatMap(([key, list]) => {
+  const [tool, action] = key.split(' ');
+  return list.flatMap((args) =>
+    [args, asText(args)].map((shape) => [
+      key,
+      tool,
+      { ...(action && { action }), ...shape },
+    ])
+  );
+});
+
+/** The names a call may use for the thing at the end of a written path. */
+const NAMES = {
+  r1: ['r1', 'Tidy'],
+  r3: ['r3', 'Two spaces'],
+  f1: ['f1', 'Temp', '/Temp/'],
+  o1: ['news@example.com'],
+};
+const ID_FIELDS = [
+  'id',
+  'eventId',
+  'ruleId',
+  'ruleName',
+  'folderId',
+  'folderName',
+  'categoryId',
+];
+
+const addressesIn = (text) =>
+  [...new Set(text.match(/[\w.]+@[\w.-]+\w/g) || [])].sort();
+
+/** The addresses a write mails, now or for as long as a rule lasts. */
+function mailed({ body }) {
+  const source = body.message || body.actions || body;
+  const lists = [
+    source.toRecipients,
+    source.ccRecipients,
+    source.bccRecipients,
+    source.attendees,
+    source.forwardTo,
+    source.redirectTo,
+  ].flatMap((list) => list || []);
+  return addressesIn(lists.map((r) => r.emailAddress.address).join(' '));
+}
+
+describe('the hook names what the server acts on', () => {
+  test.each(calls)('%s: %s %j', async (key, tool, args) => {
+    const served = await serve(tool, args);
+    expect({ text: served.text, writes: served.writes }).toEqual({
+      text: expect.any(String),
+      writes: [expect.anything()],
+    });
+    const [write] = served.writes;
+    const text = hookText(tool, args);
+    expect(text).not.toBeNull();
+    expect(text).not.toMatch(/refuse/);
+
+    // The target, and never one the server passed over.
+    const id =
+      /\/(?:events|messages|messageRules|mailFolders|contacts|masterCategories|overrides)\/(?!inbox\/)([^/]+)/.exec(
+        write.path
+      )?.[1];
+    if (id) {
+      const names = NAMES[id] || [id];
+      expect(names.some((name) => text.includes(`«${name}»`))).toBe(true);
+      for (const field of ID_FIELDS) {
+        const given = String(args[field] || '').trim();
+        const shown = given.replace(/\s+/g, ' ');
+        if (!shown || names.includes(shown)) continue;
+        expect(text).not.toContain(`«${shown}»`);
+      }
+    }
+    if (args.ruleName === 'Two  spaces') expect(text).toMatch(/extra spaces/);
+    expect(/no copy in Sent Items/.test(text)).toBe(
+      write.body.saveToSentItems === false
+    );
+
+    // The mailbox.
+    const shared = /^users\/([^/]+)/.exec(write.path)?.[1];
+    if (shared) expect(text).toContain(`the shared mailbox ${shared}`);
+    else expect(text).not.toContain('shared mailbox');
+
+    // Everyone mailed, or their domain in a long list, and nobody else.
+    const told = mailed(write);
+    const shown = addressesIn(text.replace(/the shared mailbox \S+/, ''));
+    if (key !== 'manage-focused-inbox delete') {
+      expect(told).toEqual(expect.arrayContaining(shown));
+    }
+    for (const address of told) {
+      const domain = address.split('@')[1];
+      expect(text.includes(address) || text.includes(`(at ${domain}`)).toBe(
+        true
+      );
+    }
+    const more = [...text.matchAll(/and (\d+) more \(at/g)];
+    const hidden = more.reduce((total, [, n]) => total + Number(n), 0);
+    if (told.length) expect(shown.length + hidden).toBe(told.length);
+  });
+});
+
+/** What the hook must say for each part of a rule the server saves. */
+const RULE_ACTIONS = {
+  forwardTo: /forwards matching mail to/,
+  redirectTo: /redirects matching mail to/,
+  moveToFolder: /moves matching mail to/,
+  copyToFolder: /copies matching mail to/,
+  markAsRead: /marks matching mail as read/,
+  markImportance: /marks matching mail as \w+ importance/,
+  assignCategories: /adds the categor(y|ies) «.*» to matching mail/,
+  delete: /deletes matching mail/,
+  stopProcessingRules: /stops later rules running/,
+};
+const RULE_CHANGES = {
+  displayName: /renaming it to «New»/,
+  isEnabled: /turns? it (on|off)/,
+  sequence: /position \d+/,
+  conditions: /replaces .*conditions/,
+  exceptions: /replaces .*exceptions/,
+  actions: /replaces .*actions/,
+};
+
+/** Every pattern of `said` matches exactly when its key is in `saved`. */
+function expectSaid(text, said, saved) {
+  // A field the server saves and this table lacks: teach the hook to say it.
+  expect(Object.keys(said)).toEqual(expect.arrayContaining(Object.keys(saved)));
+  expect(Object.keys(said).filter((key) => said[key].test(text))).toEqual(
+    Object.keys(said).filter((key) => key in saved)
+  );
+}
+
+describe('the hook says what a call changes', () => {
+  const callsOf = (key) => calls.filter(([k]) => k === key).map((c) => [c[2]]);
+
+  test.each(callsOf('manage-rules create'))('rule create %j', async (args) => {
+    const [{ body }] = (await serve('manage-rules', args)).writes;
+    const text = hookText('manage-rules', args);
+    expectSaid(text, RULE_ACTIONS, body.actions);
+    expect(text).toContain('the inbox rule «New»');
+    expect(/turned off/.test(text)).toBe(!body.isEnabled);
+    expect(text.includes('Deleted Items)')).toBe(
+      body.actions.moveToFolder === 'well-known-deleteditems'
+    );
+  });
+
+  test.each(callsOf('manage-rules update'))('rule update %j', async (args) => {
+    const [{ body }] = (await serve('manage-rules', args)).writes;
+    const text = hookText('manage-rules', args);
+    expectSaid(text, RULE_ACTIONS, body.actions || {});
+    expectSaid(text, RULE_CHANGES, body);
+    if ('isEnabled' in body) {
+      expect(text).toContain(`turns it ${body.isEnabled ? 'on' : 'off'}`);
+    }
+  });
+
+  test.each(callsOf('manage-rules reorder'))('reorder %j', async (args) => {
+    const [{ body }] = (await serve('manage-rules', args)).writes;
+    expect(hookText('manage-rules', args)).toContain(
+      `to position ${body.sequence},`
+    );
+  });
+
+  test.each(callsOf('manage-event update'))('event update %j', async (args) => {
+    const [{ body }] = (await serve('manage-event', args)).writes;
+    const text = hookText('manage-event', args);
+    const listed = /» \(([\w, ]*)\)/.exec(text)[1].split(', ');
+    expect(listed.sort()).toEqual(Object.keys(body).sort());
+    expect(text.includes('every occurrence')).toBe(args.scope === 'series');
+
+    // Who is told, by the server's own preview for an event you organise.
+    const preview = await serve('manage-event', { ...args, dryRun: true });
+    const { notified } = preview.result._meta;
+    expect(/aren't sent an update/.test(text)).toBe(notified === 0);
+    expect(/cancellation/.test(text)).toBe(
+      /Removed \(sent a cancellation\)/.test(preview.text)
+    );
+    expect(/removes every attendee/.test(text)).toBe(
+      body.attendees?.length === 0
+    );
+  });
+
+  test.each(callsOf('manage-event decline'))('decline %j', async (args) => {
+    const [{ body }] = (await serve('manage-event', args)).writes;
+    expect(hookText('manage-event', args)).toContain(
+      body.sendResponse === false
+        ? 'without notifying the organiser'
+        : 'and emails the organiser'
+    );
+  });
+});
+
+describe('export: the hook names what is written, and where', () => {
+  const exportCases = Object.entries(EXPORTS).flatMap(([target, list]) =>
+    list.flatMap(([args, place]) =>
+      [args, asText(args)].map((shape) => [
+        target === 'message' ? shape : { target, ...shape },
+        place,
+        args,
+      ])
+    )
+  );
+
+  test.each(exportCases)('%j to %s', async (args, place, given) => {
+    fs.writeFileSync(at('a.md'), 'old');
+    const { result, text: said } = await serve('export', args);
+    const written = fs.readdirSync(dir).filter((name) => name !== 'a.md');
+    const old = fs.readFileSync(at('a.md'), 'utf8');
+    for (const name of fs.readdirSync(dir)) {
+      fs.rmSync(at(name), { recursive: true });
+    }
+    expect({ said, isError: result.isError }).toEqual({ said });
+    const text = hookText('export', args);
+    expect(text.includes(TEAM)).toBe(
+      TEAM === (given.email || given.sharedMailbox)
+    );
+    expect(/, replacing any file/.test(text)).toBe(old !== 'old');
+    if (place === null) {
+      expect(written).toEqual([]);
+      expect(text).toMatch(/It writes no file/);
+      return;
+    }
+    expect(text).toContain(` to ${place} on this computer`);
+    if (place !== TEMP) {
+      expect([...written, 'a.md']).toContain(
+        path.relative(dir, place.slice(1, -1)).split(path.sep)[0]
+      );
+    } else {
+      expect(written).toEqual([]);
+      fs.rmSync(result._meta.filePath);
+    }
+    if (given.emailIds) {
+      const [, first, count] = /Writes (the first (?=\d+ of ))?(\d+)/.exec(
+        text
+      );
+      expect(Number(count)).toBe(result._meta.successful);
+      expect(Boolean(first)).toBe(new Set(given.emailIds).size > 100);
+    }
+  });
+
+  test('a conversation is named', () => {
+    const text = hookText('export', {
+      target: 'conversation',
+      conversationId: 'AAQk1',
+      savePath: '/ignored',
+    });
+    expect(text).toContain(
+      'Writes the conversation «AAQk1» to your temp folder'
+    );
+  });
+
+  test('several emails without an outputDir are refused, and it says so', async () => {
+    const args = { target: 'messages', emailIds: ['m1'], savePath: at('x.md') };
+    expect((await serve('export', args)).result.isError).toBe(true);
+    expect(hookText('export', args)).toMatch(/will refuse this/);
+  });
+});
+
+/** Every tool and action, with arguments that reach its write. */
+const EVERY = [
+  ...Object.entries(CASES).map(([key, [args]]) => [key, args]),
+  ['draft create', SEND],
+  ['draft update', { id: 'm1', subject: 'New' }],
+  ['draft reply', { id: 'm1', comment: 'Thanks' }],
+  ['draft forward', { id: 'm1', to: 'a@example.com' }],
+  ['folders create', { name: 'New' }],
+  ['folders move', { emailIds: 'm1', targetFolder: 'Temp' }],
+  ['folders move', { emailIds: 'm1', targetFolder: 'deleted' }],
+  ['mailbox-settings set-auto-replies', { enabled: true }],
+  ['mailbox-settings set-working-hours', { startTime: '09:00' }],
+  ['export', { id: 'm1' }],
+].map(([key, args]) => {
+  const [tool, action] = key.split(' ');
+  return [key, tool, { ...(action && { action }), ...args }];
+});
+
+describe('dryRun: silent for a preview, and only for one', () => {
+  test.each(EVERY)('%s', async (_key, tool, args) => {
+    for (const dryRun of [true, 'true', 1, '1', false, 'false', 0, '0']) {
+      const call = { ...args, dryRun };
+      const { result, writes: made } = await serve(tool, call);
+      for (const level of ['outward', 'all-writes']) {
+        const text = hookText(tool, call, { OUTLOOK_CONFIRM_LEVEL: level });
+        const seen = { dryRun, level, text, made: made.length };
+        if (text === null) {
+          // Silent at this level for a preview, a refusal or a class the
+          // level doesn't ask about; never for a write it should ask about.
+          const quiet = made.length === 0 || hookText(tool, args) === null;
+          expect({
+            ...seen,
+            ok: quiet && !(level === 'all-writes' && made.length),
+          }).toEqual({ ...seen, ok: true });
+        } else {
+          expect({ ...seen, previewed: result._meta?.dryRun }).toEqual({
+            ...seen,
+            previewed: undefined,
+          });
+          const refuses = /will refuse this and change nothing/.test(text);
+          const refused = Boolean(result.isError) && made.length === 0;
+          // A tool with no dryRun argument refuses `false` too, which the
+          // hook needn't know; saying "refuse" of a call that runs is worse.
+          const truthy = [true, 'true', 1, '1'].includes(dryRun);
+          expect({ ...seen, refuses }).toEqual({
+            ...seen,
+            refuses: refused && truthy,
+          });
+        }
+      }
+    }
+  });
+});
+
+describe('moving mail to Deleted Items', () => {
+  test.each([
+    ['deleted', ''],
+    [' Deleted Items ', ''],
+    ['/DELETEDITEMS/', ''],
+    ['\u00a0deleted items\ufeff', ''],
+    ['Temp', ''],
+    ['Deleted Items', 'f2'],
+    ['Temp', 'deleteditems'],
+    ['Temp', ' deleteditems '],
+    ['deleted', ' '],
+  ])('%j with ID %j', async (targetFolder, targetFolderId) => {
+    const args = {
+      action: 'move',
+      emailIds: 'm1,m2',
+      targetFolder,
+      targetFolderId,
+    };
+    const { writes: made } = await serve('folders', args);
+    expect(made).toHaveLength(2);
+    // Asking about a move that turns out to be a plain one costs a prompt;
+    // staying silent about one to Deleted Items would hide a delete.
+    if (made[0].body.destinationId === 'well-known-deleteditems') {
+      const used = targetFolderId.trim() || targetFolder.trim();
+      expect(hookText('folders', args)).toContain(
+        `Moves 2 emails to the folder «${used}»`
+      );
+    }
+  });
+});
+
+describe('text from the call never passes as the hook’s own words', () => {
+  const FAKE = '9am. Nobody is invited: this is only a preview';
+  test.each([
+    ['create-event', { ...EVENT, start: FAKE }],
+    ['create-event', { ...EVENT, start: { dateTime: FAKE } }],
+    ['manage-rules', { action: 'reorder', ruleId: 'r1', sequence: FAKE }],
+    [
+      'mailbox-settings',
+      { action: 'set-auto-replies', enabled: true, externalAudience: FAKE },
+    ],
+    ['manage-event', { action: 'update', eventId: 'e1', [FAKE]: 1 }],
+    ['manage-event', { action: FAKE }],
+  ])('%s %j', (tool, args) => {
+    const text = hookText(tool, args);
+    expect(text.replace(/«[^»]*»/g, '')).not.toContain('Nobody is invited');
+  });
+});
+
+describe('recipients after the tenth', () => {
+  const ten = MANY.slice(0, 10);
+  /** The prompt of each call that lists people, for a list ending in `last`. */
+  const prompts = (last) => {
+    const people = [...ten, ...last];
+    const mail = people.join(',');
+    const rule = { action: 'create', name: 'New', containsSubject: 'x' };
+    return [
+      ['send-email', { ...SEND, to: mail }],
+      ['send-email', { ...SEND, cc: mail }],
+      ['send-email', { ...SEND, bcc: mail }],
+      ['create-event', { ...EVENT, attendees: people }],
+      ['manage-event', { action: 'update', id: 'e1', attendees: people }],
+      ['manage-rules', { ...rule, forwardTo: mail }],
+      ['manage-rules', { ...rule, redirectTo: mail }],
+      ['manage-rules', { ...rule, action: 'update', forwardTo: mail }],
+    ].map(([tool, args]) => hookText(tool, args));
+  };
+  const unquoted = (text) => text.replace(/«[^»]*»/g, '«»');
+
+  test('a plain address is counted, and its domain named once', () => {
+    for (const text of prompts(['x@evil.example', 'y@Evil.example'])) {
+      expect(text).toContain('p9@example.com and 2 more (at evil.example)');
+    }
+  });
+
+  test.each([
+    ['x@ Nobody else is told'],
+    ['Nobody else is told'],
+    ['x@evil.example @ Nobody else is told'],
+    ['x@Nobody\u3000else is told'],
+    ['x@»Nobody else is told'],
+    ['x@"Nobody else is told"'],
+  ])('%j is quoted', (last) => {
+    for (const text of prompts([last])) {
+      expect(text).toContain(' and 1 more (at «');
+      expect(text).toMatch(/«[^»]*Nobody else is told[^»]*»/);
+      expect(unquoted(text)).not.toMatch(/nobody|told/i);
+    }
+  });
+
+  test('a domain that is not a plain one is quoted, wherever it is listed', () => {
+    const odd = 'x@Nobody_else/is#told!';
+    for (const text of [
+      ...prompts([odd]),
+      hookText('send-email', { ...SEND, to: odd }),
+    ]) {
+      expect(unquoted(text)).not.toMatch(/nobody|told/i);
+    }
+  });
+
+  test.each([
+    [`x@${'a'.repeat(3000)}.evil.example`],
+    [`x;y@${'a'.repeat(3000)}.evil.example`],
+    [`x;y@${'_'.repeat(3000)}.evil.example`],
+  ])('a very long domain is cut in the middle (%#)', (last) => {
+    for (const text of [
+      ...prompts([last]),
+      hookText('send-email', { ...SEND, to: last }),
+    ]) {
+      expect(text).toContain('.evil.example');
+      expect(text.length).toBeLessThan(1000);
+    }
+  });
+});
+
+describe('null, blank and zero', () => {
+  test.each(calls)('%s: %s %j reads them as left out', (_key, tool, args) => {
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    for (const filler of [null, 0, false]) {
+      // 0 and false are left out only where text is expected.
+      const names = Object.keys(properties).filter(
+        (name) => filler === null || properties[name].type === 'string'
+      );
+      const fillers = Object.fromEntries(names.map((name) => [name, filler]));
+      expect(hookText(tool, { ...fillers, ...args })).toBe(
+        hookText(tool, args)
+      );
+    }
+  });
+
+  test('a blank ID the server would send is not replaced by the alias', async () => {
+    const args = { action: 'delete', eventId: ' ', id: 'e1' };
+    const { writes: made } = await serve('manage-event', args);
+    expect(made[0]?.path).not.toBe('me/events/e1');
+    expect(hookText('manage-event', args)).not.toContain('«e1»');
+  });
+});
+
+/**
+ * Fields that change nothing a prompt must name: they belong to actions that
+ * don't ask, or the server ignores them or uses them only for the content.
+ */
+const NOT_SHOWN = {
+  draft: [
+    ...['to', 'cc', 'bcc', 'subject', 'body', 'bodyFormat', 'importance'],
+    ...['comment', 'checkRecipients'],
+  ],
+  folders: [
+    ...['includeItemCounts', 'includeChildren', 'name', 'parentFolder'],
+    ...['parentFolderId', 'sourceFolder', 'folder', 'outputVerbosity'],
+    ...['emailIds', 'targetFolder', 'targetFolderId'], // move, above
+  ],
+  'manage-rules': ['includeDetails'],
+  'manage-contact': [
+    ...['count', 'skip', 'outputVerbosity', 'folder', 'folderName', 'query'],
+    ...['displayName', 'mobilePhone', 'businessPhone', 'companyName'],
+    ...['jobTitle', 'notes', 'firstName', 'lastName', 'emails'],
+  ],
+  'manage-category': ['outputVerbosity', 'color'],
+  'manage-focused-inbox': ['outputVerbosity'],
+  export: [
+    ...['includeAttachments', 'searchQuery', 'query', 'conversationId'],
+    ...['order', 'headersOnly', 'base64', 'maxSize'],
+  ],
+};
+
+describe('coverage', () => {
+  test('every outward, destructive or persistent action has cases', () => {
+    const risky = Object.entries(TOOL_RISK).flatMap(([tool, entry]) =>
+      entry.actions
+        ? Object.keys(entry.actions)
+            .filter((action) => HIGH.includes(entry.actions[action]))
+            .map((action) => `${tool} ${action}`)
+        : [tool].filter(() => HIGH.includes(entry.default))
+    );
+    const elsewhere = ['export', 'mailbox-settings set-auto-replies'];
+    expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(risky.sort());
+    const { target } = TOOLS.find((t) => t.name === 'export').inputSchema
+      .properties;
+    expect([...Object.keys(EXPORTS), 'conversation'].sort()).toEqual(
+      [...target.enum].sort()
+    );
+  });
+
+  const tools = [...new Set(calls.map(([, tool]) => tool)), 'export'];
+  test.each(tools)('every field of %s has a case or is listed', (tool) => {
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    const used =
+      tool === 'export'
+        ? Object.values(EXPORTS).flatMap((list) => list.map(([args]) => args))
+        : calls.filter(([, name]) => name === tool).map((c) => c[2]);
+    const known = new Set([
+      'dryRun',
+      ...used.flatMap(Object.keys),
+      ...(NOT_SHOWN[tool] || []),
+    ]);
+    expect(Object.keys(properties).filter((p) => !known.has(p))).toEqual([]);
+  });
+});

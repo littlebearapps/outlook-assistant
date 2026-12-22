@@ -228,6 +228,23 @@ describe('callGraphAPI retries', () => {
     }
   });
 
+  it.each([404, 401])(
+    'marks a %i that came on a retry after a 5xx: the write may have happened (#431)',
+    async (status) => {
+      jest.spyOn(Math, 'random').mockReturnValue(0);
+      script({ status: 504, body: 'Gateway Timeout' }, { status });
+      const retried = track(callGraphAPI('token', 'DELETE', 'me/messages/a'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(retried.error).toMatchObject({ status, afterServerError: true });
+
+      script({ status });
+      const direct = track(callGraphAPI('token', 'DELETE', 'me/messages/a'));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(direct.error.status).toBe(status);
+      expect(direct.error.afterServerError).toBeUndefined();
+    }
+  );
+
   it('gives up after 4 attempts (3 retries) and surfaces the Graph message', async () => {
     script(
       { status: 429, headers: { 'retry-after': '1' }, body: THROTTLED },

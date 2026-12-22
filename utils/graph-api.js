@@ -284,8 +284,10 @@ function sleep(ms) {
  * ≤ 10 s and its total sleep stays ≤ 20 s. The slot is released before any
  * backoff sleep.
  * @param {object} request - See sendOnce (timeoutMs defaults to config)
- * @returns {Promise<{status: number, headers: object, text: string}>} The
- *   final response (2xx, or the last non-retried error status)
+ * @returns {Promise<{status: number, headers: object, text: string, afterServerError: boolean}>}
+ *   The final response (2xx, or the last non-retried error status).
+ *   `afterServerError`: an earlier attempt got a 5xx, so it may have taken
+ *   effect whatever the final status says (#431)
  * @throws {Error} The network error of the final attempt
  */
 async function sendWithRetry(request) {
@@ -293,6 +295,7 @@ async function sendWithRetry(request) {
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   let networkRetryUsed = false;
   let totalSleepMs = 0;
+  let afterServerError = false;
 
   for (let retry = 0; ; retry++) {
     await acquireSlot();
@@ -317,9 +320,11 @@ async function sendWithRetry(request) {
       networkRetryUsed = true;
       delayMs = backoffDelayMs(retry);
     } else {
+      response.afterServerError = afterServerError;
       if (retry >= MAX_RETRIES || !isRetryableStatus(method, response.status)) {
         return response;
       }
+      if (response.status >= 500) afterServerError = true;
       const retryAfter = parseRetryAfterSeconds(response.headers);
       if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
         return response; // fail fast rather than block for minutes
@@ -469,7 +474,10 @@ async function callGraphAPI(
   }
   if (response.status === 401) {
     // Token expired or invalid
-    throw Object.assign(new Error('UNAUTHORIZED'), { status: 401 });
+    throw Object.assign(new Error('UNAUTHORIZED'), {
+      status: 401,
+      ...(response.afterServerError && { afterServerError: true }),
+    });
   }
   // Truncate response to avoid leaking sensitive data in error messages
   const failure = new Error(
@@ -477,6 +485,7 @@ async function callGraphAPI(
   );
   // Callers classify failures by these, not by the message text.
   failure.status = response.status;
+  if (response.afterServerError) failure.afterServerError = true;
   // The wait Graph asked for when it was too long to retry (#419): a
   // number, never header text.
   const retryAfter = parseRetryAfterSeconds(response.headers || {});

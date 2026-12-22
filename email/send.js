@@ -6,6 +6,8 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
+  peekRateLimit,
+  writeWithSlot,
   checkRecipientAllowlist,
   formatDryRunPreview,
 } = require('../utils/safety');
@@ -228,15 +230,21 @@ async function handleSendEmail(args) {
       return formatDryRunPreview(emailObject);
     }
 
-    // Check rate limit (only for actual sends, not dry runs)
-    const rateLimitError = checkRateLimit('send-email');
-    if (rateLimitError) return rateLimitError;
+    // Check rate limit (only for actual sends, not dry runs). Refuse before
+    // sign-in, but take the slot only once signed in (#431).
+    const limitError = peekRateLimit('send-email');
+    if (limitError) return limitError;
 
     // Get access token
     const accessToken = await ensureAuthenticated();
 
+    const rateLimitError = checkRateLimit('send-email');
+    if (rateLimitError) return rateLimitError;
+
     // Make API call to send email
-    await callGraphAPI(accessToken, 'POST', 'me/sendMail', emailObject);
+    await writeWithSlot('send-email', () =>
+      callGraphAPI(accessToken, 'POST', 'me/sendMail', emailObject)
+    );
 
     const sentText = `Email sent successfully!\n\nSubject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nMessage Length: ${body.length} characters`;
 

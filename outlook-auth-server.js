@@ -40,7 +40,7 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
-const { writePrivateFile } = require('./utils/private-file');
+const { saveSignIn } = require('./auth/token-file');
 
 // Log to console
 console.log('Starting Outlook Authentication Server');
@@ -334,7 +334,7 @@ function exchangeCodeForTokens(code) {
         data += chunk;
       });
 
-      res.on('end', () => {
+      res.on('end', async () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try {
             const tokenResponse = JSON.parse(data);
@@ -346,10 +346,7 @@ function exchangeCodeForTokens(code) {
             tokenResponse.expires_at = expiresAt;
 
             // Save tokens to file
-            writePrivateFile(
-              AUTH_CONFIG.tokenStorePath,
-              JSON.stringify(tokenResponse, null, 2)
-            );
+            await saveSignIn(AUTH_CONFIG.tokenStorePath, tokenResponse);
             console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
 
             resolve(tokenResponse);

@@ -141,6 +141,8 @@ rm ~/.outlook-assistant-tokens.json ~/.outlook-assistant-pending-auth.json
 # Then call the auth tool again with action=authenticate
 ```
 
+Every server on this computer shares that token file and checks it before each call (v3.14.4 or later), so a new sign-in, or deleting the file to sign out, takes effect everywhere without a restart.
+
 ## Server Logs and Debug Logging
 
 The server writes its logs to stderr (stdout carries the MCP protocol). Where you read them depends on the client: Claude Desktop writes them to `mcp-server-<name>.log` in its logs folder (`<name>` is the key in your MCP config), and the MCP Inspector (`npm run inspect`) shows them live.

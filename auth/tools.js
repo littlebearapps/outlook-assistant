@@ -617,6 +617,12 @@ function buildDeviceCodeErrorResponse(error) {
   };
 }
 
+/** Make the session the tools share read the token file at its next use. */
+function forgetSharedSession() {
+  const { tokenStorage } = require('./index');
+  tokenStorage?.forgetCachedSession();
+}
+
 /**
  * Device code flow step 2 — poll until the user completes authentication.
  * Checks in-memory state first, falls back to disk-persisted state.
@@ -699,6 +705,8 @@ async function handleDeviceCodeComplete() {
       auth_method: 'device-code',
     };
     await tokenStorage._saveTokensToFile();
+    // The next tool call uses the new session, not the one in memory (#424).
+    forgetSharedSession();
 
     log.debug('[AUTH] Device code flow completed successfully.');
 

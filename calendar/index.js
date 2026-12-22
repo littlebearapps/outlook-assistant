@@ -8,6 +8,10 @@ const handleCancelEvent = require('./cancel');
 const handleDeleteEvent = require('./delete');
 const handleUpdateEvent = require('./update');
 const { ATTENDEE_TYPES } = require('./attendees');
+const {
+  BODY_FORMATS,
+  BODY_FORMAT_DESCRIPTION,
+} = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
@@ -94,7 +98,12 @@ const calendarTools = [
         },
         body: {
           type: 'string',
-          description: 'Optional body content for the event',
+          description: 'Optional body content for the event (text or HTML)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: BODY_FORMAT_DESCRIPTION,
         },
         dryRun: {
           type: 'boolean',
@@ -189,7 +198,13 @@ const calendarTools = [
         },
         body: {
           type: 'string',
-          description: 'New body content (action=update only)',
+          description:
+            'New body content, text or HTML; replaces the whole body (action=update only)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: `${BODY_FORMAT_DESCRIPTION} Refused on update without \`body\` (action=update only).`,
         },
         location: {
           type: 'string',

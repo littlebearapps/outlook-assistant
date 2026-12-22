@@ -420,7 +420,15 @@ function describe(tool, action, input) {
     case 'manage-event:update': {
       const changed = Object.keys(input)
         .filter(
-          (k) => !['action', 'eventId', 'id', 'scope', 'dryRun'].includes(k)
+          (k) =>
+            ![
+              'action',
+              'eventId',
+              'id',
+              'scope',
+              'dryRun',
+              'bodyFormat',
+            ].includes(k)
         )
         .map(clean);
       const invited = addresses(input.attendees);

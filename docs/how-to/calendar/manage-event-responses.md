@@ -22,7 +22,7 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
+Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 
@@ -155,6 +155,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
 | `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only) |
 | `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
 
 > **Note**: `manage-event` is marked as destructive and open-world at the tool level, because every action can email other people: a decline goes to the organiser, a cancel or delete to the attendees, and an organiser's update to the attendees. Clients that honour MCP annotations ask for confirmation before any action — including `update`. Use `dryRun: true` to preview any action first.

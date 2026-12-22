@@ -1030,6 +1030,13 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ).toMatch(/sets its attendees to exfil@evil\.example/);
   });
 
+  test('an event update names the fields it changes, not bodyFormat', () => {
+    const input = { action: 'update', eventId: 'E1', body: 'x' };
+    expect(
+      reason(pre('manage-event', { ...input, bodyFormat: 'text' }))
+    ).toContain('(body)');
+  });
+
   test('an array sent as a JSON string is read as the server parses it', () => {
     expect(
       reason(

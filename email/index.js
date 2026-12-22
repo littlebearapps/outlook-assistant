@@ -27,6 +27,10 @@ const handleDraft = require('./draft');
 
 // Import flag handlers from advanced module
 const { handleSetMessageFlag, handleClearMessageFlag } = require('../advanced');
+const {
+  BODY_FORMATS,
+  BODY_FORMAT_DESCRIPTION,
+} = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
@@ -285,6 +289,11 @@ const emailTools = [
           type: 'string',
           description: 'Email body (plain text or HTML)',
         },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: BODY_FORMAT_DESCRIPTION,
+        },
         importance: {
           type: 'string',
           enum: ['normal', 'high', 'low'],
@@ -367,6 +376,11 @@ const emailTools = [
         body: {
           type: 'string',
           description: 'Email body (plain text or HTML)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: `${BODY_FORMAT_DESCRIPTION} Does not apply to \`comment\`: refused with it, and on update without \`body\`.`,
         },
         importance: {
           type: 'string',

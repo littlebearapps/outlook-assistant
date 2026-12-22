@@ -51,7 +51,7 @@ params:
   dryRun: true
 ```
 
-The dry run shows exactly what will be sent — recipients, subject, body — without actually sending. Review it, then ask your AI assistant to send.
+The dry run shows exactly what will be sent — recipients, subject, body and its format — without actually sending. Review it, then ask your AI assistant to send.
 
 ![Dry-run preview with send confirmation](../../assets/screenshots/send-email-safely-01.png)
 
@@ -179,6 +179,7 @@ params:
 | `to` | Recipient addresses (comma-separated) | **(required)** |
 | `subject` | Email subject line | **(required)** |
 | `body` | Email body (plain text or HTML) | **(required)** |
+| `bodyFormat` | `text` or `html`: see [Plain Text or HTML](#plain-text-or-html) | guessed from `body` |
 | `cc` | CC addresses (comma-separated) | — |
 | `bcc` | BCC addresses (comma-separated) | — |
 | `importance` | `normal`, `high`, or `low` | `normal` |
@@ -187,6 +188,17 @@ params:
 | `acknowledgeWarnings` | Send anyway after `checkRecipients` flagged recipients (use only once you've seen the warnings) | `false` |
 | `saveToSentItems` | Save to Sent Items folder | `true` |
 | `sharedMailbox` | Send as this shared mailbox (needs `OUTLOOK_SHARED_MAILBOX=send`, see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md#send-and-draft-as-a-shared-mailbox)) | your own mailbox |
+
+## Plain Text or HTML
+
+`bodyFormat` says how `body` is sent:
+
+- `text`: shown exactly as written, line breaks included. Any tags are visible.
+- `html`: tags are rendered. A new line in the body isn't a line break; use `<br>` or `<p>`.
+
+Leave it out and the format is guessed: HTML tags such as `<p>`, `<br>`, `<b>`, `<u>` or `<a href="…">` mean HTML, and anything else is plain text. Comparisons (`if a<b then`), addresses (`<name@example.com>`), code types (`List<String>`) and placeholders (`<your name>`) count as text. A tag that needs an end tag and has none, such as a lone `<b>`, also counts as text. The dry run and the result show the format and say when it was guessed.
+
+Set `bodyFormat` when a guess could go wrong, for example when you write about HTML in plain text. It works the same on `draft`, `create-event` and `manage-event` update. Markdown isn't converted.
 
 ## Draft Before Sending
 
@@ -210,7 +222,7 @@ Then send when ready: `draft(action: "send", id: "draft-id")`. See [Create and M
 - Always use `dryRun: true` for important emails to review before sending
 - Set `OUTLOOK_MAX_EMAILS_PER_SESSION` to prevent accidental bulk sends (`0` blocks sending entirely; unset means no limit)
 - Use `OUTLOOK_ALLOWED_RECIPIENTS` in shared or automated environments
-- HTML is supported in the body — use it for formatted emails
+- HTML is supported in the body: pass `bodyFormat: "html"` for formatted emails
 
 ## Related
 

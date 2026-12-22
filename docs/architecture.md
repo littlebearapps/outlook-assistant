@@ -69,6 +69,7 @@ utils/
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
   ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
+  ├── body-format.js      # bodyFormat (text/html): the guess when it's omitted, its label in previews and results, plain text as HTML for event bodies
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
   ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused

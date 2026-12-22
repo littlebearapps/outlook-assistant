@@ -12,7 +12,7 @@
  *   - start          (ISO string or {dateTime, timeZone} object)
  *   - end            (same shape as start)
  *   - attendees      (full replacement list; email strings or {email, type})
- *   - body           (sent as HTML)
+ *   - body           (text or html, see bodyFormat; sent as HTML)
  *   - location       (displayName)
  *   - isOnlineMeeting
  *   - sensitivity    (normal | personal | private | confidential)
@@ -36,6 +36,11 @@ const {
   buildAttendees,
   checkAttendeeAllowlist,
 } = require('./attendees');
+const {
+  bodyFormatOf,
+  bodyFormatLabel,
+  eventBody,
+} = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { dryRunResult } = require('../utils/safety');
@@ -73,6 +78,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     end,
     attendees,
     body,
+    bodyFormat,
     location,
     isOnlineMeeting,
     sensitivity,
@@ -85,6 +91,18 @@ async function handleUpdateEvent(args, { signal } = {}) {
 
   if (!eventId) {
     return toolError('Event ID is required to update an event.');
+  }
+
+  // Some clients send null for every optional field they leave out
+  const hasBody = body !== undefined && body !== null;
+  if (bodyFormat && !hasBody) {
+    return toolError(
+      'bodyFormat applies only to body, and this update has no body. Nothing was changed.',
+      {
+        nextStep:
+          'Pass the full new body with bodyFormat to change the format of the event body, or leave bodyFormat out.',
+      }
+    );
   }
 
   // Build the patch body from only the fields the caller actually provided.
@@ -133,9 +151,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (entries.some((entry) => !entry.type)) untypedAttendees = entries;
   }
 
-  if (body !== undefined) {
-    patch.body = { contentType: 'HTML', content: body };
-  }
+  const format = hasBody ? bodyFormatOf(body, bodyFormat) : null;
+  if (format) patch.body = eventBody(body, format);
 
   if (location !== undefined) {
     patch.location = { displayName: location };
@@ -222,6 +239,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return dryRunResult(
         [
           ...recipients.lines,
+          ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           '',
           `Would PATCH \`me/events/${eventId}\` with:`,
           '',
@@ -267,6 +285,9 @@ async function handleUpdateEvent(args, { signal } = {}) {
       output.push(
         `**End**: ${response.end.dateTime} (${response.end.timeZone})`
       );
+    }
+    if (format) {
+      output.push(`**Body format**: ${bodyFormatLabel(format)}`);
     }
     if (response.webLink) {
       output.push(`**Link**: ${response.webLink}`);

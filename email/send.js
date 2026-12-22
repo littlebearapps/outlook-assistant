@@ -12,6 +12,7 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
+const { bodyFormatOf, bodyFormatLabel } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -79,6 +80,7 @@ async function handleSendEmail(args) {
     bcc,
     subject,
     body,
+    bodyFormat,
     importance = 'normal',
     saveToSentItems = true,
     dryRun = false,
@@ -147,17 +149,14 @@ async function handleSendEmail(args) {
     const allowlistError = checkRecipientAllowlist(allRecipients);
     if (allowlistError) return allowlistError;
 
+    const format = bodyFormatOf(body, bodyFormat);
+
     // Prepare email object (needed by both dryRun and actual send)
     const emailObject = {
       message: {
         subject,
         body: {
-          contentType:
-            /<(html|div|p|h[1-6]|br|table|ul|ol|li|span|a\s|img|strong|em|b|i)\b/i.test(
-              body
-            )
-              ? 'html'
-              : 'text',
+          contentType: format.format,
           content: body,
         },
         toRecipients,
@@ -207,7 +206,7 @@ async function handleSendEmail(args) {
       }
       // In dry-run mode, always include mail tips in the preview
       if (dryRun) {
-        const preview = formatDryRunPreview(emailObject);
+        const preview = formatDryRunPreview(emailObject, format);
         // Both causes a real send refuses for (#432). A failed check is
         // refused whether or not warnings are acknowledged.
         let refusalNote = '';
@@ -243,7 +242,7 @@ async function handleSendEmail(args) {
 
     // Dry-run mode: return preview without sending
     if (dryRun) {
-      return formatDryRunPreview(emailObject);
+      return formatDryRunPreview(emailObject, format);
     }
 
     // Get access token
@@ -259,7 +258,7 @@ async function handleSendEmail(args) {
       callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
     );
 
-    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nMessage Length: ${body.length} characters`;
+    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nBody Format: ${bodyFormatLabel(format)}\nMessage Length: ${body.length} characters`;
 
     if (!mailTips) {
       return { content: [{ type: 'text', text: sentText }] };

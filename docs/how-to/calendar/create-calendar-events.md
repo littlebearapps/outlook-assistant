@@ -118,7 +118,8 @@ params:
 | `start` | Start time (ISO 8601) | Yes |
 | `end` | End time (ISO 8601) | Yes |
 | `attendees` | Email addresses (required attendees) or `{email, type}` objects (`type`: `required`, `optional` or `resource`) | No |
-| `body` | Event description or agenda | No |
+| `body` | Event description or agenda (plain text or HTML) | No |
+| `bodyFormat` | `text` (line breaks and `<` kept as written) or `html`; guessed from `body` when left out | No |
 | `dryRun` | Preview who would be invited (with an external count) without creating the event | No |
 
 ## Timezone Handling
@@ -133,7 +134,7 @@ Times are interpreted using the server's configured timezone (default: `Australi
 ## Tips
 
 - Use plain language — your AI assistant will convert your request into the right parameters and times
-- The body field supports plain text — add agendas, links, or preparation notes
+- The body takes plain text, with its line breaks kept, or HTML. Add agendas, links or preparation notes. See [Plain Text or HTML](../email/send-email-safely.md#plain-text-or-html)
 - Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find a meeting you're rescheduling
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first

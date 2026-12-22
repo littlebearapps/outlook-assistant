@@ -10,6 +10,11 @@ const {
   peekRateLimit,
   writeWithSlot,
 } = require('../utils/safety');
+const {
+  bodyFormatOf,
+  bodyFormatLabel,
+  eventBody,
+} = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -80,7 +85,15 @@ function alreadyCreatedResult(subject) {
  * @returns {object} - MCP response
  */
 async function handleCreateEvent(args, { signal } = {}) {
-  const { subject, start, end, attendees, body, dryRun = false } = args;
+  const {
+    subject,
+    start,
+    end,
+    attendees,
+    body,
+    bodyFormat,
+    dryRun = false,
+  } = args;
 
   if (!subject || !start || !end) {
     return toolError(
@@ -103,6 +116,8 @@ async function handleCreateEvent(args, { signal } = {}) {
     if (allowlistError) return allowlistError;
   }
 
+  const format = body ? bodyFormatOf(body, bodyFormat) : null;
+
   // Request body
   const bodyContent = {
     subject,
@@ -116,7 +131,9 @@ async function handleCreateEvent(args, { signal } = {}) {
     },
     // An empty list asks for the same event as none
     attendees: graphAttendees?.length ? graphAttendees : undefined,
-    body: { contentType: 'HTML', content: body || '' },
+    body: format
+      ? eventBody(body, format)
+      : { contentType: 'HTML', content: '' },
   };
 
   const refusal = (result) =>
@@ -126,7 +143,7 @@ async function handleCreateEvent(args, { signal } = {}) {
 
   try {
     // dryRun: say who would be invited; create nothing (#274).
-    if (dryRun) return await previewCreateEvent(bodyContent);
+    if (dryRun) return await previewCreateEvent(bodyContent, format);
 
     // Counts real creates only; unlimited unless a limit is configured.
     // Refuse before sign-in, but take the slot only once signed in (#431).
@@ -188,6 +205,9 @@ async function handleCreateEvent(args, { signal } = {}) {
       output.push(
         `**End**: ${response.end.dateTime} (${response.end.timeZone})`
       );
+    }
+    if (format) {
+      output.push(`**Body format**: ${bodyFormatLabel(format)}`);
     }
     if (response.webLink) {
       output.push(`**Link**: ${response.webLink}`);

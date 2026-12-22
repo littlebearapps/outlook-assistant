@@ -12,6 +12,7 @@
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
+const { bodyFormatLabel } = require('../utils/body-format');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
@@ -264,8 +265,10 @@ function createWhen(start, end) {
 /**
  * Preview create-event: who would be invited.
  * @param {object} event - The POST body create-event would send
+ * @param {{format: string, guessed: boolean}|null} bodyFormat - The format of
+ *   the caller's body, if any
  */
-async function previewCreateEvent(event) {
+async function previewCreateEvent(event, bodyFormat) {
   const { subject, start, end } = event;
   const attendees = event.attendees || [];
   const own =
@@ -291,6 +294,8 @@ async function previewCreateEvent(event) {
         : `${head}. No attendees, so no invitations are sent.`,
     ];
   }
+
+  if (bodyFormat) lines.push(`Body format: ${bodyFormatLabel(bodyFormat)}`);
 
   return dryRunResult([...lines, ...recipientLines(summary)], {
     action: 'create',

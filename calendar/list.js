@@ -1,40 +1,66 @@
 /**
- * List events functionality
+ * List events functionality.
+ *
+ * Reads the calendar view, which lists every occurrence of a recurring event
+ * inside a window. `me/events` returns only the series itself, dated at its
+ * first occurrence, so a weekly meeting that began last month was missing
+ * (#239). The view needs both ends of the window, so an end the caller
+ * leaves out is filled in here and named in the result.
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const {
-  escapeODataString,
-  buildODataFilter,
-} = require('../utils/odata-helpers');
+const { escapeODataString } = require('../utils/odata-helpers');
 const { parseIsoInstant } = require('../utils/datetime');
+const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { countOf } = require('../utils/response-formatter');
 
 const MAX_SUBJECT_LENGTH = 255;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The window with no arguments: now to this many days ahead. */
+const DEFAULT_WINDOW_DAYS = 7;
+
+/** How far a search goes on the side the caller left open. */
+const OPEN_ENDED_DAYS = 365;
+
+/**
+ * Widest window sent. Graph read 1,825 days and answered a 20-year window
+ * with a 400 (measured live, #239).
+ */
+const MAX_WINDOW_DAYS = 1825;
+
+const SOONEST_FIRST = 'start/dateTime';
+const NEWEST_FIRST = 'start/dateTime desc';
+
 /**
  * Error raised for invalid list-events arguments, so the handler can report it
  * as a tool error without touching the network.
  */
-class ListEventsArgumentError extends Error {}
+class ListEventsArgumentError extends Error {
+  constructor(message, nextStep) {
+    super(message);
+    this.nextStep = nextStep;
+  }
+}
 
 /**
- * Parse an ISO 8601 instant (with `Z` or a ±hh:mm offset) and return it as a
- * UTC ISO string. Events are requested in UTC, so comparing against a UTC
- * instant keeps the filter correct for offset inputs such as +10:00.
+ * Parse an ISO 8601 instant (with `Z` or a ±hh:mm offset) to epoch
+ * milliseconds, so an offset input such as +10:00 is sent as the right
+ * instant in UTC.
  * The schema declares `format: "date-time"` but the MCP schema-coerce layer
  * does not enforce JSON Schema `format`, so we enforce here at runtime.
  */
-function toUtcIsoDateTime(value, paramName) {
+function parseBound(value, paramName) {
   const parsed = parseIsoInstant(value);
   if (Number.isNaN(parsed)) {
     throw new ListEventsArgumentError(
       `Invalid ${paramName}: expected an ISO 8601 datetime with "Z" or a ±hh:mm offset, e.g. "2026-01-01T00:00:00Z" (got ${JSON.stringify(String(value).slice(0, 40))}).`
     );
   }
-  return new Date(parsed).toISOString();
+  return parsed;
 }
 
 /**
@@ -60,71 +86,144 @@ function assertValidSubject(subject) {
 }
 
 /**
- * Build the $filter clause for the list-events Graph query.
+ * Decide which windows of the calendar view to read, and in what order.
  *
- * Backward-compatible behaviour: when no search args are supplied, the filter
- * defaults to `start/dateTime ge '<now>'` so callers without parameters keep
- * seeing only upcoming events. When ANY of startAfter/startBefore/subject are
- * supplied, those replace the default and are AND-ed together.
+ * - no arguments: the next 7 days, soonest first;
+ * - `startAfter` and `startBefore`: that window, soonest first;
+ * - `startAfter` alone: a year on from it, soonest first;
+ * - `startBefore` alone: a year back from it, newest first;
+ * - `subject` alone: the coming year, soonest first, then the past year,
+ *   newest first. One pass in either order would fill up with the far end of
+ *   a recurring event, so the nearest matches come first on both sides.
  *
- * startAfter/startBefore must carry a zone and are normalised to UTC; invalid
- * values raise before any Graph call is made. Single quotes in the subject are
- * escaped via OData rules (`'` -> `''`) to prevent filter injection.
- *
- * Graph requires `$orderby` properties to lead the `$filter`, so a subject-only
- * search gets a `start/dateTime ge '1900-…'` lead clause (which matches every
- * event) to avoid an InefficientFilter error.
+ * Invalid values raise before any Graph call is made.
  *
  * @param {object} args - { startAfter?, startBefore?, subject? }
- * @returns {string} - The complete $filter expression
+ * @param {number} now - Epoch milliseconds
+ * @returns {{reads: Array<{from: number, to: number, orderBy: string}>, order: string, note: string}}
+ *   note: why the window is what it is, when the caller didn't set both ends
  */
-function buildListEventsFilter(args) {
-  const { startAfter, startBefore, subject } = args;
-  const hasAnyFilter = Boolean(startAfter || startBefore || subject);
+function planReads({ startAfter, startBefore, subject }, now) {
+  const after = startAfter ? parseBound(startAfter, 'startAfter') : null;
+  const before = startBefore ? parseBound(startBefore, 'startBefore') : null;
+  if (subject) assertValidSubject(subject);
+  const openEnded = OPEN_ENDED_DAYS * DAY_MS;
 
-  const conditions = [];
-
-  if (hasAnyFilter) {
-    const after = startAfter
-      ? toUtcIsoDateTime(startAfter, 'startAfter')
-      : null;
-    const before = startBefore
-      ? toUtcIsoDateTime(startBefore, 'startBefore')
-      : null;
-    if (after && before && after >= before) {
+  if (after !== null && before !== null) {
+    if (after >= before) {
       throw new ListEventsArgumentError(
         'Invalid range: startAfter must be earlier than startBefore.'
       );
     }
-    if (subject) assertValidSubject(subject);
-
-    if (after) conditions.push(`start/dateTime ge '${after}'`);
-    if (before) conditions.push(`start/dateTime lt '${before}'`);
-    if (!after && !before) {
-      conditions.push("start/dateTime ge '1900-01-01T00:00:00.000Z'");
+    if (before - after > MAX_WINDOW_DAYS * DAY_MS) {
+      throw new ListEventsArgumentError(
+        `Invalid range: startAfter to startBefore can span at most ${MAX_WINDOW_DAYS.toLocaleString('en-AU')} days (just under five years).`,
+        'Search a shorter window, or split it into several calls.'
+      );
     }
-    if (subject) {
-      conditions.push(`contains(subject, '${escapeODataString(subject)}')`);
-    }
-  } else {
-    conditions.push(`start/dateTime ge '${new Date().toISOString()}'`);
+    return {
+      reads: [{ from: after, to: before, orderBy: SOONEST_FIRST }],
+      order: 'soonest first',
+      note: '',
+    };
   }
-
-  return buildODataFilter(conditions);
+  if (after !== null) {
+    return {
+      reads: [{ from: after, to: after + openEnded, orderBy: SOONEST_FIRST }],
+      order: 'soonest first',
+      note: 'With no `startBefore`, the search ends one year after `startAfter`.',
+    };
+  }
+  if (before !== null) {
+    return {
+      reads: [{ from: before - openEnded, to: before, orderBy: NEWEST_FIRST }],
+      order: 'newest first',
+      note: 'With no `startAfter`, the search begins one year before `startBefore`.',
+    };
+  }
+  if (subject) {
+    return {
+      reads: [
+        { from: now, to: now + openEnded, orderBy: SOONEST_FIRST },
+        { from: now - openEnded, to: now, orderBy: NEWEST_FIRST },
+      ],
+      order: 'upcoming first, then past events from the newest back',
+      note: 'With no dates, a `subject` search covers one year ahead and one year back. Pass `startAfter` or `startBefore` to look further.',
+    };
+  }
+  return {
+    reads: [
+      {
+        from: now,
+        to: now + DEFAULT_WINDOW_DAYS * DAY_MS,
+        orderBy: SOONEST_FIRST,
+      },
+    ],
+    order: 'soonest first',
+    note: `With no dates, this covers the next ${DEFAULT_WINDOW_DAYS} days. Pass \`startAfter\` and \`startBefore\` for other dates.`,
+  };
 }
 
 /**
- * Sort order for list-events: oldest first for upcoming or bounded windows;
- * newest first when the search only looks backwards (an upper bound only, or a
- * subject with no dates), so `$top` returns the most recent matches rather
- * than the oldest events in the calendar.
- * @param {object} args - { startAfter?, startBefore?, subject? }
- * @returns {string} - The $orderby expression
+ * Read one window of the calendar view.
+ * @returns {Promise<{events: object[], nextPage: boolean}>} nextPage: Graph
+ *   linked to another page, which may be empty
  */
-function listEventsOrderBy(args) {
-  const { startAfter, startBefore, subject } = args;
-  const newestFirst = !startAfter && Boolean(startBefore || subject);
-  return newestFirst ? 'start/dateTime desc' : 'start/dateTime';
+async function readWindow(accessToken, { from, to, orderBy }, subject, count) {
+  // Force UTC so Graph's returned instants are unambiguous regardless of
+  // mailbox/server timezone; we then emit canonical UTC ISO plus a labelled
+  // local rendering. (#118)
+  const response = await callGraphAPI(
+    accessToken,
+    'GET',
+    'me/calendarView',
+    null,
+    {
+      startDateTime: new Date(from).toISOString(),
+      endDateTime: new Date(to).toISOString(),
+      $top: count,
+      $orderby: orderBy,
+      $select: config.CALENDAR_SELECT_FIELDS,
+      // Quotes are escaped (`'` -> `''`) to prevent filter injection.
+      ...(subject && {
+        $filter: `contains(subject, '${escapeODataString(subject)}')`,
+      }),
+    },
+    { Prefer: 'outlook.timezone="UTC"' }
+  );
+  return {
+    events: response.value || [],
+    nextPage: Boolean(response['@odata.nextLink']),
+  };
+}
+
+/**
+ * Read the planned windows in turn, stopping once `count` events are found.
+ * An event under way at the boundary of two windows is in both, and is kept
+ * once.
+ * @returns {Promise<{events: object[], mayHaveMore: boolean, from: number, to: number, unread: boolean}>}
+ *   from/to: the span actually read; unread: a planned window was not needed
+ */
+async function readEvents(accessToken, reads, subject, count) {
+  const found = new Map();
+  const done = [];
+  let mayHaveMore = false;
+  for (const read of reads) {
+    const page = await readWindow(accessToken, read, subject, count);
+    done.push(read);
+    for (const event of page.events) {
+      if (!found.has(event.id)) found.set(event.id, event);
+    }
+    mayHaveMore = page.nextPage || found.size > count;
+    if (page.nextPage || found.size >= count) break;
+  }
+  return {
+    events: [...found.values()].slice(0, count),
+    mayHaveMore,
+    from: Math.min(...done.map((read) => read.from)),
+    to: Math.max(...done.map((read) => read.to)),
+    unread: done.length < reads.length,
+  };
 }
 
 /**
@@ -205,6 +304,64 @@ function formatLocal(utcIso, tz) {
   }
 }
 
+/** A UTC instant with its labelled local time: "…Z (3 Apr 2026, … GMT+11:00)". */
+function withLocal(utcIso) {
+  const local = formatLocal(utcIso, config.DEFAULT_TIMEZONE);
+  return local ? `${utcIso} (${local})` : utcIso;
+}
+
+/**
+ * The canonical UTC instant of an event's start or end. Falls back to the raw
+ * Graph value if normalisation fails, so one odd event can't break the list.
+ */
+function instantOf(dtz) {
+  try {
+    return toUtcIso(dtz);
+  } catch (_e) {
+    return dtz?.dateTime || 'unknown';
+  }
+}
+
+/** How an event belongs to a series, or '' for a single event. */
+function seriesLine({ type, seriesMasterId }) {
+  const kinds = {
+    occurrence: 'one occurrence of a recurring event',
+    exception: 'a changed occurrence of a recurring event',
+  };
+  if (!kinds[type]) return '';
+  const series = seriesMasterId ? ` (series ID: ${seriesMasterId})` : '';
+  return `Series: ${kinds[type]}${series}\n`;
+}
+
+/** One event as text. Start and End are canonical UTC plus local time (#118). */
+function formatEvent(event, index) {
+  const location = event.location?.displayName || 'No location';
+  return `${index + 1}. ${event.subject} - Location: ${location}\nStart: ${withLocal(instantOf(event.start))}\nEnd: ${withLocal(instantOf(event.end))}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+}
+
+/** What to add about the window: why it is that one, and what was left out. */
+function resultNotes({ note, count, mayHaveMore, unread }) {
+  const notes = [];
+  if (note) notes.push(note);
+  // Graph links to a next page after an exactly full last one, so a link
+  // alone doesn't prove there is more (#486).
+  if (mayHaveMore) {
+    const raise =
+      count < config.MAX_RESULT_COUNT
+        ? `raise \`count\` (max ${config.MAX_RESULT_COUNT}) or `
+        : '';
+    notes.push(
+      `There may be more events in this window: ${raise}narrow it with \`startAfter\` and \`startBefore\`.`
+    );
+  }
+  if (unread) {
+    notes.push(
+      'Past events were not searched, because upcoming ones came first: pass `startBefore` to look back.'
+    );
+  }
+  return notes.join(' ');
+}
+
 /**
  * List events handler
  * @param {object} args - Tool arguments
@@ -221,96 +378,58 @@ async function handleListEvents(args) {
 
   // Validate arguments before authenticating, so a bad argument is reported
   // as such (and never reaches the network).
-  let filter;
+  let plan;
   try {
-    filter = buildListEventsFilter(args);
+    plan = planReads(args, Date.now());
   } catch (error) {
     if (error instanceof ListEventsArgumentError) {
-      return {
-        content: [{ type: 'text', text: error.message }],
-        isError: true,
-      };
+      return toolError(error.message, { nextStep: error.nextStep });
     }
     throw error;
   }
 
   try {
-    // Get access token
     const accessToken = await ensureAuthenticated();
-
-    // Build API endpoint
-    const endpoint = 'me/events';
-
-    // Add query parameters
-    const queryParams = {
-      $top: count,
-      $orderby: listEventsOrderBy(args),
-      $filter: filter,
-      $select: config.CALENDAR_SELECT_FIELDS,
-    };
-
-    // Make API call. Force UTC so Graph's returned instants are unambiguous
-    // regardless of mailbox/server timezone; we then emit canonical UTC ISO
-    // plus a labelled local rendering. (#118)
-    const response = await callGraphAPI(
+    const { events, mayHaveMore, from, to, unread } = await readEvents(
       accessToken,
-      'GET',
-      endpoint,
-      null,
-      queryParams,
-      { Prefer: 'outlook.timezone="UTC"' }
+      plan.reads,
+      args.subject,
+      count
     );
 
-    if (!response.value || response.value.length === 0) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'No calendar events found.',
-          },
-        ],
-      };
-    }
-
-    // Format results. Each Start/End is the canonical UTC ISO-8601 instant
-    // (unambiguous for machine consumers), followed by a labelled local
-    // rendering in the configured display timezone for human readers. (#118)
-    const tz = config.DEFAULT_TIMEZONE;
-    const eventList = response.value
-      .map((event, index) => {
-        // Authoritative machine-readable instants. Fall back to the raw Graph
-        // value if normalisation fails so one odd event can't break the list.
-        let startUtc;
-        let endUtc;
-        try {
-          startUtc = toUtcIso(event.start);
-        } catch (_e) {
-          startUtc = event.start?.dateTime || 'unknown';
-        }
-        try {
-          endUtc = toUtcIso(event.end);
-        } catch (_e) {
-          endUtc = event.end?.dateTime || 'unknown';
-        }
-
-        const startLocal = formatLocal(startUtc, tz);
-        const endLocal = formatLocal(endUtc, tz);
-        const startStr = startLocal ? `${startUtc} (${startLocal})` : startUtc;
-        const endStr = endLocal ? `${endUtc} (${endLocal})` : endUtc;
-
-        const location = event.location?.displayName || 'No location';
-
-        return `${index + 1}. ${event.subject} - Location: ${location}\nStart: ${startStr}\nEnd: ${endStr}\nSummary: ${event.bodyPreview}\nID: ${event.id}\n`;
-      })
-      .join('\n');
+    const searched = {
+      start: new Date(from).toISOString(),
+      end: new Date(to).toISOString(),
+    };
+    const between = `between ${withLocal(searched.start)} and ${withLocal(searched.end)}`;
+    const notes = resultNotes({ note: plan.note, count, mayHaveMore, unread });
+    const head =
+      events.length === 0
+        ? `No calendar events found ${between}.`
+        : `Found ${countOf(events.length, 'event')} ${between}, ${plan.order}.`;
 
     return {
       content: [
         {
           type: 'text',
-          text: `Found ${countOf(response.value.length, 'event')}:\n\n${eventList}`,
+          text: [
+            notes ? `${head}\n${notes}` : head,
+            ...(events.length > 0 ? [events.map(formatEvent).join('\n')] : []),
+          ].join('\n\n'),
         },
       ],
+      _meta: {
+        window: searched,
+        returned: events.length,
+        mayHaveMore,
+        events: events.map((event) => ({
+          id: event.id,
+          type: event.type,
+          seriesMasterId: event.seriesMasterId ?? null,
+          start: instantOf(event.start),
+          end: instantOf(event.end),
+        })),
+      },
     };
   } catch (error) {
     return graphFailureError(error, 'Error listing events', {
@@ -323,8 +442,6 @@ async function handleListEvents(args) {
 // and tests). Helpers are attached for unit testing without changing callers.
 handleListEvents.toUtcIso = toUtcIso;
 handleListEvents.formatLocal = formatLocal;
-handleListEvents.toUtcIso = toUtcIso;
 
 module.exports = handleListEvents;
-module.exports.buildListEventsFilter = buildListEventsFilter;
-module.exports.listEventsOrderBy = listEventsOrderBy;
+module.exports.planReads = planReads;

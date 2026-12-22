@@ -33,7 +33,7 @@ const calendarTools = [
   {
     name: 'list-events',
     description:
-      'List calendar events for the signed-in user (read-only). By default returns upcoming events (start ≥ now). Optional `startAfter`, `startBefore` and `subject` filters find past, current or specifically-named events; supplying any of them replaces the default "now" lower bound and the filters are AND-ed together. Results are oldest first, except when the search only looks backwards (`startBefore` without `startAfter`, or `subject` alone), where they are newest first. Each event shows its subject, location, start/end, a body preview and its id. Use `count` (default 10, max 100) to control page size. Each start/end is returned as a canonical UTC ISO-8601 instant (e.g. `2026-04-02T22:00:00.000Z`) followed by a labelled local rendering in the configured display timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`) — the UTC value is authoritative, so consumers never have to guess the zone.',
+      'List calendar events for the signed-in user (read-only). Recurring events are listed as separate occurrences, each with its own `id` and its series ID. With no dates: the next 7 days, soonest first. `startAfter` and `startBefore` set the window (at most 1,825 days). One of them alone covers one year: forward from `startAfter`, or back from `startBefore`, newest first. `subject` alone covers one year ahead, then one year back. Events already under way when the window opens are included. The result names the window searched and says when there may be more events. Each event shows subject, location, start/end, body preview and id. `count` defaults to 10 (max 100). Each start/end is a UTC ISO-8601 instant (e.g. `2026-04-02T22:00:00.000Z`), which is authoritative, then a labelled local time in the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`).',
     ...toolMetadata('list-events', 'List Calendar Events'),
     inputSchema: {
       type: 'object',
@@ -46,18 +46,18 @@ const calendarTools = [
           type: 'string',
           format: 'date-time',
           description:
-            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Only return events whose start is on or after this time. Replaces the default "now" lower bound when supplied. Example: "2026-01-01T00:00:00Z" or "2026-01-01T09:00:00+10:00".',
+            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Start of the window: events under way at this time or starting after it. Without `startBefore`, the window is one year long. Example: "2026-01-01T00:00:00Z" or "2026-01-01T09:00:00+10:00".',
         },
         startBefore: {
           type: 'string',
           format: 'date-time',
           description:
-            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Only return events whose start is strictly before this time. Combine with `startAfter` to bound a window; on its own, results are newest first. Example: "2026-02-01T00:00:00Z".',
+            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). End of the window: only events starting before this time. Without `startAfter`, the window is the year before it, newest first. Example: "2026-02-01T00:00:00Z".',
         },
         subject: {
           type: 'string',
           description:
-            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). Useful for finding past or current events by name; on its own, results are newest first.',
+            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers one year ahead (soonest first), then one year back (newest first) if `count` leaves room.',
           maxLength: 255,
         },
       },

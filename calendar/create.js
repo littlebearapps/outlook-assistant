@@ -28,10 +28,10 @@ const CREATE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the event as sent: check the start and end (ISO 8601), the time zone and the attendee addresses, preview with dryRun: true, then retry.';
 
 /** A create may have gone through before a timeout or a server error. */
-const CREATE_RETRY_NEXT_STEP = `The event may already exist, with its invitations sent: a timeout or server error can come after Microsoft Graph created it, so check list-events (subject filter) before trying again. If it isn't there, call create-event with exactly the same details within ${REUSE_MINUTES} minutes, so Graph can recognise a repeat and not book it twice. A repeat counts towards any session limit.`;
+const CREATE_RETRY_NEXT_STEP = `The event may already exist, with its invitations sent: a timeout or server error can come after Microsoft Graph created it, so check list-events (subject filter, with startAfter and startBefore around the event's date) before trying again. If it isn't there, call create-event with exactly the same details within ${REUSE_MINUTES} minutes, so Graph can recognise a repeat and not book it twice. A repeat counts towards any session limit.`;
 
 const EARLIER_CREATE_NOTE =
-  'An earlier identical create-event call was still running or had no clear outcome, so the event may already exist: check list-events for it first.';
+  'An earlier identical create-event call was still running or had no clear outcome, so the event may already exist: check list-events for it first, with startAfter and startBefore around its date.';
 
 /**
  * Add EARLIER_CREATE_NOTE to a refused retry (the session limit, sign-in or
@@ -65,7 +65,7 @@ function alreadyCreatedResult(subject) {
     content: [
       {
         type: 'text',
-        text: `Event '${subject}' had already been created: Microsoft Graph recognised this as a repeat of an earlier create-event call. No second event was created. The first may have been changed since, so use list-events to check it and get its ID. ${BOOK_ANOTHER}`,
+        text: `Event '${subject}' had already been created: Microsoft Graph recognised this as a repeat of an earlier create-event call. No second event was created. The first may have been changed since, so use list-events (startAfter and startBefore around its date) to check it and get its ID. ${BOOK_ANOTHER}`,
       },
     ],
     _meta: { repeatedCreate: true },

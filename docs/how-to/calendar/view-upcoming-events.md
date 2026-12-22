@@ -16,11 +16,13 @@ Check what's coming up on your calendar, look back at what already happened, or 
 tool: list-events
 ```
 
-With no parameters, this returns your next 10 upcoming events (start time from now onwards), soonest first.
+With no parameters, this covers the next 7 days: up to 10 events, soonest first. A recurring meeting is listed once for each time it happens. An event already under way is included.
+
+Every result says which dates it searched, so an empty answer means "nothing between these two times", not "nothing in your calendar".
 
 ## See More Events
 
-> "Show me my next 30 events"
+> "Show me everything in the next 7 days"
 
 ```
 tool: list-events
@@ -28,7 +30,17 @@ params:
   count: 30
 ```
 
-Maximum is 100 events per request.
+Maximum is 100 events per request. This still covers only the next 7 days. To look further ahead, add dates:
+
+```
+tool: list-events
+params:
+  startAfter: "2026-12-22T00:00:00+11:00"
+  startBefore: "2027-02-01T00:00:00+11:00"
+  count: 30
+```
+
+When there may be more events than were shown, the result says so. Raise `count`, or narrow the dates.
 
 ## Look Back at Past Events
 
@@ -43,9 +55,9 @@ params:
   startBefore: "2026-09-28T00:00:00+10:00"
 ```
 
-`startAfter` matches events starting at or after that time; `startBefore` matches events starting strictly before it.
+The two dates are the window: you get every event that overlaps it, so an event that began before `startAfter` and was still running is included. The window can span at most 1,825 days (just under five years); a longer one is refused before anything is sent.
 
-To see your most recent past events, pass only `startBefore`. The search then looks backwards, so the newest events come first:
+To see your most recent past events, pass only `startBefore`. The search covers the year before that time, with the newest events first:
 
 ```
 tool: list-events
@@ -64,12 +76,29 @@ params:
   subject: "quarterly planning"
 ```
 
-`subject` is a case-insensitive "contains" match (up to 255 characters). On its own it searches your whole calendar, past and future, latest start time first. Combine it with `startAfter`/`startBefore` to narrow the range.
+`subject` is a case-insensitive "contains" match (up to 255 characters). On its own it covers one year ahead, soonest first, then one year back, newest first, until `count` is reached. For the last time a regular meeting happened, look back only:
+
+```
+tool: list-events
+params:
+  subject: "vendor review"
+  startBefore: "2026-12-22T09:00:00+11:00"
+  count: 1
+```
+
+Pass `startAfter` or `startBefore` to look further than a year either way.
 
 ## How the Filters Work
 
-- **No filter**: upcoming events only, exactly as before v3.12.0.
-- **Any filter**: replaces the implicit "from now" bound, so past events are included. Filters are combined (AND).
+| You pass | Dates searched | Order |
+|----------|----------------|-------|
+| Nothing | The next 7 days | Soonest first |
+| `startAfter` and `startBefore` | That window (up to 1,825 days) | Soonest first |
+| `startAfter` only | One year from it | Soonest first |
+| `startBefore` only | The year before it | Newest first |
+| `subject` only | One year ahead, then one year back | Upcoming first, then past from the newest |
+
+- **`subject` with dates**: only events in the window whose subject matches.
 - **Dates need a timezone**: use ISO 8601 with `Z` or a ±hh:mm offset, such as `2026-01-01T00:00:00Z` or `2026-01-01T09:00:00+10:00`. They're converted to UTC before the search. Zone-less (`2026-01-01T09:00:00`) and date-only (`2026-01-01`) values are rejected rather than guessed, as are impossible dates such as 30 February and dates before 1900. `startAfter` must be earlier than `startBefore`.
 - **Invalid arguments fail fast**: the tool returns an error explaining what's wrong before anything is sent to Microsoft Graph.
 
@@ -83,6 +112,7 @@ Each event shows:
 - **Location**: room or place name, or "No location"
 - **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative.
 - **Summary**: the start of the event description
+- **Series**: only on recurring events. It says whether this is one occurrence or a changed occurrence, and gives the series ID
 - **ID**: pass this to `manage-event` to update, decline, cancel or delete the event
 
 ![Event list output showing formatted calendar entries](../../assets/screenshots/view-upcoming-events-01.png)
@@ -92,8 +122,8 @@ Each event shows:
 | Parameter | What it does | Default |
 |-----------|-------------|---------|
 | `count` | Number of events to return (max 100) | 10 |
-| `startAfter` | Only events starting at or after this time (ISO 8601 with `Z` or ±hh:mm) | now, when no filter is given |
-| `startBefore` | Only events starting before this time (ISO 8601 with `Z` or ±hh:mm) | — |
+| `startAfter` | Start of the window (ISO 8601 with `Z` or ±hh:mm) | now, or one year before `startBefore` |
+| `startBefore` | End of the window (ISO 8601 with `Z` or ±hh:mm) | 7 days from now, or one year after `startAfter` |
 | `subject` | Case-insensitive text the subject must contain (max 255 characters) | — |
 
 ## Tips

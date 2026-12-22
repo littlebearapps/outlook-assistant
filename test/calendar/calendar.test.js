@@ -65,7 +65,7 @@ describe('handleListEvents', () => {
 
     const result = await handleListEvents({});
 
-    expect(result.content[0].text).toContain('Found 1 event:');
+    expect(result.content[0].text).toContain('Found 1 event between');
   });
 
   it('should handle empty events', async () => {

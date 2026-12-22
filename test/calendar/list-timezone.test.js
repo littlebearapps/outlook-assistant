@@ -123,7 +123,7 @@ describe('handleListEvents output contract (#118)', () => {
     expect(callGraphAPI).toHaveBeenCalledWith(
       mockAccessToken,
       'GET',
-      'me/events',
+      'me/calendarView',
       null,
       expect.any(Object),
       { Prefer: 'outlook.timezone="UTC"' }

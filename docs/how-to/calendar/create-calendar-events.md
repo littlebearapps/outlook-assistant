@@ -75,7 +75,7 @@ If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every at
 
 ### If a create fails partway
 
-A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, and only call `create-event` again if the event isn't there.
+A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it covers only the next 7 days), and only call `create-event` again if the event isn't there.
 
 If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 
@@ -134,7 +134,7 @@ Times are interpreted using the server's configured timezone (default: `Australi
 
 - Use plain language — your AI assistant will convert your request into the right parameters and times
 - The body field supports plain text — add agendas, links, or preparation notes
-- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find the last occurrence of a meeting you're rescheduling
+- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find a meeting you're rescheduling
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first
 - If `create-event` times out or fails with a server error, the event may already exist: check `list-events` before trying again. See [If a create fails partway](#if-a-create-fails-partway)

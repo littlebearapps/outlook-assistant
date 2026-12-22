@@ -64,7 +64,7 @@ params:
   checkRecipients: true
 ```
 
-This returns mail tips warnings followed by the email preview — review both before approving the send. If the tips would stop a real send (see below), the preview ends with a note saying so.
+This returns mail tips warnings followed by the email preview — review both before approving the send. If a real send would be refused (see below), because of the tips or because the check itself failed, the preview ends with a note saying so.
 
 ## When send-email Refuses to Send
 
@@ -74,6 +74,7 @@ With `checkRecipients: true` (and no `dryRun`), `send-email` refuses to send whe
 - a full mailbox
 - a delivery restriction
 - an external recipient, or a group with external members
+- a recipient that couldn't be checked: Microsoft 365 returned an error for it, or nothing at all
 
 The refusal is an error that lists each flagged recipient and includes the full mail tips. Nothing is sent and the session send limit isn't used. To send anyway once you've seen the warnings, repeat the call with `acknowledgeWarnings: true`:
 
@@ -101,6 +102,7 @@ Custom mail tips and moderation are shown but don't stop the send. When the send
 | **External** | Recipient is outside your organisation — be mindful of sensitive content. |
 | **Max Message Size** | Maximum message size the recipient can receive. |
 | **Group Members** | For distribution groups: total members and how many are external. |
+| **Not Checked** | Microsoft 365 couldn't check this recipient, so nothing is known about it. |
 
 ## Filter Specific Tip Types
 
@@ -123,6 +125,7 @@ Available types: `automaticReplies`, `mailboxFullStatus`, `customMailTip`, `exte
 - **Delivery Restricted** (⚠) — you likely can't send to this address; check with your admin
 - **External** — be mindful of sensitive content; `send-email` with `checkRecipients` asks you to acknowledge it
 - **Moderated** — your email will be delayed until approved
+- **Not Checked** (⚠) — nothing is known about this recipient; confirm the address, or run the check again. `send-email` with `checkRecipients` asks you to acknowledge it
 
 ## Parameter Reference
 

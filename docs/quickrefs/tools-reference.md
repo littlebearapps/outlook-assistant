@@ -174,7 +174,7 @@ All four hints are set explicitly on every tool, and derived from the risk-class
 
 | Control | Config | Default |
 |---------|--------|---------|
-| Pre-send mail tips | `checkRecipients: true` param. Out-of-office, mailbox full, delivery restricted or external recipients refuse the send | Disabled |
+| Pre-send mail tips | `checkRecipients: true` param. Out-of-office, mailbox full, delivery restricted, external or unchecked recipients refuse the send | Disabled |
 | Send despite mail-tip warnings | `acknowledgeWarnings: true` param (with `checkRecipients`) | `false` |
 | Dry-run preview | `dryRun: true` param | Disabled |
 | Session rate limit | `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION` (shared with `draft action=send`) | No limit when unset; `0` blocks |
@@ -196,7 +196,7 @@ Check recipients before sending — detects out-of-office, mailbox full, deliver
 | `totalMemberCount` | Group size (total members) |
 | `externalMemberCount` | How many group members are external |
 
-These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external` or `externalMembers`. Mail tips are Microsoft 365 only; personal accounts return none.
+These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external`, `externalMembers` or `notChecked` (Graph returned an error, or nothing, for that recipient). Mail tips are Microsoft 365 only; personal accounts return none.
 
 ## Output Verbosity
 

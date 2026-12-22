@@ -508,3 +508,87 @@ describe('mail-tips text agrees with the issues (#272)', () => {
     expect(formatted).toContain('ErrorMailTipsFailed');
   });
 });
+
+describe('recipients Graph could not check (#432)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    ensureAuthenticated.mockResolvedValue('test_token');
+  });
+
+  const tipsFor = (recipients, value) => {
+    callGraphAPI.mockResolvedValue({ value });
+    return handleGetMailTips({ recipients });
+  };
+  const notChecked = (result) =>
+    result._meta.issues
+      .filter((issue) => issue.type === 'notChecked')
+      .map((issue) => issue.address);
+  const ok = (address) => ({
+    emailAddress: { address },
+    recipientScope: 'internal',
+  });
+
+  it('lists a recipient Graph returned an error for as an issue', async () => {
+    const result = await tipsFor(
+      ['a@example.com', 'b@example.com'],
+      [
+        ok('a@example.com'),
+        {
+          emailAddress: { address: 'b@example.com' },
+          error: { code: 'ErrorMailTipsFailed' },
+        },
+      ]
+    );
+
+    expect(notChecked(result)).toEqual(['b@example.com']);
+    expect(result.content[0].text).toContain('**Recipients checked**: 1\n');
+    expect(result.content[0].text).toContain('**Not checked**: 1\n');
+  });
+
+  it('lists a recipient missing from the response, spelled as asked', async () => {
+    const result = await tipsFor(
+      ['a@example.com', 'Bob@Example.com'],
+      [ok('a@example.com')]
+    );
+
+    expect(notChecked(result)).toEqual(['Bob@Example.com']);
+    expect(result._meta.warningCount).toBe(1);
+    expect(result.content[0].text).toContain('### ⚠ Bob@Example.com');
+    expect(result.content[0].text).toContain(
+      'Graph returned nothing for this recipient'
+    );
+  });
+
+  it('does not take a second answer for one recipient as another', async () => {
+    const result = await tipsFor(
+      ['a@example.com', 'b@example.com'],
+      [ok('a@example.com'), ok('A@example.com')]
+    );
+
+    expect(notChecked(result)).toEqual(['b@example.com']);
+  });
+
+  it('lists every unmatched recipient when it cannot tell which is missing', async () => {
+    const result = await tipsFor(
+      ['a@example.com', 'alias@example.com', 'c@example.com'],
+      [ok('a@example.com'), ok('primary@example.com')]
+    );
+
+    expect(notChecked(result)).toEqual(['alias@example.com', 'c@example.com']);
+  });
+
+  it('does not count an answer that names no address', async () => {
+    const result = await tipsFor(
+      ['a@example.com'],
+      [{ recipientScope: 'internal' }]
+    );
+
+    expect(notChecked(result)).toEqual(['a@example.com']);
+  });
+
+  it('keeps an empty response (a personal account) free of issues', async () => {
+    const result = await tipsFor(['a@example.com', 'b@example.com'], []);
+
+    expect(result._meta.issues).toEqual([]);
+  });
+});

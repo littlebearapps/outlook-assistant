@@ -40,8 +40,9 @@ const SEND_REFUSED_NEXT_STEP =
 
 /**
  * Mail-tip issues that stop a send until the caller passes
- * `acknowledgeWarnings: true` (#272). Custom tips and moderation are
- * returned with the result but do not block.
+ * `acknowledgeWarnings: true` (#272), including a recipient Graph couldn't
+ * check (#432). Custom tips and moderation are returned with the result but
+ * do not block.
  */
 const BLOCKING_TIP_LABELS = {
   outOfOffice: 'out of office',
@@ -49,6 +50,7 @@ const BLOCKING_TIP_LABELS = {
   deliveryRestricted: 'delivery restricted',
   external: 'external recipient',
   externalMembers: 'group with external members',
+  notChecked: 'could not be checked',
 };
 
 // Only for a check that came back with tips and no warnings (#376): when no
@@ -175,10 +177,15 @@ async function handleSendEmail(args) {
       // In dry-run mode, always include mail tips in the preview
       if (dryRun) {
         const preview = formatDryRunPreview(emailObject);
-        const refusalNote =
-          blocking.length > 0 && !acknowledgeWarnings
-            ? `\n\nNote: a real send would be refused until acknowledgeWarnings: true is passed, because of:\n${formatBlockingIssues(blocking)}`
-            : '';
+        // Both causes a real send refuses for (#432). A failed check is
+        // refused whether or not warnings are acknowledged.
+        let refusalNote = '';
+        if (tipsResult.isError) {
+          refusalNote =
+            '\n\nNote: a real send would be refused because the recipient check failed (see above). Retry the check, or call send-email without checkRecipients to send without it.';
+        } else if (blocking.length > 0 && !acknowledgeWarnings) {
+          refusalNote = `\n\nNote: a real send would be refused until acknowledgeWarnings: true is passed, because of:\n${formatBlockingIssues(blocking)}`;
+        }
         return {
           content: [
             {

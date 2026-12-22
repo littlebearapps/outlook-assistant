@@ -3,11 +3,13 @@
  * Copy the risk-class map (utils/risk-classes.js) into the plugin, which
  * can't load repo code at run time:
  *   - plugins/outlook-assistant/hooks/risk-map.json, read by the hook
- *     (hooks/outlook-gate.js) to classify each call
+ *     (hooks/outlook-gate.js) to classify each call. `text` lists each tool's
+ *     free-text parameters, from its schema: there the server takes 0 and
+ *     false as left out, so the hook does too
  *   - the risk table in the skill's SKILL.md, between the
  *     `<!-- risk-table:start -->` and `<!-- risk-table:end -->` markers
  *
- * Run it after any change to utils/risk-classes.js;
+ * Run it after any change to utils/risk-classes.js or a tool's parameters;
  * test/plugin-hooks.test.js fails while either copy is stale.
  *
  * Usage: node scripts/sync-risk-map.js [--check]
@@ -20,6 +22,8 @@ const {
   RISK_CLASSES,
   TOOL_RISK,
 } = require('../utils/risk-classes');
+const { TOOLS } = require('../tools');
+const { takesFreeText } = require('../utils/schema-coerce');
 
 const root = path.join(__dirname, '..');
 const PLUGIN = path.join(root, 'plugins', 'outlook-assistant');
@@ -37,6 +41,7 @@ const END = '<!-- risk-table:end -->';
 function riskMap() {
   const tools = {};
   for (const [name, entry] of Object.entries(TOOL_RISK)) {
+    const { properties } = TOOLS.find((t) => t.name === name).inputSchema;
     tools[name] = {
       ...(entry.actions
         ? { actions: entry.actions }
@@ -44,11 +49,12 @@ function riskMap() {
       ...(entry.defaultAction && { defaultAction: entry.defaultAction }),
       ...(entry.untrustedContent && { untrustedContent: true }),
       ...(DRY_RUN_ACTIONS[name] && { dryRun: DRY_RUN_ACTIONS[name] }),
+      text: Object.keys(properties).filter((p) => takesFreeText(properties[p])),
     };
   }
   return {
     $comment:
-      'Generated from utils/risk-classes.js by scripts/sync-risk-map.js. Do not edit by hand.',
+      'Generated from utils/risk-classes.js and the tool schemas by scripts/sync-risk-map.js. Do not edit by hand.',
     tools,
   };
 }
@@ -105,7 +111,7 @@ async function main() {
 
   if (check && stale.length) {
     console.error(
-      `Out of sync with utils/risk-classes.js: ${stale.join(', ')}`
+      `Out of sync with utils/risk-classes.js or the tool schemas: ${stale.join(', ')}`
     );
     console.error('Run: node scripts/sync-risk-map.js');
     process.exit(1);

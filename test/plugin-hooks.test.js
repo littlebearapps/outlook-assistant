@@ -11,7 +11,9 @@ const { execFile, spawnSync } = require('child_process');
 const path = require('path');
 const { promisify } = require('util');
 
+const { TOOLS } = require('../tools');
 const { TOOL_RISK, supportsDryRun } = require('../utils/risk-classes');
+const { coerceArgsAgainstSchema } = require('../utils/schema-coerce');
 const {
   UNTRUSTED_NOTE,
   handle,
@@ -1169,6 +1171,75 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ['draft', { action: ' send' }],
   ])('%s %j asks', (tool, input) => {
     expect(decision(pre(tool, input))).toBe('ask');
+  });
+});
+
+// The server drops 0 and false given for free text (utils/schema-coerce.js),
+// so a prompt that shows them names something the call doesn't act on.
+describe('0 and false for free text are left out, as on the server (#299)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  const FREE_TEXT = TOOLS.map(({ name, inputSchema }) => [
+    name,
+    Object.keys(inputSchema.properties).filter((field) =>
+      [0, false].every((value) => {
+        const schema = {
+          properties: { [field]: inputSchema.properties[field] },
+        };
+        return (
+          coerceArgsAgainstSchema({ [field]: value }, schema).args?.[field] ===
+          null
+        );
+      })
+    ),
+  ]);
+
+  test.each(FREE_TEXT)(
+    '%s: the map lists its text parameters',
+    (tool, names) => {
+      expect(tools[tool].text ?? []).toEqual(names);
+      // Dropping these could turn a call into a read, or a send into your own.
+      expect(names).not.toContain('action');
+      expect(names).not.toContain('dryRun');
+      if (['send-email', 'draft'].includes(tool)) {
+        expect(names).not.toContain('sharedMailbox');
+      }
+    }
+  );
+
+  test.each(CALLS)('%s %s: described as if left out', (tool, action) => {
+    const names = Object.fromEntries(FREE_TEXT)[tool];
+    const bases = [{}, Object.fromEntries(names.map((n) => [n, 'deleted']))];
+    for (const level of ['outward', 'all-writes']) {
+      const env = { CLAUDE_PLUGIN_OPTION_CONFIRM_LEVEL: level };
+      for (const base of bases) {
+        for (const name of names) {
+          const { [name]: _dropped, ...rest } = { action, ...base };
+          const without = pre(tool, rest, env);
+          expect(pre(tool, { ...rest, [name]: 0 }, env)).toEqual(without);
+          expect(pre(tool, { ...rest, [name]: false }, env)).toEqual(without);
+        }
+      }
+    }
+  });
+
+  test('the prompt names what the server acts on', () => {
+    expect(
+      reason(
+        pre('folders', { action: 'delete', folderId: 0, folderName: 'Mine' })
+      )
+    ).toMatch(/Deletes the folder «Mine»/);
+    expect(
+      reason(pre('send-email', { to: 'a@x.com', cc: 0, subject: false }))
+    ).toMatch(/ to a@x\.com, subject \(none\)\./);
+    expect(
+      reason(pre('manage-focused-inbox', { action: 'delete', emailAddress: 0 }))
+    ).toMatch(/override for a sender/);
+  });
+
+  test('an action of 0 or false still asks', () => {
+    for (const action of [0, false]) {
+      expect(decision(pre('folders', { action }))).toBe('ask');
+    }
   });
 });
 

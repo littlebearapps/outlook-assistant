@@ -497,6 +497,22 @@ function mailbox(tool, input, as = 'in') {
  * @returns {string}
  */
 function describe(tool, action, input) {
+  // Left unsaid, these would read as sending as yourself. The server refuses
+  // them all, blank and `me` included (`resolveSendMailbox`).
+  const { sharedMailbox } = input;
+  if (
+    SEND_TOOLS.has(tool) &&
+    sharedMailbox !== undefined &&
+    !(typeof sharedMailbox === 'string' && sharedMailbox.includes('@'))
+  ) {
+    const value =
+      typeof sharedMailbox === 'string'
+        ? sharedMailbox.trim()
+        : JSON.stringify(sharedMailbox);
+    return refusal(
+      `sharedMailbox is ${quoted(value, 'blank')}, not a shared mailbox's address`
+    );
+  }
   switch (`${tool}:${action ?? ''}`) {
     case 'send-email:': {
       const to = recipients(input) ?? 'to the recipients given';
@@ -802,16 +818,9 @@ function savedMessages(input) {
  * a time beside `enabled: false`, an unreadable time or a window that doesn't
  * end after it starts is refused. A refusal is stated only when it is
  * certain: "nothing changes" must never be said of a call that goes through.
- * The server also takes 0 or false for a time or message as not given.
  * test/plugin-hook-auto-replies.test.js compares this with the server.
  */
-function describeAutoReplies(args) {
-  const input = Object.fromEntries(
-    Object.entries(args).filter(
-      ([name, value]) =>
-        !(/(DateTime|Message)$/.test(name) && (value === 0 || value === false))
-    )
-  );
+function describeAutoReplies(input) {
   const { startDateTime: start, endDateTime: end } = input;
   const saved = savedMessages(input);
   const alsoSaves = saved.length ? ` It also ${sentenceList(saved)}.` : '';
@@ -914,6 +923,24 @@ function readInput(toolInput) {
 }
 
 /**
+ * The arguments without 0 and false given for free text, which the server
+ * takes as left out (utils/schema-coerce.js): `folderId: 0` must not hide the
+ * `folderName` it deletes. `text` in the map never lists an argument that
+ * decides whether to ask (`action`, `dryRun`), nor `sharedMailbox` on a send
+ * tool, which the server refuses.
+ * @param {object} input
+ * @param {{text?: string[]}} [entry] - the tool's entry in the risk map
+ */
+function withoutFiller(input, entry) {
+  const text = new Set(entry?.text);
+  return Object.fromEntries(
+    Object.entries(input).filter(
+      ([name, value]) => !(text.has(name) && (value === 0 || value === false))
+    )
+  );
+}
+
+/**
  * The hook's output for one PreToolUse call, or null to stay silent.
  * @param {object} payload - hook input (tool_name, tool_input)
  * @param {object} [env]
@@ -925,8 +952,8 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (!tool) return null;
   const level = confirmLevel(env);
   if (level === 'off') return null;
-  const input = readInput(payload.tool_input);
-  if (!input) {
+  const args = readInput(payload.tool_input);
+  if (!args) {
     return ask(
       `the arguments of this ${clean(tool)} call can't be read, so it can't be checked. Review it before allowing.`,
       client
@@ -934,8 +961,9 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   }
 
   const riskMap = loadRiskMap();
-  const riskClass = classify(riskMap, tool, input);
   const entry = riskMap[tool];
+  const input = withoutFiller(args, entry);
+  const riskClass = classify(riskMap, tool, input);
   const action = entry ? effectiveAction(entry, input) : input.action;
   if (riskClass === undefined) {
     const call = action

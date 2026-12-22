@@ -20,6 +20,7 @@ const graph = require('../utils/graph-api');
 const { createRequestHandler } = require('../request-handler');
 const { TOOLS } = require('../tools');
 const { TOOL_RISK } = require('../utils/risk-classes');
+const { takesFreeText } = require('../utils/schema-coerce');
 const { tokenStorage } = require('../auth');
 const { wellKnownFolder } = require('./helpers/well-known-folders');
 const { enableSharedMailbox } = require('./helpers/shared-mailbox');
@@ -789,7 +790,7 @@ describe('null, blank and zero', () => {
     for (const filler of [null, 0, false]) {
       // 0 and false are left out only where text is expected.
       const names = Object.keys(properties).filter(
-        (name) => filler === null || properties[name].type === 'string'
+        (name) => filler === null || takesFreeText(properties[name])
       );
       const fillers = Object.fromEntries(names.map((name) => [name, filler]));
       expect(hookText(tool, { ...fillers, ...args })).toBe(
@@ -797,6 +798,26 @@ describe('null, blank and zero', () => {
       );
     }
   });
+
+  // Read as left out, it would look like sending as yourself.
+  test.each([0, false, true, 5, '', ' ', 'me', 'boss', [TEAM], {}])(
+    'sharedMailbox %j on a send tool is a refusal, never your own mailbox',
+    async (sharedMailbox) => {
+      for (const [tool, args] of [
+        ['send-email', SEND],
+        ['draft', { action: 'send', id: 'm1' }],
+        ['draft', { action: 'delete', id: 'm1' }],
+      ]) {
+        const input = { ...args, sharedMailbox };
+        expect(hookText(tool, input)).toMatch(
+          /The server will refuse this and change nothing: sharedMailbox /
+        );
+        const { result, writes: made } = await serve(tool, input);
+        expect(result.isError).toBe(true);
+        expect(made).toEqual([]);
+      }
+    }
+  );
 
   test('a blank ID the server would send is not replaced by the alias', async () => {
     const args = { action: 'delete', eventId: ' ', id: 'e1' };

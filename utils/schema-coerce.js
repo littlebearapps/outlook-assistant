@@ -83,15 +83,23 @@ function coerceUnion(value, branches, path) {
 }
 
 /**
+ * Whether a field takes free text, blank included: no fixed choices, no
+ * `minLength`. scripts/sync-risk-map.js lists these for the plugin's hook.
+ */
+function takesFreeText(schema) {
+  return (schema.oneOf || [schema]).some(
+    (s) => s.type === 'string' && !s.enum && !s.minLength
+  );
+}
+
+/**
  * Coerce one named field. `false` or 0 for free text is a client's filler for
  * "nothing" (`comment: 0`), never those words, so it becomes null, which the
  * dispatcher drops (#494). A field with fixed choices still refuses it, and
  * so does one that can't be blank (`minLength`).
  */
 function coerceField(value, schema, path) {
-  const isFreeText = (s) => s.type === 'string' && !s.enum && !s.minLength;
-  return (value === false || value === 0) &&
-    (schema.oneOf || [schema]).some(isFreeText)
+  return (value === false || value === 0) && takesFreeText(schema)
     ? null
     : coerceValue(value, schema, path);
 }
@@ -340,5 +348,6 @@ module.exports = {
   coerceValue,
   CoercionError,
   describeType,
+  takesFreeText,
   truncate,
 };

@@ -89,7 +89,7 @@ utils/
 
 scripts/
   ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
-  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json and the skill's risk table (--check)
+  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters) and the skill's risk table (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
   ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)
   ├── docker-smoke.js     # CI smoke test for the Docker image: initialize + tools/list over stdio, checks name, version and tool count (no deps)
@@ -113,7 +113,7 @@ plugins/outlook-assistant/
   │   ├── hooks.json              # Claude Code: PreToolUse + PostToolUse on the plugin's MCP tools
   │   ├── hooks-cursor.json       # Cursor: beforeMCPExecution (failClosed) + postToolUse, runs the gate with `cursor`
   │   ├── outlook-gate.js         # The hook: asks before outward/destructive/persistent calls, untrusted-content note
-  │   └── risk-map.json           # Generated from utils/risk-classes.js (scripts/sync-risk-map.js)
+  │   └── risk-map.json           # Generated from utils/risk-classes.js and the tool schemas (scripts/sync-risk-map.js)
   └── skills/using-outlook-assistant/
       ├── SKILL.md                # Hard rules first; generated risk table and metadata.version
       └── references/             # One file per surface (sending, calendar, rules and settings, search, ...)

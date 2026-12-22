@@ -707,7 +707,7 @@ describe('reasons', () => {
     'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting).';
   const REFUSED = 'The server will refuse this and change nothing:';
   const MAYBE =
-    ' The server refuses it if the end turns out not to be after the start in its time zone.';
+    ' The server refuses the call if the end turns out not to be after the start in its time zone.';
   const START = '2026-03-10T09:00';
   const END = '2026-03-15T17:00';
   test.each([
@@ -772,7 +772,27 @@ describe('reasons', () => {
     [
       'a message only',
       { externalReplyMessage: 'Away', externalAudience: 'all' },
+      'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version. It saves a new external reply message.',
+    ],
+    [
+      'an audience only',
+      { externalAudience: 'all' },
       'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version.',
+    ],
+    [
+      'no end and a new message',
+      { enabled: true, internalReplyMessage: 'Away' },
+      `${NO_END} It also saves a new internal reply message.`,
+    ],
+    [
+      'a window and two messages',
+      {
+        startDateTime: START,
+        endDateTime: END,
+        internalReplyMessage: 'Away',
+        externalReplyMessage: '',
+      },
+      `${WINDOW} It also saves a new internal reply message and clears the external reply message.`,
     ],
     [
       'off and blank times',

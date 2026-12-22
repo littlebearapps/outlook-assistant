@@ -81,7 +81,9 @@ function hookReason(args) {
 function hookOutcome(args) {
   const text = hookReason(args);
   if (text.includes('will refuse this and change nothing')) return 'refused';
-  if (text.includes('The server refuses it if')) return 'scheduled or refused';
+  if (text.includes('The server refuses the call if')) {
+    return 'scheduled or refused';
+  }
   if (text.includes('Turns off')) return 'off';
   if (text.includes('until switched off')) return 'on now';
   if (text.includes('in that time')) return 'scheduled';
@@ -151,25 +153,32 @@ async function serverPatch(args) {
   return patch ? patch[3].automaticRepliesSetting : null;
 }
 
-/** What the hook must say a switch-off saves, from the PATCH. */
-function savedWhileOff(patch) {
-  const saved = [];
-  for (const who of ['internal', 'external']) {
-    const message = patch[`${who}ReplyMessage`];
-    if (message) saved.push(`saves a new ${who} reply message`);
-    else if (message !== undefined) {
-      saved.push(`clears the ${who} reply message`);
-    }
+/** What the hook must say about each message, from the PATCH. */
+function savedMessages(patch) {
+  return ['internal', 'external']
+    .filter((who) => patch[`${who}ReplyMessage`] !== undefined)
+    .map((who) =>
+      patch[`${who}ReplyMessage`]
+        ? `saves a new ${who} reply message`
+        : `clears the ${who} reply message`
+    );
+}
+
+/** What the hook must say about the audience, from the PATCH. */
+function savedAudience({ status, externalAudience }) {
+  if (status !== 'disabled') {
+    return [
+      `external senders: ${externalAudience || 'the current external setting'}`,
+    ];
   }
-  if (patch.externalAudience) {
-    saved.push(`sets external senders to ${patch.externalAudience}`);
-  }
-  return saved;
+  return externalAudience
+    ? [`sets external senders to ${externalAudience}`]
+    : [];
 }
 
 test('the hook names the messages and audience the server saves', async () => {
   const wrong = [];
-  let switchedOff = 0;
+  const accepted = {};
   for (const enabled of ENABLED) {
     for (const times of [{}, WINDOW]) {
       for (const internalReplyMessage of MESSAGES) {
@@ -186,21 +195,17 @@ test('the hook names the messages and audience the server saves', async () => {
             const patch = await serverPatch(args);
             if (!patch) continue;
             const text = hookReason(args);
-            let agrees;
-            if (patch.status === 'disabled') {
-              switchedOff += 1;
-              const said =
-                text.match(
-                  /(saves a new|clears the) \w+ reply message|sets external senders to \w+/g
-                ) || [];
-              agrees =
-                said.join() === savedWhileOff(patch).join() &&
-                text.includes('It also') === said.length > 0;
-            } else {
-              const audience =
-                patch.externalAudience || 'the current external setting';
-              agrees = text.includes(`(external senders: ${audience})`);
-            }
+            const messages =
+              text.match(/(saves a new|clears the) \w+ reply message/g) || [];
+            const audience =
+              text.match(
+                /sets external senders to \w+|external senders: [\w ]+/g
+              ) || [];
+            const agrees =
+              messages.join() === savedMessages(patch).join() &&
+              audience.join() === savedAudience(patch).join();
+            const status = patch.status || 'unchanged';
+            accepted[status] = (accepted[status] || 0) + 1;
             if (!agrees) wrong.push({ args, patch, text });
           }
         }
@@ -208,8 +213,15 @@ test('the hook names the messages and audience the server saves', async () => {
     }
   }
   expect(wrong).toEqual([]);
-  // false and 'false', with no times: every message and audience.
-  expect(switchedOff).toBe(2 * 4 * 4 * 5);
+  // Every message and audience, for each `enabled` that gives the status;
+  // unchanged leaves out the 2 calls with nothing to save, for each of 2.
+  const all = 4 * 4 * 5;
+  expect(accepted).toEqual({
+    disabled: 2 * all,
+    alwaysEnabled: 2 * all,
+    scheduled: 4 * all,
+    unchanged: 2 * (all - 2),
+  });
 });
 
 // The clocks go forward at 2 am, so 02:30 is read as 03:30: the later clock

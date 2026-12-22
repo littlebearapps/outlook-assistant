@@ -338,7 +338,7 @@ describe('send-email without warnings', () => {
       content: [
         {
           type: 'text',
-          text: `Email sent successfully!\n\nSubject: ${BASE_ARGS.subject}\nRecipients: 1\nMessage Length: ${BASE_ARGS.body.length} characters`,
+          text: `Email sent successfully!\n\nSubject: ${BASE_ARGS.subject}\nRecipients: 1\nBody Format: text (guessed; bodyFormat sets it)\nMessage Length: ${BASE_ARGS.body.length} characters`,
         },
       ],
     });

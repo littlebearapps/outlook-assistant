@@ -88,7 +88,7 @@ beforeEach(() => {
   callGraphAPI.mockImplementation((_token, _method, url) =>
     Promise.resolve(/messages\/m1$/.test(url) ? EMAIL : { value: [EMAIL] })
   );
-  callGraphAPIRaw.mockResolvedValue(MIME);
+  callGraphAPIRaw.mockResolvedValue(Buffer.from(MIME));
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-export-formats-'));
   outputDir = path.join(scratch, 'new', 'dir');
 });

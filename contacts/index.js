@@ -10,6 +10,7 @@ const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
+const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
 const {
   failureDetails,
@@ -234,7 +235,14 @@ async function handleListContacts(args) {
     // states no total.
     const pastTheEnd = contacts.length === 0 && skip > 0;
     const totalAvailable = pastTheEnd ? undefined : response['@odata.count'];
-    const hasMore = Boolean(response['@odata.nextLink']);
+    // The total settles it. Without one, a next-page link only means there
+    // may be more: Graph sends it from any full page, even the last (#486).
+    const reached = skip + contacts.length;
+    const totalKnown =
+      typeof totalAvailable === 'number' && totalAvailable >= reached;
+    const hasMore = totalKnown
+      ? reached < totalAvailable
+      : Boolean(response['@odata.nextLink']);
 
     // A folder ID alone means nothing to the user: name it (#412).
     if (folder && !folderLabel) {
@@ -257,16 +265,13 @@ async function handleListContacts(args) {
     // F-22: surface pagination cue when more results exist so callers
     // know to ask for the next page instead of assuming "Total: 50"
     // is the entire address book.
-    if (
-      hasMore ||
-      (totalAvailable && contacts.length + skip < totalAvailable)
-    ) {
+    if (hasMore) {
       const raise =
         count < MAX_LIST_COUNT
           ? ` (or \`count\` to raise the page size up to ${MAX_LIST_COUNT})`
           : '';
       output.push(
-        `**More available**: pass \`skip: ${skip + contacts.length}\` to fetch the next page${raise}.`
+        `**${totalKnown ? 'More available' : 'There may be more'}**: pass \`skip: ${reached}\` to fetch the next page${raise}.`
       );
     }
     if (contacts.length === 0) {
@@ -404,7 +409,9 @@ function isFilterRefusal(error) {
 
 /**
  * Search with Graph's filter.
- * @returns {Promise<{matches: object[], hasMore: boolean}|null>} null when
+ * @returns {Promise<{matches: object[], hasMore: boolean, moreSeen: boolean}|null>}
+ *   moreSeen: a match past `count` was read, not only a next-page link, which
+ *   Graph also sends when nothing is left (#486). null when
  *   Graph can't or won't filter for this query, or found nothing: the name
  *   filter doesn't look at addresses, and the address filter isn't reliable
  *   on personal accounts, so neither can say a contact doesn't exist
@@ -432,47 +439,60 @@ async function filterContacts(accessToken, query, fields, count) {
     found = found.filter((c) => someAddress(c, (address) => address === q));
   }
   if (found.length === 0) return null;
+  const moreSeen = found.length > count;
   return {
     matches: found.slice(0, count),
-    hasMore: found.length > count || Boolean(response['@odata.nextLink']),
+    hasMore: moreSeen || Boolean(response['@odata.nextLink']),
+    moreSeen,
   };
 }
 
 /**
  * Match contacts by name or address locally, in name order, reading every
  * page up to CONTACT_SCAN_LIMIT (#445). A page that fails throws: what was
- * read before it can't say whether the contact exists.
+ * read before it can't say whether the contact exists. One contact more than
+ * the limit is asked for, and dropped: it is what proves some went unchecked
+ * (#486).
  * @returns {Promise<{matches: object[], scanned: number, truncated: boolean}>}
  */
 async function scanContacts(accessToken, query, fields) {
-  const { value, hasMore } = await callGraphAPIPaginated(
+  const response = await callGraphAPIPaginated(
     accessToken,
     'GET',
     'me/contacts',
-    { $select: fields.join(','), $top: 100, $orderby: 'displayName' },
-    CONTACT_SCAN_LIMIT
+    {
+      $select: fields.join(','),
+      $top: pageSizePastLimit(CONTACT_SCAN_LIMIT, 100),
+      $orderby: 'displayName',
+    },
+    CONTACT_SCAN_LIMIT + 1
   );
+  const value = response.value.slice(0, CONTACT_SCAN_LIMIT);
+  const truncated =
+    response.hasMore || response.value.length > CONTACT_SCAN_LIMIT;
   const q = query.toLowerCase();
   const matches = value.filter(
     (c) =>
       c.displayName?.toLowerCase().includes(q) ||
       someAddress(c, (address) => address.includes(q))
   );
-  return { matches, scanned: value.length, truncated: hasMore };
+  return { matches, scanned: value.length, truncated };
 }
 
 /** The "Found" lines of a filtered search, which found something. */
-function describeFiltered({ matches, hasMore }, query, count) {
+function describeFiltered({ matches, hasMore, moreSeen }, query, count) {
   const shown = matches.length;
   const advice =
     count < MAX_SEARCH_COUNT
       ? `Raise \`count\` (up to ${MAX_SEARCH_COUNT}) or use`
       : 'Use';
-  const lines = [
-    hasMore
-      ? `**Found**: more than ${shown} (showing the first ${shown}). ${advice} a more specific \`query\` to see the others.`
-      : `**Found**: ${shown}`,
-  ];
+  let foundLine = `**Found**: ${shown}`;
+  if (moreSeen) {
+    foundLine = `**Found**: more than ${shown} (showing the first ${shown}). ${advice} a more specific \`query\` to see the others.`;
+  } else if (hasMore) {
+    foundLine = `**Found**: ${shown}, and there may be more. ${advice} a more specific \`query\` to see any others.`;
+  }
+  const lines = [foundLine];
   if (!FULL_ADDRESS.test(query)) {
     lines.push(
       '**Note**: matched by name only. To search email addresses, pass a whole address, or part of one with its `@` (e.g. `@example.com`).'
@@ -756,7 +776,7 @@ async function handleUpdateContact(args) {
   if (updatedFields.length === 0) {
     return toolError('Nothing to update: no contact field was given.', {
       nextStep:
-        'Pass at least one of displayName, firstName, lastName, email, emails, mobilePhone, companyName, jobTitle or notes.',
+        'Pass at least one of displayName, firstName, lastName, email, emails, mobilePhone, companyName, jobTitle or notes. To clear firstName, lastName, mobilePhone, companyName, jobTitle or notes, pass `""`; to clear `emails`, pass `[]`. null counts as left out.',
     });
   }
 
@@ -937,7 +957,7 @@ const contactsTools = [
   {
     name: 'manage-contact',
     description:
-      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id`. action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
+      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id` (null leaves a field as it is; fields that can be cleared say how). action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
     ...toolMetadata('manage-contact', 'Contacts'),
     inputSchema: {
       type: 'object',
@@ -958,8 +978,9 @@ const contactsTools = [
         // list params
         count: {
           type: 'number',
+          minimum: 0,
           description:
-            'Number of results (action=list default: 50, action=search default: 25)',
+            'Number of results (action=list default: 50, max: 100; action=search default: 25, max: 50)',
         },
         skip: {
           type: 'integer',
@@ -1001,12 +1022,12 @@ const contactsTools = [
         firstName: {
           type: 'string',
           description:
-            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName.',
+            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName. On update, "" clears it.',
         },
         lastName: {
           type: 'string',
           description:
-            'Surname (action=create/update). Maps to Graph `surname`.',
+            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it.',
         },
         email: {
           type: 'string',
@@ -1016,23 +1037,27 @@ const contactsTools = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Multiple email addresses (action=create/update). First entry is primary.',
+            'Multiple email addresses (action=create/update). First entry is primary. On update, [] clears them.',
         },
         mobilePhone: {
           type: 'string',
-          description: 'Mobile phone number (action=create/update)',
+          description:
+            'Mobile phone number (action=create/update). On update, "" clears it.',
         },
         companyName: {
           type: 'string',
-          description: 'Company name (action=create/update)',
+          description:
+            'Company name (action=create/update). On update, "" clears it.',
         },
         jobTitle: {
           type: 'string',
-          description: 'Job title (action=create/update)',
+          description:
+            'Job title (action=create/update). On update, "" clears it.',
         },
         notes: {
           type: 'string',
-          description: 'Personal notes (action=create/update)',
+          description:
+            'Personal notes (action=create/update). On update, "" clears it.',
         },
         dryRun: {
           type: 'boolean',
@@ -1073,7 +1098,7 @@ const contactsTools = [
   {
     name: 'search-people',
     description:
-      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns people objects with `displayName`, `emailAddresses`, `companyName`, `jobTitle`, and relevance metadata, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
+      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns the name, type, email address, position, department and phone of each person, most relevant first, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
     ...toolMetadata('search-people', 'People Search'),
     inputSchema: {
       type: 'object',
@@ -1084,6 +1109,7 @@ const contactsTools = [
         },
         count: {
           type: 'number',
+          minimum: 0,
           description: 'Maximum results to return (default: 25, max: 50)',
         },
       },

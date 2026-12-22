@@ -164,9 +164,14 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, mayHaveGap?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
+ *   moreSeen: an email past those shown was read, so more certainly exist.
+ *   Without it `hasMore` rests on a next-page link, which Graph also sends
+ *   when nothing is left (#486), so the footer says only that there may be;
+ *   mayHaveGap: the list joins two reads with unread mail between them, so
+ *   paging back from the oldest date shown would skip it (#435);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
  *   inUse: narrowing filters already applied, left out of the advice (#368)
@@ -177,7 +182,14 @@ function formatEmailList(
   folder,
   verbosity = VERBOSITY.STANDARD,
   meta = {},
-  { countAtMax = false, readCapped = false, sentItems = false, inUse = {} } = {}
+  {
+    countAtMax = false,
+    readCapped = false,
+    moreSeen = false,
+    mayHaveGap = false,
+    sentItems = false,
+    inUse = {},
+  } = {}
 ) {
   if (!emails || emails.length === 0) {
     return `No emails found in ${folder}.`;
@@ -215,11 +227,19 @@ function formatEmailList(
   output += emails.map((email, i) => formatFn(email, i + 1)).join('\n\n');
 
   // Add metadata footer
+  const more = moreSeen
+    ? 'More emails available.'
+    : 'There may be more emails.';
+  const them = moreSeen ? 'them' : 'any';
+  const rest = moreSeen ? 'the rest' : 'any others';
+  const older = mayHaveGap
+    ? ''
+    : 'for older mail, set `receivedBefore` to the oldest date shown';
   // There is no page cursor yet (#286): say what reaches the rest today.
   // A raw `searchExpression` takes no date window, so pointing at
   // `receivedAfter`/`receivedBefore` there would change nothing. (#329)
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
-    output += `\n\n---\n_More emails available. To see them, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
     // A `query` answered by `$search` already reads past the window it was
     // given, so another `receivedBefore` would re-read the same messages.
@@ -228,13 +248,17 @@ function formatEmailList(
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)
-    output += `\n\n---\n_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+    output += `\n\n---\n_${more} Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  } else if (meta.hasMore && meta.searchMetadata?.unsorted) {
+    // The same for a `to` filter Graph accepted: it is sent without a sort,
+    // so nothing was refused, but the page is still Graph's choice. (#435)
+    output += `\n\n---\n_${more} A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && readCapped) {
     output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {
-    output += `\n\n---\n_More emails available. \`count\` is already at its maximum of 50, so narrow the search to see them: for older mail, set \`receivedBefore\` to the oldest date shown, or add ${narrowBy}._`;
+    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${older ? `${older}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore) {
-    output += `\n\n---\n_More emails available. To see them, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\` (for older mail, set \`receivedBefore\` to the oldest date shown)._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\`${older ? ` (${older})` : ''}._`;
   }
 
   return output;
@@ -275,7 +299,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
   }
 
   if (meta.hasMore) {
-    output += `\n\n---\n_More emails available._`;
+    output += `\n\n---\n_There may be more emails._`;
   }
 
   return output;
@@ -421,7 +445,8 @@ function formatEmailsAsCSV(emails) {
 /**
  * Formats email headers for legal/forensic use
  * @param {Array} headers - Array of header objects
- * @param {boolean} includeAll - Include all headers (not just important ones)
+ * @param {boolean} includeAll - Every header with its whole value, for a
+ *   file (#491); otherwise the important ones, values cut at 60 characters
  * @returns {string} - Formatted headers section
  */
 function formatEmailHeaders(headers, includeAll = false) {
@@ -456,8 +481,13 @@ function formatEmailHeaders(headers, includeAll = false) {
   output += '| Header | Value |\n|--------|-------|\n';
 
   filteredHeaders.forEach((h) => {
-    const value = truncateText(h.value, 60);
-    output += `| ${h.name} | \`${value}\` |\n`;
+    const value = oneLine(h.value);
+    // A `|` ends the cell even inside a code span, unless it is escaped.
+    const cells = [
+      oneLine(h.name),
+      codeSpan(includeAll ? value : truncateText(value, 60)),
+    ].map((cell) => cell.replace(/\|/g, '\\|'));
+    output += `| ${cells.join(' | ')} |\n`;
   });
 
   return output;
@@ -551,7 +581,45 @@ function truncateText(text, maxLength) {
   return `${text.substring(0, maxLength - 3)}...`;
 }
 
+/**
+ * Text from someone else (a header, an attachment's name) on one line: line
+ * breaks and other control characters become a space.
+ * @param {string} text
+ * @returns {string}
+ */
+function oneLine(text) {
+  return (
+    String(text ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ')
+      .trim()
+  );
+}
+
+/**
+ * A Markdown code span that `text` can't close or run out of: one line, in
+ * more backticks than it has in a row itself.
+ * @param {string} text
+ * @returns {string}
+ */
+function codeSpan(text) {
+  const line = oneLine(text);
+  const runs = (line.match(/`+/g) || []).map((run) => run.length);
+  const fence = '`'.repeat(Math.max(0, ...runs) + 1);
+  // A backtick at either end needs a space, which Markdown doesn't show.
+  const pad = /^`|`$/.test(line) ? ' ' : '';
+  return `${fence}${pad}${line}${pad}${fence}`;
+}
+
 const HTML_ENTITIES = {
+  // The names HTML also takes in capitals (#421)
+  AMP: '&',
+  LT: '<',
+  GT: '>',
+  QUOT: '"',
+  COPY: '\u00A9',
+  REG: '\u00AE',
+  TRADE: '\u2122',
   // A no-break space, so `layoutText` can tell an `&nbsp;` line from an
   // empty one; it shows as a plain space.
   nbsp: '\u00A0',
@@ -673,11 +741,20 @@ Object.assign(HTML_ENTITIES, {
 });
 /**
  * A named reference (a bounded name, looked up in HTML_ENTITIES) or a decimal
- * or hex numeric one. Each match starts at an `&` and reads a bounded run,
- * so the replace stays linear.
+ * or hex numeric one, with or without its semicolon. Each match starts at an
+ * `&`, takes one run of characters and never gives any back, so the replace
+ * stays linear.
  */
 const HTML_ENTITY_RE =
-  /&(?:([a-zA-Z][a-zA-Z0-9]{1,31})|#(?:[xX]([0-9a-fA-F]{1,6})|(\d{1,7})));/g;
+  /&(?:([a-zA-Z][a-zA-Z0-9]{1,31})|#(?:[xX]([0-9a-fA-F]+)|(\d+)))(;?)/g;
+
+/**
+ * Whether HTML reads a name without its semicolon (#421): the Latin-1 ones,
+ * from the first HTML versions, and never `&apos`.
+ */
+function semicolonOptional(name) {
+  return name !== 'apos' && HTML_ENTITIES[name] <= '\u00FF';
+}
 
 /**
  * What HTML makes of the numeric references &#128; to &#159;: the
@@ -870,23 +947,34 @@ function removeHiddenMarkup(html) {
 }
 
 /**
- * One entity, decoded (#414, fifth live pass P2): a named one in
- * HTML_ENTITIES, or any numeric reference to a character text can hold,
- * astral emoji (`&#127945;`) included, and &#128;–&#159; as windows-1252.
- * Left as text: unknown names, NUL, the C0 and C1 controls other than tab,
- * line feed and carriage return (the layout marks are C0 controls, so a
- * reference can't fake one), surrogates and anything past U+10FFFF.
+ * One entity, decoded as a browser shows it (#414, fifth live pass P2; #421):
+ * - a name in HTML_ENTITIES; any other stays as text. Without its semicolon
+ *   it is read only where HTML would in an attribute too, not before `=`, a
+ *   letter or a digit, so an address in the text keeps `&copy=2`. (In text a
+ *   browser reads even that as ©.)
+ * - a number, astral emoji (`&#127945;`) included, and &#128;–&#159; as
+ *   windows-1252. U+FFFD for NUL, surrogates and anything past U+10FFFF.
+ *   Nothing for a control character other than white space: it shows as
+ *   nothing, and the layout marks are controls, so a reference can't fake one.
  */
-function decodeEntity(entity, name, hex, dec) {
+function decodeEntity(entity, name, hex, dec, semicolon, offset, text) {
   if (name) {
-    return Object.hasOwn(HTML_ENTITIES, name) ? HTML_ENTITIES[name] : entity;
+    if (!Object.hasOwn(HTML_ENTITIES, name)) return entity;
+    // The name ran as far as letters and digits go
+    const read =
+      semicolon ||
+      (semicolonOptional(name) && text[offset + entity.length] !== '=');
+    return read ? HTML_ENTITIES[name] : entity;
   }
   let cp = hex ? parseInt(hex, 16) : Number(dec);
   if (cp >= 0x80 && cp <= 0x9f) cp = WINDOWS_1252[cp - 0x80];
-  if (!cp || cp > 0x10ffff) return entity;
-  if (cp >= 0xd800 && cp <= 0xdfff) return entity;
+  if (cp === null) return '';
+  if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return '\uFFFD';
+  }
+  if (cp === 0x0c) return ' '; // a form feed is white space in HTML
   const control = cp < 0x20 || cp === 0x7f;
-  if (control && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return entity;
+  if (control && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return '';
   return String.fromCodePoint(cp);
 }
 
@@ -962,7 +1050,7 @@ const MARK = {
   LIST_CLOSE: '\u0080',
 };
 // The marks are control characters on purpose: never tab, line feed or
-// carriage return, and C0 references stay as text (decodeEntity).
+// carriage return, and a reference to one is dropped (decodeEntity).
 // eslint-disable-next-line no-control-regex
 const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u001F\u007F\u0080]/g;
 // eslint-disable-next-line no-control-regex
@@ -1689,6 +1777,8 @@ module.exports = {
   formatEmailAddress,
   formatRecipients,
   truncateText,
+  oneLine,
+  codeSpan,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

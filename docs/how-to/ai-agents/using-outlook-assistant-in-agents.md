@@ -19,10 +19,10 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Mark read/unread, flag | `update-email` | `action`, `id` or `ids` |
 | List/download attachments | `attachments` | `messageId`, `action` |
 | Export emails to files | `export` | `target`, `format`, `outputDir` |
-| List upcoming calendar events | `list-events` | `count` |
-| Find past or named events | `list-events` | `startAfter`, `startBefore` (ISO 8601 with `Z` or ±hh:mm), `subject` |
+| List the next 7 days of calendar events | `list-events` | `count` |
+| Find events by date or name | `list-events` | `startAfter`, `startBefore` (ISO 8601 with `Z` or ±hh:mm), `subject` |
 | Create calendar event | `create-event` | `subject`, `start`, `end` |
-| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId` |
+| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId`, `scope: "series"` for a whole recurring series |
 | Manage mail folders | `folders` | `action` |
 | Manage inbox rules | `manage-rules` | `action` |
 | Find people | `search-people` | `query` |
@@ -129,12 +129,15 @@ Common error patterns:
 | `File already exists: …` or `Refusing to write to …` (`export`, `attachments`) | The file exists and `overwrite` wasn't passed, or the path is relative or outside the allowed folders (temp, `~/Downloads`, `~/Documents`, `OUTLOOK_EXPORT_DIR`) | Nothing was written. Pick a new name or allowed folder; pass `overwrite: true` only if the user asked to replace that file |
 | `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
 | `Outlook Assistant is in read-only mode (OUTLOOK_READ_ONLY)` | The server is in read-only mode | Inform the user; don't retry or try another tool |
-| `Invalid startAfter` / `Invalid startBefore` (`list-events`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
+| `Invalid arguments for tool '…'` followed by a field name, such as `attendees[1].email` | That argument has the wrong type, an unknown field, or a value out of range | Correct the named field and call again; nothing reached Graph |
+| `startAfter: expected an ISO 8601 date-time …` (`list-events`, also `startBefore`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
 | `` `receivedAfter` is not a valid date `` (`search-emails`, `export` `searchQuery`) | Not an ISO 8601 date or date-time, or a day that doesn't exist (`2026-02-30`) | Resend as `2026-02-28`, `2026-02-28T09:30:00Z` or `2026-02-28T09:30:00+10:00`; nothing reached Graph |
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
 | `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |
+
+Passing `null` for an argument is the same as leaving it out. To clear a list that supports it, such as `attendees` or `categories` on `manage-event` update or `emails` on `manage-contact` update, pass `[]`. To clear a contact's `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`.
 
 ## Common Agent Workflows
 

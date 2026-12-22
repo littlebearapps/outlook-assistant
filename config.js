@@ -230,7 +230,7 @@ module.exports = {
 
   // Calendar constants
   CALENDAR_SELECT_FIELDS:
-    'id,subject,bodyPreview,start,end,location,organizer,attendees,isAllDay,isCancelled',
+    'id,subject,bodyPreview,start,end,location,organizer,attendees,isAllDay,isCancelled,type,seriesMasterId',
 
   // Email field presets (use getEmailFields() for dynamic selection)
   FIELD_PRESETS,

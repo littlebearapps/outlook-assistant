@@ -53,6 +53,11 @@ let warnSpy;
 beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.OUTLOOK_DEBUG;
+  // These tests share one device code; a real one is never issued twice, and
+  // one the saved session came from counts as used (#427).
+  fs.rmSync(path.join(TEST_HOME, '.outlook-assistant-tokens.json'), {
+    force: true,
+  });
   errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
   warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 });

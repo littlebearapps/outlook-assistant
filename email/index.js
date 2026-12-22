@@ -22,11 +22,16 @@ const {
   handleGetConversation,
   handleExportConversation,
 } = require('./conversations');
+const { withCount } = require('./count');
 const { handleGetMailTips } = require('./mail-tips');
 const handleDraft = require('./draft');
 
 // Import flag handlers from advanced module
 const { handleSetMessageFlag, handleClearMessageFlag } = require('../advanced');
+const {
+  BODY_FORMATS,
+  BODY_FORMAT_DESCRIPTION,
+} = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
@@ -124,10 +129,14 @@ const emailTools = [
           type: 'boolean',
           description: 'Search across all mail folders',
         },
+        // No `minimum` or `maximum`: a client that checks schemas would refuse
+        // the call. count.js cuts a higher number to 50 and refuses less than
+        // 1 for a list or search; a delta sync, conversation or
+        // internetMessageId lookup ignores `count`, filler 0 included. (#437)
         count: {
           type: 'number',
           description:
-            'Number of results (list default: 25, search default: 10, max: 50). There is no page cursor: when the result says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
         },
         outputVerbosity: {
           type: 'string',
@@ -171,8 +180,12 @@ const emailTools = [
         return handleGetConversation(args);
       }
       if (args.groupByConversation) {
-        return handleListConversations(args);
+        // 0 has always meant the default here.
+        const grouped = { ...args, count: args.count || undefined };
+        return withCount(handleListConversations, grouped, ['count']);
       }
+      // `maxResults` sizes delta pages; here it is another name for `count`.
+      const countNames = ['count', 'maxResults'];
       // If any search params provided, use search handler
       if (
         args.query ||
@@ -187,10 +200,10 @@ const emailTools = [
         args.receivedBefore ||
         args.searchAllFolders
       ) {
-        return handleSearchEmails(args);
+        return withCount(handleSearchEmails, args, countNames);
       }
       // Default: list mode
-      return handleListEmails(args);
+      return withCount(handleListEmails, args, countNames);
     },
   },
   {
@@ -260,7 +273,7 @@ const emailTools = [
   {
     name: 'send-email',
     description:
-      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Recipients: comma-separated string or array. `sharedMailbox` sends as a shared mailbox, with the same checks.',
+      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Recipients: comma-separated string. `sharedMailbox` sends as a shared mailbox, with the same checks.',
     ...toolMetadata('send-email', 'Send Email'),
     inputSchema: {
       type: 'object',
@@ -284,6 +297,11 @@ const emailTools = [
         body: {
           type: 'string',
           description: 'Email body (plain text or HTML)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: BODY_FORMAT_DESCRIPTION,
         },
         importance: {
           type: 'string',
@@ -312,6 +330,9 @@ const emailTools = [
         },
         sharedMailbox: {
           type: 'string',
+          // Not blank, 0 or false: a call that names a shared mailbox must never
+          // go out as the signed-in user (#422).
+          minLength: 1,
           description:
             'Email address of a shared mailbox to send as (default: the signed-in account). The mail goes out from that address, and its sent copy is saved in that mailbox\'s Sent Items; saveToSentItems: false skips that, unless an Exchange admin setting keeps a copy anyway. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=send (otherwise the call is refused with setup guidance) and Exchange permissions on the mailbox: Full Access, plus "Send As" (the shared address is the sender) or "Send on Behalf" ("you on behalf of" it). Without them, Graph answers 403 and the email is not sent. When OUTLOOK_SEND_AS_MAILBOXES is set, only a mailbox on that list is accepted.',
         },
@@ -368,6 +389,11 @@ const emailTools = [
           type: 'string',
           description: 'Email body (plain text or HTML)',
         },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Refused when there is no text for it to apply to.`,
+        },
         importance: {
           type: 'string',
           enum: ['normal', 'high', 'low'],
@@ -376,7 +402,7 @@ const emailTools = [
         comment: {
           type: 'string',
           description:
-            'Comment text for reply/forward (prepended to original message). Cannot combine with body.',
+            'Comment for reply/forward, plain text or HTML (prepended to original message). Cannot combine with body.',
         },
         dryRun: {
           type: 'boolean',
@@ -390,6 +416,9 @@ const emailTools = [
         },
         sharedMailbox: {
           type: 'string',
+          // Not blank, 0 or false: a call that names a shared mailbox must never
+          // go out as the signed-in user (#422).
+          minLength: 1,
           description:
             'Email address of a shared mailbox to draft in and send as (default: the signed-in account). Drafts are created in, updated in, sent from and deleted from that mailbox\'s Drafts; reply/reply-all/forward take a message id from that mailbox. Pass it on every call for those ids. `update` with it also sets From to that mailbox. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=send (otherwise the call is refused with setup guidance) and Exchange permissions on the mailbox: Full Access, plus "Send As" (the shared address is the sender) or "Send on Behalf" ("you on behalf of" it). Without them, Graph answers 403. When OUTLOOK_SEND_AS_MAILBOXES is set, only a mailbox on that list is accepted.',
         },
@@ -496,7 +525,7 @@ const emailTools = [
   {
     name: 'attachments',
     description:
-      'Inspect or retrieve email attachments. action=`list` (default) returns metadata for all attachments on `messageId` (id, name, contentType, size, isInline) — read-only. action=`view` returns inline content for text/JSON/XML attachments via `attachmentId`; binary types require download. action=`download` saves the attachment under a new, unique name in `outputDir` (default system temp directory, auto-created; must be inside the temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR) and returns the saved file path. `messageId` is required for all actions; `attachmentId` is required for view/download. If `messageId` came from a shared/delegated mailbox, pass the same `sharedMailbox` (or alias `email`) — attachment IDs are scoped to the message and fail under /me otherwise. Use `outputVerbosity` to control list field count.',
+      'Inspect or retrieve email attachments. action=`list` (default) returns metadata for all attachments on `messageId` (id, name, contentType, size, isInline) — read-only. action=`view` returns inline content for text/JSON/XML attachments via `attachmentId`; binary types require download. action=`download` saves the attachment under a new, unique name in `outputDir` (default system temp directory, auto-created; must be inside the temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR) and returns the saved file path. `messageId` is required for all actions; `attachmentId` is required for view/download. If `messageId` came from a shared/delegated mailbox, pass the same `sharedMailbox` (or alias `email`) — attachment IDs are scoped to the message and fail under /me otherwise.',
     ...toolMetadata('attachments', 'Attachments'),
     inputSchema: {
       type: 'object',
@@ -556,7 +585,7 @@ const emailTools = [
   {
     name: 'export',
     description:
-      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (the default), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for one message, false for batch.',
+      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (the default), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
     ...toolMetadata('export', 'Export Emails'),
     inputSchema: {
       type: 'object',
@@ -590,7 +619,7 @@ const emailTools = [
         includeAttachments: {
           type: 'boolean',
           description:
-            'Include attachments (default: true for single, false for batch)',
+            'Save attached files as separate files. Default: true for target=message and target=conversation, false for target=messages. A conversation gets a folder of attachments next to its file; its eml and mbox files already contain the attachments, so those two formats write separate copies only when this is set to true. Forwarded items and cloud links are not saved, only named. Messages whose only attachments are inline images count as having none.',
         },
         // Batch export
         emailIds: {
@@ -628,10 +657,12 @@ const emailTools = [
             },
             maxResults: {
               type: 'number',
+              minimum: 0,
               description:
                 'Most messages to export (default: 25, max: 100 per call), newest first.',
             },
           },
+          additionalProperties: false,
           description:
             'Search to find emails (target=messages, alternative to emailIds)',
         },
@@ -676,7 +707,8 @@ const emailTools = [
         },
         maxSize: {
           type: 'number',
-          description: 'Max content size in bytes (target=mime, default: 1MB)',
+          description:
+            'Max content size in bytes (target=mime, default: 1MB, 0 = no limit)',
         },
       },
       additionalProperties: false,

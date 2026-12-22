@@ -719,6 +719,71 @@ describe('handleSetFocusedInboxOverride', () => {
     expect(result.content[0].text).toContain('Updated override');
   });
 
+  describe('the name of an existing override (#487)', () => {
+    /** Graph as checked live: it keeps the stored name when none is sent. */
+    const update = async (args) => {
+      const stored = { name: 'The Boss', address: 'boss@example.com' };
+      callGraphAPI.mockImplementation((_token, method, _path, data) =>
+        Promise.resolve(
+          method === 'GET'
+            ? { value: [{ id: 'o1', senderEmailAddress: stored }] }
+            : {
+                id: 'o1',
+                classifyAs: data.classifyAs,
+                senderEmailAddress: { ...stored, ...data.senderEmailAddress },
+              }
+        )
+      );
+      const result = await handleSetFocusedInboxOverride({
+        emailAddress: 'boss@example.com',
+        classifyAs: 'other',
+        ...args,
+      });
+      const [, method, , body] = callGraphAPI.mock.calls.at(-1);
+      expect(method).toBe('PATCH');
+      return { text: result.content[0].text, body };
+    };
+
+    it.each([{}, { name: '' }])(
+      'is kept when none is given (%j)',
+      async (args) => {
+        const { text, body } = await update(args);
+        expect(body).toEqual({
+          classifyAs: 'other',
+          senderEmailAddress: { address: 'boss@example.com' },
+        });
+        expect(text).toContain('**The Boss** <boss@example.com>');
+      }
+    );
+
+    it('is changed when one is given', async () => {
+      const { text, body } = await update({ name: 'New Name' });
+      expect(body.senderEmailAddress.name).toBe('New Name');
+      expect(text).toContain('**New Name**');
+    });
+  });
+
+  it('shows the stored name if the update reply leaves it out', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({
+        value: [
+          {
+            id: 'o1',
+            senderEmailAddress: { name: 'Boss', address: 'boss@example.com' },
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ id: 'o1', classifyAs: 'other' });
+
+    const result = await handleSetFocusedInboxOverride({
+      emailAddress: 'boss@example.com',
+      classifyAs: 'other',
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('**Boss** <boss@example.com>');
+  });
+
   it('should delete an existing override', async () => {
     callGraphAPI.mockResolvedValueOnce({
       value: [

@@ -340,6 +340,7 @@ describe('device-code', () => {
         (e) => e
       );
       expect(err.oauth).toBeUndefined();
+      expect(err.code).toBe('expired_token');
       expect(isScopeConsentError(err)).toBe(false);
     });
 

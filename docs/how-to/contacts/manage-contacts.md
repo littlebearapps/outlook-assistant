@@ -57,7 +57,7 @@ params:
   email: "jane.smith@newcompany.com"
 ```
 
-Only the fields you specify are updated — existing fields are preserved.
+Only the fields you specify are updated — existing fields are preserved. To clear `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`; to remove every email address, pass `emails: []`. `null` counts as left out, so it clears nothing.
 
 ## Delete a Contact
 

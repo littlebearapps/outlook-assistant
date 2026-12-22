@@ -27,6 +27,11 @@ const {
   ownAccount,
   isOwn,
 } = require('./sender');
+const {
+  bodyFormatOf,
+  bodyFormatLabel,
+  asHtml,
+} = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -97,32 +102,49 @@ function recipientsOf(message) {
 }
 
 /**
- * Auto-detect HTML vs plain text body
- * @param {string} body - Email body content
- * @returns {'html'|'text'}
+ * The format of the body a call passes, or null when it passes none.
+ * @param {{body?: string, bodyFormat?: 'text'|'html'}} args
  */
-function detectContentType(body) {
-  if (!body) return 'text';
-  return /<(html|div|p|h[1-6]|br|table|ul|ol|li|span|a\s|img|strong|em|b|i)\b/i.test(
-    body
-  )
-    ? 'html'
-    : 'text';
+function draftBodyFormat({ body, bodyFormat }) {
+  return body === undefined ? null : bodyFormatOf(body, bodyFormat);
+}
+
+/**
+ * Refuse `bodyFormat` on a call where it would change nothing, rather than
+ * let the caller think it did (#404).
+ * @param {string} reason - What it applies to, and that the call has none
+ * @param {string} nextStep
+ */
+function unusedBodyFormat(reason, nextStep) {
+  return toolError(
+    `bodyFormat applies only to ${reason}. Nothing was changed.`,
+    { nextStep }
+  );
+}
+
+/** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
+function refuseFormatWithoutText({ body, comment, bodyFormat }) {
+  if (!bodyFormat || body || comment) return null;
+  return unusedBodyFormat(
+    'body or comment, and this call has neither',
+    'Leave bodyFormat out, or pass the text it is for.'
+  );
 }
 
 /**
  * Build a message object from draft parameters
  * @param {object} args - Draft parameters
+ * @param {{format: string}|null} bodyFormat - From `draftBodyFormat`
  * @returns {object} - Graph API message object
  */
-function buildMessageObject(args) {
+function buildMessageObject(args, bodyFormat) {
   const { to, cc, bcc, subject, body, importance } = args;
   const message = {};
 
   if (subject !== undefined) message.subject = subject;
-  if (body !== undefined) {
+  if (bodyFormat) {
     message.body = {
-      contentType: detectContentType(body),
+      contentType: bodyFormat.format,
       content: body,
     };
   }
@@ -153,9 +175,11 @@ function sharedMailboxArg(sharedMailbox) {
  * Format a draft response with key details
  * @param {object} draft - Graph API message response
  * @param {string} actionLabel - Heading, e.g. "Draft created" or "Reply draft created"
+ * @param {{format: string, guessed: boolean}|null} bodyFormat - The format of
+ *   the body the call passed, if any
  * @returns {object} - MCP response
  */
-function formatDraftResponse(draft, actionLabel) {
+function formatDraftResponse(draft, actionLabel, bodyFormat) {
   const to = (draft.toRecipients || [])
     .map((r) => r.emailAddress?.address)
     .join(', ');
@@ -164,6 +188,9 @@ function formatDraftResponse(draft, actionLabel) {
   text += `**ID**: \`${draft.id}\`\n`;
   if (draft.subject) text += `**Subject**: ${draft.subject}\n`;
   if (to) text += `**To**: ${to}\n`;
+  if (bodyFormat) {
+    text += `**Body format**: ${bodyFormatLabel(bodyFormat)}\n`;
+  }
   if (draft.lastModifiedDateTime) {
     text += `**Modified**: ${draft.lastModifiedDateTime}\n`;
   }
@@ -346,7 +373,8 @@ async function handleDraft(args) {
  */
 async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   const { dryRun = false, checkRecipients: doCheckRecipients = false } = args;
-  const message = buildMessageObject(args);
+  const bodyFormat = draftBodyFormat(args);
+  const message = buildMessageObject(args, bodyFormat);
   if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
 
   // Check recipient allowlist if recipients specified
@@ -394,7 +422,10 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     }
 
     if (dryRun) {
-      const preview = formatDryRunPreview({ message, isDraft: true });
+      const preview = formatDryRunPreview(
+        { message, isDraft: true },
+        bodyFormat
+      );
       return {
         content: [
           {
@@ -412,7 +443,7 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
 
   // Dry-run mode: preview without saving
   if (dryRun) {
-    const preview = formatDryRunPreview({ message, isDraft: true });
+    const preview = formatDryRunPreview({ message, isDraft: true }, bodyFormat);
     return {
       content: [
         {
@@ -435,7 +466,7 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(accessToken, 'POST', `${prefix}/messages`, message)
     );
-    const response = formatDraftResponse(draft, 'Draft created');
+    const response = formatDraftResponse(draft, 'Draft created', bodyFormat);
     if (tipsResult) {
       response.content[0].text += `\n---\n\n${tipsResult.content[0]?.text || ''}`;
       response._meta.mailTips = tipsResult._meta;
@@ -456,7 +487,15 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     return toolError('Draft ID (id) is required for update.');
   }
 
-  const message = buildMessageObject(args);
+  const bodyFormat = draftBodyFormat(args);
+  if (args.bodyFormat && !bodyFormat) {
+    return unusedBodyFormat(
+      'body, and this update has no body',
+      'Pass the full new body with bodyFormat to change the format of the draft, or leave bodyFormat out.'
+    );
+  }
+
+  const message = buildMessageObject(args, bodyFormat);
   // An update as a shared mailbox also sets From back to it, so a draft
   // refused on send for its From can be fixed here.
   if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
@@ -493,7 +532,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         message
       )
     );
-    return formatDraftResponse(draft, 'Draft updated');
+    return formatDraftResponse(draft, 'Draft updated', bodyFormat);
   } catch (error) {
     return handleError('updating draft', error, { sharedMailbox });
   }
@@ -731,13 +770,18 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   }
 
+  const formatError = refuseFormatWithoutText(args);
+  if (formatError) return formatError;
+  const text = comment || body;
+  const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
+
   const requestBody = {};
   if (comment) {
-    requestBody.comment = comment;
+    requestBody.comment = asHtml(comment, bodyFormat);
   } else if (body) {
     requestBody.message = {
       body: {
-        contentType: detectContentType(body),
+        contentType: bodyFormat.format,
         content: body,
       },
     };
@@ -790,7 +834,8 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
 
     return formatDraftResponse(
       draft,
-      `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`
+      `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`,
+      bodyFormat
     );
   } catch (error) {
     return handleError(`creating ${actionName} draft`, error, {
@@ -890,6 +935,11 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     );
   }
 
+  const formatError = refuseFormatWithoutText(args);
+  if (formatError) return formatError;
+  const text = comment || body;
+  const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
+
   const toRecipients = formatRecipients(to);
 
   // Check recipient allowlist
@@ -905,11 +955,11 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   };
 
   if (comment) {
-    requestBody.comment = comment;
+    requestBody.comment = asHtml(comment, bodyFormat);
   } else if (body) {
     requestBody.message = {
       body: {
-        contentType: detectContentType(body),
+        contentType: bodyFormat.format,
         content: body,
       },
     };
@@ -935,7 +985,7 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
         requestBody
       )
     );
-    return formatDraftResponse(draft, 'Forward draft created');
+    return formatDraftResponse(draft, 'Forward draft created', bodyFormat);
   } catch (error) {
     return handleError('creating forward draft', error, { sharedMailbox });
   }

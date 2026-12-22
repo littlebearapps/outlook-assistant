@@ -27,6 +27,7 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
 const {
+  sequenceRefusal,
   readBackRules,
   pickStoredSequence,
   describeSequence,
@@ -41,10 +42,8 @@ const {
 async function handleCreateRule(args) {
   const { name, isEnabled = true, sequence, dryRun } = args;
 
-  // Validate sequence parameter
-  if (sequence !== undefined && (isNaN(sequence) || sequence < 1)) {
-    return toolError('Sequence must be a positive number greater than zero.');
-  }
+  const sequenceError = sequenceRefusal(sequence);
+  if (sequenceError) return sequenceError;
 
   if (!name) {
     return toolError('Rule name is required.');
@@ -129,7 +128,6 @@ async function handleCreateRule(args) {
       );
       ruleSequence = Math.max(highestSequence + 1, 100);
     }
-    ruleSequence = Math.max(1, Math.floor(ruleSequence));
 
     // Build the rule object
     const rule = {

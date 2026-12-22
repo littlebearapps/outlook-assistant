@@ -59,9 +59,9 @@ The plugin adds two safety layers on top of the server's own checks.
 
 **The safety hook (Claude Code, GitHub Copilot and Cursor)** asks you before any call that reaches other people, deletes something or keeps acting (rules, forwarding, automatic replies). It explains the call in plain English, for example:
 
-> Outlook Assistant: Creates the inbox rule 'Invoices', which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
+> Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
-- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt.
+- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
 - **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
@@ -91,7 +91,7 @@ The plugin adds two safety layers on top of the server's own checks.
 
 **Running Claude Code headless (`-p`)?** Nobody is there to answer, so the hook's prompts become denials.
 
-**In GitHub Copilot CLI** the same hook asks before the same calls and adds the same untrusted-content note. Copilot has no plugin settings, so set the confirmation level with the `OUTLOOK_CONFIRM_LEVEL` environment variable in the shell you start Copilot from (for example `export OUTLOOK_CONFIRM_LEVEL=all-writes`). Copilot lets a call through if a hook times out, so the hook allows 30 seconds, far longer than it needs. In `copilot -p` a prompt becomes a denial ("Denied by preToolUse hook (unable to ask user …)"), and the Copilot cloud agent treats every prompt as a denial. **VS Code** (the default Local agent) reads the same hook file. According to VS Code's source, it shows the hook's reason in its confirmation dialog, even for tools you've set to auto-approve, and passes the note to the model. This hasn't been checked by hand yet. VS Code has no plugin settings; `OUTLOOK_CONFIRM_LEVEL` applies if it's set in the environment VS Code starts with. **In Cursor** the plugin loads as a Cursor plugin (`.cursor-plugin/plugin.json`), and the hook runs from `hooks/hooks-cursor.json`:
+**In GitHub Copilot CLI** the same hook asks before the same calls and adds the same untrusted-content note. Copilot has no plugin settings, so set the confirmation level with the `OUTLOOK_CONFIRM_LEVEL` environment variable in the shell you start Copilot from (for example `export OUTLOOK_CONFIRM_LEVEL=all-writes`). Start Copilot in a folder it trusts: version 1.0.129 didn't run the hook in an untrusted one, and gave no warning. Copilot lets a call through if a hook times out, so the hook allows 30 seconds, far longer than it needs. In `copilot -p` a prompt becomes a denial ("Denied by preToolUse hook (unable to ask user …)"), and the Copilot cloud agent treats every prompt as a denial. **VS Code** (the default Local agent) reads the same hook file. According to VS Code's source, it shows the hook's reason in its confirmation dialog, even for tools you've set to auto-approve, and passes the note to the model. This hasn't been checked by hand yet. VS Code has no plugin settings; `OUTLOOK_CONFIRM_LEVEL` applies if it's set in the environment VS Code starts with. **In Cursor** the plugin loads as a Cursor plugin (`.cursor-plugin/plugin.json`), and the hook runs from `hooks/hooks-cursor.json`:
 
 - It adds the untrusted-content note.
 - It blocks the call if it fails or times out.

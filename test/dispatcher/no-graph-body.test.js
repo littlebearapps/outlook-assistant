@@ -53,7 +53,9 @@ jest.mock('../../utils/graph-api', () => {
     callGraphAPIPaginated: jest.fn(step(() => ({ value: [] }))),
     callGraphAPIBatch: jest.fn(step(() => [])),
     callGraphAPIRaw: jest.fn(
-      step(() => 'Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      step(() =>
+        Buffer.from('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      )
     ),
   };
 });
@@ -110,7 +112,9 @@ function sampleValue(name, schema) {
     return [sampleValue(name, schema.items || { type: 'string' })];
   }
   if (type === 'object') return {};
-  if (/mail|recipient|^to$|^cc$|^bcc$/i.test(name)) return 'a@example.com';
+  if (/mail|recipient|attendee|^to$|^cc$|^bcc$/i.test(name)) {
+    return 'a@example.com';
+  }
   if (/date|time|start|end|after|before/i.test(name)) {
     return '2026-01-01T09:00:00Z';
   }

@@ -17,6 +17,7 @@ auth/                 # 1 tool: auth (action: status|authenticate|device-code-co
   ├── token-file.js       # The shared token file: change stamp, save lock, refresh-never-overwrites-a-newer-session check
   ├── token-storage.js    # Token storage with auto-refresh (granted scopes + offline_access)
   ├── device-code.js      # Device code flow (headless/remote auth), .Shared scope fallback detection
+  ├── pending-code.js     # The pending device code: a process finishes its own, else the one in the shared file, and clears only that one
   ├── auth-errors.js      # AADSTS error → remediation hint table
   ├── sign-in-response.js # Token endpoint replies: read, parse, mask echoed secrets, require an access token
   ├── client-config.js    # Runtime client ID saved to ~/.outlook-assistant-config.json; env → saved resolution
@@ -34,12 +35,14 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
+  ├── count.js            # search-emails `count`: 1 to 50; a higher number is cut and the result says so
   └── conversations.js    # Thread listing, retrieval, export
 
 calendar/             # 3 tools: list-events, create-event, manage-event
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
+  ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
-  └── list.js             # list-events: startAfter/startBefore/subject filters, UTC + local times
+  └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
 folder/               # 1 tool: folders (action: list|create|move|stats|delete)
   └── resolve.js          # Path-aware, mailbox-aware folder resolver (ID, alias, Parent/Child path, name)
 rules/                # 1 tool: manage-rules (action: list|create|update|reorder|delete)
@@ -59,7 +62,10 @@ utils/
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, timeout, concurrency gate
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
-  ├── schema-coerce.js    # MCP-boundary param coercion and validation
+  ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out
+  ├── validate-args.js    # Checks coerced arguments against the published schema with Ajv: nested fields, ranges, formats
+  ├── without-nulls.js    # A null argument means left out: dropped by the dispatcher before anything reads the arguments
+  ├── arg-checks.js       # Per-tool argument checks a schema can't carry: event times, one address per attendee
   ├── odata-helpers.js    # OData filter building and escaping
   ├── datetime.js         # ISO 8601 parsing, Graph dateTimeTimeZone envelopes, IANA-zone conversion (no server-local time)
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
@@ -67,12 +73,14 @@ utils/
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
   ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
+  ├── body-format.js      # bodyFormat (text/html): the guess when it's omitted, its label in previews and results, plain text as HTML for event bodies and draft comments
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
   ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
   ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
   ├── private-file.js     # Owner-only (0600) atomic writes for the token and pending sign-in files
+  ├── file-name.js        # Length of server-chosen names: at most 240 UTF-8 bytes with prefix, suffix and extension, cut between whole characters
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
   ├── field-presets.js    # Field selections for token efficiency
   ├── response-formatter.js # Verbosity levels (minimal/standard/full)
@@ -81,7 +89,7 @@ utils/
 
 scripts/
   ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
-  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json and the skill's risk table (--check)
+  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters) and the skill's risk table (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
   ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)
   ├── docker-smoke.js     # CI smoke test for the Docker image: initialize + tools/list over stdio, checks name, version and tool count (no deps)
@@ -105,7 +113,7 @@ plugins/outlook-assistant/
   │   ├── hooks.json              # Claude Code: PreToolUse + PostToolUse on the plugin's MCP tools
   │   ├── hooks-cursor.json       # Cursor: beforeMCPExecution (failClosed) + postToolUse, runs the gate with `cursor`
   │   ├── outlook-gate.js         # The hook: asks before outward/destructive/persistent calls, untrusted-content note
-  │   └── risk-map.json           # Generated from utils/risk-classes.js (scripts/sync-risk-map.js)
+  │   └── risk-map.json           # Generated from utils/risk-classes.js and the tool schemas (scripts/sync-risk-map.js)
   └── skills/using-outlook-assistant/
       ├── SKILL.md                # Hard rules first; generated risk table and metadata.version
       └── references/             # One file per surface (sending, calendar, rules and settings, search, ...)
@@ -133,7 +141,7 @@ plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), instal
 `server.js` creates the SDK `Server` with `instructions` from `utils/server-instructions.js`; the SDK answers `initialize` and `ping` itself. Everything else goes to `request-handler.js`:
 
 - **`tools/list`**: each tool's public fields, plus `_meta` from `riskMeta()` (`anthropic/requiresUserInteraction` on `send-email` and `create-event`).
-- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`; failure → `isError`) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
+- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → drop null arguments, at any depth (`utils/without-nulls.js`) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`, then `utils/validate-args.js` for nested values, ranges and formats, then `utils/arg-checks.js`; failure → `isError` that names the field) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
 
 ## Tool Consolidation Map (v1 → v3)
 

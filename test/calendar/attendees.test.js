@@ -137,6 +137,7 @@ describe('attendee schemas and MCP-boundary coercion', () => {
   it('manage-event update accepts a JSON-stringified array of typed attendees', async () => {
     callGraphAPI
       .mockResolvedValueOnce({
+        type: 'singleInstance',
         attendees: [
           { type: 'optional', emailAddress: { address: 'opt@example.com' } },
         ],

@@ -45,7 +45,9 @@ beforeEach(() => {
       },
     ],
   });
-  callGraphAPIRaw.mockResolvedValue('Subject: Hello\r\n\r\nhi there\r\n');
+  callGraphAPIRaw.mockResolvedValue(
+    Buffer.from('Subject: Hello\r\n\r\nhi there\r\n')
+  );
   scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-conv-write-'));
   outputDir = path.join(scratchDir, 'out');
   fs.mkdirSync(outputDir);

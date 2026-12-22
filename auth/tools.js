@@ -3,12 +3,12 @@
  */
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
-const fs = require('fs');
-const path = require('path');
 const tokenManager = require('./token-manager');
+const { CLIENT_ID_CHANGED } = require('./token-storage');
 const {
   CONFIG_FILE_NAME,
   isValidClientId,
+  isSameClientId,
   saveClientId,
   getEnvClientId,
   getClientIdSource,
@@ -19,6 +19,17 @@ const {
   isScopeConsentError,
   isConsentRequiredError,
 } = require('./device-code');
+const {
+  signInId,
+  getPendingCode,
+  hasSignedInElsewhere,
+  hasFinishedSignIn,
+  isPending,
+  hasNewerCode,
+  savePendingCode,
+  clearPendingCode,
+  dropPendingCode,
+} = require('./pending-code');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const {
@@ -29,8 +40,6 @@ const {
 } = require('../utils/safety');
 const { getSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
-const { writePrivateFile } = require('../utils/private-file');
-const { stateFileName } = require('../utils/test-mode');
 const {
   classifyFailure,
   failureLabel,
@@ -38,12 +47,6 @@ const {
   isOwnError,
   throttleWait,
 } = require('../utils/graph-failure');
-
-// Path for persisting device code state across MCP server restarts
-const DEVICE_CODE_STATE_PATH = path.join(
-  process.env.HOME || process.env.USERPROFILE,
-  stateFileName('pending-auth')
-);
 
 const SETUP_GUIDE_URL =
   'https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/connect-outlook-to-claude.md';
@@ -101,7 +104,7 @@ function applyClientIdArg(clientId) {
   }
 
   const env = getEnvClientId();
-  if (env && env.value.trim().toLowerCase() !== clientId.trim().toLowerCase()) {
+  if (env && !isSameClientId(env.value, clientId)) {
     return {
       error: {
         content: [
@@ -222,6 +225,15 @@ function describeSendAsMailboxes() {
 }
 const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
 
+/** The session can't be renewed because the client ID was changed (#484). */
+function isClientIdChanged(error) {
+  return isOwnError(error) && error.code === CLIENT_ID_CHANGED;
+}
+
+/** The same while its access token still works, for `status` and `about`. */
+const CLIENT_ID_CHANGED_NOTE =
+  'The Azure Application (client) ID has changed since the last sign-in, so this session ends when its access token expires. To sign in with the new ID, call `auth action=authenticate force=true`; to keep this session, go back to the earlier ID.';
+
 /**
  * Mailbox row for `auth about` when the token or `GET /me` failed (#411).
  * Only a missing token or a 401 means signed out; any other failure (an
@@ -232,6 +244,7 @@ const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
  */
 function describeMailboxFailure(error) {
   if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
+  if (isClientIdChanged(error)) return `${error.message} ${error.nextStep}`;
   const kind = classifyFailure(error);
   if (kind === 'auth') return NOT_SIGNED_IN;
   log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
@@ -311,10 +324,14 @@ async function handleAbout() {
   // tokens themselves are never surfaced). undefined: the store couldn't be
   // read, which is not the same as signed out (#411).
   let granted = null;
+  let clientIdNote = '';
   try {
     const { tokenStorage } = require('./index');
     if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
       granted = grantedScopesOf(await tokenStorage.getTokens());
+      if (tokenStorage.isClientIdChanged()) {
+        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
+      }
     }
   } catch (error) {
     log.debug(`Reading the token store failed: ${redact(error?.message)}`);
@@ -324,6 +341,8 @@ async function handleAbout() {
     identity = await readMailboxIdentity();
   } catch (error) {
     identity = describeMailboxFailure(error);
+    // That row already says so.
+    if (isClientIdChanged(error)) clientIdNote = '';
   }
 
   const lines = [
@@ -333,7 +352,7 @@ async function handleAbout() {
     `| Setting | Value |`,
     `|---------|-------|`,
     `| Mailbox | ${identity} |`,
-    `| Client ID | ${describeClientIdStatus()} |`,
+    `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
     `| Timezone | ${config.DEFAULT_TIMEZONE} |`,
@@ -388,8 +407,8 @@ async function handleAbout() {
 
 /**
  * The answer to `authenticate` without `force` when a session already works,
- * or null when a sign-in is needed: nobody is signed in, or Microsoft Graph
- * rejects the token. Other Graph failures don't mean signed out.
+ * or null when a sign-in is needed: nobody is signed in, the session belongs
+ * to an earlier client ID, or Microsoft Graph rejects the token. Other Graph failures don't mean signed out.
  * @returns {Promise<object|null>}
  */
 async function alreadySignedIn() {
@@ -397,6 +416,7 @@ async function alreadySignedIn() {
   try {
     who = ` as ${await readMailboxIdentity()}`;
   } catch (error) {
+    if (isClientIdChanged(error)) return null;
     // The sign-in service didn't answer: a new sign-in needs it too.
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
@@ -446,11 +466,10 @@ async function handleAuthenticate(args) {
     // Start over. The old session stays, in the token file and in memory (the
     // only copy, if it couldn't be saved), so it still works if this sign-in
     // is never completed. Once completed, the new one replaces both (#430).
-    pendingDeviceCode = null;
-    saveDeviceCodeState(null);
+    await dropPendingCode();
   } else if (!savedPrefix) {
-    // Supplying a client ID asks for a sign-in with it. Whether the session
-    // was made with that ID isn't recorded, so don't guess.
+    // Supplying a client ID asks for a sign-in with it, whatever the current
+    // session was issued to.
     const response = await alreadySignedIn();
     if (response) return response;
   }
@@ -490,51 +509,6 @@ async function handleAuthenticate(args) {
   };
 }
 
-// In-memory state for pending device code flow (also persisted to disk)
-let pendingDeviceCode = null;
-
-/**
- * Save device code state to disk so it survives MCP server restarts.
- * Owner-only (0600), like the token file.
- * @param {object|null} state - Device code state or null to delete
- */
-function saveDeviceCodeState(state) {
-  try {
-    if (state) {
-      writePrivateFile(DEVICE_CODE_STATE_PATH, JSON.stringify(state));
-    } else if (fs.existsSync(DEVICE_CODE_STATE_PATH)) {
-      fs.unlinkSync(DEVICE_CODE_STATE_PATH);
-    }
-  } catch (error) {
-    log.debug(
-      `[AUTH] Failed to ${state ? 'save' : 'clean up'} device code state: ${error.message}`
-    );
-  }
-}
-
-/**
- * Load device code state from disk (fallback when in-memory state is lost).
- * Returns null if no state exists or if the state has expired.
- * @returns {object|null}
- */
-function loadDeviceCodeState() {
-  try {
-    if (!fs.existsSync(DEVICE_CODE_STATE_PATH)) {
-      return null;
-    }
-    const state = JSON.parse(fs.readFileSync(DEVICE_CODE_STATE_PATH, 'utf8'));
-    if (Date.now() > state.expiresAt) {
-      log.debug('[AUTH] Persisted device code has expired, cleaning up');
-      saveDeviceCodeState(null);
-      return null;
-    }
-    return state;
-  } catch (error) {
-    log.debug(`[AUTH] Failed to load device code state: ${error.message}`);
-    return null;
-  }
-}
-
 /**
  * Device code flow step 1 — request a code for the user to enter.
  * Returns the code + URL immediately. Call device-code-complete to finish.
@@ -562,9 +536,11 @@ async function handleDeviceCodeAuth(prefix) {
  * @param {string[]} scopes - OAuth scopes to request
  * @param {'full'|'base'} scopesUsed - Label recording which scope set was used
  * @param {string} [prefix] - Optional leading line (used for the fallback case)
+ * @param {object} [replaces] - The pending code this one is a fallback for: if
+ *   another has taken its place by then, that one is kept (#427)
  * @returns {Promise<object>} - MCP response
  */
-async function initiateDeviceCode(scopes, scopesUsed, prefix) {
+async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
   const clientId = config.AUTH_CONFIG.clientId;
 
   // #213 — initiation can throw (blocked network egress in a sandboxed
@@ -599,7 +575,7 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix) {
 
   // Store in memory and persist to disk. The client ID is recorded because
   // the device code is bound to it: completion must poll with the same one.
-  pendingDeviceCode = {
+  const code = {
     deviceCode: response.deviceCode,
     interval: response.interval,
     expiresIn: response.expiresIn,
@@ -607,7 +583,13 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix) {
     scopesUsed,
     clientId,
   };
-  saveDeviceCodeState(pendingDeviceCode);
+  if (!(await savePendingCode(code, replaces))) {
+    return deviceCodeFailure(
+      'This sign-in was replaced by a later one.',
+      replaces,
+      'If you still need to sign in, call `auth` with action=authenticate.'
+    );
+  }
 
   // Never log the user code: it is for the user (via the tool result) only.
   log.debug(
@@ -685,40 +667,83 @@ function forgetSharedSession() {
 }
 
 /**
+ * The answer once the sign-in with `code` is saved. A newer code is kept: it
+ * may be for another account or client ID, or already entered (#427).
+ * @param {object} code
+ * @returns {object} - MCP response
+ */
+function deviceCodeSuccess(code) {
+  const newerNote = hasNewerCode(code)
+    ? ' This was an earlier device code: a newer one is still waiting. Ignore it, unless it was meant for a different account or client ID; then finish it with `auth` action=device-code-complete.'
+    : '';
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${newerNote}`,
+      },
+    ],
+  };
+}
+
+/**
+ * The error for a sign-in that ended without tokens. If a newer code was
+ * issued meanwhile, that one can still be finished (#427).
+ * @param {string} message
+ * @param {object} code - The code this sign-in used
+ * @param {string} [nextStep] - When there is no newer code
+ * @returns {object} - MCP response
+ */
+function deviceCodeFailure(message, code, nextStep) {
+  return toolError(message, {
+    nextStep: hasNewerCode(code)
+      ? 'A newer device code is waiting: once the user has entered that one, call `auth` with action=device-code-complete.'
+      : nextStep,
+  });
+}
+
+/**
  * Device code flow step 2 — poll until the user completes authentication.
- * Checks in-memory state first, falls back to disk-persisted state.
+ * Uses the code this process issued last, or else the one in the shared file.
+ * Another may be issued while this one is polled, so only this one is cleared
+ * at the end (#427).
  * @returns {object} - MCP response
  */
 async function handleDeviceCodeComplete() {
-  // Try in-memory first, fall back to disk (survives server restarts)
-  if (!pendingDeviceCode) {
-    pendingDeviceCode = loadDeviceCodeState();
+  const pending = await getPendingCode();
+  if (!pending && (await hasFinishedSignIn())) {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: 'Sign-in already worked: the saved session came from this device code. You can now use Outlook tools.',
+        },
+      ],
+    };
   }
-
-  if (!pendingDeviceCode) {
+  if (!pending) {
     return toolError('No pending device code flow.', {
       nextStep: 'Start one with the `auth` tool with action=authenticate.',
     });
   }
 
-  if (Date.now() > pendingDeviceCode.expiresAt) {
-    pendingDeviceCode = null;
-    saveDeviceCodeState(null);
-    return toolError(
-      'Device code has expired. Please start a new authentication with action=authenticate (add force=true to replace a session that still works).'
+  if (Date.now() > pending.expiresAt) {
+    await clearPendingCode(pending);
+    return deviceCodeFailure(
+      'Device code has expired.',
+      pending,
+      'Start a new authentication with action=authenticate (add force=true to replace a session that still works).'
     );
   }
 
   // Poll with the client ID the code was issued to (older state files don't
   // record it, so fall back to the current one).
-  const clientId = pendingDeviceCode.clientId || config.AUTH_CONFIG.clientId;
+  const clientId = pending.clientId || config.AUTH_CONFIG.clientId;
   if (!clientId) {
-    pendingDeviceCode = null;
-    saveDeviceCodeState(null);
+    await clearPendingCode(pending);
     return buildMissingClientIdResponse();
   }
-  // Capture which scope set this pending flow attempted, before any mutation.
-  const scopesUsed = pendingDeviceCode.scopesUsed || 'full';
+  const scopesUsed = pending.scopesUsed || 'full';
   // The scopes we attempted — used as the granted_scopes fallback when the
   // token response omits `scope`.
   const attemptedScopes =
@@ -730,13 +755,10 @@ async function handleDeviceCodeComplete() {
     log.debug('[AUTH] Polling for device code completion...');
     const tokenResponse = await pollForToken(
       clientId,
-      pendingDeviceCode.deviceCode,
-      pendingDeviceCode.interval,
-      Math.ceil((pendingDeviceCode.expiresAt - Date.now()) / 1000)
+      pending.deviceCode,
+      pending.interval,
+      Math.ceil((pending.expiresAt - Date.now()) / 1000)
     );
-
-    pendingDeviceCode = null;
-    saveDeviceCodeState(null);
 
     // Save tokens using TokenStorage — mark as device-code auth
     const TokenStorage = require('./token-storage');
@@ -764,22 +786,26 @@ async function handleDeviceCodeComplete() {
       granted_scopes: grantedScopes,
       token_type: tokenResponse.token_type,
       auth_method: 'device-code',
+      client_id: clientId,
+      sign_in_id: signInId(pending),
     };
+    // First: the code has been used, so these are the only tokens it gives.
     await tokenStorage._saveTokensToFile();
+    await clearPendingCode(pending);
     // The next tool call uses the new session, not the one in memory (#424).
     forgetSharedSession();
 
     log.debug('[AUTH] Device code flow completed successfully.');
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: 'Authentication successful! Tokens saved. You can now use Outlook tools.',
-        },
-      ],
-    };
+    return deviceCodeSuccess(pending);
   } catch (error) {
+    // Another call polled the same code and was given the tokens (#490).
+    if (await hasSignedInElsewhere(pending, error)) {
+      await clearPendingCode(pending);
+      forgetSharedSession();
+      return deviceCodeSuccess(pending);
+    }
+
     // Scope-consent rejection while attempting the FULL set → re-issue with
     // base scopes. This is the personal-account path: one extra device code.
     // Only meaningful when shared-mailbox support is on: with the flag off the
@@ -790,35 +816,37 @@ async function handleDeviceCodeComplete() {
       config.SHARED_SCOPES.length > 0 &&
       scopesUsed === 'full' &&
       !isConsentRequiredError(error) &&
-      isScopeConsentError(error)
+      isScopeConsentError(error) &&
+      isPending(pending)
     ) {
       log.debug(
         '[AUTH] Shared-mailbox scopes rejected; falling back to base scopes.'
       );
-      // Do NOT clear pendingDeviceCode — initiateDeviceCode replaces it.
+      // Not cleared here: initiateDeviceCode replaces it.
       try {
         const fallbackResponse = await initiateDeviceCode(
           config.AUTH_CONFIG.fallbackScopes,
           'base',
-          "Your account doesn't support shared-mailbox access; enter this new code to finish signing in."
+          "Your account doesn't support shared-mailbox access; enter this new code to finish signing in.",
+          pending
         );
         // initiateDeviceCode reports its own failures as { isError: true }
         // instead of throwing. Clear the rejected full-scope pending state so
         // a later completion attempt doesn't retry it.
         if (fallbackResponse && fallbackResponse.isError) {
-          pendingDeviceCode = null;
-          saveDeviceCodeState(null);
+          await clearPendingCode(pending);
         }
         return fallbackResponse;
       } catch (reissueError) {
-        pendingDeviceCode = null;
-        saveDeviceCodeState(null);
-        return toolError(`Authentication failed: ${reissueError.message}`);
+        await clearPendingCode(pending);
+        return deviceCodeFailure(
+          `Authentication failed: ${reissueError.message}`,
+          pending
+        );
       }
     }
 
-    pendingDeviceCode = null;
-    saveDeviceCodeState(null);
+    await clearPendingCode(pending);
     log.note('auth', authErrorLogLabel('device-code-complete-failed', error));
     log.debug(`[AUTH] Device code completion failed: ${error.message}`);
 
@@ -828,18 +856,22 @@ async function handleDeviceCodeComplete() {
     // Only when the shared scopes were requested — otherwise the generic
     // path below (with its AADSTS hint table) is unchanged.
     if (config.SHARED_SCOPES.length > 0 && isConsentRequiredError(error)) {
-      return toolError(
+      return deviceCodeFailure(
         [
           'Authentication failed: consent was not granted (AADSTS65001).',
           '',
           `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate force=true\` and approve every requested permission.`,
           'If your organisation will not consent to them, unset OUTLOOK_SHARED_MAILBOX and restart the server to sign in with the standard scopes.',
           'No scopes were changed — your configured capability is unchanged.',
-        ].join('\n')
+        ].join('\n'),
+        pending
       );
     }
 
-    return toolError(`Authentication failed: ${error.message}`);
+    return deviceCodeFailure(
+      `Authentication failed: ${error.message}`,
+      pending
+    );
   }
 }
 
@@ -875,11 +907,14 @@ async function handleCheckAuthStatus() {
     `[CHECK-AUTH-STATUS] Authenticated, token expires in ~${expiresIn} min`
   );
 
+  const note = tokenStorage.isClientIdChanged()
+    ? `\n\n${CLIENT_ID_CHANGED_NOTE}`
+    : '';
   return {
     content: [
       {
         type: 'text',
-        text: `Authenticated and ready (token expires in ~${expiresIn} minutes)`,
+        text: `Authenticated and ready (token expires in ~${expiresIn} minutes)${note}`,
       },
     ],
   };

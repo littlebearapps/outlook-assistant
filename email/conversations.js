@@ -3,7 +3,6 @@
  *
  * Manages email conversation threads - listing, retrieving, and exporting.
  */
-const fs = require('fs');
 const path = require('path');
 const {
   callGraphAPI,
@@ -15,29 +14,43 @@ const { getEmailFields } = require('../utils/field-presets');
 const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
+const { saveAttachments } = require('./export');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
+  writeInDir,
   ensureOutputDir,
   makeClaimedDir,
-  confineOutputPath,
+  removeCreatedDirs,
+  removeIfEmpty,
+  confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
+const { clipText } = require('../utils/file-name');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
 const {
   formatEmailContent,
+  codeSpan,
   formatEmailsAsCSV,
   stripHtml,
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
 const {
+  failureDetails,
+  localRefusal,
+  isOwnError,
   graphFailureError,
+  failureReason,
+  batchNextSteps,
+  batchFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
+const { MAX_COUNT } = require('./count');
 
 /** A 400 on a conversation read: the ID is likely stale or malformed. */
 const CONVERSATION_ID_NEXT_STEP =
@@ -64,11 +77,13 @@ function formatDateForFilename(isoDate) {
  */
 function sanitizeForFilename(str, maxLength = 50) {
   if (!str) return 'untitled';
-  return str
+  const cleaned = str
     .replace(/[<>:"/\\|?*]/g, '')
     .replace(/\s+/g, '-')
-    .substring(0, maxLength)
-    .trim();
+    // Last, so a tab or line break between words is a "-" by now (#491).
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f]/g, '');
+  return clipText(cleaned, { units: maxLength }).trim();
 }
 
 /**
@@ -85,7 +100,7 @@ async function handleListConversations(args) {
   if (dates.error) return dates.error;
   const { receivedAfter, receivedBefore } = dates.window;
   const folder = args.folder || 'inbox';
-  const count = Math.min(args.count || 20, 50);
+  const count = Math.min(args.count || 20, MAX_COUNT);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
   const sharedMailbox = args.sharedMailbox || args.email || null;
@@ -271,9 +286,9 @@ const EXPORT_CONVERSATION_MESSAGE_LIMIT = 1000;
  * Graph rejects `$filter=conversationId eq '…'` combined with `$orderby` on
  * personal Microsoft accounts (400 InefficientFilter), so the query carries no
  * `$orderby`: the pages are fetched and the messages are sorted here. Paging
- * stops at the caller's `limit` or if Graph repeats a nextLink; either
- * way the result is marked truncated. (callGraphAPIPaginated stops the same
- * way and reports `hasMore` since #279; this loop predates that.)
+ * stops once message `limit + 1` has been read, or if Graph repeats a
+ * nextLink; either way the result is marked truncated. A nextLink alone
+ * proves nothing: Graph sends one after any full page, even the last (#486).
  * @param {string} accessToken - Access token
  * @param {string} prefix - Mailbox prefix (`me` or `users/{mailbox}`)
  * @param {string} conversationId - Conversation ID
@@ -297,7 +312,9 @@ async function fetchConversationMessages(
   let queryParams = {
     $select: selectFields,
     $filter: `conversationId eq '${escapeODataString(String(conversationId))}'`,
-    $top: Math.min(100, limit),
+    // One more than a round number, so a thread of exactly `limit` ends on a
+    // page that isn't full and costs no extra request.
+    $top: Math.min(100, limit) + 1,
   };
 
   while (url) {
@@ -315,7 +332,7 @@ async function fetchConversationMessages(
       truncated = true;
       break;
     }
-    if (nextLink && (messages.length >= limit || seenLinks.has(nextLink))) {
+    if (nextLink && seenLinks.has(nextLink)) {
       truncated = true;
       break;
     }
@@ -442,12 +459,342 @@ async function handleGetConversation(args) {
 }
 
 /**
+ * Decides when a run of per-message requests should end early (#448). The
+ * returned function takes each message's failure, or null when it worked,
+ * and says whether to stop:
+ * - at once on a 401 or a 429: every later request would fail the same way,
+ *   and the client has already waited and retried a throttled one;
+ * - after two failures in a row of any other kind that isn't about one
+ *   message (a 403, an outage, a timeout, a full disk);
+ * - never on another 4xx, such as the 404 of a deleted message, nor on a
+ *   refusal of our own about one file, such as one Graph sent no content for:
+ *   those say nothing about the next message. A refused output folder does.
+ * @returns {(error: unknown) => boolean}
+ */
+function createStopRule() {
+  let inARow = 0;
+  return (error) => {
+    const { status } = error ? failureDetails(error) : {};
+    if (status === 401 || status === 429) return true;
+    const aboutOneMessage =
+      Boolean(localRefusal(error)) ||
+      (isOwnError(error) && !(error instanceof OutputPathError)) ||
+      (status >= 400 && status < 500 && status !== 403 && status !== 408);
+    inARow = !error || aboutOneMessage ? 0 : inARow + 1;
+    return inARow >= 2;
+  };
+}
+
+/** `batchNextSteps` options for messages of a conversation that failed. */
+const messageFailureOptions = (sharedMailbox) => ({
+  sharedMailbox,
+  refused: 'export',
+  byStatus: {
+    400: FRESH_MESSAGE_ID_NEXT_STEP,
+    404: FRESH_MESSAGE_ID_NEXT_STEP,
+  },
+});
+
+/**
+ * Write each message to its own .eml file, in a new folder created with the
+ * first one (never an existing folder, which could be a symlink). A message
+ * that fails is recorded and the rest are still exported, until the stop
+ * rule ends the run (#448).
+ * @returns {Promise<{folder: string|null, files: string[], bytes: number,
+ *   failed: Array<{number: number, emailId: string, cause: unknown}>,
+ *   notTried: string[], stopped: boolean}>} `number` counts from 1; `stopped`
+ *   says the stop rule ended the run, `notTried` holds the IDs of the messages
+ *   after that point (none when it was the last one)
+ */
+async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
+  const result = { folder: null, files: [], bytes: 0, failed: [] };
+  const created = []; // Folders made on the way to the export's own
+  const shouldStop = createStopRule();
+  let tried = 0;
+  let stopped = false;
+
+  while (tried < messages.length && !stopped) {
+    const msg = messages[tried++];
+    try {
+      const mime = await callGraphAPIRaw(accessToken, msg.id, prefix);
+      const date = formatDateForFilename(msg.receivedDateTime);
+      const sender = sanitizeForFilename(
+        msg.from?.emailAddress?.name || 'unknown',
+        20
+      );
+      if (!result.folder) {
+        created.push(...ensureOutputDir(dir));
+        result.folder = makeClaimedDir(dir, folderBase);
+      }
+      result.files.push(
+        writeClaimedFile(
+          result.folder,
+          `${tried}_${date}_${sender}`,
+          'eml',
+          null,
+          mime,
+          'utf8'
+        )
+      );
+      result.bytes += mime.length;
+      stopped = shouldStop(null);
+    } catch (cause) {
+      result.failed.push({ number: tried, emailId: msg.id, cause });
+      stopped = shouldStop(cause);
+    }
+  }
+  if (result.files.length === 0) {
+    if (result.folder) removeIfEmpty(result.folder);
+    removeCreatedDirs(created);
+  }
+  const notTried = messages.slice(tried).map((m) => m.id);
+  return { ...result, notTried, stopped };
+}
+
+/**
+ * The messages an export wrote, each with its number: all of them, less those
+ * an eml export is missing.
+ * @param {Array<object>} messages - In the order exported
+ * @param {object|null} eml - `writeEmlFiles` result
+ * @returns {Array<{number: number, emailId: string, hasAttachments: boolean}>}
+ */
+function exportedMessages(messages, eml) {
+  const missing = new Set([
+    ...(eml?.failed || []).map((f) => f.emailId),
+    ...(eml?.notTried || []),
+  ]);
+  return messages
+    .map(({ id, hasAttachments }, i) => ({
+      number: i + 1,
+      emailId: id,
+      hasAttachments: Boolean(hasAttachments),
+    }))
+    .filter(({ emailId }) => !missing.has(emailId));
+}
+
+/**
+ * Escape the lines of a raw message that an mbox reader would take for the
+ * start of the next one ("From " becomes ">From "). Works on bytes: latin1
+ * maps each byte to one character and back, whatever the real charset (#487).
+ * @param {Buffer} mime
+ * @returns {Buffer}
+ */
+function escapeFromLines(mime) {
+  const text = mime.toString('latin1');
+  return Buffer.from(text.replace(/(?<=^|\n)From /g, '>From '), 'latin1');
+}
+
+/** How a result names one message of a conversation. */
+const messageLabel = ({ number, emailId }) =>
+  `Message ${number} (ID \`${emailId}\`)`;
+
+/** Most failed messages a result lists one by one, as in a batch export. */
+const MAX_FAILURE_LINES = 10;
+
+/** "Messages 4 to 6 were not tried …", or '' when every one was. */
+function notTriedText(messages, { notTried }) {
+  if (notTried.length === 0) return '';
+  const last = messages.length;
+  const first = last - notTried.length + 1;
+  const which =
+    first === last
+      ? `Message ${last} was`
+      : `Messages ${first} to ${last} were`;
+  return `${which} not tried after that failure.`;
+}
+
+/** The lines saying which messages an eml export is missing, and why. */
+function missingMessagesText(messages, eml) {
+  const lines = eml.failed
+    .slice(0, MAX_FAILURE_LINES)
+    .map((f) => `- ${messageLabel(f)}: ${failureReason(f.cause)}`);
+  if (eml.failed.length > MAX_FAILURE_LINES) {
+    lines.push(`- ... and ${eml.failed.length - MAX_FAILURE_LINES} more`);
+  }
+  const notTried = notTriedText(messages, eml);
+  if (notTried) lines.push(`- ${notTried}`);
+  lines.push(
+    '\nThe files listed above were kept. Exporting the conversation again writes every message to a new folder.'
+  );
+  return lines.join('\n');
+}
+
+/** The tool error for an eml export that wrote no file at all. */
+function noEmlError(messages, eml, sharedMailbox) {
+  const summary =
+    messages.length === 1
+      ? "Couldn't export the conversation's message; no file was written"
+      : `Couldn't export any of the conversation's ${messages.length} messages; no file was written`;
+  return batchFailureError(
+    summary,
+    eml.failed.map((f) => ({ label: messageLabel(f), error: f.cause })),
+    messageFailureOptions(sharedMailbox),
+    notTriedText(messages, eml)
+  );
+}
+
+/**
+ * Save the attachments of an exported conversation's messages (#452), each
+ * named `<message number>_<attachment name>`. One request per message that
+ * has any (Graph's `hasAttachments`, false when there are only inline
+ * images), under the same stop rule as the messages.
+ * @param {string} accessToken
+ * @param {string} prefix - Mailbox resource prefix
+ * @param {Array<object>} messages - In the order exported
+ * @param {object|null} eml - `writeEmlFiles` result: messages it couldn't
+ *   export are left out, and nothing is requested if it had to stop
+ * @param {() => string} openFolder - Gives the folder, creating it if need
+ *   be; called only once there is a file to write
+ * @returns {Promise<object>} `failed` lists messages with an attachment that
+ *   wasn't saved, `skipped` attachments that aren't files, and `notTried`
+ *   messages never asked about
+ */
+async function saveThreadAttachments(
+  accessToken,
+  prefix,
+  messages,
+  eml,
+  openFolder
+) {
+  const result = {
+    folder: null,
+    saved: [],
+    skipped: [],
+    failed: [],
+    notTried: [],
+  };
+  const candidates = exportedMessages(messages, eml).filter(
+    (msg) => msg.hasAttachments
+  );
+  const folder = () => (result.folder ??= openFolder());
+  const claimed = new Set();
+  const shouldStop = createStopRule();
+  let stopped = Boolean(eml?.stopped);
+
+  for (const { number, emailId } of candidates) {
+    if (stopped) {
+      result.notTried.push({ number, emailId });
+      continue;
+    }
+    const outcome = await saveAttachments(
+      accessToken,
+      emailId,
+      folder,
+      prefix,
+      claimed,
+      String(number)
+    );
+    result.saved.push(...outcome.saved);
+    result.skipped.push(...outcome.skipped.map((name) => ({ name, number })));
+    if (outcome.error) {
+      const { error, causes } = outcome;
+      result.failed.push({ number, emailId, error, causes });
+    }
+    const nothingSaved = outcome.error && outcome.saved.length === 0;
+    stopped = shouldStop(nothingSaved ? outcome.causes[0] : null);
+  }
+  if (result.folder && result.saved.length === 0) {
+    removeIfEmpty(result.folder);
+    result.folder = null;
+  }
+  return result;
+}
+
+/** `_meta` fields for a conversation's attachments, named as in a batch. */
+function attachmentMeta(attachments) {
+  const { folder, saved, skipped, failed, notTried } = attachments || {};
+  return {
+    attachmentsSaved: saved?.length || 0,
+    ...(folder && { attachmentsFolder: folder }),
+    ...(failed?.length > 0 && {
+      attachmentErrors: failed.map(({ emailId, error }) => ({
+        emailId,
+        error,
+      })),
+    }),
+    ...(skipped?.length > 0 && {
+      attachmentsSkipped: skipped.map((s) => s.name),
+    }),
+    ...(notTried?.length > 0 && {
+      attachmentsNotTried: notTried.map((n) => n.emailId),
+    }),
+  };
+}
+
+/** Most saved attachments a result lists by name. */
+const MAX_ATTACHMENT_LINES = 50;
+
+/** At most `limit` of `lines`, then how many were left out. */
+function capLines(lines, limit) {
+  if (lines.length <= limit) return lines;
+  return [...lines.slice(0, limit), `- ... and ${lines.length - limit} more`];
+}
+
+/**
+ * What the result says about a conversation's attachments: those saved, then
+ * any that weren't and why.
+ * @param {object} attachments - `saveThreadAttachments` result
+ * @returns {string[]}
+ */
+function attachmentLines({ folder, saved, skipped, failed, notTried }) {
+  const lines = [];
+  if (saved.length > 0) {
+    const total = saved.reduce((sum, att) => sum + att.size, 0);
+    lines.push(
+      `\n## Attachments (${saved.length}, ${formatSize(total)})\n`,
+      `Saved in ${folder}, each named after its message's number:\n`,
+      ...capLines(
+        saved.map(
+          (att) =>
+            `- \`${path.basename(att.path)}\` (${att.size.toLocaleString()} bytes)`
+        ),
+        MAX_ATTACHMENT_LINES
+      )
+    );
+  }
+  if (failed.length > 0) {
+    lines.push(
+      `\nSome or all attachments of ${failed.length} message(s) were not saved (the messages themselves were exported). To get them, use the \`attachments\` tool:\n`,
+      ...capLines(
+        failed.map((f) => `- ${messageLabel(f)}: ${f.error}`),
+        MAX_FAILURE_LINES
+      )
+    );
+  }
+  if (notTried.length > 0) {
+    const numbers = notTried.map((n) => n.number).join(', ');
+    lines.push(
+      `\nThe attachments of message${notTried.length === 1 ? '' : 's'} ${numbers} were not tried, because the export stopped early.`
+    );
+  }
+  if (skipped.length > 0) {
+    lines.push(
+      `\n${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`,
+      ...capLines(
+        skipped.map((s) => `- ${codeSpan(s.name)} (message ${s.number})`),
+        MAX_FAILURE_LINES
+      )
+    );
+  }
+  return lines;
+}
+
+/** A byte count for the result: "812 B", "4.2 KB" or "1.30 MB". */
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
  * Export conversation handler - exports entire thread to various formats
  * @param {object} args - Tool arguments
  * @param {string} args.conversationId - Conversation ID (required)
  * @param {string} [args.format] - Export format (eml, mbox, markdown, json, html)
  * @param {string} [args.outputDir] - Output directory (required)
- * @param {boolean} [args.includeAttachments] - Include attachments (default: true)
+ * @param {boolean} [args.includeAttachments] - Save attachments beside the
+ *   export (default: true; for eml and mbox, whose files hold the attachments
+ *   already, only when true is passed)
  * @param {string} [args.order] - Message order: 'chronological' or 'reverse' (default: chronological)
  * @returns {object} - MCP response with export status
  */
@@ -458,7 +805,8 @@ async function handleExportConversation(args) {
   // behaviour. Previously conversation export rejected calls without
   // outputDir, inconsistent with the other export targets.
   const outputDir = args.outputDir || require('os').tmpdir();
-  const _includeAttachments = args.includeAttachments !== false;
+  const attachmentsInside = ['eml', 'mbox'].includes(format);
+  const includeAttachments = args.includeAttachments ?? !attachmentsInside;
   const order = args.order || 'chronological';
   const sharedMailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(sharedMailbox);
@@ -475,7 +823,7 @@ async function handleExportConversation(args) {
   // the resolved path.
   let resolvedDir;
   try {
-    resolvedDir = confineOutputPath(outputDir);
+    resolvedDir = confineOutputDir(outputDir);
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });
@@ -502,53 +850,44 @@ async function handleExportConversation(args) {
       );
     }
 
-    // Create output directory
-    if (!fs.existsSync(resolvedDir)) {
-      ensureOutputDir(resolvedDir);
-    }
-
     // Generate filename base
     const subject = sanitizeForFilename(messages[0].subject);
     const date = formatDateForFilename(messages[0].receivedDateTime);
     const filenameBase = `${date}_${subject}_conversation`;
 
     // Every file is written exclusively (never overwrites, never follows a
-    // symlink); a name already taken gets a -1, -2, … suffix.
+    // symlink); a name already taken gets a -1, -2, … suffix. The folder is
+    // created only now that there is something to write (#451).
     const writeExport = (dir, base, extension, content) =>
-      writeClaimedFile(dir, base, extension, null, content, 'utf8');
+      writeInDir(dir, () =>
+        writeClaimedFile(dir, base, extension, null, content, 'utf8')
+      );
 
     const exportedFiles = [];
-    const exportStats = { messages: messages.length, attachments: 0, bytes: 0 };
+    const exportStats = { messages: messages.length, bytes: 0 };
+    let eml = null; // format=eml: its folder, and any messages it is missing
 
     switch (format) {
       case 'eml': {
-        // Export each message as individual .eml file, into a directory this
-        // export creates (never an existing one, which could be a symlink).
-        const emlDir = makeClaimedDir(resolvedDir, filenameBase);
-
-        for (let i = 0; i < messages.length; i++) {
-          const msg = messages[i];
-          const mimeContent = await callGraphAPIRaw(
-            accessToken,
-            msg.id,
-            prefix
-          );
-          const msgDate = formatDateForFilename(msg.receivedDateTime);
-          const emlPath = writeExport(
-            emlDir,
-            `${i + 1}_${msgDate}_${sanitizeForFilename(msg.from?.emailAddress?.name || 'unknown', 20)}`,
-            'eml',
-            mimeContent
-          );
-          exportStats.bytes += Buffer.byteLength(mimeContent, 'utf8');
-          exportedFiles.push(emlPath);
+        // One .eml file per message, into a directory this export creates.
+        eml = await writeEmlFiles(
+          accessToken,
+          prefix,
+          messages,
+          resolvedDir,
+          filenameBase
+        );
+        if (eml.files.length === 0) {
+          return noEmlError(messages, eml, sharedMailbox);
         }
+        exportStats.bytes = eml.bytes;
+        exportedFiles.push(...eml.files);
         break;
       }
 
       case 'mbox': {
         // Export all messages to single MBOX file
-        let mboxContent = '';
+        const parts = [];
 
         for (const msg of messages) {
           const mimeContent = await callGraphAPIRaw(
@@ -561,10 +900,13 @@ async function handleExportConversation(args) {
           const mboxDate = msgDate.toUTCString().replace('GMT', '+0000');
 
           // MBOX format: From line + MIME content + blank line
-          mboxContent += `From ${from} ${mboxDate}\n`;
-          mboxContent += mimeContent.replace(/^From /gm, '>From '); // Escape From lines
-          mboxContent += '\n\n';
+          parts.push(
+            Buffer.from(`From ${from} ${mboxDate}\n`),
+            escapeFromLines(mimeContent),
+            Buffer.from('\n\n')
+          );
         }
+        const mboxContent = Buffer.concat(parts);
 
         const mboxPath = writeExport(
           resolvedDir,
@@ -572,7 +914,7 @@ async function handleExportConversation(args) {
           'mbox',
           mboxContent
         );
-        exportStats.bytes = Buffer.byteLength(mboxContent, 'utf8');
+        exportStats.bytes = mboxContent.length;
         exportedFiles.push(mboxPath);
         break;
       }
@@ -686,26 +1028,59 @@ async function handleExportConversation(args) {
       }
     }
 
+    // After the export itself, which an attachment failure can't undo (#452).
+    const attachments = includeAttachments
+      ? await saveThreadAttachments(accessToken, prefix, messages, eml, () => {
+          if (eml) return eml.folder;
+          const { name } = path.parse(exportedFiles[0]);
+          return makeClaimedDir(resolvedDir, `${name}_attachments`);
+        })
+      : null;
+
     // Format result
-    let sizeFormatted;
-    if (exportStats.bytes < 1024) {
-      sizeFormatted = `${exportStats.bytes} B`;
-    } else if (exportStats.bytes < 1024 * 1024) {
-      sizeFormatted = `${(exportStats.bytes / 1024).toFixed(1)} KB`;
-    } else {
-      sizeFormatted = `${(exportStats.bytes / (1024 * 1024)).toFixed(2)} MB`;
-    }
+    const failed = eml?.failed || [];
+    const exportedCount = eml ? eml.files.length : messages.length;
+    const partial = exportedCount < messages.length;
 
     const output = [];
-    output.push(`# Conversation Exported\n`);
+    output.push(`# Conversation ${partial ? 'Partly ' : ''}Exported\n`);
     output.push(`**Subject**: ${messages[0].subject || '(no subject)'}`);
     output.push(`**Format**: ${format.toUpperCase()}`);
-    output.push(`**Messages**: ${exportStats.messages}`);
+    output.push(
+      partial
+        ? `**Messages**: ${exportedCount} of ${messages.length} exported`
+        : `**Messages**: ${messages.length}`
+    );
     if (truncated) output.push(truncationNote(exportStats.messages));
-    output.push(`**Total Size**: ${sizeFormatted}`);
-    output.push(`**Output Directory**: ${resolvedDir}\n`);
+    output.push(`**Total Size**: ${formatSize(exportStats.bytes)}`);
+    output.push(`**Output Directory**: ${eml?.folder || resolvedDir}\n`);
     output.push('## Exported Files\n');
     exportedFiles.forEach((f) => output.push(`- \`${path.basename(f)}\``));
+    if (partial) {
+      output.push(
+        `\n## Not Exported (${messages.length - exportedCount})\n`,
+        missingMessagesText(messages, eml)
+      );
+    }
+    if (attachments) output.push(...attachmentLines(attachments));
+    else if (
+      args.includeAttachments !== false &&
+      exportedMessages(messages, eml).some((msg) => msg.hasAttachments)
+    ) {
+      output.push(
+        `\nAttachments are inside the .${format} file${format === 'eml' ? 's' : ''}. For separate copies, pass \`includeAttachments: true\`.`
+      );
+    }
+    // One step for messages and attachments together, as in a batch export.
+    const nextStep = nextStepText(
+      batchNextSteps(
+        [...failed, ...(attachments?.failed || [])].flatMap(
+          (f) => f.causes || [f.cause]
+        ),
+        messageFailureOptions(sharedMailbox)
+      )
+    );
+    if (nextStep) output.push('', nextStep);
 
     return {
       content: [
@@ -721,6 +1096,17 @@ async function handleExportConversation(args) {
         bytes: exportStats.bytes,
         files: exportedFiles,
         truncated,
+        successful: exportedCount,
+        failed: failed.length,
+        ...(eml && { folder: eml.folder }),
+        ...(failed.length > 0 && {
+          failures: failed.map(({ emailId, cause }) => ({
+            emailId,
+            error: failureReason(cause),
+          })),
+        }),
+        ...(eml?.notTried.length > 0 && { notTried: eml.notTried }),
+        ...attachmentMeta(attachments),
       },
     };
   } catch (error) {

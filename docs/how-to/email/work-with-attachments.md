@@ -50,7 +50,7 @@ The directory is created if it doesn't exist. Leave out `outputDir` and the file
 
 `outputDir` must be an absolute path (or start with `~/`, for example `~/Downloads/invoices`); relative paths are refused. It must be inside your system's temp directory, `~/Downloads`, `~/Documents` or the folder named in `OUTLOOK_EXPORT_DIR`, with no dot-prefixed folder below them; `..` and symlinked folders count as wherever they really lead. Anything else is refused before the attachment is fetched. See [Where exports can be written](export-emails.md#where-exports-can-be-written) to allow another folder.
 
-The filename comes from the sender, so it's reduced to a safe name before saving: path components such as `../` are stripped and the file always lands inside `outputDir`. An existing file is never overwritten and a symlink is never followed; a name that's already taken gets a numbered suffix (`invoice-1.pdf`). Saved files are readable only by you (mode `0600`), and a folder the download creates is `0700`.
+The filename comes from the sender, so it's reduced to a safe name before saving: path components such as `../` are stripped and the file always lands inside `outputDir`. An existing file is never overwritten and a symlink is never followed; a name that's already taken gets a numbered suffix (`invoice-1.pdf`), and a very long name is shortened, keeping its extension. Saved files are readable only by you (mode `0600`), and a folder the download creates is `0700`.
 
 ## Download All Attachments
 

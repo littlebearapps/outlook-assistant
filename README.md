@@ -37,7 +37,7 @@ Outlook Assistant connects AI assistants to your Microsoft Outlook account throu
 
 - 📨 **Search and read emails** — find messages by sender, subject, date, or keywords; read full threads with conversation grouping; batch flag, move, export, or categorise multiple emails at once
 - 🛡️ **Send emails with safety controls** — dry-run preview, pre-send mail tips (out-of-office, mailbox full, delivery restrictions), session rate limiting, and recipient allowlist to prevent mistakes
-- ✏️ **Draft emails for review** — create, update, and send drafts; reply and forward as drafts; preview before saving with dry-run mode
+- ✏️ **Draft emails for review** — create, update, and send drafts; reply and forward as drafts; preview before saving with dry-run mode. Bodies can be plain text or HTML (`bodyFormat`), in emails, drafts and events
 - 📅 **Manage your calendar** — view upcoming events, look back at past ones or find them by date range and subject, schedule meetings with attendees, update, decline or cancel events
 - 📦 **Export emails** — save individual messages to Markdown, EML, JSON, or CSV; export full conversation threads to MBOX or HTML; bulk-export search results in one call
 - 🔍 **Investigate email headers** — full raw header access (DKIM, SPF, DMARC, delivery chain, X-Mailer, X-Originating-IP) for phishing investigation and compliance review
@@ -65,7 +65,7 @@ Outlook Assistant connects AI assistants to your Microsoft Outlook account throu
 | Module | Tools | What You Can Do |
 |--------|------:|-----------------|
 | **Email** | 8 | `search-emails` (list/search/delta/conversations), `read-email` (content + forensic headers), `send-email` (with dry-run + mail tips), `draft` (create/update/send/delete/reply/reply-all/forward), `update-email` (read status, flags), `attachments`, `export`, `get-mail-tips` |
-| **Calendar** | 3 | `list-events` (upcoming by default; `startAfter`/`startBefore`/`subject` filters), `create-event`, `manage-event` (update/decline/cancel/delete) |
+| **Calendar** | 3 | `list-events` (next 7 days by default, recurring meetings included; `startAfter`/`startBefore`/`subject` filters), `create-event`, `manage-event` (update/decline/cancel/delete) |
 | **Contacts** | 2 | `manage-contact` (list/list-folders/search/get/create/update/delete; `list` takes a folder by ID or `folderName`), `search-people` |
 | **Categories** | 3 | `manage-category` (CRUD), `apply-category`, `manage-focused-inbox` |
 | **Settings** | 1 | `mailbox-settings` (get/set auto-replies/set working hours) |
@@ -90,7 +90,7 @@ Format support varies by `target`:
 | `html` | `.html` | – | – | ✅ |
 | `csv` | `.csv` | ✅ | ✅ | ✅ |
 
-Export individual emails, search results, or entire conversation threads — use `target=messages` with a search query (or the `query` shortcut) to batch-export without manually collecting IDs.
+Export individual emails, search results, or entire conversation threads — use `target=messages` with a search query (or the `query` shortcut) to batch-export without manually collecting IDs. Attachments are saved too when you export one message or a thread; `includeAttachments` turns that on or off.
 
 ## Account Compatibility
 
@@ -552,7 +552,7 @@ outlook-assistant/
 │   └── ...
 ├── calendar/                # Calendar module (3 tools)
 │   ├── attendees.js         # Attendee builder (email or {email, type})
-│   └── list.js              # list-events filters
+│   └── list.js              # list-events windows and filters
 ├── contacts/                # Contacts module (2 tools)
 ├── categories/              # Categories module (3 tools)
 ├── settings/                # Settings module (1 tool)
@@ -665,6 +665,8 @@ Full documentation: [docs/](docs/README.md)
 - **Shared mailboxes**: Require a work/school account and are **opt-in**: set `OUTLOOK_SHARED_MAILBOX=read` (read), `=true` (read and organise) or `=send` (also send and draft as the shared mailbox), restart the server, then re-authenticate with `auth action=authenticate force=true`. Until then, `sharedMailbox` calls and `access-shared-mailbox` are refused with setup guidance before any request is made. `auth action=about` shows whether the shared scopes were actually granted. Reading needs `Mail.Read.Shared`; organising (move/categorise/flag/mark-read/create folders via `sharedMailbox`) needs `Mail.ReadWrite.Shared` — add it in Azure and re-authenticate (until then, shared-scoped writes fail with 403; they never fall back to your own mailbox). Custom subfolders are supported — pass `folder` as a display name or nested path (e.g. `Inbox/Vendors/Acme`), a raw `folderId`, or use `listFolders: true` (or `folders action=list, sharedMailbox: …`) to discover them. **Sending and drafting as a shared mailbox** needs `OUTLOOK_SHARED_MAILBOX=send`, which adds `Mail.Send.Shared`: `send-email` and every `draft` action (including reply/reply-all/forward) then accept `sharedMailbox`, send from the shared address and keep drafts in that mailbox, and sent mail is saved to its Sent Items by default (`send-email` can skip that with `saveToSentItems: false`, unless an Exchange admin setting keeps a copy anyway). Your account needs Full Access plus "Send As" or "Send on Behalf" on the mailbox in Exchange. In `read` or `true` mode a call that passes `sharedMailbox` is refused before any request; it never falls back to your own mailbox, and only calls that leave `sharedMailbox` out act on your own mailbox. To limit which mailboxes can be sent as, set **`OUTLOOK_SEND_AS_MAILBOXES`** to a comma-separated list of addresses (recommended whenever `send` is on): a call as any other mailbox is refused before any request, dry runs included. Unset, any mailbox the account holds "Send As" or "Send on Behalf" on can be used.
 - **Meeting room search**: Work/school accounts only. The full room list (building, floor, capacity) needs `Place.Read.All` with admin consent, which the server doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)); without it, `find-meeting-rooms` falls back to the beta `findRooms` call (names and addresses, first 100 rooms) and says so.
 - **Export default path**: Exports and attachment downloads save to the system temp directory by default (a batch `export` with `target=messages` needs an `outputDir`). Use `outputDir` (or `savePath`) with an absolute path (or one starting with `~/`) inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`; relative paths and other folders are refused. An existing `savePath` file is replaced only with `overwrite: true`.
+- **Recurring events**: `manage-event` acts on one occurrence when given its ID. A series ID is refused unless you pass `scope: "series"`.
+- **`list-events` covers a window of dates**: the next 7 days unless you pass `startAfter`/`startBefore`, at most five years at a time, and five years when you pass only one of them. `subject` alone covers five years either side of today. The result names the window.
 - **`list-events` date filters**: `startAfter`/`startBefore` must include `Z` or a ±hh:mm offset; zone-less and date-only values are rejected rather than guessed.
 
 ## Contributing

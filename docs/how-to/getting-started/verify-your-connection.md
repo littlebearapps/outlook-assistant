@@ -123,6 +123,7 @@ Rarely. Access tokens expire after about 1 hour, but the MCP server automaticall
 
 - You have not used Outlook Assistant for more than 90 days
 - You changed your Microsoft account password
+- You switched to a different client ID (another Azure app registration)
 - Your client secret expired (browser flow only): create a new one, update `OUTLOOK_CLIENT_SECRET`, then sign in again
 - An admin revoked your app's consent
 

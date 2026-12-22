@@ -9,7 +9,7 @@ const {
   parseReply,
   requireAccessToken,
 } = require('./sign-in-response');
-const { resolveClientId } = require('./client-config');
+const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { restrictToOwner } = require('../utils/private-file');
@@ -155,6 +155,25 @@ function serviceProblemError(statusCode) {
   );
 }
 
+/**
+ * `error.code` when the client ID has changed since the sign-in (#484). A
+ * refresh token works only with the ID it was issued to, so the session can't
+ * be renewed, but it is kept: the ID may be changed back.
+ */
+const CLIENT_ID_CHANGED = 'CLIENT_ID_CHANGED';
+
+function clientIdChangedError() {
+  const error = ownError(
+    'The Azure Application (client) ID has changed since the last sign-in, so the access token could not be renewed.',
+    {
+      nextStep:
+        'Sign in again with `auth` action=authenticate, then retry this call. If the change was a mistake, go back to the earlier client ID instead.',
+    }
+  );
+  error.code = CLIENT_ID_CHANGED;
+  return error;
+}
+
 class TokenStorage {
   constructor(config) {
     this.config = {
@@ -183,8 +202,9 @@ class TokenStorage {
       ...config, // Allow overriding default config
     };
     this.tokens = null;
-    // Version of the token file `tokens` came from: null after our own save
-    // (read it again next time), undefined while `tokens` isn't from the file.
+    // Version of the token file `tokens` came from: null after our own save or
+    // when the file was too new to tell (read it again next time), undefined
+    // while `tokens` isn't from the file.
     this._stamp = undefined;
     // Earlier versions of `tokens` that the file may still hold, because
     // refreshes couldn't be saved. Empty once saved.
@@ -234,6 +254,27 @@ class TokenStorage {
     return this.config.clientId || resolveClientId();
   }
 
+  /**
+   * Whether a session was issued to a client ID other than the current one.
+   * Token files saved before v3.14.5 don't say, so those never are.
+   * @param {object} session
+   * @returns {boolean}
+   */
+  _isForOtherClient(session) {
+    const current = this.getClientId();
+    return (
+      Boolean(current) &&
+      typeof session.client_id === 'string' &&
+      session.client_id.trim() !== '' &&
+      !isSameClientId(session.client_id, current)
+    );
+  }
+
+  /** Whether the client ID has changed since the current session began. */
+  isClientIdChanged() {
+    return Boolean(this.tokens) && this._isForOtherClient(this.tokens);
+  }
+
   /** Use a session read from the token file or just saved to it, or none. */
   _adopt({ tokens = null, stamp, supersedes = [] }) {
     this.tokens = tokens;
@@ -252,7 +293,9 @@ class TokenStorage {
    * @param {object} file - See `readTokenFile`
    */
   _follow(file) {
-    if (
+    if (this.tokens && file.tokens && isSameSession(this.tokens, file.tokens)) {
+      this._adopt({ tokens: this.tokens, stamp: file.stamp });
+    } else if (
       this._isUnsaved() &&
       file.tokens &&
       !isOtherSession(file.tokens, this._supersedes)
@@ -270,7 +313,13 @@ class TokenStorage {
    * @returns {Promise<object|null>}
    */
   async _loadTokensFromFile() {
-    const file = await readTokenFile(this.config.tokenStorePath);
+    let before;
+    let file;
+    do {
+      before = this.tokens;
+      file = await readTokenFile(this.config.tokenStorePath);
+      // A refresh or sign-in finished meanwhile: this may be what it replaced.
+    } while (this.tokens !== before);
     if (file.problem) {
       log.note('auth', 'token-cache-unreadable');
       log.debug('Error loading token cache:', file.problem);
@@ -323,6 +372,7 @@ class TokenStorage {
   async _isCurrent() {
     if (!this.tokens) return false;
     if (this._stamp === undefined) return true;
+    if (this._stamp === null) return false;
     try {
       return (await fileStamp(this.config.tokenStorePath)) === this._stamp;
     } catch {
@@ -404,6 +454,14 @@ class TokenStorage {
     }
 
     if (!accessToken || this.isTokenExpired()) {
+      // It can't be renewed early, so use up what is left of it (#484).
+      if (
+        accessToken &&
+        Date.now() < this.tokens.expires_at &&
+        this._isForOtherClient(this.tokens)
+      ) {
+        return accessToken;
+      }
       log.debug(
         'Access token expired or nearing expiration. Attempting refresh.'
       );
@@ -564,6 +622,8 @@ class TokenStorage {
    */
   async _requestRefresh(session) {
     if (isTestMode()) return { ...session, ...newTestSession() };
+    if (this._isForOtherClient(session)) throw clientIdChangedError();
+    const clientId = this.getClientId();
 
     // Device code flow is a public client flow — Microsoft rejects client_secret
     // in refresh requests for tokens obtained via device code.
@@ -573,7 +633,7 @@ class TokenStorage {
       `Attempting to refresh access token (auth_method: ${session.auth_method || 'browser'})...`
     );
     const refreshParams = {
-      client_id: this.getClientId(),
+      client_id: clientId,
       grant_type: 'refresh_token',
       refresh_token: session.refresh_token,
       // Use the GRANTED scopes, not the full configured set. After a base-only
@@ -617,6 +677,7 @@ class TokenStorage {
       access_token: responseBody.access_token,
       // Microsoft may or may not return a new refresh token.
       refresh_token: responseBody.refresh_token || session.refresh_token,
+      client_id: clientId, // Microsoft has just accepted it for this session
       expires_in: responseBody.expires_in,
       expires_at: Date.now() + responseBody.expires_in * 1000,
     };
@@ -684,6 +745,7 @@ class TokenStorage {
           ? responseBody.scope.split(' ').filter(Boolean)
           : requestedScopes,
       token_type: responseBody.token_type,
+      client_id: clientId,
     };
     try {
       await this._saveTokensToFile();
@@ -717,4 +779,5 @@ class TokenStorage {
 
 module.exports = TokenStorage;
 module.exports.resolveRefreshScopes = resolveRefreshScopes;
+module.exports.CLIENT_ID_CHANGED = CLIENT_ID_CHANGED;
 // Adding a newline at the end of the file as requested by Gemini Code Assist

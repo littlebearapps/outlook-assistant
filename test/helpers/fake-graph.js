@@ -8,12 +8,16 @@
  * - `$orderby=receivedDateTime asc|desc` sorts (refused for asc with `noAsc`);
  * - an unsorted filtered request comes back oldest first, or newest first with
  *   `unsortedNewest` (what the name-or-address `from` filter did live, #377);
- * - date windows are evaluated, and results page by `@odata.nextLink`.
+ * - date windows are evaluated, and results page by `@odata.nextLink`;
+ * - a page that is exactly full carries a nextLink even when nothing is left,
+ *   and that next page is empty (every message, folder and contact listing
+ *   did this live, #486).
  *
  * `opts.fail(n, params, endpoint)` may return an Error to throw for request `n`.
  * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
  * page `k` (k ≥ 1) of a multi-page read: the error is thrown carrying the
  * pages already read (`partial`), as `callGraphAPIPaginated` does (#413 R1).
+ * `partial.nextLink` is the page that failed, which can be asked for again.
  * `size` sets those pages' length (Graph may return a short page with a
  * nextLink, which the client follows within the same call).
  * With `opts.select`, rows come back with only the fields named in `$select`
@@ -79,16 +83,27 @@ function makeGraph(mailbox, opts = {}) {
     const take = Math.max(top, Math.ceil(max / top) * top);
     const got = rows.slice(0, take);
     const rest = rows.slice(take);
+    // Graph links on from any full last page, whether or not rows are left.
+    const linked = got.length === take;
     const out = {
       value: project(max > 0 ? got.slice(0, max) : got, select),
-      hasMore: got.length > max || rest.length > 0,
+      hasMore: got.length > max || linked,
+      ...(max > 0 && got.length > max && { moreSeen: true }),
     };
-    if (rest.length > 0 && got.length <= max) {
+    if (linked && got.length <= max) {
       const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;
       pages.set(link, { rows: rest, top, select });
       out['@odata.nextLink'] = link;
     }
     if (!out.hasMore) out['@odata.count'] = out.value.length;
+    // For respondPaged only: what a link to any row of this read would give
+    Object.defineProperty(out, 'linkFrom', {
+      value: (n) => {
+        const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;
+        pages.set(link, { rows: rows.slice(n), top, select });
+        return link;
+      },
+    });
     return out;
   }
   const respond = (endpoint, params, max) => {
@@ -165,7 +180,11 @@ function makeGraph(mailbox, opts = {}) {
     if (spec && spec.page >= 1 && spec.page * size < out.value.length) {
       const read = out.value.slice(0, spec.page * size);
       throw Object.assign(new Error(spec.error.message), spec.error, {
-        partial: { value: read, pages: spec.page },
+        partial: {
+          value: read,
+          pages: spec.page,
+          nextLink: out.linkFrom(read.length),
+        },
       });
     }
     return out;

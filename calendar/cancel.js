@@ -6,19 +6,17 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
-
-/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
-const EVENT_ID_NEXT_STEP =
-  'Take a current event ID from list-events, then retry.';
-const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { previewCancelEvent } = require('./preview');
+const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
 
 /**
  * Cancel event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleCancelEvent(args) {
+async function handleCancelEvent(args, { signal } = {}) {
   const { eventId, comment, dryRun = false } = args;
 
   if (!eventId) {
@@ -29,8 +27,16 @@ async function handleCancelEvent(args) {
     // Get access token
     const accessToken = await ensureAuthenticated();
 
-    // dryRun: read the event and say who would be emailed; send nothing.
-    if (dryRun) return await previewCancelEvent(accessToken, args);
+    // A series ID needs `scope: "series"`; otherwise nothing is sent (#405).
+    const { event, refusal } = await readGuardedEvent(accessToken, args, {
+      what: 'Error cancelling event',
+      refused: 'cancellation',
+      signal,
+    });
+    if (refusal) return refusal;
+
+    // dryRun: say who would be emailed; send nothing.
+    if (dryRun) return await previewCancelEvent(accessToken, args, event);
 
     // Build API endpoint
     const endpoint = `me/events/${idSegment(eventId)}/cancel`;
@@ -44,14 +50,7 @@ async function handleCancelEvent(args) {
     // Make API call
     await callGraphAPI(accessToken, 'POST', endpoint, body);
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Event with ID ${eventId} has been successfully cancelled.`,
-        },
-      ],
-    };
+    return doneResult(event, eventId, 'cancelled');
   } catch (error) {
     return graphFailureError(error, 'Error cancelling event', {
       refused: 'cancellation',

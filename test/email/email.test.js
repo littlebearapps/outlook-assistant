@@ -1095,7 +1095,7 @@ describe('handleGetMimeContent', () => {
     'This is the email body.\r\n';
 
   it('should return full MIME content', async () => {
-    callGraphAPIRaw.mockResolvedValue(mockMimeContent);
+    callGraphAPIRaw.mockResolvedValue(Buffer.from(mockMimeContent));
 
     const result = await handleGetMimeContent({ id: 'email-1' });
 
@@ -1107,7 +1107,7 @@ describe('handleGetMimeContent', () => {
   });
 
   it('should return headers only', async () => {
-    callGraphAPIRaw.mockResolvedValue(mockMimeContent);
+    callGraphAPIRaw.mockResolvedValue(Buffer.from(mockMimeContent));
 
     const result = await handleGetMimeContent({
       id: 'email-1',
@@ -1119,7 +1119,7 @@ describe('handleGetMimeContent', () => {
   });
 
   it('should return base64 encoded content', async () => {
-    callGraphAPIRaw.mockResolvedValue(mockMimeContent);
+    callGraphAPIRaw.mockResolvedValue(Buffer.from(mockMimeContent));
 
     const result = await handleGetMimeContent({
       id: 'email-1',
@@ -1132,7 +1132,7 @@ describe('handleGetMimeContent', () => {
 
   it('should handle content exceeding size limit', async () => {
     const largeMime = `Subject: Big\r\nContent-Type: text/plain\r\n\r\n${'x'.repeat(2000000)}`;
-    callGraphAPIRaw.mockResolvedValue(largeMime);
+    callGraphAPIRaw.mockResolvedValue(Buffer.from(largeMime));
 
     const result = await handleGetMimeContent({
       id: 'email-1',

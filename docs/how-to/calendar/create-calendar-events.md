@@ -75,7 +75,7 @@ If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every at
 
 ### If a create fails partway
 
-A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, and only call `create-event` again if the event isn't there.
+A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it covers only the next 7 days), and only call `create-event` again if the event isn't there.
 
 If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 
@@ -118,7 +118,8 @@ params:
 | `start` | Start time (ISO 8601) | Yes |
 | `end` | End time (ISO 8601) | Yes |
 | `attendees` | Email addresses (required attendees) or `{email, type}` objects (`type`: `required`, `optional` or `resource`) | No |
-| `body` | Event description or agenda | No |
+| `body` | Event description or agenda (plain text or HTML) | No |
+| `bodyFormat` | `text` (line breaks and `<` kept as written) or `html`; guessed from `body` when left out | No |
 | `dryRun` | Preview who would be invited (with an external count) without creating the event | No |
 
 ## Timezone Handling
@@ -127,14 +128,15 @@ Times are interpreted using the server's configured timezone (default: `Australi
 
 - **Local time** — omit the `Z` suffix: `2026-03-10T10:00:00` → interpreted as your configured timezone
 - **UTC time** — include the `Z` suffix: `2026-03-10T10:00:00Z` → always UTC, converted to your timezone
+- **Another timezone** — pass an object: `start: { dateTime: "2026-03-10T10:00:00", timeZone: "Europe/Paris" }`
 
 > **Common pitfall**: If your times include the `Z` (Zulu/UTC) suffix but you intended local time, events will be created at the wrong time. For example, `2026-03-10T10:00:00Z` in Melbourne (UTC+11) would create an event at 9pm, not 10am.
 
 ## Tips
 
 - Use plain language — your AI assistant will convert your request into the right parameters and times
-- The body field supports plain text — add agendas, links, or preparation notes
-- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find the last occurrence of a meeting you're rescheduling
+- The body takes plain text, with its line breaks kept, or HTML. Add agendas, links or preparation notes. See [Plain Text or HTML](../email/send-email-safely.md#plain-text-or-html)
+- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find a meeting you're rescheduling
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first
 - If `create-event` times out or fails with a server error, the event may already exist: check `list-events` before trying again. See [If a create fails partway](#if-a-create-fails-partway)

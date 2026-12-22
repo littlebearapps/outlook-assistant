@@ -38,6 +38,8 @@ params:
   savePath: "~/Downloads/email.eml"
 ```
 
+An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
+
 To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name.
 
 ## Export a Full Conversation Thread
@@ -66,6 +68,19 @@ params:
 ```
 
 A conversation export includes up to 1000 messages (beyond that the result says the conversation was truncated). Conversation files are named `<date>_<subject>_conversation.<ext>`; `eml` writes one file per message into a new `<date>_<subject>_conversation/` directory. Exporting the same thread again never overwrites the earlier export or follows a symlink: since v3.12.1 the new copy gets a `-1` (then `-2`, ...) suffix.
+
+If some messages of an `eml` export can't be downloaded, for example because one was deleted in the meantime, the files already written are kept. The result says "Partly Exported" and gives the folder, the files, and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. The other conversation formats write one file at the end, so if a message can't be read, no file is written.
+
+### Attachments in a conversation export
+
+Attached files are saved too, unless you pass `includeAttachments: false`. They go into a folder next to the export, `<date>_<subject>_conversation_attachments/`, and each name starts with its message's number in the thread: `3_invoice.pdf` came with message 3. Attachments with the same name don't overwrite each other.
+
+- **`eml` and `mbox` files already contain their attachments**, so no separate copies are made. To get them as well, pass `includeAttachments: true` (for `eml` they go into the same folder as the messages).
+- **Forwarded items and cloud links** aren't files, so they are named in the result instead of saved.
+- **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
+- **Messages with only inline images** count as having no attachments, as Microsoft reports them.
+
+There is no size limit, so a long thread with large attachments can take a while and use a lot of disk space.
 
 ## Batch Export Multiple Emails
 
@@ -124,7 +139,7 @@ params:
   id: "AAMkAGR..."
 ```
 
-This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for encoded output, or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
+This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for the exact bytes in encoded form (plain output converts older character sets to readable text, and says so), or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
 
 ## Export from a Shared Mailbox
 
@@ -156,6 +171,8 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 | `csv` | Spreadsheet import, bulk metadata analysis | `.csv` |
 | `target: "mime"` | Raw email content, forensics | returned in the response, no file (`format: "mime"` is an alias for `eml`) |
 
+A `markdown` file from `message` or `messages` ends with a table of all the message's headers and their complete values, which often adds 10 to 20 KB. Line breaks inside a value become spaces; for the headers exactly as sent, use `eml`. (Before v3.14.5, values were cut at 60 characters and batch exports listed only the main headers.)
+
 Not every target takes every format:
 
 | Target | Formats |
@@ -179,11 +196,11 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `overwrite` | Replace an existing file at `savePath` (default: false) | `message` |
 | `outputDir` | Directory for the export (also accepted for `message`, where it is always treated as a directory) | `message`, `messages`, `conversation` |
 | `emailIds` | Array of email IDs | `messages` |
-| `searchQuery` | Search criteria for batch export (`folder`, `from`, `subject`, `receivedAfter`, `receivedBefore`, `maxResults`) | `messages` |
+| `searchQuery` | Search criteria for batch export (`folder`, `from`, `subject`, `receivedAfter`, `receivedBefore`, `maxResults`; any other field is refused) | `messages` |
 | `query` | Shortcut for `searchQuery: { subject: … }` | `messages` |
 | `conversationId` | Thread ID | `conversation` |
 | `order` | `chronological` or `reverse` | `conversation` |
-| `includeAttachments` | Include attachments | `message` (default: true), `messages` (default: false) |
+| `includeAttachments` | Save attachments as separate files | `message` (default: true), `messages` (default: false), `conversation` (default: true, except `eml` and `mbox`, which contain them) |
 | `sharedMailbox` | Shared mailbox to export from (alias `email`) | All |
 | `headersOnly`, `base64`, `maxSize` | Raw MIME options | `mime` |
 
@@ -213,9 +230,9 @@ Two guarantees now hold:
   { "emailId": "AAMk...", "filePath": "/Users/you/Downloads/export/2023-06-15T01-26-00_Another_transfer.json" }
   ```
 
-Attachment files are named `<message tag>_<attachment name>` and are never overwritten either.
+Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`) and are never overwritten either.
 
-- **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0).
+- **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0). A long name is shortened to 240 bytes, keeping its extension.
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.
 - **Exported files are private.** New files are created readable and writable only by you (mode `0600`), and folders the export creates are `0700`, whatever your umask. Folders that already existed keep their permissions.
 
@@ -229,6 +246,8 @@ Every export path (`savePath`, `outputDir`, and the `attachments` tool's `output
 - the folder named in `OUTLOOK_EXPORT_DIR`, if you set it
 
 The path is resolved first, so `..` and symlinked folders count as wherever they really lead. A `savePath` that is itself a symlink to a file isn't followed: it's refused, with or without `overwrite: true`. Nothing is written to a dotfile or into a dot-directory (a name starting with `.`) below those folders; a dot in the `OUTLOOK_EXPORT_DIR` folder itself (for example `~/.mail-exports`) is fine. Anything else is refused with an error that lists the allowed folders.
+
+An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched.
 
 To export somewhere else, set `OUTLOOK_EXPORT_DIR` to an absolute path (a leading `~` is expanded) in your MCP client's `env` block for the server, then restart the server:
 

@@ -20,6 +20,7 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_GONE_NEXT_STEP =
   'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
 const {
+  sequenceRefusal,
   pickStoredSequence,
   describeSequence,
   readBackRules,
@@ -118,11 +119,8 @@ async function handleEditRuleSequence(args) {
     return toolError('Either ruleName or ruleId is required.');
   }
 
-  if (!sequence || isNaN(sequence) || sequence < 1) {
-    return toolError(
-      'A positive sequence number is required. Lower numbers run first (higher priority).'
-    );
-  }
+  const sequenceError = sequenceRefusal(sequence, { required: true });
+  if (sequenceError) return sequenceError;
 
   // A blocked or used-up limit refuses before any Graph read (#376).
   const limitError = peekRateLimit('manage-rules');
@@ -194,7 +192,7 @@ const rulesTools = [
   {
     name: 'manage-rules',
     description:
-      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (12, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, delete) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
+      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
     ...toolMetadata('manage-rules', 'Inbox Rules'),
     inputSchema: {
       type: 'object',
@@ -233,10 +231,12 @@ const rulesTools = [
           description:
             'Enable/disable rule (action=create default: true, action=update)',
         },
+        // No `minimum`: list and delete ignore it, so a filler 0 is harmless
+        // there. sequenceRefusal checks it for the actions that use it (#446).
         sequence: {
-          type: 'number',
+          type: 'integer',
           description:
-            'Execution order, lower = higher priority (action=create default: auto, action=reorder required)',
+            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=reorder required)',
         },
 
         // --- Conditions (comma-separated strings become OR arrays) ---

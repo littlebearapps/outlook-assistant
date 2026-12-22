@@ -9,6 +9,29 @@
  */
 const { getInboxRules } = require('./list');
 const { log, redact } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+
+/**
+ * The refusal for a requested sequence that Graph can't store, or null. It
+ * is a whole number of at least 1; null means left out. (#446)
+ * @param {number|null} [sequence]
+ * @param {{required?: boolean}} [options] - reorder needs one
+ */
+function sequenceRefusal(sequence, { required = false } = {}) {
+  const missing = sequence === undefined || sequence === null;
+  if (missing ? !required : Number.isInteger(sequence) && sequence >= 1) {
+    return null;
+  }
+  return toolError(
+    missing
+      ? '`sequence` is required.'
+      : '`sequence` must be a whole number of at least 1.',
+    {
+      nextStep:
+        'Pass a whole number from 1 up. Lower numbers run first (higher priority).',
+    }
+  );
+}
 
 /** The sequence on a rule object, or null when it has none. */
 function storedSequence(rule) {
@@ -140,6 +163,7 @@ function describeSequence(result, requested, { checkOrder = true } = {}) {
 }
 
 module.exports = {
+  sequenceRefusal,
   storedSequence,
   pickStoredSequence,
   readBackRules,

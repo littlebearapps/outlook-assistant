@@ -12,7 +12,7 @@
  *   - start          (ISO string or {dateTime, timeZone} object)
  *   - end            (same shape as start)
  *   - attendees      (full replacement list; email strings or {email, type})
- *   - body           (sent as HTML)
+ *   - body           (text or html, see bodyFormat; sent as HTML)
  *   - location       (displayName)
  *   - isOnlineMeeting
  *   - sensitivity    (normal | personal | private | confidential)
@@ -23,9 +23,9 @@
  *
  * `dryRun: true` returns a preview of the PATCH payload without changing
  * anything — useful for confirming behaviour before mutating real data.
- * When an attendee has no explicit type, the event's current attendees are
- * read first (also on dryRun) so existing optional/resource attendees keep
- * their type (#249).
+ * The event is read first, once: its type, because a series ID needs
+ * `scope: "series"` (#405), and its current attendees when an attendee has no
+ * explicit type, so existing optional/resource attendees keep theirs (#249).
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -36,15 +36,16 @@ const {
   buildAttendees,
   checkAttendeeAllowlist,
 } = require('./attendees');
+const {
+  bodyFormatOf,
+  bodyFormatLabel,
+  eventBody,
+} = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
-
-/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
-const EVENT_ID_NEXT_STEP =
-  'Take a current event ID from list-events, then retry.';
-const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { dryRunResult } = require('../utils/safety');
-const { describeUpdateRecipients, fetchEvent } = require('./preview');
+const { describeUpdateRecipients } = require('./preview');
+const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
 
 const SENSITIVITY_VALUES = new Set([
   'normal',
@@ -65,9 +66,11 @@ const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 /**
  * Update event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleUpdateEvent(args) {
+async function handleUpdateEvent(args, { signal } = {}) {
   const {
     eventId,
     subject,
@@ -75,6 +78,7 @@ async function handleUpdateEvent(args) {
     end,
     attendees,
     body,
+    bodyFormat,
     location,
     isOnlineMeeting,
     sensitivity,
@@ -87,6 +91,18 @@ async function handleUpdateEvent(args) {
 
   if (!eventId) {
     return toolError('Event ID is required to update an event.');
+  }
+
+  // Some clients send null for every optional field they leave out
+  const hasBody = body !== undefined && body !== null;
+  if (bodyFormat && !hasBody) {
+    return toolError(
+      'bodyFormat applies only to body, and this update has no body. Nothing was changed.',
+      {
+        nextStep:
+          'Pass the full new body with bodyFormat to change the format of the event body, or leave bodyFormat out.',
+      }
+    );
   }
 
   // Build the patch body from only the fields the caller actually provided.
@@ -135,9 +151,8 @@ async function handleUpdateEvent(args) {
     if (entries.some((entry) => !entry.type)) untypedAttendees = entries;
   }
 
-  if (body !== undefined) {
-    patch.body = { contentType: 'HTML', content: body };
-  }
+  const format = hasBody ? bodyFormatOf(body, bodyFormat) : null;
+  if (format) patch.body = eventBody(body, format);
 
   if (location !== undefined) {
     patch.location = { displayName: location };
@@ -196,46 +211,35 @@ async function handleUpdateEvent(args) {
   }
 
   try {
-    let accessToken;
-    let previewEvent;
+    const accessToken = await ensureAuthenticated();
+    const { event, refusal } = await readGuardedEvent(accessToken, args, {
+      what: 'Error updating event',
+      refused: 'event update',
+      signal,
+      fields: untypedAttendees ? ['attendees'] : [],
+    });
+    if (refusal) return refusal;
 
     // Keep the type of attendees already on the event: an entry without an
     // explicit type takes its current type, so a room or optional attendee
     // isn't turned into a required one. Runs before the dryRun return so the
     // preview shows the resolved types.
     if (untypedAttendees) {
-      accessToken = await ensureAuthenticated();
-      // A dry run needs the full event for the recipient preview as well.
-      // Reuse that read to resolve attendee types rather than fetching the
-      // same event again. Actual updates retain their minimal lookup.
-      const current = dryRun
-        ? await fetchEvent(accessToken, eventId)
-        : await callGraphAPI(
-            accessToken,
-            'GET',
-            `me/events/${idSegment(eventId)}`,
-            null,
-            {
-              $select: 'attendees',
-            }
-          );
-      if (dryRun) previewEvent = current;
-      patch.attendees = buildAttendees(untypedAttendees, current?.attendees);
+      patch.attendees = buildAttendees(untypedAttendees, event.attendees);
     }
 
     // dryRun: show the caller what would be sent without changing anything.
     if (dryRun) {
       // Say who would be emailed, as the cancel/decline/delete previews do
       // (#303); the PATCH body follows.
-      accessToken = accessToken || (await ensureAuthenticated());
       const recipients = await describeUpdateRecipients(accessToken, {
-        eventId,
         patch,
-        event: previewEvent,
+        event,
       });
       return dryRunResult(
         [
           ...recipients.lines,
+          ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           '',
           `Would PATCH \`me/events/${eventId}\` with:`,
           '',
@@ -247,6 +251,7 @@ async function handleUpdateEvent(args) {
         ],
         {
           eventId,
+          appliesTo: appliesTo(event),
           patch,
           fieldsChanged: Object.keys(patch),
           notified: recipients.notified,
@@ -255,7 +260,6 @@ async function handleUpdateEvent(args) {
       );
     }
 
-    accessToken = accessToken || (await ensureAuthenticated());
     const endpoint = `me/events/${idSegment(eventId)}`;
 
     const response = await callGraphAPI(accessToken, 'PATCH', endpoint, patch);
@@ -263,6 +267,12 @@ async function handleUpdateEvent(args) {
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,
     ];
+    const target = appliesTo(event);
+    if (target === 'series') {
+      output.push('Applies to the whole recurring series: every occurrence.');
+    } else if (target === 'occurrence') {
+      output.push('Applies to this one occurrence of a recurring event.');
+    }
     if (response.id) {
       output.push(`**ID**: \`${response.id}\``);
     }
@@ -275,6 +285,9 @@ async function handleUpdateEvent(args) {
       output.push(
         `**End**: ${response.end.dateTime} (${response.end.timeZone})`
       );
+    }
+    if (format) {
+      output.push(`**Body format**: ${bodyFormatLabel(format)}`);
     }
     if (response.webLink) {
       output.push(`**Link**: ${response.webLink}`);
@@ -290,6 +303,7 @@ async function handleUpdateEvent(args) {
       ],
       _meta: {
         eventId: response.id,
+        appliesTo: target,
         subject: response.subject,
         start: response.start,
         end: response.end,

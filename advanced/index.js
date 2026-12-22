@@ -435,6 +435,16 @@ function describeFlagTime(envelope) {
 }
 
 /**
+ * update-email flag, unflag or complete without a message: in the names that
+ * tool takes (#288).
+ */
+const flagIdsRequired = () =>
+  toolError('A message ID is required: `id` or `ids`.', {
+    nextStep:
+      'Pass `id` with one message ID or `ids` with a list of them, e.g. from search-emails, then retry.',
+  });
+
+/**
  * Set message flag handler
  */
 async function handleSetMessageFlag(args) {
@@ -451,7 +461,7 @@ async function handleSetMessageFlag(args) {
   const ids = messageIds || (messageId ? [messageId] : []);
 
   if (ids.length === 0) {
-    return toolError('Message ID (messageId) or IDs (messageIds) required.');
+    return flagIdsRequired();
   }
 
   // Build flag object. Zoned values (Z/offset) are sent as the same instant in
@@ -558,7 +568,7 @@ async function handleClearMessageFlag(args) {
   const ids = messageIds || (messageId ? [messageId] : []);
 
   if (ids.length === 0) {
-    return toolError('Message ID (messageId) or IDs (messageIds) required.');
+    return flagIdsRequired();
   }
 
   try {
@@ -928,6 +938,7 @@ const advancedTools = [
         },
         count: {
           type: 'number',
+          minimum: 0,
           description: 'Number of emails to retrieve (default: 25, max: 50)',
         },
         outputVerbosity: {

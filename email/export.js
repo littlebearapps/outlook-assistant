@@ -14,6 +14,8 @@ const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
   formatEmailsAsCSV,
+  codeSpan,
+  oneLine,
   VERBOSITY,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
@@ -21,18 +23,23 @@ const { resolveFolderPath } = require('./folder-utils');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { buildFromFilter, receivedFirstClauses } = require('./search');
-const { safeAttachmentFilename } = require('./attachments');
+const {
+  attachmentBytes,
+  isFileAttachment,
+  safeAttachmentFilename,
+} = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const {
   writeClaimedFile,
-  ensureOutputDir,
   writeExplicitFile,
-  confineOutputPath,
+  writeInDir,
+  confineOutputDir,
   confineOutputTarget,
   fileExistsError,
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
+const { clipText } = require('../utils/file-name');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -41,6 +48,7 @@ const {
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
   folderIdOptions,
+  ownError,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
@@ -93,11 +101,11 @@ async function handleExportEmail(args) {
   let targetDir;
   try {
     if (args.outputDir) {
-      targetDir = confineOutputPath(args.outputDir);
+      targetDir = confineOutputDir(args.outputDir);
     } else if (args.savePath && /[\\/]$/.test(args.savePath)) {
       // A trailing separator names a directory even when it doesn't exist
       // yet; resolving the path drops it, so decide here (#301).
-      targetDir = confineOutputPath(args.savePath);
+      targetDir = confineOutputDir(args.savePath);
     } else if (args.savePath) {
       const target = confineOutputTarget(args.savePath);
       const resolved = target.path;
@@ -113,7 +121,7 @@ async function handleExportEmail(args) {
         }
       }
     } else {
-      targetDir = confineOutputPath(os.tmpdir());
+      targetDir = confineOutputDir(os.tmpdir());
     }
   } catch (error) {
     return outputPathError(error);
@@ -148,26 +156,15 @@ async function handleExportEmail(args) {
     const claimedPaths = new Set();
 
     // Export based on format
-    let content;
+    const content = await messageContent(
+      accessToken,
+      email,
+      emailId,
+      format,
+      prefix
+    );
     let attachmentsSaved = [];
     let attachmentOutcome = { skipped: [] };
-
-    if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
-      // MIME export - raw RFC822 format
-      content = await callGraphAPIRaw(accessToken, emailId, prefix);
-    } else if (format === EXPORT_FORMATS.MARKDOWN) {
-      // Markdown export using existing formatter
-      content = formatEmailContent(email, VERBOSITY.FULL, {
-        includeHeaders: true,
-        includeAllHeaders: true,
-      });
-    } else if (format === EXPORT_FORMATS.CSV) {
-      // CSV export - email metadata
-      content = formatEmailsAsCSV(email);
-    } else {
-      // JSON export - full email object
-      content = JSON.stringify(email, null, 2);
-    }
 
     // Save main file. Auto-create the directory so callers don't have to
     // pre-mkdir. An explicit file is created exclusively and replaces an
@@ -188,14 +185,15 @@ async function handleExportEmail(args) {
         }
       ));
     } else {
-      ensureOutputDir(targetDir);
-      finalPath = writeClaimedFile(
-        targetDir,
-        defaultBase,
-        extension,
-        claimedPaths,
-        content,
-        'utf8'
+      finalPath = writeInDir(targetDir, () =>
+        writeClaimedFile(
+          targetDir,
+          defaultBase,
+          extension,
+          claimedPaths,
+          content,
+          'utf8'
+        )
       );
     }
 
@@ -325,22 +323,36 @@ async function handleBatchExportEmails(args) {
     return toolError('Output directory is required.');
   }
 
-  // Resolve and check the directory before creating it; write only to the
-  // resolved path.
+  // Refused before the directory is created or anyone signs in (#288)
+  if (emailIds.length === 0 && Object.keys(searchQuery).length === 0) {
+    return toolError('No emails to export. Provide emailIds or searchQuery.', {
+      nextStep:
+        'Pass `emailIds` with message IDs from search-emails, or `searchQuery` with at least one of its fields, then retry.',
+    });
+  }
+
+  // Resolve and check the directory; write only to the resolved path. It is
+  // created just before the first file is written (#451).
   let outputDir;
   try {
-    outputDir = confineOutputPath(args.outputDir);
+    outputDir = confineOutputDir(args.outputDir);
   } catch (error) {
     return outputPathError(error);
   }
-  ensureOutputDir(outputDir);
+
+  const searching = Object.keys(searchQuery).length > 0;
+  if (emailIds.length === 0 && !searching) {
+    return toolError('No emails to export.', {
+      nextStep: 'Provide emailIds or searchQuery.',
+    });
+  }
 
   try {
     const accessToken = await ensureAuthenticated();
     let idsToExport = [...emailIds];
 
     // If searchQuery provided, fetch matching emails
-    if (Object.keys(searchQuery).length > 0 && emailIds.length === 0) {
+    if (emailIds.length === 0) {
       const searchResults = await searchEmailsForExport(
         accessToken,
         searchQuery,
@@ -358,10 +370,6 @@ async function handleBatchExportEmails(args) {
           ],
         };
       }
-    }
-
-    if (idsToExport.length === 0) {
-      return toolError('No emails to export. Provide emailIds or searchQuery.');
     }
 
     // Limit batch size (per plan: max 100), and say so in the result (#279)
@@ -408,14 +416,15 @@ async function handleBatchExportEmails(args) {
 
       const csvContent = formatEmailsAsCSV(emails);
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      ensureOutputDir(outputDir);
-      const csvPath = writeClaimedFile(
-        outputDir,
-        `batch_export_${timestamp}`,
-        'csv',
-        null,
-        csvContent,
-        'utf8'
+      const csvPath = writeInDir(outputDir, () =>
+        writeClaimedFile(
+          outputDir,
+          `batch_export_${timestamp}`,
+          'csv',
+          null,
+          csvContent,
+          'utf8'
+        )
       );
       const totalBytes = Buffer.byteLength(csvContent, 'utf8');
 
@@ -800,6 +809,34 @@ async function exportWithConcurrency(
 }
 
 /**
+ * The contents of one message's file. Single and batch exports share it, so
+ * a message exports the same either way (#485).
+ * @param {string} accessToken
+ * @param {object} email - The message, with the `export` field preset
+ * @param {string} emailId
+ * @param {string} format
+ * @param {string} prefix - Mailbox resource prefix
+ * @returns {string|Promise<Buffer>} A promise for MIME, which is downloaded
+ *   and written as the bytes Graph sent (#487)
+ */
+function messageContent(accessToken, email, emailId, format, prefix) {
+  switch (format) {
+    case EXPORT_FORMATS.MIME:
+    case EXPORT_FORMATS.EML: // raw RFC 822
+      return callGraphAPIRaw(accessToken, emailId, prefix);
+    case EXPORT_FORMATS.MARKDOWN:
+      return formatEmailContent(email, VERBOSITY.FULL, {
+        includeHeaders: true,
+        includeAllHeaders: true,
+      });
+    case EXPORT_FORMATS.CSV:
+      return formatEmailsAsCSV(email);
+    default: // JSON
+      return JSON.stringify(email, null, 2);
+  }
+}
+
+/**
  * Export single email for batch operation
  */
 async function exportSingleForBatch(
@@ -825,25 +862,24 @@ async function exportSingleForBatch(
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
     const extension = FORMAT_EXTENSIONS[format];
 
-    let content;
-    if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
-      content = await callGraphAPIRaw(accessToken, emailId, prefix);
-    } else if (format === EXPORT_FORMATS.MARKDOWN) {
-      content = formatEmailContent(email, VERBOSITY.FULL, {
-        includeHeaders: true,
-      });
-    } else {
-      content = JSON.stringify(email, null, 2);
-    }
+    const content = await messageContent(
+      accessToken,
+      email,
+      emailId,
+      format,
+      prefix
+    );
 
     const base = `${timestamp}_${safeSubject}`;
-    const filePath = writeClaimedFile(
-      outputDir,
-      base,
-      extension,
-      claimedPaths,
-      content,
-      'utf8'
+    const filePath = writeInDir(outputDir, () =>
+      writeClaimedFile(
+        outputDir,
+        base,
+        extension,
+        claimedPaths,
+        content,
+        'utf8'
+      )
     );
 
     // Handle attachments if requested
@@ -884,12 +920,19 @@ async function exportSingleForBatch(
   }
 }
 
+/** Longest name shown for an attachment that isn't a file. */
+const MAX_SKIPPED_NAME = 200;
+
 /**
  * Save email attachments to directory
  * @param {string} accessToken
  * @param {string} emailId
- * @param {string} outputDir
+ * @param {string|(() => string)} outputDir - The directory, or a function
+ *   giving it that is called only when there is a file to write
  * @param {string} [prefix] - Mailbox resource prefix (`me` or `users/{email}`)
+ * @param {Set<string>} [claimedPaths] - Paths already claimed by this export
+ * @param {string} [tag] - Start of each file name (default: from a hash of
+ *   the message ID)
  * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string[]|null}>}
  *   `skipped` names attachments that aren't files (forwarded items, cloud
  *   links); `error` is set when the list couldn't be read or a file couldn't
@@ -900,7 +943,8 @@ async function saveAttachments(
   emailId,
   outputDir,
   prefix = 'me',
-  claimedPaths
+  claimedPaths,
+  tag = messageTag(emailId)
 ) {
   const saved = [];
   const skipped = [];
@@ -932,21 +976,29 @@ async function saveAttachments(
   }
 
   for (const att of response?.value || []) {
-    if (!att.contentBytes) {
-      skipped.push(att.name || att.id || 'unnamed attachment');
+    const buffer = attachmentBytes(att);
+    if (!buffer && !isFileAttachment(att)) {
+      // Display only: a forwarded item is named after its subject.
+      const name = clipText(oneLine(att.name), { units: MAX_SKIPPED_NAME });
+      skipped.push(name || att.id || 'unnamed attachment');
       continue;
     }
     // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
-    // reduce it to a safe basename. The per-message tag is derived from a
-    // hash of the id, never the raw caller-supplied id, so it can't carry
-    // path characters; uniqueness comes from the exclusive write.
+    // reduce it to a safe basename. The per-message tag is a message number
+    // or a hash of the id, never the raw caller-supplied id, so it can't
+    // carry path characters; uniqueness comes from the exclusive write.
     const safeFilename = safeAttachmentFilename(att.name);
     try {
+      if (!buffer) {
+        throw ownError('Microsoft Graph sent no content for this file', {
+          nextStep:
+            'Retry with the `attachments` tool, or open the message in Outlook to check the file.',
+        });
+      }
       const { base, extension } = splitExtension(safeFilename);
-      const buffer = Buffer.from(att.contentBytes, 'base64');
       const filePath = writeClaimedFile(
-        outputDir,
-        `${messageTag(emailId)}_${base}`,
+        typeof outputDir === 'function' ? outputDir() : outputDir,
+        `${tag}_${base}`,
         extension,
         claimedPaths,
         buffer
@@ -1016,7 +1068,7 @@ function attachmentProblemsText({
   }
   if (error && nextStep) text += `\n${nextStepText(nextStep)}\n`;
   if (skipped.length > 0) {
-    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map((n) => `\`${n}\``).join(', ')}.\n`;
+    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map(codeSpan).join(', ')}.\n`;
   }
   return text;
 }
@@ -1068,19 +1120,18 @@ function splitExtension(name) {
  * Sanitize filename for filesystem
  */
 function sanitizeFilename(name) {
-  return (
-    name
-      // eslint-disable-next-line no-control-regex
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') // Replace illegal chars including control chars
-      .replace(/\s+/g, '_') // Replace spaces
-      .replace(/_+/g, '_') // Collapse multiple underscores
-      .substring(0, 50) // Limit length
-      .replace(/^[._]+|[._]+$/g, '')
-  ); // Remove leading/trailing dots/underscores
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') // Replace illegal chars including control chars
+    .replace(/\s+/g, '_') // Replace spaces
+    .replace(/_+/g, '_'); // Collapse multiple underscores
+  // Limit length, then remove leading/trailing dots/underscores
+  return clipText(cleaned, { units: 50 }).replace(/^[._]+|[._]+$/g, '');
 }
 
 module.exports = {
   handleExportEmail,
   handleBatchExportEmails,
+  saveAttachments,
   EXPORT_FORMATS,
 };

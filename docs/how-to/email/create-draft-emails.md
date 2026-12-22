@@ -55,7 +55,9 @@ params:
   body: "Hi Sarah and team,\n\nUpdated content..."
 ```
 
-You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed.
+You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed. A new `body` replaces the whole old one.
+
+`bodyFormat` (`text` or `html`) says how a `body` is saved, on `create`, `update`, `reply`, `reply-all` and `forward`. It covers the `comment` on a reply or forward too. Leave it out and it's guessed from the tags; the result shows the format either way. See [Plain Text or HTML](send-email-safely.md#plain-text-or-html). An `update` with `bodyFormat` but no `body` is refused, because it would change nothing. So is a reply or forward with neither `body` nor `comment`.
 
 The `id` must be an unsent draft. If it points at a received or sent message, the update is refused and nothing is changed; an ID that no longer exists returns "Draft not found".
 
@@ -115,10 +117,10 @@ params:
 
 ### Comment vs Body
 
-- `comment` — short text prepended above the quoted original message (most common)
+- `comment` — short note, plain text or HTML, prepended above the quoted original message (most common)
 - `body` — full HTML or text body replacing the default reply content (advanced)
 
-These are mutually exclusive — use one or the other, not both.
+These are mutually exclusive — use one or the other, not both. `bodyFormat` says whether either is `text` or `html`. A plain-text `comment` keeps its line breaks and anything in angle brackets (before v3.14.5 both were lost). If you use `body`, check in the draft that the quoted original is still there.
 
 ## Forward as Draft
 

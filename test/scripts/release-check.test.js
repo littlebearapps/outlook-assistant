@@ -252,6 +252,9 @@ describe('pluginVersion', () => {
     expect(() => pluginVersion('3.15.0-rc.1', held)).toThrow(
       /last stable version/
     );
+    expect(() => pluginVersion('3.15.0-rc.1', held)).toThrow(
+      'then run `node scripts/sync-version.js`'
+    );
     for (const file of Object.keys(held)) {
       expect(() => pluginVersion('3.15.0-rc.1', held)).toThrow(file);
     }

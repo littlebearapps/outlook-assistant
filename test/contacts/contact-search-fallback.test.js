@@ -251,6 +251,34 @@ describe('searching by email address', () => {
     expect(scans()).toEqual([]);
   });
 
+  // A pasted "Name <address>" matched neither the name nor the address, so an
+  // existing contact came back as "Found: 0".
+  test.each([
+    'Person 0249 <p0249@example.com>',
+    '<p0249@example.com>',
+    '"Person, 0249" < p0249@example.com >',
+  ])('%s is searched for by its address', async (query) => {
+    addressBook(250);
+    const result = await search(query);
+    expect(filters()).toEqual([
+      "emailAddresses/any(a:a/address eq 'p0249@example.com')",
+    ]);
+    expect(result.text).toContain('**Query**: "p0249@example.com"');
+    expect(result.text).toContain('**Found**: 1\n');
+    expect(result.text).toContain('Person 0249');
+  });
+
+  test.each([
+    'Ann <a@example.com>, Bob <b@example.com>',
+    'Ann <Sales>',
+    '<@example.com>',
+    'a <b> <a@example.com>',
+  ])('%s is not one address, so it is searched as given', async (query) => {
+    addressBook(1);
+    const result = await search(query);
+    expect(result.text).toContain(`**Query**: "${query}"`);
+  });
+
   test('a quote in the address is escaped', async () => {
     addressBook(1, { filterAnswer: { value: [] } });
     await search("o'brien@example.com");

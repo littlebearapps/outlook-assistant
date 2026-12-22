@@ -54,6 +54,22 @@ const ASCII_ESCAPE = /%([0-7][0-9a-f])/gi;
 const MAX_DECODE_PASSES = 10;
 
 /**
+ * Undo percent-escapes however deeply they are nested.
+ * @param {string} text
+ * @returns {string|null} - null when it is nested too deeply to tell
+ */
+function decodeFully(text) {
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass++) {
+    const decoded = text.replace(ASCII_ESCAPE, (_match, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    if (decoded === text) return text;
+    text = decoded;
+  }
+  return null;
+}
+
+/**
  * Could this path segment act as `.` or `..`, or hold one, once every layer
  * that reads it has had its turn? Percent-escapes are undone however deeply
  * they are nested, tabs, newlines and other control characters are dropped
@@ -63,15 +79,8 @@ const MAX_DECODE_PASSES = 10;
  * @returns {boolean} - True also when it is nested too deeply to tell
  */
 function hidesDotSegment(segment) {
-  let text = segment;
-  for (let pass = 0; ; pass++) {
-    const decoded = text.replace(ASCII_ESCAPE, (_match, hex) =>
-      String.fromCharCode(parseInt(hex, 16))
-    );
-    if (decoded === text) break;
-    if (pass === MAX_DECODE_PASSES) return true;
-    text = decoded;
-  }
+  const text = decodeFully(segment);
+  if (text === null) return true;
   return text
     .replace(/\p{Cc}/gu, '')
     .split(/[/\\?#]/)
@@ -132,8 +141,11 @@ function encodePath(path) {
     .join('/');
 }
 
-/** A slash or backslash inside a segment, however deeply it is encoded. */
-const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
+/** Does a segment hold a slash or backslash, however deeply it is encoded? */
+function hidesSlash(segment) {
+  const text = decodeFully(segment);
+  return text === null || /[/\\]/.test(text);
+}
 
 /**
  * Refuse to delete by an ID with a slash in it. Elsewhere such an ID is sent
@@ -145,7 +157,7 @@ const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
  * @throws {Error} If the method is DELETE and the path has an encoded slash
  */
 function assertDeletable(method, encodedPath) {
-  if (/^delete$/i.test(method) && ENCODED_SLASH.test(encodedPath)) {
+  if (/^delete$/i.test(method) && encodedPath.split('/').some(hidesSlash)) {
     throw new Error(
       'Invalid resource path: the ID of an item to delete must not contain a slash or backslash'
     );

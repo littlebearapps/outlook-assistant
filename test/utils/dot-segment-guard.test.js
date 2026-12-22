@@ -238,25 +238,32 @@ describe('an ID put into a path with idSegment is one segment', () => {
     expect(https.request).not.toHaveBeenCalled();
   });
 
-  test.each(['x/y', 'x/', 'x%2Fy', 'x%252fy', 'x\\y', 'x%5Cy'])(
-    'nothing is deleted by the ID %j',
-    async (id) => {
-      const refusal = /^Invalid resource path: .*slash or backslash/;
-      await expect(
-        callGraphAPI('tok', 'DELETE', `me/events/${idSegment(id)}`)
-      ).rejects.toThrow(refusal);
-      await expect(
-        callGraphAPIBatch('tok', [
-          {
-            id: '1',
-            method: 'DELETE',
-            url: `/me/events/${encodeURIComponent(id)}`,
-          },
-        ])
-      ).rejects.toThrow(refusal);
-      expect(https.request).not.toHaveBeenCalled();
-    }
-  );
+  test.each([
+    'x/y',
+    'x/',
+    'x%2Fy',
+    'x%252fy',
+    'x\\y',
+    'x%5Cy',
+    'x%%32Fy',
+    'x%2%46y',
+    'x%%35Cy',
+  ])('nothing is deleted by the ID %j', async (id) => {
+    const refusal = /^Invalid resource path: .*slash or backslash/;
+    await expect(
+      callGraphAPI('tok', 'DELETE', `me/events/${idSegment(id)}`)
+    ).rejects.toThrow(refusal);
+    await expect(
+      callGraphAPIBatch('tok', [
+        {
+          id: '1',
+          method: 'DELETE',
+          url: `/me/events/${encodeURIComponent(id)}`,
+        },
+      ])
+    ).rejects.toThrow(refusal);
+    expect(https.request).not.toHaveBeenCalled();
+  });
 });
 
 describe('callGraphAPIRaw / callGraphAPIBatch', () => {

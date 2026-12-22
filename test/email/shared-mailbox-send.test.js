@@ -306,6 +306,23 @@ describe('send-email as a shared mailbox', () => {
     }
   );
 
+  test('a block on the account is not reported as a missing permission', async () => {
+    callGraphAPI.mockRejectedValue(
+      graphError(403, 'ErrorMessageSubmissionBlocked')
+    );
+    const results = [
+      await handleSendEmail({ ...SEND_ARGS, sharedMailbox: SHARED }),
+      await handleDraft({ action: 'send', id: 'd-1', sharedMailbox: SHARED }),
+    ];
+    for (const result of results) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(
+        'Microsoft blocked this account'
+      );
+      expect(result.content[0].text).not.toContain('Full Access');
+    }
+  });
+
   test('a 403 from the shared recipient check gives the same guidance, not "retry"', async () => {
     callGraphAPI.mockRejectedValue(graphError(403, 'ErrorAccessDenied'));
     const result = await handleSendEmail({
@@ -916,6 +933,19 @@ describe('OUTLOOK_SEND_AS_MAILBOXES', () => {
     }
     expect(callGraphAPI).not.toHaveBeenCalled();
     expect(ensureAuthenticated).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['blank counts as unset', '   ', undefined],
+    ['no address refuses all', ' , ', true],
+  ])('%s', async (_label, value, isError) => {
+    process.env.OUTLOOK_SEND_AS_MAILBOXES = value;
+    callGraphAPI.mockResolvedValue({});
+    const result = await handleSendEmail({
+      ...SEND_ARGS,
+      sharedMailbox: SHARED,
+    });
+    expect(result.isError).toBe(isError);
   });
 
   test('your own mailbox is not affected', async () => {

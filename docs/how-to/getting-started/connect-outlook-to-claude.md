@@ -49,9 +49,10 @@ Follow the full walkthrough in the [Azure Setup Guide](../../guides/azure-setup.
 **Optional** (work/school accounts only):
    - `Mail.Read.Shared` — shared mailbox read access
    - `Mail.ReadWrite.Shared` — shared mailbox writes (move/categorise/flag/mark-read)
+   - `Mail.Send.Shared` — send and draft as a shared mailbox (`OUTLOOK_SHARED_MAILBOX=send` only)
    - `Place.Read.All` — full meeting room list (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337))
 
-   The two `.Shared` scopes are only requested when you opt in with `OUTLOOK_SHARED_MAILBOX` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
+   The three `.Shared` scopes are only requested when you opt in with `OUTLOOK_SHARED_MAILBOX` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
 
 > **Common mistake**: If you create a client secret, copy its **Value**, not the Secret ID. Using the wrong one causes `AADSTS7000215` errors.
 

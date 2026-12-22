@@ -88,7 +88,7 @@ params:
   acknowledgeWarnings: true
 ```
 
-Custom mail tips and moderation are shown but don't stop the send. When the send goes ahead, the result includes the mail tips and lists any warnings you acknowledged. If the recipient check itself fails, the email isn't sent either. `draft` action=`create` with `checkRecipients: true` returns the tips alongside the saved draft and never refuses, because nothing is sent. `draft` action=`send` doesn't check mail tips at all, so run `get-mail-tips` on the draft's recipients before sending it.
+Custom mail tips and moderation are shown but don't stop the send. When the send goes ahead, the result includes the mail tips and lists any warnings you acknowledged. If the recipient check itself fails, the email isn't sent either. `draft` action=`create` with `checkRecipients: true` returns the tips alongside the saved draft and never refuses because of them, since nothing is sent (as a shared mailbox, a check that itself fails saves no draft). `draft` action=`send` doesn't check mail tips at all, so run `get-mail-tips` on the draft's recipients before sending it.
 
 ## What Mail Tips Check
 

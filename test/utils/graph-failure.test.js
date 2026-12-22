@@ -539,6 +539,22 @@ describe('sharedSendError', () => {
     }
   );
 
+  // A block on the message or the account is not a missing permission.
+  it.each([
+    ['ErrorMessageSubmissionBlocked', 'Microsoft blocked this account'],
+    ['ErrorQuotaExceeded', 'over its storage quota'],
+  ])('a 403 %s keeps its own next step', (code, hint) => {
+    const { text } = sharedSendError(
+      graphError(403, code),
+      'team@contoso.com',
+      'sending email'
+    ).content[0];
+    expect(text).toContain('as shared mailbox "team@contoso.com"');
+    expect(text).toContain(`403 ${code}`);
+    expect(text).toContain(hint);
+    expect(text).not.toMatch(/Full Access|force=true|PRIVATE/);
+  });
+
   it('is null for the signed-in mailbox and for other failures', () => {
     expect(
       sharedSendError(graphError(403, 'ErrorAccessDenied'), null, 'x')

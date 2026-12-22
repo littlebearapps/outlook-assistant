@@ -27,7 +27,11 @@ const {
   ownAccount,
   isOwn,
 } = require('./sender');
-const { bodyFormatOf, bodyFormatLabel } = require('../utils/body-format');
+const {
+  bodyFormatOf,
+  bodyFormatLabel,
+  asHtml,
+} = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -105,22 +109,25 @@ function draftBodyFormat({ body, bodyFormat }) {
   return body === undefined ? null : bodyFormatOf(body, bodyFormat);
 }
 
-/** `body` isn't a drop-in for `comment`: it replaces the generated content. */
-const COMMENT_FORMAT_NEXT_STEP =
-  'Leave bodyFormat out to use the comment. Passing the text as body with bodyFormat also works, but body replaces the default content of the draft, which can include the quoted original.';
-
-const NO_BODY_NEXT_STEP = 'Leave bodyFormat out, or pass the text it is for.';
-
 /**
  * Refuse `bodyFormat` on a call where it would change nothing, rather than
  * let the caller think it did (#404).
- * @param {string} reason - What the call has instead of a body
+ * @param {string} reason - What it applies to, and that the call has none
  * @param {string} nextStep
  */
 function unusedBodyFormat(reason, nextStep) {
   return toolError(
-    `bodyFormat applies only to body, and ${reason}. Nothing was changed.`,
+    `bodyFormat applies only to ${reason}. Nothing was changed.`,
     { nextStep }
+  );
+}
+
+/** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
+function refuseFormatWithoutText({ body, comment, bodyFormat }) {
+  if (!bodyFormat || body || comment) return null;
+  return unusedBodyFormat(
+    'body or comment, and this call has neither',
+    'Leave bodyFormat out, or pass the text it is for.'
   );
 }
 
@@ -483,7 +490,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
     return unusedBodyFormat(
-      'this update has no body',
+      'body, and this update has no body',
       'Pass the full new body with bodyFormat to change the format of the draft, or leave bodyFormat out.'
     );
   }
@@ -763,17 +770,14 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   }
 
-  if (comment && args.bodyFormat) {
-    return unusedBodyFormat('this call uses comment', COMMENT_FORMAT_NEXT_STEP);
-  }
-  if (!comment && !body && args.bodyFormat) {
-    return unusedBodyFormat('this call has no body', NO_BODY_NEXT_STEP);
-  }
-  const bodyFormat = body ? draftBodyFormat(args) : null;
+  const formatError = refuseFormatWithoutText(args);
+  if (formatError) return formatError;
+  const text = comment || body;
+  const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
   const requestBody = {};
   if (comment) {
-    requestBody.comment = comment;
+    requestBody.comment = asHtml(comment, bodyFormat);
   } else if (body) {
     requestBody.message = {
       body: {
@@ -931,13 +935,10 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     );
   }
 
-  if (comment && args.bodyFormat) {
-    return unusedBodyFormat('this call uses comment', COMMENT_FORMAT_NEXT_STEP);
-  }
-  if (!comment && !body && args.bodyFormat) {
-    return unusedBodyFormat('this call has no body', NO_BODY_NEXT_STEP);
-  }
-  const bodyFormat = body ? draftBodyFormat(args) : null;
+  const formatError = refuseFormatWithoutText(args);
+  if (formatError) return formatError;
+  const text = comment || body;
+  const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
   const toRecipients = formatRecipients(to);
 
@@ -954,7 +955,7 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   };
 
   if (comment) {
-    requestBody.comment = comment;
+    requestBody.comment = asHtml(comment, bodyFormat);
   } else if (body) {
     requestBody.message = {
       body: {

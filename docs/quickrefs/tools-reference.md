@@ -67,7 +67,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept as that exact instant (sent to Graph in UTC); one without a zone is read in the configured timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne). Date-only or unparseable values are refused before any change. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows each date in UTC and in the configured timezone.
 
-> **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies too. Dry runs and results show the format. It's refused with `comment`, and on an update without `body`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
+> **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, and the `body` or `comment` of reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies and draft comments too. Dry runs and results show the format. It's refused on an update without `body`, and on a reply or forward with neither `body` nor `comment`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
 
 ### draft actions
 

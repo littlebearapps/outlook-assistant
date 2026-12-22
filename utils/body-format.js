@@ -175,17 +175,24 @@ function textToHtml(text) {
 }
 
 /**
+ * The text as HTML, for Graph fields that are HTML whatever the caller wrote:
+ * event bodies, and the `comment` on a reply or forward draft (#493).
+ * @param {string} text
+ * @param {{format: 'text'|'html'}} bodyFormat - From `bodyFormatOf`
+ */
+function asHtml(text, { format }) {
+  return format === 'text' ? textToHtml(text) : text;
+}
+
+/**
  * The Graph body of a calendar event, always HTML. Events accept
  * `contentType: text`, but Teams then drops the line breaks.
  * @param {string} body
  * @param {{format: 'text'|'html'}} bodyFormat - From `bodyFormatOf`
  * @returns {{contentType: 'HTML', content: string}}
  */
-function eventBody(body, { format }) {
-  return {
-    contentType: 'HTML',
-    content: format === 'text' ? textToHtml(body) : body,
-  };
+function eventBody(body, bodyFormat) {
+  return { contentType: 'HTML', content: asHtml(body, bodyFormat) };
 }
 
 module.exports = {
@@ -195,5 +202,6 @@ module.exports = {
   bodyFormatOf,
   bodyFormatLabel,
   textToHtml,
+  asHtml,
   eventBody,
 };

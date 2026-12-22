@@ -198,7 +198,7 @@ params:
 
 Leave it out and the format is guessed: HTML tags such as `<p>`, `<br>`, `<b>`, `<u>` or `<a href="…">` mean HTML, and anything else is plain text. Comparisons (`if a<b then`), addresses (`<name@example.com>`), code types (`List<String>`) and placeholders (`<your name>`) count as text. A tag that needs an end tag and has none, such as a lone `<b>`, also counts as text. The dry run and the result show the format and say when it was guessed.
 
-Set `bodyFormat` when a guess could go wrong, for example when you write about HTML in plain text. It works the same on `draft`, `create-event` and `manage-event` update. Markdown isn't converted.
+Set `bodyFormat` when a guess could go wrong, for example when you write about HTML in plain text. It works the same on `draft` (its `comment` included), `create-event` and `manage-event` update. Markdown isn't converted.
 
 ## Draft Before Sending
 

@@ -380,7 +380,7 @@ const emailTools = [
         bodyFormat: {
           type: 'string',
           enum: BODY_FORMATS,
-          description: `${BODY_FORMAT_DESCRIPTION} Does not apply to \`comment\`: refused with it, and on update without \`body\`.`,
+          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Refused when there is no text for it to apply to.`,
         },
         importance: {
           type: 'string',
@@ -390,7 +390,7 @@ const emailTools = [
         comment: {
           type: 'string',
           description:
-            'Comment text for reply/forward (prepended to original message). Cannot combine with body.',
+            'Comment for reply/forward, plain text or HTML (prepended to original message). Cannot combine with body.',
         },
         dryRun: {
           type: 'boolean',

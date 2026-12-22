@@ -7,6 +7,7 @@ jest.mock('../../auth');
 
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
+const config = require('../../config');
 const handleSendEmail = require('../../email/send');
 const handleDraft = require('../../email/draft');
 
@@ -23,7 +24,11 @@ beforeEach(() => {
   ensureAuthenticated.mockReset().mockResolvedValue('test_token');
   jest.spyOn(console, 'error').mockImplementation();
 });
-afterEach(() => console.error.mockRestore());
+const { SHARED_MAILBOX_MODE } = config;
+afterEach(() => {
+  console.error.mockRestore();
+  config.SHARED_MAILBOX_MODE = SHARED_MAILBOX_MODE;
+});
 
 /** Every call that takes a body: how to make it, and the body it sends. */
 const CALLS = {
@@ -110,17 +115,13 @@ describe('bodyFormat that would do nothing is refused before sign-in', () => {
     ['draft reply', {}],
     ['draft reply-all', {}],
     ['draft forward', {}],
-    ['draft reply', { comment: 'Thanks' }],
-    ['draft reply-all', { comment: 'Thanks' }],
-    ['draft forward', { comment: 'FYI' }],
   ])('%s with %j', async (name, args) => {
     const result = await CALLS[name]({ ...args, bodyFormat: 'text' });
     const text = result.content[0].text;
     expect(result.isError).toBe(true);
-    expect(text).toContain('bodyFormat');
+    expect(text).toContain('bodyFormat applies only to body');
+    expect(text).not.toContain('undefined');
     expect(text).toContain('Next step:');
-    // `body` can drop the quoted thread, so it isn't offered without saying so
-    if (args.comment) expect(text).toContain('quoted original');
     expect(ensureAuthenticated).not.toHaveBeenCalled();
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
@@ -133,11 +134,40 @@ describe('bodyFormat that would do nothing is refused before sign-in', () => {
     expect(result.isError).toBeUndefined();
     expect(sentBody()).toEqual({ contentType: 'html', content: '' });
   });
-
-  test('a comment on its own is sent as before', async () => {
-    const result = await CALLS['draft reply']({ comment: 'a < b' });
-    const [, , , payload] = callGraphAPI.mock.calls[0];
-    expect(payload).toEqual({ comment: 'a < b' });
-    expect(result.content[0].text).not.toMatch(/Body format/i);
-  });
 });
+
+// Graph reads a comment as HTML whatever it holds: line breaks went missing,
+// and so did anything in angle brackets that isn't a tag (#493)
+describe.each(['draft reply', 'draft reply-all', 'draft forward'])(
+  'the comment of %s',
+  (name) => {
+    test.each([
+      [
+        'one\n\ntwo <your name> 1 < 2 & 3',
+        undefined,
+        'one<br><br>two &lt;your name&gt; 1 &lt; 2 &amp; 3',
+        'text (guessed',
+      ],
+      ['<b>x</b><br>y', undefined, '<b>x</b><br>y', 'html (guessed'],
+      ['<b>x</b>\ny', 'text', '&lt;b&gt;x&lt;/b&gt;<br>y', 'text\n'],
+      ['Tom &amp; Jerry', 'html', 'Tom &amp; Jerry', 'html\n'],
+    ])('%j with bodyFormat %s', async (comment, bodyFormat, sent, label) => {
+      for (const sharedMailbox of [undefined, 'team@example.com']) {
+        config.SHARED_MAILBOX_MODE = sharedMailbox ? 'send' : 'off';
+        callGraphAPI.mockClear();
+        const result = await CALLS[name]({
+          comment,
+          sharedMailbox,
+          ...(bodyFormat && { bodyFormat }),
+        });
+        expect(result.isError).toBeUndefined();
+        const payload = callGraphAPI.mock.calls[0][3];
+        expect(payload.comment).toBe(sent);
+        // Graph refuses a comment next to message.body
+        expect(payload.message?.body).toBeUndefined();
+        expect(payload.message?.from?.emailAddress.address).toBe(sharedMailbox);
+        expect(result.content[0].text).toContain(`**Body format**: ${label}`);
+      }
+    });
+  }
+);

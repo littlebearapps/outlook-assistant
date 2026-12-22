@@ -10,7 +10,7 @@
 // Deliberately the first thing that runs: it must complete before the SDK
 // imports, before the auth modules load, and before the startup banner below
 // writes to stderr — otherwise `--version` output is buried in server noise and
-// the process never exits (the SIGTERM handler below keeps it alive).
+// the process waits on stdin until the client closes it.
 //
 // `config.js` is required lazily here so this costs nothing on the normal
 // server path; it is the single source of truth for the version, which it
@@ -90,6 +90,7 @@ const { createServer } = require('./server');
 
 const { setToolCount } = require('./auth');
 const { TOOLS } = require('./tools');
+const { installProcessHandlers, trackCalls } = require('./utils/lifecycle');
 const { isDebugEnabled } = require('./utils/logger');
 const {
   blockedTools,
@@ -135,13 +136,15 @@ if (blocked.length > 0) {
 setToolCount(TOOLS.length);
 
 const server = createServer(TOOLS);
+server.fallbackRequestHandler = trackCalls(server.fallbackRequestHandler);
 
-// Make the script executable
-process.on('SIGTERM', () => {
-  console.error('SIGTERM received but staying alive');
-});
+// From here on a crash is logged without its message, which could quote a
+// user's data. One before this point is a broken install or setting, and keeps
+// Node's full trace.
+installProcessHandlers();
 
-// Start the server
+// Start the server. The open stdin keeps the process alive: when the client
+// closes it, the process ends (see utils/lifecycle.js for signals).
 const transport = new StdioServerTransport();
 server
   .connect(transport)

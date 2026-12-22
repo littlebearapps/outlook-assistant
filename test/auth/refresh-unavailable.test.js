@@ -99,8 +99,9 @@ async function call(name, args) {
 
 const UNREACHABLE = /couldn't be reached/;
 const PROBLEMS = /is having problems/;
-const NEXT_STEP = /Next step: You are still signed in, so do not re-auth/;
-const SIGN_IN = /Authentication required|Not authenticated|action=authenticate/;
+const NEXT_STEP =
+  /Next step: You are still signed in, so do not re-auth.*force=true/;
+const SIGN_IN = /Authentication required|Not authenticated/;
 
 const FAILURES = [
   ['ENOTFOUND', () => socketError('ENOTFOUND'), UNREACHABLE],

@@ -31,8 +31,20 @@ function sleep(ms) {
  * @returns {Promise<string>}
  */
 async function fileStamp(filePath) {
-  const stat = await fs.promises.stat(filePath, { bigint: true });
+  return stampOf(await fs.promises.stat(filePath, { bigint: true }));
+}
+
+function stampOf(stat) {
   return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+/** @returns {string|null} The stamp now, or null when there is none to read */
+function stampNow(filePath) {
+  try {
+    return stampOf(fs.statSync(filePath, { bigint: true }));
+  } catch {
+    return null;
+  }
 }
 
 /** Whether parsed file content is a session at all. */
@@ -158,15 +170,22 @@ function saveSignIn(filePath, tokens) {
  * @param {object} refreshed
  * @returns {Promise<object|null>} null when saved, else what the file holds
  *   instead (see readTokenFile): a newer session, or `missing` (signed out)
- * @throws {Error} When the file can't be read or written
+ * @throws {Error} When the file can't be read or written, or keeps changing
  */
 function saveRefresh(filePath, replaces, refreshed) {
   return withTokenFileLock(filePath, async () => {
-    const file = await readTokenFile(filePath);
-    if (file.missing || isOtherSession(file.tokens, replaces)) return file;
-    if (file.unreadable) throw file.unreadable;
-    writeTokens(filePath, refreshed);
-    return null;
+    for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+      const before = stampNow(filePath);
+      const file = await readTokenFile(filePath);
+      if (file.missing || isOtherSession(file.tokens, replaces)) return file;
+      if (file.unreadable) throw file.unreadable;
+      // Where no lock can be made, someone may have saved since: read again.
+      if (stampNow(filePath) === before) {
+        writeTokens(filePath, refreshed);
+        return null;
+      }
+    }
+    throw new Error('The token file kept changing during the save.');
   });
 }
 

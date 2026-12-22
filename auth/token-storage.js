@@ -63,7 +63,7 @@ function resolveRefreshScopes(tokens, configScopes) {
  * (#428).
  */
 const STILL_SIGNED_IN_NEXT_STEP =
-  'You are still signed in, so do not re-authenticate: wait a minute, then retry this call. If it keeps failing, check that this machine can reach login.microsoftonline.com (network, proxy or firewall).';
+  'You are still signed in, so do not re-authenticate: wait a minute, then retry this call. If it keeps failing, check that this machine can reach login.microsoftonline.com (network, proxy or firewall); if it can, sign in again with `auth` action=authenticate, force=true.';
 
 /**
  * How often one refresh may start again from a newer session found in the

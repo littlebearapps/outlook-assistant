@@ -20,7 +20,12 @@ const https = require('https');
 const TokenStorage = require('../../auth/token-storage');
 const { tokenStorage: shared } = require('../../auth');
 const { handleCheckAuthStatus } = require('../../auth/tools');
-const { withTokenFileLock, saveSignIn } = require('../../auth/token-file');
+const {
+  withTokenFileLock,
+  saveSignIn,
+  saveRefresh,
+} = require('../../auth/token-file');
+const { writePrivateFile } = require('../../utils/private-file');
 
 const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
 const LOCK_PATH = `${TOKEN_PATH}.lock`;
@@ -281,6 +286,38 @@ describe('a refresh never overwrites another session', () => {
     finish();
     expect(await token).toBe('refresh-A>access');
     expect(readFile().access_token).toBe('refresh-A>access');
+  });
+
+  // Without the lock (an unwritable folder), nothing else keeps others out.
+  test('a sign-in saved between the check and the write wins', async () => {
+    const old = expired('A');
+    writeFile(old);
+    const read = fs.promises.readFile;
+    jest
+      .spyOn(fs.promises, 'readFile')
+      .mockImplementationOnce(async (...args) => {
+        const before = await read(...args);
+        writePrivateFile(TOKEN_PATH, JSON.stringify(session('B')));
+        return before;
+      });
+    const other = await saveRefresh(TOKEN_PATH, [old], session('A2'));
+    expect(other.tokens.access_token).toBe('access-B');
+    expect(readFile().access_token).toBe('access-B');
+  });
+
+  test('a file that never stops changing is left alone', async () => {
+    const old = expired('A');
+    writeFile(old);
+    const read = fs.promises.readFile;
+    jest.spyOn(fs.promises, 'readFile').mockImplementation(async (...args) => {
+      const before = await read(...args);
+      writePrivateFile(TOKEN_PATH, JSON.stringify(old));
+      return before;
+    });
+    await expect(saveRefresh(TOKEN_PATH, [old], session('A2'))).rejects.toThrow(
+      /kept changing/
+    );
+    expect(readFile().access_token).toBe('access-A');
   });
 
   test('a sign-in saved while the refresh waits to save still wins', async () => {

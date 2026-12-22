@@ -147,9 +147,7 @@ describe('through the tools', () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/did not answer in time/);
     expect(textOf(result)).toMatch(NEXT_STEP);
-    expect(textOf(result)).not.toMatch(
-      /Authentication required|action=authenticate/
-    );
+    expect(textOf(result)).not.toMatch(/Authentication required/);
   });
 
   test('auth action=status is an error with a next step, not "Not authenticated"', async () => {

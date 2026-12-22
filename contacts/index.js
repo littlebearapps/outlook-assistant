@@ -776,7 +776,7 @@ async function handleUpdateContact(args) {
   if (updatedFields.length === 0) {
     return toolError('Nothing to update: no contact field was given.', {
       nextStep:
-        'Pass at least one of displayName, firstName, lastName, email, emails, mobilePhone, companyName, jobTitle or notes.',
+        'Pass at least one of displayName, firstName, lastName, email, emails, mobilePhone, companyName, jobTitle or notes. To clear firstName, lastName, mobilePhone, companyName, jobTitle or notes, pass `""`; to clear `emails`, pass `[]`. null counts as left out.',
     });
   }
 
@@ -957,7 +957,7 @@ const contactsTools = [
   {
     name: 'manage-contact',
     description:
-      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id`. action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
+      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id` (null leaves a field as it is; fields that can be cleared say how). action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
     ...toolMetadata('manage-contact', 'Contacts'),
     inputSchema: {
       type: 'object',
@@ -1022,12 +1022,12 @@ const contactsTools = [
         firstName: {
           type: 'string',
           description:
-            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName.',
+            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName. On update, "" clears it.',
         },
         lastName: {
           type: 'string',
           description:
-            'Surname (action=create/update). Maps to Graph `surname`.',
+            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it.',
         },
         email: {
           type: 'string',
@@ -1037,23 +1037,27 @@ const contactsTools = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Multiple email addresses (action=create/update). First entry is primary.',
+            'Multiple email addresses (action=create/update). First entry is primary. On update, [] clears them.',
         },
         mobilePhone: {
           type: 'string',
-          description: 'Mobile phone number (action=create/update)',
+          description:
+            'Mobile phone number (action=create/update). On update, "" clears it.',
         },
         companyName: {
           type: 'string',
-          description: 'Company name (action=create/update)',
+          description:
+            'Company name (action=create/update). On update, "" clears it.',
         },
         jobTitle: {
           type: 'string',
-          description: 'Job title (action=create/update)',
+          description:
+            'Job title (action=create/update). On update, "" clears it.',
         },
         notes: {
           type: 'string',
-          description: 'Personal notes (action=create/update)',
+          description:
+            'Personal notes (action=create/update). On update, "" clears it.',
         },
         dryRun: {
           type: 'boolean',

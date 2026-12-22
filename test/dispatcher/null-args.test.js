@@ -116,6 +116,55 @@ describe('manage-event update', () => {
   });
 });
 
+describe('manage-contact update: null keeps a field, an empty value clears it', () => {
+  const TEXT = {
+    firstName: 'givenName',
+    lastName: 'surname',
+    mobilePhone: 'mobilePhone',
+    companyName: 'companyName',
+    jobTitle: 'jobTitle',
+    notes: 'personalNotes',
+  };
+  const update = (fields) =>
+    run('manage-contact', { action: 'update', id: 'C1', ...fields });
+
+  test.each([...Object.keys(TEXT), 'emails'])(
+    '%s: null alone is refused, saying how to clear it',
+    async (field) => {
+      const { text, isError } = await update({ [field]: null });
+      expect(isError).toBe(true);
+      expect(text).toMatch(/\n\nNext step: .*To clear/s);
+      expect(text).toContain(field);
+      expect(text).toMatch(/pass `""`.*`emails`, pass `\[\]`/s);
+      expect(signIn).not.toHaveBeenCalled();
+    }
+  );
+
+  test('an empty value is sent', async () => {
+    graph.callGraphAPI.mockResolvedValue({ id: 'C1' });
+    const blank = Object.keys(TEXT).map((field) => [field, '']);
+    await update({ ...Object.fromEntries(blank), emails: [] });
+    expect(graph.callGraphAPI.mock.calls[0][3]).toEqual({
+      ...Object.fromEntries(Object.values(TEXT).map((field) => [field, ''])),
+      emailAddresses: [],
+    });
+  });
+
+  test('the parameter descriptions say so', () => {
+    const { properties } = TOOLS.find(
+      (t) => t.name === 'manage-contact'
+    ).inputSchema;
+    for (const field of Object.keys(TEXT)) {
+      expect(properties[field].description).toMatch(
+        /On update, "" clears it\./
+      );
+    }
+    expect(properties.emails.description).toMatch(
+      /On update, \[\] clears them\./
+    );
+  });
+});
+
 test('scope: null does not confirm a change to a whole series', async () => {
   graph.callGraphAPI.mockResolvedValue({ ...EVENT, type: 'seriesMaster' });
   for (const action of ['update', 'decline', 'cancel', 'delete']) {

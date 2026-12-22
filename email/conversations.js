@@ -492,8 +492,9 @@ const messageFailureOptions = (sharedMailbox) => ({
  * rule ends the run (#448).
  * @returns {Promise<{folder: string|null, files: string[], bytes: number,
  *   failed: Array<{number: number, emailId: string, cause: unknown}>,
- *   notTried: string[]}>} `number` counts from 1; `notTried` holds the IDs of
- *   the messages after the point where the run stopped
+ *   notTried: string[], stopped: boolean}>} `number` counts from 1; `stopped`
+ *   says the stop rule ended the run, `notTried` holds the IDs of the messages
+ *   after that point (none when it was the last one)
  */
 async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
   const result = { folder: null, files: [], bytes: 0, failed: [] };
@@ -536,7 +537,29 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
     if (result.folder) removeIfEmpty(result.folder);
     removeCreatedDirs(created);
   }
-  return { ...result, notTried: messages.slice(tried).map((m) => m.id) };
+  const notTried = messages.slice(tried).map((m) => m.id);
+  return { ...result, notTried, stopped };
+}
+
+/**
+ * The messages an export wrote, each with its number: all of them, less those
+ * an eml export is missing.
+ * @param {Array<object>} messages - In the order exported
+ * @param {object|null} eml - `writeEmlFiles` result
+ * @returns {Array<{number: number, emailId: string, hasAttachments: boolean}>}
+ */
+function exportedMessages(messages, eml) {
+  const missing = new Set([
+    ...(eml?.failed || []).map((f) => f.emailId),
+    ...(eml?.notTried || []),
+  ]);
+  return messages
+    .map(({ id, hasAttachments }, i) => ({
+      number: i + 1,
+      emailId: id,
+      hasAttachments: Boolean(hasAttachments),
+    }))
+    .filter(({ emailId }) => !missing.has(emailId));
 }
 
 /**
@@ -630,17 +653,13 @@ async function saveThreadAttachments(
     failed: [],
     notTried: [],
   };
-  const exported = messages.length - (eml?.notTried.length || 0);
-  const unexported = new Set(eml?.failed.map((f) => f.number));
-  const candidates = messages
-    .slice(0, exported)
-    .map((msg, i) => ({ number: i + 1, emailId: msg.id, msg }))
-    .filter(({ msg, number }) => msg.hasAttachments && !unexported.has(number));
-
+  const candidates = exportedMessages(messages, eml).filter(
+    (msg) => msg.hasAttachments
+  );
   const folder = () => (result.folder ??= openFolder());
   const claimed = new Set();
   const shouldStop = createStopRule();
-  let stopped = exported < messages.length;
+  let stopped = Boolean(eml?.stopped);
 
   for (const { number, emailId } of candidates) {
     if (stopped) {
@@ -1036,7 +1055,7 @@ async function handleExportConversation(args) {
     if (attachments) output.push(...attachmentLines(attachments));
     else if (
       args.includeAttachments !== false &&
-      messages.some((msg) => msg.hasAttachments)
+      exportedMessages(messages, eml).some((msg) => msg.hasAttachments)
     ) {
       output.push(
         `\nAttachments are inside the .${format} file${format === 'eml' ? 's' : ''}. For separate copies, pass \`includeAttachments: true\`.`

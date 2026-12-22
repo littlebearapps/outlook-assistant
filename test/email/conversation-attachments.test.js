@@ -332,3 +332,65 @@ test('reverse order: numbers follow the exported file', async () => {
     '2_old.pdf',
   ]);
 });
+
+describe('eml, when some messages failed (#448)', () => {
+  const failMessages = (failures) =>
+    callGraphAPIRaw.mockImplementation((_token, id) =>
+      failures[id]
+        ? Promise.reject(failures[id])
+        : Promise.resolve(Buffer.from('Subject: Hello'))
+    );
+  const outage = () => graphError(503, 'ServiceUnavailable');
+
+  test.each([
+    ['a 429', { m3: graphError(429, 'TooManyRequests') }, ['m1', 'm2']],
+    ['a 401', { m3: graphError(401, 'InvalidToken') }, ['m1', 'm2']],
+    ['two outages in a row', { m2: outage(), m3: outage() }, ['m1']],
+  ])(
+    'asks for no attachments when %s ended the run on the last message',
+    async (_label, failures, notTried) => {
+      mockThread([[file('a.pdf')], [file('b.pdf')], [file('c.pdf')]]);
+      failMessages(failures);
+
+      const result = await run({ format: 'eml', includeAttachments: true });
+
+      expect(attachmentRequests()).toEqual([]);
+      expect(result._meta.attachmentsNotTried).toEqual(notTried);
+      expect(result.content[0].text).toMatch(
+        /The attachments of messages? 1(, 2)? were not tried/
+      );
+    }
+  );
+
+  test('still saves them when the last failure was about one message', async () => {
+    mockThread([[file('a.pdf')], [file('b.pdf')]]);
+    failMessages({ m2: graphError(404, 'ErrorItemNotFound') });
+
+    const result = await run({ format: 'eml', includeAttachments: true });
+
+    expect(attachmentRequests()).toEqual(['me/messages/m1/attachments']);
+    expect(result._meta.attachmentsSaved).toBe(1);
+  });
+
+  test('says attachments are inside only if an exported message has any', async () => {
+    const missing = { m2: graphError(404, 'ErrorItemNotFound') };
+    const inside = 'Attachments are inside the .eml files';
+
+    mockThread([null, [file('b.pdf')]]);
+    failMessages(missing);
+    expect((await run({ format: 'eml' })).content[0].text).not.toContain(
+      inside
+    );
+
+    mockThread([[file('a.pdf')], [file('b.pdf')]]);
+    failMessages(missing);
+    expect((await run({ format: 'eml' })).content[0].text).toContain(inside);
+
+    // Not tried counts as not exported.
+    mockThread([null, null, [file('c.pdf')]]);
+    failMessages({ m2: graphError(429, 'TooManyRequests') });
+    expect((await run({ format: 'eml' })).content[0].text).not.toContain(
+      inside
+    );
+  });
+});

@@ -163,10 +163,18 @@ function previewAutomaticReplies(changes, current, zoneNote) {
   const internalLine = `Internal senders (your organisation): ${describeReply(effective.internalReplyMessage, unchanged('internalReplyMessage'))}`;
   const audience = effective.externalAudience;
   const audienceTag = `externalAudience=${audience || 'unknown'}${unchanged('externalAudience') ? '; unchanged' : ''}`;
-  const externalLine =
+  const newExternal = !unchanged('externalReplyMessage');
+  const externalLines = [
     audience === 'none'
       ? `External senders: nobody (${audienceTag}).`
-      : `External senders: ${EXTERNAL_AUDIENCE_LABELS[audience] || 'unknown audience'} (${audienceTag}) ${describeReply(effective.externalReplyMessage, unchanged('externalReplyMessage'))}`;
+      : `External senders: ${EXTERNAL_AUDIENCE_LABELS[audience] || 'unknown audience'} (${audienceTag}) ${describeReply(effective.externalReplyMessage, unchanged('externalReplyMessage'))}`,
+  ];
+  if (newExternal && audience === 'none') {
+    const message = effective.externalReplyMessage;
+    externalLines.push(
+      `External reply message, saved but not sent while externalAudience=none: ${message ? `${message.length} characters: ${quoteReply(message)}` : 'empty'}`
+    );
+  }
 
   if (status === 'disabled') {
     lines.push(
@@ -174,13 +182,8 @@ function previewAutomaticReplies(changes, current, zoneNote) {
     );
     const saved = [];
     if (!unchanged('internalReplyMessage')) saved.push(internalLine);
-    const newExternal = !unchanged('externalReplyMessage');
-    if (newExternal || !unchanged('externalAudience')) saved.push(externalLine);
-    if (newExternal && audience === 'none') {
-      const message = effective.externalReplyMessage;
-      saved.push(
-        `External reply message, saved but not sent while externalAudience=none: ${message ? `${message.length} characters: ${quoteReply(message)}` : 'empty'}`
-      );
+    if (newExternal || !unchanged('externalAudience')) {
+      saved.push(...externalLines);
     }
     if (saved.length > 0) {
       lines.push('Also saved, for when replies are next on:', ...saved);
@@ -196,7 +199,7 @@ function previewAutomaticReplies(changes, current, zoneNote) {
     if (zoneNote) lines.push(zoneNote);
   }
 
-  lines.push(internalLine, externalLine);
+  lines.push(internalLine, ...externalLines);
 
   lines.push('', PERSONAL_DELIVERY_NOTE);
 

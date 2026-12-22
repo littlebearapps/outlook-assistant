@@ -705,6 +705,19 @@ describe('set-auto-replies dryRun', () => {
     );
   });
 
+  it('names a new external message that nobody gets while replies are on', async () => {
+    const result = await handleSetAutomaticReplies({
+      enabled: true,
+      externalReplyMessage: 'Away',
+      externalAudience: 'none',
+      dryRun: true,
+    });
+
+    expect(result.content[0].text).toContain(
+      'External senders: nobody (externalAudience=none).\nExternal reply message, saved but not sent while externalAudience=none: 4 characters: "Away"'
+    );
+  });
+
   it('previews switching replies off', async () => {
     callGraphAPI.mockResolvedValue({ ...CURRENT, status: 'alwaysEnabled' });
 

@@ -282,7 +282,11 @@ async function handleGetMimeContent(args) {
         );
       }
 
-      if (!returnBase64 && !isUtf8(raw)) {
+      // Only what is shown below counts: with headersOnly, not the body.
+      const shown = headersOnly
+        ? raw.subarray(0, Math.max(0, raw.indexOf('\r\n\r\n')))
+        : raw;
+      if (!returnBase64 && !isUtf8(shown)) {
         output.push(
           '**Note**: part of this message is not UTF-8, so some characters below may differ from the original. `base64: true` returns the exact bytes.'
         );

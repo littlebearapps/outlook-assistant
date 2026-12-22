@@ -315,3 +315,24 @@ describe('a refused raw download keeps what Graph said about it (#491)', () => {
     expect(result.content[0].text).not.toContain('SECRET');
   });
 });
+
+describe('headersOnly and the "not UTF-8" note (#487)', () => {
+  const NOTE = 'is not UTF-8';
+  const headersOf = async (message) => {
+    raw = message;
+    const result = await handleGetMimeContent({ id: 'm1', headersOnly: true });
+    return result.content[0].text;
+  };
+
+  test('is not shown when only the body is in another charset', async () => {
+    const text = await headersOf(
+      latin1('Subject: Cafe\r\nFrom: a@example.com\r\n\r\ncaf\xe9')
+    );
+    expect(text).toContain('Subject: Cafe');
+    expect(text).not.toContain(NOTE);
+  });
+
+  test('is shown when the headers are', async () => {
+    expect(await headersOf(LATIN1)).toContain(NOTE);
+  });
+});

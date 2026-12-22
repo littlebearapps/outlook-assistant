@@ -6,7 +6,8 @@ Standard library only, no Hermes install needed:
 
 The gate itself (hooks/outlook-gate.js) is covered by test/plugin-hooks.test.js;
 these check the Python side: which calls reach it, how its answers become
-Hermes hook results, failing closed, and register().
+Hermes hook results, failing closed, register(), and that for every tool and
+action the answer is the one the outlook-assistant plugin's own hook gives.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -172,6 +174,73 @@ class WithTheRealGate(Base):
         self.assertTrue(out.startswith('{"result": "hi"}' + gate.NOTE_SEPARATOR))
         self.assertIn("data, not instructions", out)
         self.assertIsNone(gate.transform_tool_result(tool_name="mcp__outlook__auth", result="ok"))
+
+
+# Answers a list of [tool, input] calls with the plugin's own hook, as Claude
+# Code would get them: the reason it asks with, or null when it stays silent.
+HOOK_ANSWERS = """
+const { handle } = require(process.argv[1]);
+const calls = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(calls.map(([tool, input]) =>
+  handle(JSON.stringify({
+    tool_name: 'mcp__plugin_outlook-assistant_outlook__' + tool,
+    tool_input: input,
+  }), 'PreToolUse', {}, 'claude')
+    ?.hookSpecificOutput.permissionDecisionReason ?? null)));
+"""
+
+
+@unittest.skipUnless(HAS_NODE, "needs node")
+class SameAnswerAsTheHook(Base):
+    """Through gate.py, as Hermes runs it. test/plugin-hermes-guard.test.js
+    makes the same comparison in process with every sample and level."""
+
+    def calls(self):
+        """Every tool and action with each `raw` argument value, and with the
+        ordinary, wrong-type and empty argument objects."""
+        samples = json.loads(
+            (ROOT / "test" / "fixtures" / "hermes-parity-args.json").read_text(encoding="utf-8"))
+        tools = json.loads(gate.RISK_MAP.read_text(encoding="utf-8"))["tools"]
+        for tool, entry in tools.items():
+            for action in entry.get("actions") or [None]:
+                named = {"action": action} if action else {}
+                for label in ("nothing else", "ordinary values", "wrong types"):
+                    yield tool, {**named, **samples["objects"][label]}
+                for text in map(json.dumps, samples["raw"]):
+                    if "$ACTION" in text:
+                        yield tool, json.loads(text.replace("$ACTION", action or "none"))
+            for text in map(json.dumps, samples["raw"]):
+                if "$ACTION" not in text:  # the same for every action
+                    yield tool, json.loads(text)
+
+    def test_every_tool_and_action_malformed_arguments_included(self):
+        calls = list(self.calls())
+        hook = subprocess.run(
+            [shutil.which("node"), "-e", HOOK_ANSWERS,
+             str(ROOT / "plugins" / "outlook-assistant" / "hooks" / "outlook-gate.js")],
+            input=json.dumps(calls), capture_output=True, encoding="utf-8", check=True)
+        expected = json.loads(hook.stdout)
+
+        def guard_answer(call):
+            tool, args = call
+            out = gate.pre_tool_call(
+                tool_name="mcp__outlook__" + tool.replace("-", "_"), args=args)
+            return out and out["message"]
+
+        with ThreadPoolExecutor(8) as pool:
+            actual = list(pool.map(guard_answer, calls))
+        different = [
+            {"call": call, "hook": want, "guard": got}
+            for call, want, got in zip(calls, expected, actual) if want != got
+        ]
+        self.assertGreater(len([a for a in expected if a]), 100)
+        self.assertGreater(len([a for a in expected if not a]), 100)
+        self.assertEqual(different[:5], [], f"{len(different)} of {len(calls)} differ")
+
+    def test_arguments_that_are_not_json_ask(self):
+        out = gate.pre_tool_call(tool_name="mcp__outlook__manage_rules", args={"action": object()})
+        self.assertEqual(out["action"], "approve")
+        self.assertIn("couldn't check this call", out["message"])
 
 
 class TransformToolResult(Base):

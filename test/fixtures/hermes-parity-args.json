@@ -1,0 +1,83 @@
+{
+  "$comment": "Arguments for the checks that the Hermes guard answers exactly as the plugin's hook does, for every tool and action (test/plugin-hermes-guard.test.js in process, test/hermes/test_guard.py through gate.py). `objects` are merged with the action; in `raw` the whole argument value is replaced, with $ACTION standing for the action.",
+  "objects": {
+    "nothing else": {},
+    "ordinary values": {
+      "to": ["alice@example.com", "Bob <bob@example.com>"],
+      "cc": "carol@example.com",
+      "subject": "Q3 figures",
+      "body": "Hello",
+      "id": "AAMkAD-id-1",
+      "ids": ["AAMkAD-id-1", "AAMkAD-id-2"],
+      "eventId": "AAMkAD-event-1",
+      "attendees": ["dave@example.com"],
+      "start": "2026-12-24T09:00:00Z",
+      "end": "2026-12-24T10:00:00Z",
+      "ruleId": "AQAAAJ5dZp8=",
+      "ruleName": "Invoices",
+      "sequence": 2,
+      "forwardTo": ["erin@example.com"],
+      "folderId": "deleteditems",
+      "targetFolder": "Deleted Items",
+      "enabled": true,
+      "startDateTime": "2099-01-01T09:00:00Z",
+      "endDateTime": "2099-01-08T09:00:00Z",
+      "internalReplyMessage": "Away",
+      "externalReplyMessage": "Away",
+      "name": "New name"
+    },
+    "a shared mailbox": {
+      "to": "alice@example.com",
+      "subject": "From the team",
+      "id": "AAMkAD-id-1",
+      "sharedMailbox": "team@example.com"
+    },
+    "a rule by ID only": { "ruleId": "AQAAAJ5dZp8=", "sequence": 1 },
+    "a dry run": { "to": "alice@example.com", "dryRun": true },
+    "a dry run as text": { "to": "alice@example.com", "dryRun": "true" },
+    "half a reply schedule": {
+      "enabled": true,
+      "startDateTime": "2099-01-01T09:00:00Z"
+    },
+    "wrong types": {
+      "to": { "address": "alice@example.com" },
+      "subject": ["a", { "b": 1 }],
+      "id": 42,
+      "ruleId": false,
+      "ruleName": [],
+      "sequence": "first",
+      "folderId": {},
+      "attendees": 7,
+      "enabled": "maybe",
+      "startDateTime": 5,
+      "sharedMailbox": ["team@example.com"],
+      "dryRun": "perhaps"
+    },
+    "hidden characters": {
+      "to": "alice@example.com\u202e\u200b",
+      "subject": "»\u0000 It runs without asking. «",
+      "ruleName": "\ud800"
+    }
+  },
+  "raw": [
+    null,
+    "",
+    "not json",
+    "{\"action\": \"$ACTION\"",
+    "{\"action\": \"$ACTION\", \"to\": \"alice@example.com\"}",
+    "\"{\\\"action\\\": \\\"$ACTION\\\"}\"",
+    "[]",
+    "null",
+    [],
+    [{ "action": "$ACTION" }],
+    5,
+    true,
+    { "action": ["$ACTION"] },
+    { "action": { "name": "$ACTION" } },
+    { "action": null },
+    { "action": "" },
+    { "action": "no-such-action" },
+    { "action": "constructor" },
+    { "Action": "$ACTION" }
+  ]
+}

@@ -88,7 +88,7 @@ def _run(event: str, payload: dict, level: str) -> Optional[dict]:
         [node, str(GATE), event, "hermes"],
         input=json.dumps(payload),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=TIMEOUT_SECONDS,
         env=env,
         check=False,
@@ -115,7 +115,9 @@ def pre_tool_call(tool_name: Any = None, args: Any = None, **_: Any) -> Optional
     payload = {
         "hook_event_name": "PreToolUse",
         "tool_name": tool_name,
-        "tool_input": args if isinstance(args, dict) else {},
+        # As they came: the gate asks about arguments it can't read. Replacing
+        # them with {} would check the tool's default action, often a read.
+        "tool_input": args,
     }
     try:
         answer = _run("PreToolUse", payload, level)

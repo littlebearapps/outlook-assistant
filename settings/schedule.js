@@ -40,6 +40,14 @@ function refuse(message, nextStep) {
 }
 
 /**
+ * The shape every Windows time zone name has: "AUS Eastern Standard Time",
+ * "Central Standard Time (Mexico)", "UTC-11". Node can't look those names up
+ * and Windows adds new ones, so only the shape is checked here; Graph checks
+ * the name itself.
+ */
+const WINDOWS_ZONE = /^(?:\S.* Standard Time(?: \([^()]+\))?|UTC[+-]\d{2})$/i;
+
+/**
  * Read one end of the schedule (#444): with `Z` or an offset it is that
  * instant; without a zone it is read in OUTLOOK_DEFAULT_TIMEZONE, never the
  * server process's own zone. It goes to Graph in UTC, except when Node can't
@@ -84,9 +92,10 @@ function describeZone(start, end) {
  * beside `enabled: false` are refused: automatic replies go to everyone who
  * writes in, so a dropped or guessed time would be an outward mistake.
  * @param {{enabled?: boolean, startDateTime?: string, endDateTime?: string}} args
- * @returns {{error: object}|{start: object, end: object, zoneNote: string|null}|null}
+ * @returns {{error: object}|{start: object, end: object, zoneNote: string|null, uncheckedZone: string|null}|null}
  *   a tool error, the Graph dateTimeTimeZone of each end (with a note on the
- *   zone used, if a time had none), or null when no schedule is given
+ *   zone used, if a time had none, and the zone's name if only Graph can
+ *   check it), or null when no schedule is given
  */
 function readSchedule({ enabled, startDateTime, endDateTime }) {
   const hasStart = isGiven(startDateTime);
@@ -122,16 +131,24 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
     );
   }
 
+  const zone = config.DEFAULT_TIMEZONE;
+  const zoneUnknown = [start, end].some((t) => !t.zoned && Number.isNaN(t.ms));
+  if (zoneUnknown && !WINDOWS_ZONE.test(zone)) {
+    return refuse(
+      `OUTLOOK_DEFAULT_TIMEZONE is "${zone}", which isn't a time zone name, so a time without a zone can't be read.`,
+      'Set OUTLOOK_DEFAULT_TIMEZONE to an IANA name such as Australia/Melbourne and restart the server, or retry with `Z` or an offset such as +11:00 on both times.'
+    );
+  }
+
   // Real instants, so mixed zoned and unzoned times and DST changes compare
   // correctly; clock times only when both are in a zone Node doesn't know.
-  const known = !Number.isNaN(start.ms) && !Number.isNaN(end.ms);
-  if (!known && start.zoned !== end.zoned) {
+  if (zoneUnknown && start.zoned !== end.zoned) {
     return refuse(
-      `Only one of the times has a time zone, and OUTLOOK_DEFAULT_TIMEZONE is "${config.DEFAULT_TIMEZONE}", which this server can't convert, so the two can't be compared.`,
+      `Only one of the times has a time zone, and OUTLOOK_DEFAULT_TIMEZONE is "${zone}", which this server can't convert, so the two can't be compared.`,
       'Retry with `Z` or an offset such as +11:00 on both times, or on neither.'
     );
   }
-  const length = known ? end.ms - start.ms : end.clockMs - start.clockMs;
+  const length = zoneUnknown ? end.clockMs - start.clockMs : end.ms - start.ms;
   const zoneNote = describeZone(start, end);
   if (length <= 0) {
     const window = `${formatScheduleTime(start.envelope)} to ${formatScheduleTime(end.envelope)}`;
@@ -141,7 +158,12 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
     );
   }
 
-  return { start: start.envelope, end: end.envelope, zoneNote };
+  return {
+    start: start.envelope,
+    end: end.envelope,
+    zoneNote,
+    uncheckedZone: zoneUnknown ? zone : null,
+  };
 }
 
 module.exports = { formatScheduleTime, readSchedule };

@@ -296,8 +296,9 @@ async function handleGetMailboxSettings(args) {
  * The automaticRepliesSetting a set-auto-replies call asks for, built from
  * its arguments alone, so a bad call is refused before sign-in.
  * @param {object} args - Tool arguments
- * @returns {{error: object}|{settings: object, zoneNote: string|null}} a tool
- *   error, or the PATCH with a note on the zone a time without one was read in
+ * @returns {{error: object}|{settings: object, zoneNote: string|null, uncheckedZone: string|null}}
+ *   a tool error, or the PATCH with a note on the zone a time without one was
+ *   read in, and that zone's name if only Graph can check it
  */
 function buildAutomaticReplies(args) {
   const {
@@ -367,7 +368,11 @@ function buildAutomaticReplies(args) {
     };
   }
 
-  return { settings, zoneNote: schedule?.zoneNote || null };
+  return {
+    settings,
+    zoneNote: schedule?.zoneNote || null,
+    uncheckedZone: schedule?.uncheckedZone || null,
+  };
 }
 
 /**
@@ -376,7 +381,12 @@ function buildAutomaticReplies(args) {
 async function handleSetAutomaticReplies(args) {
   const { internalReplyMessage, externalReplyMessage, dryRun = false } = args;
 
-  const { error: refusal, settings, zoneNote } = buildAutomaticReplies(args);
+  const {
+    error: refusal,
+    settings,
+    zoneNote,
+    uncheckedZone,
+  } = buildAutomaticReplies(args);
   if (refusal) return refusal;
   const requestedStatus = settings.status || null;
 
@@ -391,7 +401,10 @@ async function handleSetAutomaticReplies(args) {
         'GET',
         'me/mailboxSettings/automaticRepliesSetting'
       );
-      return previewAutomaticReplies(settings, current || {}, zoneNote);
+      const previewNote = uncheckedZone
+        ? `${zoneNote} This server doesn't know that zone name, so it wasn't checked: Microsoft Graph refuses a mistyped one when the change is made.`
+        : zoneNote;
+      return previewAutomaticReplies(settings, current || {}, previewNote);
     }
 
     // Apply settings
@@ -475,9 +488,12 @@ async function handleSetAutomaticReplies(args) {
       },
     };
   } catch (error) {
+    const zoneStep = uncheckedZone
+      ? `Check OUTLOOK_DEFAULT_TIMEZONE first: it is "${uncheckedZone}", and only Microsoft Graph can tell whether that is a time zone. An IANA name such as Australia/Melbourne, or an offset on both times, avoids the question. `
+      : '';
     return graphFailureError(error, 'Error setting automatic replies', {
       refused: 'settings update',
-      byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
+      byStatus: { 400: `${zoneStep}${SETTINGS_REFUSED_NEXT_STEP}` },
     });
   }
 }

@@ -305,6 +305,103 @@ describe('times without a zone (#444)', () => {
     });
   });
 
+  test('a window into New York’s skipped hour is not reversed', () => {
+    expect(
+      schedule(window('2026-03-08T01:45:00', '2026-03-08T02:30:00'), {
+        TZ: 'UTC',
+        zone: 'America/New_York',
+      })
+    ).toMatchObject({
+      start: utc('2026-03-08T06:45:00.000Z'),
+      end: utc('2026-03-08T07:30:00.000Z'),
+    });
+  });
+
+  // A mistyped zone used to preview fine and then fail with a 400 that never
+  // named the variable.
+  describe('OUTLOOK_DEFAULT_TIMEZONE that names no zone', () => {
+    const LOCAL = window('2026-12-20T09:00:00', '2026-12-24T17:00:00');
+
+    test.each(['Melbourne', 'Australia/Melborne', 'AEST', 'GMT+10', 'utc+10h'])(
+      '%j is refused, naming the variable',
+      (zone) => {
+        const { error } = schedule(LOCAL, { TZ: 'UTC', zone });
+        const text = error.content[0].text;
+        expect(text).toContain(`OUTLOOK_DEFAULT_TIMEZONE is "${zone}"`);
+        expect(text).toContain('Nothing was changed.');
+        expect(text).toMatch(/\n\nNext step: .*Australia\/Melbourne/);
+      }
+    );
+
+    test('does not matter when both times have a zone', () => {
+      const result = schedule(window(START, END), {
+        TZ: 'UTC',
+        zone: 'Melbourne',
+      });
+      expect(result).toMatchObject({ start: utc('2026-12-20T00:00:00.000Z') });
+    });
+
+    test.each([
+      'W. Europe Standard Time',
+      'Central Standard Time (Mexico)',
+      'Türkiye Standard Time',
+      'UTC-11',
+      'UTC+12',
+    ])('the Windows name %j is passed on', (zone) => {
+      expect(schedule(LOCAL, { TZ: 'UTC', zone })).toMatchObject({
+        start: { dateTime: '2026-12-20T09:00:00', timeZone: zone },
+      });
+    });
+  });
+
+  describe('a Windows zone name only Graph can check', () => {
+    const config = require('../../config');
+    const usual = config.DEFAULT_TIMEZONE;
+    const ZONE = 'AUS Estern Standard Time';
+    const args = {
+      startDateTime: '2026-12-20T09:00:00',
+      endDateTime: '2026-12-24T17:00:00',
+      ...MESSAGE,
+    };
+    const refuse = () =>
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('API call failed with status 400: {}'), {
+          status: 400,
+          graphCode: 'ErrorInvalidTimeZone',
+        })
+      );
+    beforeEach(() => {
+      config.DEFAULT_TIMEZONE = ZONE;
+    });
+    afterEach(() => {
+      config.DEFAULT_TIMEZONE = usual;
+    });
+
+    test('the dry run says it was not checked', async () => {
+      const result = await handleSetAutomaticReplies({ ...args, dryRun: true });
+      const text = result.content[0].text;
+      expect(text).toContain(`read in ${ZONE} (OUTLOOK_DEFAULT_TIMEZONE)`);
+      expect(text).toContain("This server doesn't know that zone name");
+    });
+
+    test('a 400 names the variable and its value', async () => {
+      refuse();
+      const { content } = await handleSetAutomaticReplies(args);
+      expect(content[0].text).toMatch(/Next step: .*OUTLOOK_DEFAULT_TIMEZONE/);
+      expect(content[0].text).toContain(ZONE);
+    });
+
+    test('a 400 with zoned times does not blame it', async () => {
+      refuse();
+      const { content } = await handleSetAutomaticReplies({
+        startDateTime: START,
+        endDateTime: END,
+      });
+      expect(content[0].text).toContain('400');
+      expect(content[0].text).not.toContain('OUTLOOK_DEFAULT_TIMEZONE');
+    });
+  });
+
   test.each(['2026-12-20', '20/12/2026 09:00', '2026-02-30T09:00:00'])(
     'refuses %j, which has no time or no real day, before sign-in',
     async (startDateTime) => {

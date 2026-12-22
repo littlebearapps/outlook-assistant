@@ -40,6 +40,8 @@ Scheduled mode automatically activates and deactivates at the specified times. T
 
 A time without a zone, like the ones above, is read in `OUTLOOK_DEFAULT_TIMEZONE`, wherever the server runs, and the result and dry run say so. Add `Z` (UTC) or an offset such as `+11:00` to name an exact instant. Each time needs a date and a time of day: a date alone is refused.
 
+Set `OUTLOOK_DEFAULT_TIMEZONE` to an IANA name such as `Australia/Melbourne`. With a Windows name such as `AUS Eastern Standard Time`, the server can't convert the times: the dry run shows them as you gave them, with the zone's name instead of a UTC instant, and only Microsoft can check that the name is spelled correctly. A value that is neither kind of name (e.g. `Melbourne`) is refused when a time has no zone of its own.
+
 A schedule needs both times. The call is refused, and nothing changes, when only one of `startDateTime` and `endDateTime` is given, when the end isn't later than the start, when a time can't be read, or when a schedule comes with `enabled: false`. You can leave `enabled` out when you give a schedule.
 
 ## Set Separate Messages for Internal and External Senders

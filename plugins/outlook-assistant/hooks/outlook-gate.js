@@ -896,6 +896,27 @@ function ask(reason, client = 'claude') {
 }
 
 /**
+ * A copy without null fields, or objects holding only nulls: a copy of
+ * utils/without-nulls.js, which the hook can't require.
+ */
+function withoutNulls(value) {
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (value === null || typeof value !== 'object') return value;
+  const kept = [];
+  for (const [name, field] of Object.entries(value)) {
+    if (field === null) continue;
+    const rest = withoutNulls(field);
+    const emptied =
+      !Array.isArray(field) &&
+      typeof field === 'object' &&
+      Object.keys(field).length > 0 &&
+      Object.keys(rest).length === 0;
+    if (!emptied) kept.push([name, rest]);
+  }
+  return Object.fromEntries(kept);
+}
+
+/**
  * The call's arguments as an object, or null if they can't be read, which
  * asks (#454): treating them as empty would check the tool's default action,
  * often a read, instead of the action the call runs. A JSON string is parsed
@@ -917,9 +938,7 @@ function readInput(toolInput) {
   }
   if (input == null) return {};
   if (typeof input !== 'object' || Array.isArray(input)) return null;
-  return Object.fromEntries(
-    Object.entries(input).filter(([, value]) => value !== null)
-  );
+  return withoutNulls(input);
 }
 
 /**

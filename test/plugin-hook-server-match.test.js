@@ -787,10 +787,10 @@ describe('recipients after the tenth', () => {
 describe('null, blank and zero', () => {
   test.each(calls)('%s: %s %j reads them as left out', (_key, tool, args) => {
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
-    for (const filler of [null, 0, false]) {
+    for (const filler of [null, { a: null, b: { c: null } }, 0, false]) {
       // 0 and false are left out only where text is expected.
       const names = Object.keys(properties).filter(
-        (name) => filler === null || takesFreeText(properties[name])
+        (name) => typeof filler === 'object' || takesFreeText(properties[name])
       );
       const fillers = Object.fromEntries(names.map((name) => [name, filler]));
       expect(hookText(tool, { ...fillers, ...args })).toBe(

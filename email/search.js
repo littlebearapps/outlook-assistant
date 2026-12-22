@@ -200,6 +200,44 @@ async function graphPage(...args) {
   }
 }
 
+/**
+ * Finish a read a failed page cut short below `count`, for a search with no
+ * later step to find the rest (#421): ask for that page once more, by its own
+ * link, so nothing already read is read again. Not after a failure the client
+ * had already retried (429, 503, 504, a timeout), which another request would
+ * only add to, nor one that won't pass (a 4xx). A second failure keeps the
+ * rows read; a 401 or 403 is thrown, as from any request.
+ * @param {string} accessToken
+ * @param {object} response - From `graphPage`
+ * @param {number} maxCount - Requested result count
+ * @returns {Promise<object>} The finished read, or `response` as it was
+ */
+async function finishRead(accessToken, response, maxCount) {
+  const failure = response._pageFailure;
+  const link = failure?.partial?.nextLink;
+  const left = maxCount - response.value.length;
+  if (!link || left <= 0) return response;
+  if (!isOutrightFailure(failure) || wasRetried(failure)) return response;
+
+  let rest;
+  try {
+    rest = await graphPage(accessToken, 'GET', link, {}, left);
+  } catch (error) {
+    const kind = classifyFailure(error);
+    if (kind === 'auth' || kind === 'forbidden') throw error;
+    log.debug(`The failed page failed again: ${error.message}`);
+    return response;
+  }
+  const tally = graphTally.getStore();
+  if (tally?.pageFailure === failure) delete tally.pageFailure;
+  const value = [...response.value, ...(rest.value || [])];
+  return {
+    ...rest,
+    value,
+    ...(rest['@odata.count'] !== undefined && { '@odata.count': value.length }),
+  };
+}
+
 // Upper bound on how many recent messages the client-side fallback scans
 // before giving up. Deliberately DECOUPLED from the requested result count so
 // that broadening the scope (searchAllFolders → me/messages) doesn't shrink
@@ -867,11 +905,9 @@ async function runSearchLadder(
         $search: kqlForSearch,
       };
 
-      const response = await graphPage(
+      const response = await finishRead(
         accessToken,
-        'GET',
-        endpoint,
-        kqlParams,
+        await graphPage(accessToken, 'GET', endpoint, kqlParams, maxCount),
         maxCount
       );
       log.debug(
@@ -1077,6 +1113,9 @@ async function runSearchLadder(
         const done = fromFilter && finishOrHold(fromFilter);
         if (done) return done;
       } else if (response.value && response.value.length > 0) {
+        if (nextStepRepeatsCombined(searchTerms)) {
+          response = await finishRead(accessToken, response, maxCount);
+        }
         log.debug(
           `Combined search successful: found ${response.value.length} results`
         );
@@ -1458,13 +1497,16 @@ async function runSearchLadder(
       ).$filter;
       filterOnlyParams.$orderby = 'receivedDateTime desc';
 
-      const response = await graphPage(
+      let response = await graphPage(
         accessToken,
         'GET',
         endpoint,
         filterOnlyParams,
         maxCount
       );
+      if (!hasSearchTerms) {
+        response = await finishRead(accessToken, response, maxCount);
+      }
       log.debug(
         `Boolean filter search found ${response.value?.length || 0} results`
       );

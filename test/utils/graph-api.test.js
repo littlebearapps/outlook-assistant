@@ -642,6 +642,7 @@ describe('callGraphAPIPaginated', () => {
     expect(error.partial).toEqual({
       value: [{ id: '1' }, { id: '2' }],
       pages: 1,
+      nextLink: 'https://graph.microsoft.com/v1.0/me/messages?$skip=2',
     });
     console.error.mockRestore();
   });

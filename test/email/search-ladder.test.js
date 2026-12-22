@@ -1935,14 +1935,14 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
   test('a server-side step reading two pages (count over 50): the first page is kept', async () => {
     const { result, text, meta } = await run(
       { subject: 'invoice', count: 100 },
-      failPageWhen(isSubject, 1, graphError(500, 'InternalServerError'))
+      failPageWhen(isSubject, 1, graphError(503, 'ServiceUnavailable'))
     );
 
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(50);
     expect(meta.incomplete).toBe(true);
     expect(text).toContain(
-      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.'
+      '> **Partial coverage**: A request to Microsoft Graph failed (503 ServiceUnavailable), so these results may be incomplete. Run the search again.'
     );
   });
 
@@ -3903,7 +3903,7 @@ describe('a combined read cut short is not held when the next step repeats it (#
     ['one `subject`', { subject: 'invoice', receivedAfter: day(2000) }],
     ['one `from`, no window', { from: 'bob' }],
   ])(
-    '%s, count 100: the 50 rows read, the failure note, no resend',
+    '%s, count 100: the 50 rows read and the failure note, after one more request',
     async (_n, args) => {
       const { result, text, calls } = await run(
         { ...args, count: 100 },
@@ -3917,7 +3917,8 @@ describe('a combined read cut short is not held when the next step repeats it (#
         '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
       );
       expect(text).not.toContain('could not be applied');
-      expect(calls).toHaveLength(1);
+      // The failed page once more (#421), then nothing
+      expect(calls.map((c) => c.endpoint)).toEqual(['me/messages', 'NEXT']);
     }
   );
 
@@ -4381,5 +4382,157 @@ describe('a reply says when `query` was not checked against bodies (#492)', () =
     expect(calls.some((c) => c.$search)).toBe(true);
     expect(ids).toEqual(['d30', 'd20', 'd10']);
     expect(times(text)).toBe(0);
+  });
+});
+
+// #421: with one step there is no later one to fetch what a failed page left
+// unread, so v3.14.3 returned 50 of 100 after a single blip. The failed page
+// is asked for once more, by its own link: the pages read aren't read again.
+describe('a one-step search asks once more for a page that failed (#421)', () => {
+  const err = (status) => graphError(status, `Code${status}`);
+  /** Page 2 of the first read fails with `error`; `then` handles the rest. */
+  const failPage2 = (error, then = () => null) => ({
+    failPage: (n) => (n === 0 ? { page: 1, error } : null),
+    fail: (n) => (n > 0 ? then(n) : null),
+  });
+  const ONE_STEP = [
+    ['one `from`', { from: 'bob' }],
+    ['one `subject`', { subject: 'invoice' }],
+    ['a date window alone', { receivedAfter: day(2000) }],
+    ['`unreadOnly` alone', { unreadOnly: true }],
+    ['no filter', {}],
+    ['a `searchExpression`', { searchExpression: 'invoice' }],
+  ];
+  const endpoints = (calls) => calls.map((c) => c.endpoint);
+
+  test.each(ONE_STEP)(
+    '%s: the full 100, as with no failure',
+    async (_n, args) => {
+      const control = await run({ ...args, count: 100 });
+      expect(control.ids).toHaveLength(100);
+
+      for (const error of [err(500), err(502), err(408)]) {
+        const { ids, text, meta, result, calls } = await run(
+          { ...args, count: 100 },
+          failPage2(error)
+        );
+        expect(ids).toEqual(control.ids);
+        expect(meta.incomplete).toBeUndefined();
+        expect(text).toBe(control.text);
+        expect(result._meta.hasMore).toBe(control.result._meta.hasMore);
+        expect(endpoints(calls)).toEqual(['me/messages', 'NEXT']);
+      }
+    }
+  );
+
+  test('the last page: everything read, so nothing says there is more', async () => {
+    const box = BOX.slice(0, 70);
+    const control = await run({ count: 100 }, {}, box);
+    const { ids, text, result } = await run(
+      { count: 100 },
+      failPage2(err(500)),
+      box
+    );
+
+    expect(ids).toHaveLength(70);
+    expect(text).toBe(control.text);
+    expect(result._meta).toEqual(control.result._meta);
+  });
+
+  // The client has already retried these, waits included, or Graph has said
+  // no: another request can only add to an outage.
+  const dropped = Object.assign(new Error('Network error during API call: x'), {
+    code: 'ETIMEDOUT',
+  });
+  test.each([
+    ['503', err(503)],
+    ['504', err(504)],
+    ['a short 429', Object.assign(err(429), { status: 429, retryAfter: 5 })],
+    ['a long 429', Object.assign(err(429), { status: 429, retryAfter: 300 })],
+    ['a timeout', dropped],
+    ['a 400', err(400)],
+    ['a 410', err(410)],
+  ])('%s: no more requests, the rows read are kept', async (_n, error) => {
+    for (const [, args] of ONE_STEP) {
+      const { result, meta, calls } = await run(
+        { ...args, count: 100 },
+        failPage2(error)
+      );
+      expect(result._meta.returned).toBe(50);
+      expect(meta.incomplete).toBe(true);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    ['401', Object.assign(new Error('UNAUTHORIZED'), { status: 401 })],
+    ['403', err(403)],
+  ])(
+    'a %s on the failed page: an error, no more requests',
+    async (_n, error) => {
+      const { result, calls } = await run(
+        { from: 'bob', count: 100 },
+        failPage2(error)
+      );
+      expect(result.isError).toBe(true);
+      expect(calls).toHaveLength(1);
+    }
+  );
+
+  test('a 401 on the second try: the sign-in error', async () => {
+    const { result, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () =>
+        Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+      )
+    );
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('Graph refuses the second try: the rows read are kept', async () => {
+    const { result, meta, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () => graphError(400, 'InefficientFilter'))
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(50);
+    expect(meta.incomplete).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a long 429 on the second try: the rows read, with its wait', async () => {
+    const { result, text, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () =>
+        Object.assign(err(429), { status: 429, retryAfter: 300 })
+      )
+    );
+    expect(result._meta.returned).toBe(50);
+    expect(text).toContain('asked to wait 300 seconds');
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a second try cut short too: both reads’ rows, still partial', async () => {
+    // Pages of 20, so page 2 fails first, then the page after it
+    const { ids, meta, calls } = await run(
+      { from: 'bob', count: 100 },
+      {
+        failPage: (n) =>
+          n < 2 ? { page: 1, size: 20, error: err(500) } : null,
+      }
+    );
+    const control = await run({ from: 'bob', count: 100 });
+    expect(ids).toEqual(control.ids.slice(0, 40));
+    expect(meta.incomplete).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a read that already holds `count` is not continued', async () => {
+    const { calls } = await run(
+      { from: 'bob', count: 50 },
+      failPage2(err(500))
+    );
+    expect(calls).toHaveLength(1);
   });
 });

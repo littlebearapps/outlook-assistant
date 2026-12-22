@@ -71,7 +71,14 @@ describe('failureLabel', () => {
     [502, '502 BadGateway'],
     [503, '503 ServiceUnavailable'],
     [504, '504 GatewayTimeout'],
-    [418, '418'],
+    [400, '400 BadRequest'],
+    [408, '408 RequestTimeout'],
+    [409, '409 Conflict'],
+    [410, '410 Gone'],
+    [412, '412 PreconditionFailed'],
+    [413, '413 PayloadTooLarge'],
+    [418, '418 ImaTeapot'],
+    [599, '599'],
   ])('names a status-only %i (P8)', (status, label) => {
     expect(failureLabel(Object.assign(new Error('PRIVATE'), { status }))).toBe(
       label

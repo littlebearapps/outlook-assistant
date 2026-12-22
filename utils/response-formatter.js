@@ -612,6 +612,14 @@ function codeSpan(text) {
 }
 
 const HTML_ENTITIES = {
+  // The names HTML also takes in capitals (#421)
+  AMP: '&',
+  LT: '<',
+  GT: '>',
+  QUOT: '"',
+  COPY: '\u00A9',
+  REG: '\u00AE',
+  TRADE: '\u2122',
   // A no-break space, so `layoutText` can tell an `&nbsp;` line from an
   // empty one; it shows as a plain space.
   nbsp: '\u00A0',
@@ -733,11 +741,20 @@ Object.assign(HTML_ENTITIES, {
 });
 /**
  * A named reference (a bounded name, looked up in HTML_ENTITIES) or a decimal
- * or hex numeric one. Each match starts at an `&` and reads a bounded run,
- * so the replace stays linear.
+ * or hex numeric one, with or without its semicolon. Each match starts at an
+ * `&`, takes one run of characters and never gives any back, so the replace
+ * stays linear.
  */
 const HTML_ENTITY_RE =
-  /&(?:([a-zA-Z][a-zA-Z0-9]{1,31})|#(?:[xX]([0-9a-fA-F]{1,6})|(\d{1,7})));/g;
+  /&(?:([a-zA-Z][a-zA-Z0-9]{1,31})|#(?:[xX]([0-9a-fA-F]+)|(\d+)))(;?)/g;
+
+/**
+ * Whether HTML reads a name without its semicolon (#421): the Latin-1 ones,
+ * from the first HTML versions, and never `&apos`.
+ */
+function semicolonOptional(name) {
+  return name !== 'apos' && HTML_ENTITIES[name] <= '\u00FF';
+}
 
 /**
  * What HTML makes of the numeric references &#128; to &#159;: the
@@ -930,23 +947,34 @@ function removeHiddenMarkup(html) {
 }
 
 /**
- * One entity, decoded (#414, fifth live pass P2): a named one in
- * HTML_ENTITIES, or any numeric reference to a character text can hold,
- * astral emoji (`&#127945;`) included, and &#128;–&#159; as windows-1252.
- * Left as text: unknown names, NUL, the C0 and C1 controls other than tab,
- * line feed and carriage return (the layout marks are C0 controls, so a
- * reference can't fake one), surrogates and anything past U+10FFFF.
+ * One entity, decoded as a browser shows it (#414, fifth live pass P2; #421):
+ * - a name in HTML_ENTITIES; any other stays as text. Without its semicolon
+ *   it is read only where HTML would in an attribute too, not before `=`, a
+ *   letter or a digit, so an address in the text keeps `&copy=2`. (In text a
+ *   browser reads even that as ©.)
+ * - a number, astral emoji (`&#127945;`) included, and &#128;–&#159; as
+ *   windows-1252. U+FFFD for NUL, surrogates and anything past U+10FFFF.
+ *   Nothing for a control character other than white space: it shows as
+ *   nothing, and the layout marks are controls, so a reference can't fake one.
  */
-function decodeEntity(entity, name, hex, dec) {
+function decodeEntity(entity, name, hex, dec, semicolon, offset, text) {
   if (name) {
-    return Object.hasOwn(HTML_ENTITIES, name) ? HTML_ENTITIES[name] : entity;
+    if (!Object.hasOwn(HTML_ENTITIES, name)) return entity;
+    // The name ran as far as letters and digits go
+    const read =
+      semicolon ||
+      (semicolonOptional(name) && text[offset + entity.length] !== '=');
+    return read ? HTML_ENTITIES[name] : entity;
   }
   let cp = hex ? parseInt(hex, 16) : Number(dec);
   if (cp >= 0x80 && cp <= 0x9f) cp = WINDOWS_1252[cp - 0x80];
-  if (!cp || cp > 0x10ffff) return entity;
-  if (cp >= 0xd800 && cp <= 0xdfff) return entity;
+  if (cp === null) return '';
+  if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return '\uFFFD';
+  }
+  if (cp === 0x0c) return ' '; // a form feed is white space in HTML
   const control = cp < 0x20 || cp === 0x7f;
-  if (control && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return entity;
+  if (control && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) return '';
   return String.fromCodePoint(cp);
 }
 
@@ -1022,7 +1050,7 @@ const MARK = {
   LIST_CLOSE: '\u0080',
 };
 // The marks are control characters on purpose: never tab, line feed or
-// carriage return, and C0 references stay as text (decodeEntity).
+// carriage return, and a reference to one is dropped (decodeEntity).
 // eslint-disable-next-line no-control-regex
 const LAYOUT_MARK_RE = /[\u0001-\u0008\u000E-\u001F\u007F\u0080]/g;
 // eslint-disable-next-line no-control-regex

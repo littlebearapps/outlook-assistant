@@ -17,6 +17,7 @@
  * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
  * page `k` (k ≥ 1) of a multi-page read: the error is thrown carrying the
  * pages already read (`partial`), as `callGraphAPIPaginated` does (#413 R1).
+ * `partial.nextLink` is the page that failed, which can be asked for again.
  * `size` sets those pages' length (Graph may return a short page with a
  * nextLink, which the client follows within the same call).
  * With `opts.select`, rows come back with only the fields named in `$select`
@@ -95,6 +96,14 @@ function makeGraph(mailbox, opts = {}) {
       out['@odata.nextLink'] = link;
     }
     if (!out.hasMore) out['@odata.count'] = out.value.length;
+    // For respondPaged only: what a link to any row of this read would give
+    Object.defineProperty(out, 'linkFrom', {
+      value: (n) => {
+        const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;
+        pages.set(link, { rows: rows.slice(n), top, select });
+        return link;
+      },
+    });
     return out;
   }
   const respond = (endpoint, params, max) => {
@@ -171,7 +180,11 @@ function makeGraph(mailbox, opts = {}) {
     if (spec && spec.page >= 1 && spec.page * size < out.value.length) {
       const read = out.value.slice(0, spec.page * size);
       throw Object.assign(new Error(spec.error.message), spec.error, {
-        partial: { value: read, pages: spec.page },
+        partial: {
+          value: read,
+          pages: spec.page,
+          nextLink: out.linkFrom(read.length),
+        },
       });
     }
     return out;

@@ -533,6 +533,7 @@ describe('Retry-After parsing', () => {
   it.each([
     ['"0"', '0'],
     ['a negative number', '-5'],
+    ['a fraction of a second (#421)', '0.2'],
     ['an HTTP date in the past', httpDate(-30)],
   ])('%s waits at least 1 s, then the normal backoff', async (_n, value) => {
     jest.setSystemTime(NOW);

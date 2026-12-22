@@ -1756,7 +1756,7 @@ describe('handleSearchEmails — field-scoped searchExpression (#217)', () => {
     expect(callGraphAPIPaginated).toHaveBeenCalledTimes(1);
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain(
-      "Couldn't search the mailbox: no request to Microsoft Graph succeeded (400)."
+      "Couldn't search the mailbox: no request to Microsoft Graph succeeded (400 BadRequest)."
     );
   });
 

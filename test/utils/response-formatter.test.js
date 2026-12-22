@@ -1170,14 +1170,67 @@ describe('stripHtml decodes every valid character reference (#414, fifth live pa
   });
 
   test.each([
-    ['out of range', '&#1114112;'],
-    ['a surrogate', '&#xD83C;'],
-    ['NUL', '&#0;'],
-    ['a control character', '&#1;'],
     ['an unknown name', '&notanentity;'],
-    ['a name in the wrong case', '&COPY;'],
-  ])('%s stays as text', (_n, entity) => {
-    expect(stripHtml(`a ${entity} b`)).toBe(`a ${entity} b`);
+    ['a name in the wrong case', '&Copy;'],
+    ['a name that needs its semicolon', '&mdash 5 &hellip &apos &Yuml &euro'],
+    ['a bare ampersand', '& &; &# &#; &#x; &#xg; &-'],
+    // Without a semicolon, a URL's parameters are not references. In text a
+    // browser decodes `&copy=2` even so; here the address matters more.
+    [
+      'a URL with parameters',
+      'https://example.com/?a=1&copy=2&reg=x&lt=3&amp=4',
+    ],
+    ['longer parameter names', '/?a=1&copyright=2&notify=3&section=4&ampere'],
+    ['a name run into a number', '&copy2026 &yen5'],
+  ])('%s stays as text', (_n, text) => {
+    expect(stripHtml(`<p>a ${text} b</p>`)).toBe(`a ${text} b`);
+  });
+
+  // What a browser recovers from (#421)
+  test.each([
+    ['&copy 2026', '© 2026'],
+    ['Tom &amp Ann, R&ampD', 'Tom & Ann, R&ampD'],
+    ['5 &lt 6 &gt 4 &quot;x&quot', '5 < 6 > 4 "x"'],
+    ['caf&eacute, 20&deg.', 'café, 20°.'],
+    ['&AMP;&AMP &LT;&GT; &QUOT;x&QUOT; &COPY; &REG &TRADE;', '&& <> "x" © ® ™'],
+    ['&#169 y, &#169y, &#xA9 y, &#8364', '© y, ©y, © y, €'],
+    ['&#0000000000169; &#x00000000A9;', '© ©'],
+    ['?a=1&amp;copy=2', '?a=1&copy=2'],
+    // No character: U+FFFD
+    [
+      '&#0; &#xD800; &#xDFFF; &#1114112; &#x110000;',
+      '\uFFFD \uFFFD \uFFFD \uFFFD \uFFFD',
+    ],
+    [`&#${'9'.repeat(400)}; &#x${'F'.repeat(400)};`, '\uFFFD \uFFFD'],
+    // A control character: shown as nothing
+    ['a&#129;b&#1;c&#127;d&#x9D;e&#11;f', 'abcdef'],
+    ['a&#12;b', 'a b'],
+  ])('%j reads as %j', (html, text) => {
+    expect(stripHtml(`<p>${html}</p>`)).toBe(text);
+  });
+
+  test('nothing is decoded twice, and no reference makes a tag', () => {
+    expect(
+      stripHtml(
+        '<p>&amp;lt;b&amp;gt; &amp lt; &#38;lt; &#38lt; &am&#1;p;lt;</p>'
+      )
+    ).toBe('&lt;b&gt; & lt; &lt; &lt; &amp;lt;');
+    // The one `<br>` is the tag; the references stay characters
+    expect(stripHtml('<p>a&lt br&gt b&#60br&#62c<br>d</p>')).toBe(
+      'a< br> b<br>c\nd'
+    );
+  });
+
+  test('a reference can’t fake the marks the layout is built from', () => {
+    for (let code = 0; code < 0xa0; code++) {
+      for (const end of [';', ' ']) {
+        const text = stripHtml(`<p>a&#${code}${end}b</p>`);
+        // eslint-disable-next-line no-control-regex
+        expect(text).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/);
+        expect(text).toMatch(/^a[^]*b$/);
+        expect(text).not.toMatch(/\n(?:[-•]|\d+\.) /);
+      }
+    }
   });
 
   test('decoded after tag removal: an escaped reference stays text', () => {
@@ -1198,6 +1251,18 @@ describe('stripHtml decodes every valid character reference (#414, fifth live pa
     stripHtml(html);
     expect(Date.now() - started).toBeLessThan(500);
   });
+
+  test.each(['&', '&#', '&#x', '&a', '&copy', '&#1', '&#1;', '9', 'f'])(
+    'a long run of %j stays linear',
+    (piece) => {
+      for (const start of ['', '&#', '&#x', '&']) {
+        const html = start + piece.repeat(200000);
+        const started = Date.now();
+        stripHtml(html);
+        expect(Date.now() - started).toBeLessThan(1000);
+      }
+    }
+  );
 });
 
 describe('stripHtml: source line breaks and list bullets (#414, fifth live pass P11)', () => {
@@ -1331,7 +1396,7 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
 
   test('source control characters cannot pose as list marks', () => {
     expect(stripHtml('a\u0008b\u000Ec\u0010d\u0019e')).toBe('abcde');
-    expect(stripHtml('a&#8;b&#14;c&#16;d')).toBe('a&#8;b&#14;c&#16;d');
+    expect(stripHtml('a&#8;b&#14;c&#16;d')).toBe('abcd');
     expect(
       stripHtml('<ol><li>a\u001Ab\u001Bc\u001Cd\u001De\u001Ef\u001Fg</ol>')
     ).toBe('1. abcdefg');

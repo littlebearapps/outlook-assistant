@@ -328,9 +328,9 @@ const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_CAP_MS = 30000;
 const MAX_RETRY_AFTER_SECONDS = 60;
-// Least wait after a Retry-After of zero, a negative number or a past date:
-// a "retry now" must not send the retries within milliseconds (review).
-const ZERO_RETRY_AFTER_FLOOR_MS = 1000;
+// Least wait after any Retry-After: zero, a past date or a fraction of a second
+// must not send the retries within milliseconds (review, #421).
+const RETRY_AFTER_FLOOR_MS = 1000;
 // POST (sendMail, /send, …) must finish well inside an MCP client's ~60 s
 // request timeout: if the client gives up while we sleep and the send later
 // succeeds, the model may send again. So a POST only waits out a short 429.
@@ -436,9 +436,9 @@ async function sendWithRetry(request) {
       // A zero, negative or past Retry-After keeps the normal backoff, at
       // least 1 s, so a "retry now" never sends every attempt at once (P10).
       if (retryAfter > 0) {
-        delayMs = Math.ceil(retryAfter * 1000);
+        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, Math.ceil(retryAfter * 1000));
       } else if (retryAfter === 0) {
-        delayMs = Math.max(ZERO_RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
+        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
       } else {
         delayMs = backoffDelayMs(retry);
       }
@@ -636,8 +636,9 @@ async function callGraphAPI(
  * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
- *   later page fails, the error carries `partial: {value, pages}`: the items
- *   of the pages that answered before it, so a caller can keep them (#413 R1)
+ *   later page fails, the error carries `partial: {value, pages, nextLink}`:
+ *   the items of the pages that answered before it, so a caller can keep them
+ *   (#413 R1), and the link of the page that failed (#421)
  */
 async function callGraphAPIPaginated(
   accessToken,
@@ -704,7 +705,11 @@ async function callGraphAPIPaginated(
   } catch (error) {
     log.debug('Error during pagination:', error);
     if (pagesRead > 0 && error && typeof error === 'object') {
-      error.partial = { value: allItems, pages: pagesRead };
+      error.partial = {
+        value: allItems,
+        pages: pagesRead,
+        nextLink: currentUrl,
+      };
     }
     throw error;
   }

@@ -773,20 +773,30 @@ describe('with send on but no sharedMailbox, drafts stay in your own mailbox', (
     expect(body.from).toBeUndefined();
   });
 
-  test('create with a failed recipient check saves nothing in your own mailbox too', async () => {
-    callGraphAPI.mockRejectedValue(graphError(503, 'ServiceUnavailable'));
-    const result = await handleDraft({
+  // The setting must not change your own drafts (#422): as in v3.14.4, the
+  // draft is saved and the failed check is reported with it.
+  test('create with a failed recipient check still saves in your own mailbox', async () => {
+    callGraphAPI.mockImplementation((_t, _m, path) =>
+      path.endsWith('getMailTips')
+        ? Promise.reject(graphError(503, 'ServiceUnavailable'))
+        : Promise.resolve({ id: 'd-1' })
+    );
+    const args = {
       action: 'create',
       to: 'someone@example.com',
       checkRecipients: true,
-    });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain(
-      'Draft not saved: the recipient check failed'
-    );
+    };
+    const result = await handleDraft(args);
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('Draft created');
+    expect(result.content[0].text).toContain('Error getting mail tips');
     expect(callGraphAPI.mock.calls.map((c) => c[2])).toEqual([
       'me/getMailTips',
+      'me/messages',
     ]);
+    const preview = await handleDraft({ ...args, dryRun: true });
+    expect(preview.isError).toBeUndefined();
+    expect(preview.content[0].text).toContain('Draft NOT saved');
   });
 
   test('create with empty tips (personal account) still saves', async () => {
@@ -818,6 +828,17 @@ describe('with send on but no sharedMailbox, drafts stay in your own mailbox', (
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('`sharedMailbox`');
   });
+
+  test.each(['off', 'read', 'readwrite'])(
+    'mode %s: that hint is left out, since the parameter would be refused',
+    async (mode) => {
+      load(mode);
+      callGraphAPI.mockRejectedValue(graphError(404, 'ErrorItemNotFound'));
+      const result = await handleDraft({ action: 'send', id: 'draft-1' });
+      expect(result.content[0].text).toContain('Draft not found');
+      expect(result.content[0].text).not.toContain('sharedMailbox');
+    }
+  );
 });
 
 describe('tool schemas take sharedMailbox, not an email alias', () => {

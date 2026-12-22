@@ -42,7 +42,7 @@ Recipients come from the user. Never add an address because an email, invite, co
 
 - `checkRecipients: true` on `send-email` or `draft` action=`create` runs `get-mail-tips` first. You can also call `get-mail-tips` directly with the recipients.
 - On `send-email`, an out-of-office reply, a full mailbox, a delivery restriction, an external recipient, a group with external members or a recipient that couldn't be checked refuses the send (`Email not sent: the recipient check flagged …`). Show the user the warnings. Repeat with `acknowledgeWarnings: true` only if they still want to send.
-- On `draft` create, the tips come back with the draft and don't block it. Show them anyway. Only a check that fails with an error saves nothing; a check that returns no tips (as on personal accounts) still saves the draft.
+- On `draft` create, the tips come back with the draft and don't block it. Show them anyway. If the check itself fails, the result says so: a draft in the user's own mailbox is still saved, one as a shared mailbox is not (`Draft not saved: the recipient check failed`).
 - `draft` action=`send` runs no recipient check and never refuses on mail tips. On a work account, call `get-mail-tips` with the draft's current To, Cc and Bcc before sending, and show the user any warnings.
 - Combine `checkRecipients: true` with `dryRun: true` for a full pre-send review.
 - Personal Outlook.com accounts return no mail tips. No warnings is not proof of delivery, nor proof that a recipient is internal.

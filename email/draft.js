@@ -4,6 +4,7 @@
  * Supports creating, updating, sending, and deleting drafts,
  * plus creating reply/reply-all/forward drafts from existing messages.
  */
+const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
@@ -182,6 +183,16 @@ class DraftGuardError extends Error {
 }
 
 /**
+ * For a draft that wasn't found: it may be in another mailbox. Only with
+ * shared sending on; otherwise the parameter it names would be refused.
+ */
+function draftMailboxHint() {
+  return config.SHARED_MAILBOX_MODE === 'send'
+    ? ' IDs belong to their mailbox: pass the `sharedMailbox` the draft was created in, or leave it out for your own drafts.'
+    : '';
+}
+
+/**
  * Refuse to mutate anything that is not an unsent draft. Graph's PATCH,
  * DELETE and /send accept any message id, so without this check a received
  * or sent message could be edited, deleted or re-sent (#246).
@@ -217,7 +228,7 @@ async function assertIsDraft(
     const { status, code } = failureDetails(error);
     if (status === 404 || code === 'ErrorItemNotFound') {
       throw new DraftGuardError(
-        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong. IDs belong to their mailbox: pass the \`sharedMailbox\` the draft was created in, or leave it out for your own drafts.`,
+        `Draft not found: \`${id}\`. It may already have been sent or deleted, or the ID is wrong.${draftMailboxHint()}`,
         draftIdNextStep(sharedMailbox)
       );
     }
@@ -358,9 +369,11 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     );
     const tipsText = tipsResult.content[0]?.text || '';
 
-    // The caller asked for a check, so a failed check saves nothing; a dry
-    // run reports it as an error too.
-    if (tipsResult.isError) {
+    // As a shared mailbox, a failed check saves nothing, and a dry run
+    // reports it as an error too. Your own draft is saved with the failed
+    // check in the result: nothing is sent, and the shared-mailbox feature
+    // must not change it.
+    if (tipsResult.isError && sharedMailbox) {
       return toolError(
         `Draft not saved: the recipient check failed.\n\n${tipsText}`,
         tipsText.includes('Next step:')

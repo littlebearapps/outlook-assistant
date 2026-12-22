@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const querystring = require('querystring');
+const util = require('util');
 
 const ORIGINAL_HOME = process.env.HOME;
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-session-sync-'));
@@ -351,6 +352,17 @@ describe('when the refreshed session cannot be saved', () => {
     const { token } = await refreshWithoutSaving(() => fs.rmSync(TOKEN_PATH));
     expect(token).toBeNull();
   });
+});
+
+test('a refresh response that cannot be parsed is never quoted', async () => {
+  writeFile(expired('A'));
+  const storage = newProcess();
+  await storage.getTokens();
+  jest.spyOn(JSON, 'stringify').mockReturnValueOnce('x{"SECRET');
+  answer = () => ({ status: 200, body: {} });
+  const error = await storage.refreshAccessToken().catch((e) => e);
+  expect(error.message).toMatch(/could not be read/);
+  expect(util.inspect(error)).not.toContain('SECRET');
 });
 
 describe('two processes refreshing at the same time', () => {

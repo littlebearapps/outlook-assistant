@@ -3,7 +3,11 @@ const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
-const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
+const {
+  describeAuthError,
+  authErrorLogLabel,
+  parseSignInResponse,
+} = require('./auth-errors');
 const { resolveClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -509,7 +513,7 @@ class TokenStorage {
       querystring.stringify(refreshParams),
       this.config.tokenRequestTimeoutMs
     );
-    const responseBody = JSON.parse(data);
+    const responseBody = parseSignInResponse(data, statusCode);
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
       const error = new Error(

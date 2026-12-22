@@ -21,18 +21,20 @@ const ADDRESS = 'jane.doe@example.com';
 
 /**
  * Answers every HTTPS request from the child with a token response, or an
- * error for a request with no time limit (#428).
+ * error for a request with no time limit (#428). `code=malformed` gets a 200
+ * that isn't JSON.
  */
 const STUB = `
 const https = require('https');
 https.request = (options, cb) => ({
   on() { return this; },
-  write() {},
+  write(data) { this.malformed = data.includes('code=malformed'); },
   end() {
+    const { malformed } = this;
     cb({
       statusCode: options.signal instanceof AbortSignal ? 200 : 500,
       on(event, fn) {
-        if (event === 'data') fn(JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 }));
+        if (event === 'data') fn(malformed ? 'x{"SECRET' : JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 }));
         if (event === 'end') fn();
         return this;
       },
@@ -53,7 +55,8 @@ function get(urlPath) {
   return new Promise((resolve, reject) => {
     http
       .get({ host: '127.0.0.1', port: 3333, path: urlPath }, (res) => {
-        res.resume();
+        res.body = '';
+        res.on('data', (chunk) => (res.body += chunk));
         res.on('end', () => resolve(res));
       })
       .on('error', reject);
@@ -160,4 +163,15 @@ test('a completed sign-in saves the tokens with mode 0600 (#429)', async () => {
   if (process.platform !== 'win32') {
     expect(fs.statSync(tokenPath).mode & 0o777).toBe(0o600);
   }
+});
+
+test('a response that cannot be parsed is never quoted', async () => {
+  if (!available) return;
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  const res = await get(`/auth/callback?code=malformed&state=${state}`);
+  expect(res.statusCode).toBe(500);
+  await pause(100);
+  expect(res.body + output).toMatch(/could not be read/);
+  expect(res.body + output).not.toContain('SECRET');
 });

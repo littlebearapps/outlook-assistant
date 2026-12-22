@@ -40,6 +40,7 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
+const { parseSignInResponse } = require('./auth/auth-errors');
 const { saveSignIn } = require('./auth/token-file');
 const { isTestMode } = require('./utils/test-mode');
 
@@ -346,7 +347,7 @@ function exchangeCodeForTokens(code) {
       res.on('end', async () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try {
-            const tokenResponse = JSON.parse(data);
+            const tokenResponse = parseSignInResponse(data, res.statusCode);
 
             // Calculate expiration time (current time + expires_in seconds)
             const expiresAt = Date.now() + tokenResponse.expires_in * 1000;

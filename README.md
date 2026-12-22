@@ -646,7 +646,7 @@ Full documentation: [docs/](docs/README.md)
 - **Meeting room search**: Work/school accounts only. The full room list (building, floor, capacity) needs `Place.Read.All` with admin consent, which the server doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)); without it, `find-meeting-rooms` falls back to the beta `findRooms` call (names and addresses, first 100 rooms) and says so.
 - **Export default path**: Exports and attachment downloads save to the system temp directory by default (a batch `export` with `target=messages` needs an `outputDir`). Use `outputDir` (or `savePath`) with an absolute path (or one starting with `~/`) inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`; relative paths and other folders are refused. An existing `savePath` file is replaced only with `overwrite: true`.
 - **Recurring events**: `manage-event` acts on one occurrence when given its ID. A series ID is refused unless you pass `scope: "series"`.
-- **`list-events` covers a window of dates**: the next 7 days unless you pass `startAfter`/`startBefore`, at most 1,825 days at a time, and one year when you pass only one of them. The result names the window.
+- **`list-events` covers a window of dates**: the next 7 days unless you pass `startAfter`/`startBefore`, at most five years at a time, and one year when you pass only one of them. The result names the window.
 - **`list-events` date filters**: `startAfter`/`startBefore` must include `Z` or a ±hh:mm offset; zone-less and date-only values are rejected rather than guessed.
 
 ## Contributing

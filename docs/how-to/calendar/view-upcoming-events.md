@@ -40,7 +40,7 @@ params:
   count: 30
 ```
 
-When there may be more events than were shown, the result says so. Raise `count`, or narrow the dates.
+When there may be more events than were shown, or some could not be read, the result says so. Raise `count`, narrow the dates, or try again, as it suggests.
 
 ## Look Back at Past Events
 
@@ -55,7 +55,7 @@ params:
   startBefore: "2026-09-28T00:00:00+10:00"
 ```
 
-The two dates are the window: you get every event that overlaps it, so an event that began before `startAfter` and was still running is included. The window can span at most 1,825 days (just under five years); a longer one is refused before anything is sent.
+The two dates are the window: you get every event that overlaps it, so an event that began before `startAfter` and was still running is included. The window can span at most five years; a longer one is refused before anything is sent.
 
 To see your most recent past events, pass only `startBefore`. The search covers the year before that time, with the newest events first:
 
@@ -93,7 +93,7 @@ Pass `startAfter` or `startBefore` to look further than a year either way.
 | You pass | Dates searched | Order |
 |----------|----------------|-------|
 | Nothing | The next 7 days | Soonest first |
-| `startAfter` and `startBefore` | That window (up to 1,825 days) | Soonest first |
+| `startAfter` and `startBefore` | That window (up to five years) | Soonest first |
 | `startAfter` only | One year from it | Soonest first |
 | `startBefore` only | The year before it | Newest first |
 | `subject` only | One year ahead, then one year back | Upcoming first, then past from the newest |
@@ -111,6 +111,7 @@ Each event shows:
 - **Subject**: the meeting title
 - **Location**: room or place name, or "No location"
 - **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative.
+- **All day**: only on all-day events, the date or dates
 - **Summary**: the start of the event description
 - **Series**: only on recurring events. It says whether this is one occurrence or a changed occurrence, and gives the series ID
 - **ID**: pass this to `manage-event` to update, decline, cancel or delete the event. For a recurring event this is the ID of that one occurrence; see [Recurring Events](manage-event-responses.md#recurring-events) to act on the whole series

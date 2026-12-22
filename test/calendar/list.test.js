@@ -121,7 +121,47 @@ describe('list-events window (#239)', () => {
     expect(text(result)).toMatch(/one year before `startBefore`/);
   });
 
-  test('a window of 1,825 days is sent; a wider one is refused first', async () => {
+  test('five calendar years, two leap days included, are read in two parts', async () => {
+    // Graph is known to read 1,825 days; five years can hold 1,827.
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [event('a', '2024-01-02T00:00:00Z')] })
+      .mockResolvedValueOnce({ value: [event('z', '2028-12-31T00:00:00Z')] });
+    const result = await handleListEvents({
+      startAfter: '2024-01-01T00:00:00Z',
+      startBefore: '2029-01-01T00:00:00Z',
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(windowOf(0)).toEqual([
+      '2024-01-01T00:00:00.000Z',
+      '2028-12-30T00:00:00.000Z',
+    ]);
+    expect(windowOf(1)).toEqual([
+      '2028-12-30T00:00:00.000Z',
+      '2029-01-01T00:00:00.000Z',
+    ]);
+    expect(result._meta.events.map((e) => e.id)).toEqual(['a', 'z']);
+    expect(result._meta.mayHaveMore).toBe(false);
+  });
+
+  test('when the first part fills the count, the rest may hold more', async () => {
+    callGraphAPI.mockResolvedValue({
+      value: [event('a', '2024-01-02T00:00:00Z')],
+    });
+    const result = await handleListEvents({
+      startAfter: '2024-01-01T00:00:00Z',
+      startBefore: '2029-01-01T00:00:00Z',
+      count: 1,
+    });
+
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+    expect(result._meta.window.end).toBe('2029-01-01T00:00:00.000Z');
+    expect(result._meta.mayHaveMore).toBe(true);
+    expect(text(result)).toMatch(/There may be more events/);
+    expect(text(result)).not.toMatch(/Past events/);
+  });
+
+  test('1,825 days is one request; well over five years is refused first', async () => {
     const startAfter = '2021-01-01T00:00:00Z';
     await handleListEvents({ startAfter, startBefore: '2025-12-31T00:00:00Z' });
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
@@ -130,13 +170,18 @@ describe('list-events window (#239)', () => {
     ensureAuthenticated.mockClear();
     const result = await handleListEvents({
       startAfter,
-      startBefore: '2025-12-31T00:00:01Z',
+      startBefore: '2026-01-02T00:00:01Z',
     });
     expect(result.isError).toBe(true);
-    expect(text(result)).toMatch(/1,825 days/);
+    expect(text(result)).toMatch(/at most five years/);
     expect(text(result)).toMatch(/Next step: /);
     expect(ensureAuthenticated).not.toHaveBeenCalled();
     expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test('one year is a calendar year, leap day included', async () => {
+    await handleListEvents({ startAfter: '2028-01-01T00:00:00Z' });
+    expect(windowOf()[1]).toBe('2029-01-01T00:00:00.000Z');
   });
 });
 
@@ -309,11 +354,14 @@ describe('list-events: more than was shown (#239)', () => {
 
   test('at the maximum count, the advice is a narrower window', async () => {
     callGraphAPI.mockResolvedValue({
-      value: two,
+      value: Array.from({ length: 100 }, (_v, i) =>
+        event(`e${i}`, '2026-12-23T09:00:00Z')
+      ),
       '@odata.nextLink': NEXT_LINK,
     });
     const result = await handleListEvents({ count: 100 });
 
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(text(result)).toMatch(/There may be more events in this window/);
     expect(text(result)).not.toMatch(/raise `count`/);
   });
@@ -326,11 +374,138 @@ describe('list-events: more than was shown (#239)', () => {
     expect(result._meta.mayHaveMore).toBe(false);
   });
 
-  test('an empty page with a next page is not "no events"', async () => {
+  test('a short or empty page is followed until count is filled', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [], '@odata.nextLink': NEXT_LINK })
+      .mockResolvedValueOnce({
+        value: [two[0]],
+        '@odata.nextLink': `${NEXT_LINK}2`,
+      })
+      .mockResolvedValueOnce({ value: [two[1]] });
+    const result = await handleListEvents({});
+
+    expect(callGraphAPI).toHaveBeenCalledTimes(3);
+    // The link carries the query, but not the time zone header.
+    expect(callGraphAPI.mock.calls[1].slice(1)).toEqual([
+      'GET',
+      NEXT_LINK,
+      null,
+      {},
+      { Prefer: 'outlook.timezone="UTC"' },
+    ]);
+    expect(result._meta.events.map((e) => e.id)).toEqual(['a', 'b']);
+    expect(result._meta.mayHaveMore).toBe(false);
+    expect(text(result)).not.toMatch(/more events/);
+  });
+
+  test('stops after 5 pages of a window and says so', async () => {
     callGraphAPI.mockResolvedValue({ value: [], '@odata.nextLink': NEXT_LINK });
     const result = await handleListEvents({});
 
-    expect(text(result)).toMatch(/There may be more events in this window/);
+    expect(callGraphAPI).toHaveBeenCalledTimes(5);
+    expect(text(result)).toMatch(/stopped after 5 pages/);
+    expect(text(result)).toMatch(/shorter window/);
+    expect(text(result)).not.toMatch(/raise `count`/);
+    expect(result._meta.mayHaveMore).toBe(true);
+  });
+
+  test('subject alone: an empty first page does not skip the past year', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [], '@odata.nextLink': NEXT_LINK })
+      .mockResolvedValueOnce({ value: [] })
+      .mockResolvedValueOnce({ value: [event('p', '2026-03-01T09:00:00Z')] });
+    const result = await handleListEvents({ subject: 'Planning' });
+
+    expect(windowOf(2)[0]).toBe(YEAR_BACK);
+    expect(text(result)).toContain('ID: p');
+    expect(text(result)).not.toMatch(/not searched/);
+  });
+});
+
+describe('list-events: a later read that fails (#239)', () => {
+  const outage = Object.assign(
+    new Error('API call failed with status 503: secret body'),
+    { status: 503, graphCode: 'ServiceUnavailable' }
+  );
+  const soon = event('soon', '2026-12-29T09:00:00Z');
+
+  test('subject alone keeps the upcoming events when the past fails', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [soon] })
+      .mockRejectedValueOnce(outage);
+    const result = await handleListEvents({ subject: 'Standup' });
+
+    expect(result.isError).toBeUndefined();
+    expect(text(result)).toContain('ID: soon');
+    expect(text(result)).toMatch(
+      /Past events could not be read \(503 ServiceUnavailable\)/
+    );
+    expect(text(result)).not.toContain('secret');
+    // Only the part that was read is claimed.
+    expect(result._meta.window.start).toBe('2026-12-22T01:00:00.000Z');
+    expect(result._meta.incomplete).toBe(true);
+  });
+
+  test('a later page that fails keeps the pages before it', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [soon], '@odata.nextLink': NEXT_LINK })
+      .mockRejectedValueOnce(outage);
+    const result = await handleListEvents({});
+
+    expect(result.isError).toBeUndefined();
+    expect(text(result)).toContain('ID: soon');
+    expect(text(result)).toMatch(
+      /Not every event in this window could be read \(503 ServiceUnavailable\)/
+    );
+    expect(result._meta).toMatchObject({ mayHaveMore: true, incomplete: true });
+  });
+
+  test('with nothing found yet, the failure is an error', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [] })
+      .mockRejectedValueOnce(outage);
+    const result = await handleListEvents({ subject: 'Standup' });
+
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(/503 ServiceUnavailable/);
+  });
+});
+
+describe('list-events all-day events', () => {
+  const allDay = (id, start, end) => ({
+    ...event(id, start),
+    isAllDay: true,
+    end: { dateTime: end.replace('Z', '.0000000'), timeZone: 'UTC' },
+  });
+
+  test('show their dates, not midnight UTC as a local time', async () => {
+    callGraphAPI.mockResolvedValue({
+      value: [
+        allDay('day', '2026-12-24T00:00:00Z', '2026-12-25T00:00:00Z'),
+        allDay('trip', '2026-12-26T00:00:00Z', '2026-12-29T00:00:00Z'),
+      ],
+    });
+    const result = await handleListEvents({});
+    const [day, trip] = text(result)
+      .split(/\n(?=\d+\. )/)
+      .slice(1);
+
+    expect(day).toContain('All day: 2026-12-24\n');
+    expect(day).toContain('Start: 2026-12-24T00:00:00.000Z\n');
+    expect(day).not.toMatch(/11:00 am/);
+    // The end is the midnight after the last day.
+    expect(trip).toContain('All day: 2026-12-26 to 2026-12-28\n');
+    expect(result._meta.events[0].isAllDay).toBe(true);
+  });
+
+  test('an all-day event with other times keeps them', async () => {
+    callGraphAPI.mockResolvedValue({
+      value: [allDay('odd', '2026-12-24T13:00:00Z', '2026-12-25T13:00:00Z')],
+    });
+    const listed = text(await handleListEvents({}));
+
+    expect(listed).toContain('All day: yes\n');
+    expect(listed).toMatch(/Start: 2026-12-24T13:00:00\.000Z \(25 Dec 2026/);
   });
 });
 

@@ -13,7 +13,12 @@ const { ensureAuthenticated } = require('../auth');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { parseIsoInstant } = require('../utils/datetime');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  failureReason,
+  graphFailureError,
+  isLongThrottle,
+  retryNextStep,
+} = require('../utils/graph-failure');
 const { countOf } = require('../utils/response-formatter');
 
 const MAX_SUBJECT_LENGTH = 255;
@@ -23,14 +28,18 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The window with no arguments: now to this many days ahead. */
 const DEFAULT_WINDOW_DAYS = 7;
 
-/** How far a search goes on the side the caller left open. */
-const OPEN_ENDED_DAYS = 365;
+/** The widest search, in calendar years; a longer one is refused. */
+const MAX_YEARS = 5;
 
 /**
- * Widest window sent. Graph read 1,825 days and answered a 20-year window
- * with a 400 (measured live, #239).
+ * Widest window sent in one request. Graph read 1,825 days and answered a
+ * 20-year window with a 400 (measured live, #239). Five calendar years are a
+ * day or two longer, so they are read in two parts.
  */
-const MAX_WINDOW_DAYS = 1825;
+const MAX_REQUEST_DAYS = 1825;
+
+/** Most pages read from one window, in case Graph keeps sending short ones. */
+const MAX_PAGES = 5;
 
 const SOONEST_FIRST = 'start/dateTime';
 const NEWEST_FIRST = 'start/dateTime desc';
@@ -85,6 +94,12 @@ function assertValidSubject(subject) {
   }
 }
 
+/** An instant moved by whole calendar years. */
+function addYears(ms, years) {
+  const date = new Date(ms);
+  return date.setUTCFullYear(date.getUTCFullYear() + years);
+}
+
 /**
  * Decide which windows of the calendar view to read, and in what order.
  *
@@ -100,14 +115,13 @@ function assertValidSubject(subject) {
  *
  * @param {object} args - { startAfter?, startBefore?, subject? }
  * @param {number} now - Epoch milliseconds
- * @returns {{reads: Array<{from: number, to: number, orderBy: string}>, order: string, note: string}}
- *   note: why the window is what it is, when the caller didn't set both ends
+ * @returns {{reads: Array<{from: number, to: number, orderBy: string, past?: boolean}>, order: string, note: string}}
+ *   past: the look back of a `subject` search; note: why the window is what it is, when the caller didn't set both ends
  */
 function planReads({ startAfter, startBefore, subject }, now) {
   const after = startAfter ? parseBound(startAfter, 'startAfter') : null;
   const before = startBefore ? parseBound(startBefore, 'startBefore') : null;
   if (subject) assertValidSubject(subject);
-  const openEnded = OPEN_ENDED_DAYS * DAY_MS;
 
   if (after !== null && before !== null) {
     if (after >= before) {
@@ -115,28 +129,39 @@ function planReads({ startAfter, startBefore, subject }, now) {
         'Invalid range: startAfter must be earlier than startBefore.'
       );
     }
-    if (before - after > MAX_WINDOW_DAYS * DAY_MS) {
+    // A day over, because two offsets can differ by some hours.
+    if (before > addYears(after, MAX_YEARS) + DAY_MS) {
       throw new ListEventsArgumentError(
-        `Invalid range: startAfter to startBefore can span at most ${MAX_WINDOW_DAYS.toLocaleString('en-AU')} days (just under five years).`,
+        'Invalid range: startAfter to startBefore can span at most five years.',
         'Search a shorter window, or split it into several calls.'
       );
     }
+    const split = after + MAX_REQUEST_DAYS * DAY_MS;
+    const parts =
+      before > split
+        ? [
+            [after, split],
+            [split, before],
+          ]
+        : [[after, before]];
     return {
-      reads: [{ from: after, to: before, orderBy: SOONEST_FIRST }],
+      reads: parts.map(([from, to]) => ({ from, to, orderBy: SOONEST_FIRST })),
       order: 'soonest first',
       note: '',
     };
   }
   if (after !== null) {
     return {
-      reads: [{ from: after, to: after + openEnded, orderBy: SOONEST_FIRST }],
+      reads: [{ from: after, to: addYears(after, 1), orderBy: SOONEST_FIRST }],
       order: 'soonest first',
       note: 'With no `startBefore`, the search ends one year after `startAfter`.',
     };
   }
   if (before !== null) {
     return {
-      reads: [{ from: before - openEnded, to: before, orderBy: NEWEST_FIRST }],
+      reads: [
+        { from: addYears(before, -1), to: before, orderBy: NEWEST_FIRST },
+      ],
       order: 'newest first',
       note: 'With no `startAfter`, the search begins one year before `startBefore`.',
     };
@@ -144,8 +169,13 @@ function planReads({ startAfter, startBefore, subject }, now) {
   if (subject) {
     return {
       reads: [
-        { from: now, to: now + openEnded, orderBy: SOONEST_FIRST },
-        { from: now - openEnded, to: now, orderBy: NEWEST_FIRST },
+        { from: now, to: addYears(now, 1), orderBy: SOONEST_FIRST },
+        {
+          from: addYears(now, -1),
+          to: now,
+          orderBy: NEWEST_FIRST,
+          past: true,
+        },
       ],
       order: 'upcoming first, then past events from the newest back',
       note: 'With no dates, a `subject` search covers one year ahead and one year back. Pass `startAfter` or `startBefore` to look further.',
@@ -165,64 +195,103 @@ function planReads({ startAfter, startBefore, subject }, now) {
 }
 
 /**
- * Read one window of the calendar view.
- * @returns {Promise<{events: object[], nextPage: boolean}>} nextPage: Graph
- *   linked to another page, which may be empty
+ * Read one page of a window: its first, or the one `nextLink` names.
+ * @returns {Promise<{events: object[], nextLink: string|undefined}>}
  */
-async function readWindow(accessToken, { from, to, orderBy }, subject, count) {
+async function readPage(accessToken, read, subject, count, nextLink) {
+  const query = {
+    startDateTime: new Date(read.from).toISOString(),
+    endDateTime: new Date(read.to).toISOString(),
+    $top: count,
+    $orderby: read.orderBy,
+    $select: config.CALENDAR_SELECT_FIELDS,
+    // Quotes are escaped (`'` -> `''`) to prevent filter injection.
+    ...(subject && {
+      $filter: `contains(subject, '${escapeODataString(subject)}')`,
+    }),
+  };
   // Force UTC so Graph's returned instants are unambiguous regardless of
   // mailbox/server timezone; we then emit canonical UTC ISO plus a labelled
   // local rendering. (#118)
   const response = await callGraphAPI(
     accessToken,
     'GET',
-    'me/calendarView',
+    nextLink || 'me/calendarView',
     null,
-    {
-      startDateTime: new Date(from).toISOString(),
-      endDateTime: new Date(to).toISOString(),
-      $top: count,
-      $orderby: orderBy,
-      $select: config.CALENDAR_SELECT_FIELDS,
-      // Quotes are escaped (`'` -> `''`) to prevent filter injection.
-      ...(subject && {
-        $filter: `contains(subject, '${escapeODataString(subject)}')`,
-      }),
-    },
+    nextLink ? {} : query, // the link carries every parameter
     { Prefer: 'outlook.timezone="UTC"' }
   );
   return {
     events: response.value || [],
-    nextPage: Boolean(response['@odata.nextLink']),
+    nextLink: response['@odata.nextLink'],
   };
 }
 
 /**
- * Read the planned windows in turn, stopping once `count` events are found.
- * An event under way at the boundary of two windows is in both, and is kept
- * once.
- * @returns {Promise<{events: object[], mayHaveMore: boolean, from: number, to: number, unread: boolean}>}
- *   from/to: the span actually read; unread: a planned window was not needed
+ * Read the planned windows in turn, following next links, until `count`
+ * events are found. A page can be short or empty and still link to another,
+ * so only the last page ends a window. An event under way at the boundary of
+ * two windows is in both, and is kept once.
+ *
+ * A failure once something has been found keeps it; before that, it throws.
+ *
+ * @returns {Promise<{events: object[], from: number, to: number, mayHaveMore: boolean, capped: boolean, pastUnread: boolean, failure: ({error: unknown, past: boolean}|null)}>}
+ *   from/to: the span the answer speaks for; capped: MAX_PAGES was reached;
+ *   pastUnread: the look back was not needed; failure: what stopped the read
  */
 async function readEvents(accessToken, reads, subject, count) {
   const found = new Map();
-  const done = [];
+  const isFull = () => found.size >= count;
   let mayHaveMore = false;
+  let capped = false;
+  let pastPages = 0;
+  let failure = null;
+
   for (const read of reads) {
-    const page = await readWindow(accessToken, read, subject, count);
-    done.push(read);
-    for (const event of page.events) {
-      if (!found.has(event.id)) found.set(event.id, event);
+    if (isFull()) {
+      // Another part of the same window; the look back is reported instead.
+      if (!read.past) mayHaveMore = true;
+      break;
     }
-    mayHaveMore = page.nextPage || found.size > count;
-    if (page.nextPage || found.size >= count) break;
+    let nextLink;
+    let pages = 0;
+    try {
+      do {
+        const page = await readPage(
+          accessToken,
+          read,
+          subject,
+          count,
+          nextLink
+        );
+        for (const event of page.events) {
+          if (!found.has(event.id)) found.set(event.id, event);
+        }
+        nextLink = page.nextLink;
+        pages += 1;
+        if (read.past) pastPages += 1;
+      } while (nextLink && !isFull() && pages < MAX_PAGES);
+    } catch (error) {
+      if (found.size === 0) throw error;
+      failure = { error, past: Boolean(read.past) && pages === 0 };
+      mayHaveMore = true;
+      break;
+    }
+    if (nextLink) {
+      mayHaveMore = true;
+      capped = capped || !isFull();
+    }
   }
+
+  const covered = reads.filter((read) => !read.past || pastPages > 0);
   return {
     events: [...found.values()].slice(0, count),
-    mayHaveMore,
-    from: Math.min(...done.map((read) => read.from)),
-    to: Math.max(...done.map((read) => read.to)),
-    unread: done.length < reads.length,
+    from: Math.min(...covered.map((read) => read.from)),
+    to: Math.max(...covered.map((read) => read.to)),
+    mayHaveMore: mayHaveMore || found.size > count,
+    capped,
+    pastUnread: !failure && pastPages === 0 && reads.some((read) => read.past),
+    failure,
   };
 }
 
@@ -333,19 +402,60 @@ function seriesLine({ type, seriesMasterId }) {
   return `Series: ${kinds[type]}${series}\n`;
 }
 
-/** One event as text. Start and End are canonical UTC plus local time (#118). */
-function formatEvent(event, index) {
-  const location = event.location?.displayName || 'No location';
-  return `${index + 1}. ${event.subject} - Location: ${location}\nStart: ${withLocal(instantOf(event.start))}\nEnd: ${withLocal(instantOf(event.end))}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+/**
+ * The dates of an all-day event, "2026-12-24" or "2026-12-26 to 2026-12-28",
+ * or null when it doesn't run from midnight to midnight UTC. Its end is the
+ * midnight after its last day.
+ */
+function allDayDates(event) {
+  const start = Date.parse(instantOf(event.start));
+  const end = Date.parse(instantOf(event.end));
+  if (!(end > start) || start % DAY_MS !== 0 || end % DAY_MS !== 0) return null;
+  const [first, last] = [start, end - DAY_MS].map((ms) =>
+    new Date(ms).toISOString().slice(0, 10)
+  );
+  return first === last ? first : `${first} to ${last}`;
 }
 
-/** What to add about the window: why it is that one, and what was left out. */
-function resultNotes({ note, count, mayHaveMore, unread }) {
+/**
+ * One event as text. Start and End are canonical UTC plus local time (#118).
+ * An all-day event has dates, not times: midnight UTC in another zone would
+ * read as a morning meeting, so it gets its dates instead.
+ */
+function formatEvent(event, index) {
+  const location = event.location?.displayName || 'No location';
+  const dates = event.isAllDay ? allDayDates(event) : null;
+  const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
+  const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
+  return `${index + 1}. ${event.subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+}
+
+/** What to add about the window: why it is that one, and what is missing. */
+function resultNotes(
+  note,
+  count,
+  { mayHaveMore, capped, pastUnread, failure }
+) {
   const notes = [];
   if (note) notes.push(note);
-  // Graph links to a next page after an exactly full last one, so a link
-  // alone doesn't prove there is more (#486).
-  if (mayHaveMore) {
+  if (failure) {
+    const what = failure.past
+      ? 'Past events could not be read'
+      : 'Not every event in this window could be read';
+    // If it keeps failing, the repeated call gives the error's own advice.
+    const next = isLongThrottle(failure.error)
+      ? retryNextStep(failure.error)
+      : 'Repeat the call to read the rest.';
+    notes.push(
+      `${what} (${failureReason(failure.error)}), so some may be missing. ${next}`
+    );
+  } else if (capped) {
+    notes.push(
+      `The search stopped after ${MAX_PAGES} pages from Microsoft Graph with \`count\` not reached, so events may be missing: search a shorter window with \`startAfter\` and \`startBefore\`.`
+    );
+  } else if (mayHaveMore) {
+    // Graph links to a next page after an exactly full last one, so a link
+    // alone doesn't prove there is more (#486).
     const raise =
       count < config.MAX_RESULT_COUNT
         ? `raise \`count\` (max ${config.MAX_RESULT_COUNT}) or `
@@ -354,7 +464,7 @@ function resultNotes({ note, count, mayHaveMore, unread }) {
       `There may be more events in this window: ${raise}narrow it with \`startAfter\` and \`startBefore\`.`
     );
   }
-  if (unread) {
+  if (pastUnread) {
     notes.push(
       'Past events were not searched, because upcoming ones came first: pass `startBefore` to look back.'
     );
@@ -390,19 +500,21 @@ async function handleListEvents(args) {
 
   try {
     const accessToken = await ensureAuthenticated();
-    const { events, mayHaveMore, from, to, unread } = await readEvents(
+    const found = await readEvents(
       accessToken,
       plan.reads,
       args.subject,
       count
     );
 
+    const { events } = found;
+
     const searched = {
-      start: new Date(from).toISOString(),
-      end: new Date(to).toISOString(),
+      start: new Date(found.from).toISOString(),
+      end: new Date(found.to).toISOString(),
     };
     const between = `between ${withLocal(searched.start)} and ${withLocal(searched.end)}`;
-    const notes = resultNotes({ note: plan.note, count, mayHaveMore, unread });
+    const notes = resultNotes(plan.note, count, found);
     const head =
       events.length === 0
         ? `No calendar events found ${between}.`
@@ -421,13 +533,16 @@ async function handleListEvents(args) {
       _meta: {
         window: searched,
         returned: events.length,
-        mayHaveMore,
+        mayHaveMore: found.mayHaveMore,
+        // A read failed or was cut short, so `events` has a gap.
+        ...((found.failure || found.capped) && { incomplete: true }),
         events: events.map((event) => ({
           id: event.id,
           type: event.type,
           seriesMasterId: event.seriesMasterId ?? null,
           start: instantOf(event.start),
           end: instantOf(event.end),
+          ...(event.isAllDay && { isAllDay: true }),
         })),
       },
     };

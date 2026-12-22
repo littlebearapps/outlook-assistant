@@ -759,6 +759,54 @@ test.each([{ subject: 'x' }, { attendees: ['a@corp.com'] }])(
   }
 );
 
+test.each([
+  [401, 'InvalidAuthenticationToken'],
+  [403, 'ErrorAccessDenied'],
+  [404, 'ErrorItemNotFound'],
+])(
+  'update dryRun reports an event Graph refuses to read (%i)',
+  async (status, graphCode) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}`), {
+        status,
+        graphCode,
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_gone',
+      subject: 'x',
+      dryRun: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).not.toMatch(/Would PATCH/i);
+    expect(
+      callGraphAPI.mock.calls.every(([, method]) => method === 'GET')
+    ).toBe(true);
+  }
+);
+
+test.each([503, 408])(
+  'update dryRun stays a cautious preview after a passing failure (%i)',
+  async (status) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}`), {
+        status,
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      subject: 'x',
+      dryRun: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toMatch(/Couldn't read the event/);
+  }
+);
+
 // CodeRabbit review on #308: attendee-only updates email only who changed;
 // a room-only meeting still notifies its room.
 describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {

@@ -20,6 +20,8 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
 
 ### Upgrade notes
 
+- **Restart every client that uses Outlook Assistant** (#424). A server still
+  running an older version can overwrite a new sign-in.
 - **Export old HTML conversations again** (#453). `html` conversation
   exports from earlier versions contain each email's own code. Avoid
   opening them; make a fresh export instead.
@@ -125,6 +127,8 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   `OUTLOOK_SEARCH_SCAN_LIMIT`.
 - **Cancel and decline previews say when an event is already cancelled**
   (#458).
+- **An update preview for an event that no longer exists is an error**
+  (#479), like the real update. Before, it looked as if it would work.
 
 ### Changed
 

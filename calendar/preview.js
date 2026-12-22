@@ -11,7 +11,7 @@
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
-const { localRefusal } = require('../utils/graph-failure');
+const { nothingWritten } = require('../utils/graph-failure');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { dryRunResult } = require('../utils/safety');
@@ -473,8 +473,9 @@ async function describeUpdateRecipients(
     try {
       event = await fetchEvent(accessToken, eventId);
     } catch (error) {
-      // The real update would be refused too, so say so.
-      if (localRefusal(error)) throw error;
+      // A refused ID, or an event that is gone or not ours to read: the real
+      // update would be refused too, so say so.
+      if (nothingWritten(error)) throw error;
       // Fall through to the cautious wording below.
     }
   }

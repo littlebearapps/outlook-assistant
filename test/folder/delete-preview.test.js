@@ -8,6 +8,7 @@ jest.mock('../../auth');
 const handleDeleteFolder = require('../../folder/delete');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
+const { answerWellKnown } = require('../helpers/well-known-folders');
 
 const folderReads = (id) =>
   callGraphAPI.mock.calls.filter(
@@ -20,7 +21,7 @@ beforeEach(() => {
 });
 
 test('reads the folder once when addressed by ID', async () => {
-  callGraphAPI.mockResolvedValue({
+  answerWellKnown(callGraphAPI, {
     id: 'fid-1',
     displayName: 'Old',
     totalItemCount: 4,
@@ -38,7 +39,7 @@ test('reads the folder once when addressed by ID', async () => {
 });
 
 test('never prints "undefined" when Graph returns no displayName or id', async () => {
-  callGraphAPI.mockResolvedValue({ totalItemCount: 0, childFolderCount: 0 });
+  answerWellKnown(callGraphAPI, { totalItemCount: 0, childFolderCount: 0 });
 
   const result = await handleDeleteFolder({ folderId: 'fid-1', dryRun: true });
 
@@ -48,7 +49,7 @@ test('never prints "undefined" when Graph returns no displayName or id', async (
 });
 
 test('a real delete of an unnamed folder never says "undefined"', async () => {
-  callGraphAPI.mockResolvedValue({});
+  answerWellKnown(callGraphAPI, {});
 
   const result = await handleDeleteFolder({ folderId: 'fid-1' });
 

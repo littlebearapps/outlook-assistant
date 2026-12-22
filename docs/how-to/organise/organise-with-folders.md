@@ -136,7 +136,7 @@ params:
   folderId: "AAMkAGR..."
 ```
 
-`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted.
+`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted, however you address them: by name in any language, by path or by ID, dry runs included. A folder of your own that shares one of those names (e.g. `Projects/Archive`) can be: pass its full path or its ID. If the server can't read the mailbox's system folders to check, it deletes nothing and says so.
 
 Deleting a folder doesn't put it in **Deleted Items**, and Microsoft Graph doesn't document whether a deleted folder can be restored. On some accounts it may be restorable for a limited time with **Recover deleted items** in Outlook, but don't rely on it: move anything you might need out of the folder before deleting it.
 

@@ -16,6 +16,7 @@ jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
+const { answerWellKnown } = require('../helpers/well-known-folders');
 
 enableSharedMailbox();
 
@@ -211,7 +212,7 @@ describe('folders tool — sharedMailbox routing', () => {
 
   it('delete removes the folder from the shared mailbox, not /me', async () => {
     resolveFolder.mockResolvedValue(resolved);
-    callGraphAPI.mockResolvedValue({});
+    answerWellKnown(callGraphAPI, {});
 
     const result = await handleDeleteFolder({
       folderName: 'Target',

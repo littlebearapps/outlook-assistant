@@ -3,17 +3,18 @@ const https = require('https');
 const path = require('path');
 const querystring = require('querystring');
 const TokenStorage = require('../../auth/token-storage');
+const { writePrivateFile } = require('../../utils/private-file');
 
 jest.mock('fs', () => ({
   promises: {
     readFile: jest.fn(),
-    writeFile: jest.fn(),
     unlink: jest.fn(),
   },
   existsSync: jest.fn().mockReturnValue(false),
   renameSync: jest.fn(),
 }));
 jest.mock('https');
+jest.mock('../../utils/private-file');
 
 const mockHomeDir = '/mock/home';
 process.env.HOME = mockHomeDir; // Mock HOME for token path
@@ -38,7 +39,6 @@ describe('TokenStorage', () => {
     jest.clearAllMocks();
     // Reset mock implementations to success by default
     fs.readFile.mockResolvedValue('{}');
-    fs.writeFile.mockResolvedValue(undefined);
     fs.unlink.mockResolvedValue(undefined);
 
     tokenStorage = new TokenStorage(baseConfig);
@@ -122,10 +122,9 @@ describe('TokenStorage', () => {
     it('should write tokens to file with restrictive permissions', async () => {
       tokenStorage.tokens = { access_token: 'save_token' };
       await tokenStorage._saveTokensToFile();
-      expect(fs.writeFile).toHaveBeenCalledWith(
+      expect(writePrivateFile).toHaveBeenCalledWith(
         tokenStorePath,
-        JSON.stringify(tokenStorage.tokens, null, 2),
-        { mode: 0o600 }
+        JSON.stringify(tokenStorage.tokens, null, 2)
       );
     });
 
@@ -133,13 +132,15 @@ describe('TokenStorage', () => {
       tokenStorage.tokens = null;
       const result = await tokenStorage._saveTokensToFile();
       expect(result).toBe(false);
-      expect(fs.writeFile).not.toHaveBeenCalled();
+      expect(writePrivateFile).not.toHaveBeenCalled();
     });
 
-    it('should throw error if fs.writeFile fails', async () => {
+    it('should throw error if the write fails', async () => {
       tokenStorage.tokens = { access_token: 'test_token' };
       const writeError = new Error('Disk full');
-      fs.writeFile.mockRejectedValue(writeError);
+      writePrivateFile.mockImplementationOnce(() => {
+        throw writeError;
+      });
       await expect(tokenStorage._saveTokensToFile()).rejects.toThrow(
         writeError
       );

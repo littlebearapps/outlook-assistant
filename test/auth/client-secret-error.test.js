@@ -12,13 +12,13 @@ const TokenStorage = require('../../auth/token-storage');
 jest.mock('fs', () => ({
   promises: {
     readFile: jest.fn(),
-    writeFile: jest.fn(),
     unlink: jest.fn(),
   },
   existsSync: jest.fn().mockReturnValue(false),
   renameSync: jest.fn(),
 }));
 jest.mock('https');
+jest.mock('../../utils/private-file');
 
 process.env.HOME = '/mock/home';
 
@@ -46,7 +46,6 @@ describe('AADSTS7000215 surfaces an actionable error', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.spyOn(console, 'log').mockImplementation(() => {});
     fs.readFile.mockResolvedValue('{}');
-    fs.writeFile.mockResolvedValue(undefined);
 
     tokenStorage = new TokenStorage(baseConfig);
     tokenStorage.tokens = null;

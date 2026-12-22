@@ -28,6 +28,7 @@ const {
   getRecipientAllowlist,
 } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
 const {
   classifyFailure,
   failureLabel,
@@ -433,15 +434,13 @@ let pendingDeviceCode = null;
 
 /**
  * Save device code state to disk so it survives MCP server restarts.
- * Uses mode 0o600 (owner-only) — same as token file.
+ * Owner-only (0600), like the token file.
  * @param {object|null} state - Device code state or null to delete
  */
 function saveDeviceCodeState(state) {
   try {
     if (state) {
-      fs.writeFileSync(DEVICE_CODE_STATE_PATH, JSON.stringify(state), {
-        mode: 0o600,
-      });
+      writePrivateFile(DEVICE_CODE_STATE_PATH, JSON.stringify(state));
     } else if (fs.existsSync(DEVICE_CODE_STATE_PATH)) {
       fs.unlinkSync(DEVICE_CODE_STATE_PATH);
     }

@@ -6,6 +6,7 @@ const querystring = require('querystring');
 const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
 const { resolveClientId } = require('./client-config');
 const { log } = require('../utils/logger');
+const { writePrivateFile, restrictToOwner } = require('../utils/private-file');
 
 /**
  * Decide which scopes a refresh request should use. Prefer the scopes that were
@@ -74,6 +75,8 @@ class TokenStorage {
         !fsSync.existsSync(this.config.tokenStorePath)
       ) {
         try {
+          // A rename keeps the old mode, usually 0644 (#429).
+          restrictToOwner(oldTokenPath);
           fsSync.renameSync(oldTokenPath, this.config.tokenStorePath);
           console.error(
             '[auth] Migrated tokens: .outlook-mcp-tokens.json → .outlook-assistant-tokens.json'
@@ -122,10 +125,9 @@ class TokenStorage {
       return false;
     }
     try {
-      await fs.writeFile(
+      writePrivateFile(
         this.config.tokenStorePath,
-        JSON.stringify(this.tokens, null, 2),
-        { mode: 0o600 }
+        JSON.stringify(this.tokens, null, 2)
       );
     } catch (error) {
       log.note('auth', 'token-cache-save-failed');

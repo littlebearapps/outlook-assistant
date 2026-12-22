@@ -18,18 +18,19 @@ const fs = require('fs').promises;
 const https = require('https');
 const querystring = require('querystring');
 const TokenStorage = require('../../auth/token-storage');
+const { writePrivateFile } = require('../../utils/private-file');
 const { callGraphAPI } = require('../../utils/graph-api');
 
 jest.mock('fs', () => ({
   promises: {
     readFile: jest.fn(),
-    writeFile: jest.fn(),
     unlink: jest.fn(),
   },
   existsSync: jest.fn().mockReturnValue(false),
   renameSync: jest.fn(),
 }));
 jest.mock('https');
+jest.mock('../../utils/private-file');
 
 process.env.HOME = '/mock/home';
 
@@ -79,7 +80,6 @@ describe('token refresh round trip', () => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-    fs.writeFile.mockResolvedValue(undefined);
     calls = [];
     routes = {};
     networkFailures = {};
@@ -182,26 +182,21 @@ describe('token refresh round trip', () => {
 
     it('writes the refreshed tokens back to disk', async () => {
       await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile).toHaveBeenCalled();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
+      expect(writePrivateFile).toHaveBeenCalled();
+      const written = JSON.parse(writePrivateFile.mock.calls.at(-1)[1]);
       expect(written.access_token).toBe('FRESH_ACCESS_TOKEN');
     });
 
     it('persists the rotated refresh token, not the one it replaced', async () => {
       await tokenStorage.getValidAccessToken();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
+      const written = JSON.parse(writePrivateFile.mock.calls.at(-1)[1]);
       expect(written.refresh_token).toBe('REFRESH_TOKEN_V2');
     });
 
     it('persists a future expiry so the next call does not re-refresh', async () => {
       await tokenStorage.getValidAccessToken();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
+      const written = JSON.parse(writePrivateFile.mock.calls.at(-1)[1]);
       expect(written.expires_at).toBeGreaterThan(Date.now());
-    });
-
-    it('writes the token file with 0600 permissions', async () => {
-      await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile.mock.calls.at(-1)[2]).toEqual({ mode: 0o600 });
     });
 
     it('uses the NEW access token on the next Graph call', async () => {
@@ -278,7 +273,7 @@ describe('token refresh round trip', () => {
       // `_saveTokensToFile` returns early when tokens are null, so the on-disk
       // credentials are left intact.
       await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile).not.toHaveBeenCalled();
+      expect(writePrivateFile).not.toHaveBeenCalled();
     });
 
     it('recovers on a later attempt once the network returns', async () => {

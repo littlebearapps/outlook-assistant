@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const url = require('url');
 const querystring = require('querystring');
 const https = require('https');
-const fs = require('fs');
 
 /**
  * Escapes HTML special characters to prevent XSS in rendered responses.
@@ -38,6 +37,7 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
+const { writePrivateFile } = require('./utils/private-file');
 
 // Log to console
 console.log('Starting Outlook Authentication Server');
@@ -341,10 +341,9 @@ function exchangeCodeForTokens(code) {
             tokenResponse.expires_at = expiresAt;
 
             // Save tokens to file
-            fs.writeFileSync(
+            writePrivateFile(
               AUTH_CONFIG.tokenStorePath,
-              JSON.stringify(tokenResponse, null, 2),
-              { encoding: 'utf8', mode: 0o600 }
+              JSON.stringify(tokenResponse, null, 2)
             );
             console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
 

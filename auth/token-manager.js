@@ -4,6 +4,7 @@
 const fs = require('fs');
 const config = require('../config');
 const { log } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
 
 // Global variable to store tokens
 let cachedTokens = null;
@@ -59,9 +60,7 @@ function saveTokenCache(tokens) {
   try {
     const tokenPath = config.AUTH_CONFIG.tokenStorePath;
 
-    fs.writeFileSync(tokenPath, JSON.stringify(tokens, null, 2), {
-      mode: 0o600,
-    });
+    writePrivateFile(tokenPath, JSON.stringify(tokens, null, 2));
 
     // Update the cache
     cachedTokens = tokens;

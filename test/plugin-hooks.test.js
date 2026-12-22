@@ -590,8 +590,8 @@ describe('reasons', () => {
       ).toMatch(/Deletes the folder «AAMkX»/);
     });
 
-    test('rule update and delete: ruleId wins over ruleName', () => {
-      for (const action of ['update', 'delete']) {
+    test('rule update, reorder and delete: ruleId wins over ruleName', () => {
+      for (const action of ['update', 'reorder', 'delete']) {
         expect(
           reason(
             pre('manage-rules', { action, ruleId: 'R1', ruleName: 'Safe' })

@@ -817,10 +817,10 @@ describe('handleEditRuleSequence', () => {
     expect(result.content[0].text).toContain('5');
   });
 
-  it('should require rule name', async () => {
+  it('should require ruleName or ruleId', async () => {
     const result = await handleEditRuleSequence({ sequence: 1 });
 
-    expect(result.content[0].text).toContain('Rule name is required');
+    expect(result.content[0].text).toContain('Either ruleName or ruleId');
   });
 
   it('should require valid sequence', async () => {

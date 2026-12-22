@@ -9,7 +9,7 @@ const {
   writeWithSlot,
   formatRuleDryRunPreview,
 } = require('../utils/safety');
-const { getInboxRules } = require('./list');
+const { duplicateNameWarning } = require('./lookup');
 const {
   buildConditions,
   buildActions,
@@ -27,7 +27,8 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
 const {
-  readBackSequence,
+  readBackRules,
+  pickStoredSequence,
   describeSequence,
   DRY_RUN_SEQUENCE_NOTE,
 } = require('./sequence');
@@ -113,21 +114,20 @@ async function handleCreateRule(args) {
       });
     }
 
+    // The rules there now: for an automatic sequence, and for a dry run's
+    // name check (#441). A real create checks the name in the list it reads
+    // back afterwards, so it makes no extra request.
+    const existingRules =
+      !sequence || dryRun ? await readBackRules(accessToken) : null;
+
     // Determine sequence
     let ruleSequence = sequence;
     if (!ruleSequence) {
-      ruleSequence = 100;
-      try {
-        const existingRules = await getInboxRules(accessToken);
-        if (existingRules && existingRules.length > 0) {
-          const highestSequence = Math.max(
-            ...existingRules.map((r) => r.sequence || 0)
-          );
-          ruleSequence = Math.max(highestSequence + 1, 100);
-        }
-      } catch (_sequenceError) {
-        ruleSequence = 100;
-      }
+      const highestSequence = Math.max(
+        0,
+        ...(existingRules || []).map((r) => r.sequence || 0)
+      );
+      ruleSequence = Math.max(highestSequence + 1, 100);
     }
     ruleSequence = Math.max(1, Math.floor(ruleSequence));
 
@@ -149,7 +149,11 @@ async function handleCreateRule(args) {
     if (dryRun) {
       const preview = formatRuleDryRunPreview(rule);
       let text = `Rule preview (not created):\n\n${preview}`;
-      const notes = [...allWarnings, DRY_RUN_SEQUENCE_NOTE];
+      const notes = [
+        ...allWarnings,
+        duplicateNameWarning(existingRules, name),
+        DRY_RUN_SEQUENCE_NOTE,
+      ].filter(Boolean);
       text += `\n\nWarnings:\n${notes.map((w) => `- ${w}`).join('\n')}`;
       return {
         content: [{ type: 'text', text }],
@@ -171,19 +175,25 @@ async function handleCreateRule(args) {
     );
 
     if (response && response.id) {
-      // F-43: include the rule ID. update/delete accept ruleName so this
-      // is workable, but ID is more reliable when names contain unicode
-      // or duplicates exist.
+      // F-43: include the rule ID. update/reorder/delete accept ruleName,
+      // but refuse one that several rules share (#441).
       // Report what Exchange stored, read back from the rule list, never
       // the number we asked for (#372). An automatic number isn't quoted.
+      const after = await readBackRules(accessToken);
       const { number, note } = describeSequence(
-        await readBackSequence(accessToken, response.id, response),
+        pickStoredSequence(after, response.id, response),
         sequence ? ruleSequence : undefined
       );
       const created = number
         ? `Successfully created rule "${name}" with sequence ${number}.${note}`
         : `Successfully created rule "${name}".${note}`;
       let text = `${created}\n\n**ID**: ${response.id}`;
+      const duplicate = duplicateNameWarning(
+        after || existingRules,
+        name,
+        response.id
+      );
+      if (duplicate) allWarnings.push(duplicate);
       if (allWarnings.length > 0) {
         text += `\n\nNotes:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
       }

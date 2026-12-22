@@ -421,7 +421,7 @@ function describe(tool, action, input) {
       return describeRule(action, input);
     }
     case 'manage-rules:reorder':
-      return `Moves ${named('inbox rule', input, ['ruleName'])} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
+      return `Moves ${named('inbox rule', input, RULE_ID)} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
     case 'manage-rules:delete':
       return `Deletes ${named('inbox rule', input, RULE_ID)}. It can't be restored.`;
     case 'mailbox-settings:set-auto-replies':

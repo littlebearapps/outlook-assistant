@@ -50,20 +50,7 @@ function pickStoredSequence(listing, ruleId, reply) {
 }
 
 /**
- * Read the rule list after a write and pick the stored sequence. A GET, so
- * it never counts against the manage-rules session limit.
- * @param {string} accessToken
- * @param {string} ruleId
- * @param {object} reply - Graph's reply to the POST/PATCH
- * @returns {Promise<StoredSequence>}
- */
-async function readBackSequence(accessToken, ruleId, reply) {
-  const listing = await readBackRules(accessToken);
-  return pickStoredSequence(listing, ruleId, reply);
-}
-
-/**
- * Read the rule list after a write, or null when it can't be read (the
+ * Read the rule list around a write, or null when it can't be read (the
  * failure goes to the debug log). A GET, so it never counts against the
  * manage-rules session limit.
  * @param {string} accessToken
@@ -73,7 +60,7 @@ async function readBackRules(accessToken) {
   try {
     return await getInboxRules(accessToken);
   } catch (error) {
-    log.debug(`Rule read-back failed: ${redact(error?.message)}`);
+    log.debug(`Reading the rule list failed: ${redact(error?.message)}`);
     return null;
   }
 }
@@ -155,7 +142,6 @@ function describeSequence(result, requested, { checkOrder = true } = {}) {
 module.exports = {
   storedSequence,
   pickStoredSequence,
-  readBackSequence,
   readBackRules,
   renumberNote,
   describeSequence,

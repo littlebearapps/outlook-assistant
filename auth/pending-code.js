@@ -1,0 +1,163 @@
+/**
+ * The pending device-code sign-in, between `authenticate` and
+ * `device-code-complete` (#427). A process finishes the code it was issued
+ * itself. The latest one is also in a file shared by every server process, for
+ * a process that has none of its own, such as after a restart.
+ *
+ * Polling can go on for as long as the code lives, so a sign-in may end long
+ * after a newer code was issued, here or in another process. Whoever ends one
+ * therefore names its own code, and only that one is cleared or replaced.
+ */
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const config = require('../config');
+const { readTokenFile, withTokenFileLock } = require('./token-file');
+const { log } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
+const { stateFileName } = require('../utils/test-mode');
+
+const PENDING_PATH = path.join(
+  process.env.HOME || process.env.USERPROFILE,
+  stateFileName('pending-auth')
+);
+
+/** Microsoft's usual lifetime, for a file that doesn't record it. */
+const DEFAULT_LIFETIME_SECONDS = 900;
+
+/** The code this process was issued last, until its sign-in ends. */
+let own = null;
+
+const withLock = (fn) => withTokenFileLock(PENDING_PATH, fn);
+
+const isSameCode = (a, b) => Boolean(a && b) && a.deviceCode === b.deviceCode;
+
+const issuedAt = (code) =>
+  code.expiresAt - (code.expiresIn || DEFAULT_LIFETIME_SECONDS) * 1000;
+
+const isExpired = (code) => Date.now() > code.expiresAt;
+
+/** @returns {{code?: object, missing?: true}} neither when it is unusable */
+function readFile() {
+  try {
+    const code = JSON.parse(fs.readFileSync(PENDING_PATH, 'utf8'));
+    if (typeof code?.deviceCode === 'string' && code.expiresAt > 0) {
+      return { code };
+    }
+    log.debug('[AUTH] The pending sign-in file holds no device code');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { missing: true };
+    // The parser's message quotes the content.
+    const reason = error.code || error.name;
+    log.debug(`[AUTH] Failed to load device code state: ${reason}`);
+  }
+  return {};
+}
+
+function deleteFile() {
+  try {
+    fs.rmSync(PENDING_PATH, { force: true });
+  } catch (error) {
+    log.debug(`[AUTH] Failed to clean up device code state: ${error.message}`);
+  }
+}
+
+/**
+ * Saved with the tokens as `sign_in_id`, and kept when they are refreshed, so
+ * that every process can tell which code the session came from.
+ * @param {object} code
+ * @returns {string} One-way: the device code can't be read from it
+ */
+function signInId(code) {
+  return crypto
+    .createHash('sha256')
+    .update(code.deviceCode)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/**
+ * Whether the saved session came from `code`, here or in another process. A
+ * device code works once, so it is then finished with.
+ * @param {object} code
+ * @returns {Promise<boolean>}
+ */
+async function hasSignedIn(code) {
+  const { tokens } = await readTokenFile(config.AUTH_CONFIG.tokenStorePath);
+  return tokens?.sign_in_id === signInId(code);
+}
+
+/**
+ * The code to finish signing in with: this process's own, or else the file's.
+ * An own code is returned even if it has expired, so the caller can say so.
+ * @returns {Promise<object|null>}
+ */
+async function getPendingCode() {
+  for (const code of [own, readFile().code]) {
+    if (!code) continue;
+    const isOver = isExpired(code) && code !== own;
+    if (!isOver && !(await hasSignedIn(code))) return code;
+    log.debug('[AUTH] The device code has expired or was used, cleaning up');
+    await clearPendingCode(code);
+  }
+  return null;
+}
+
+/** Whether `code` is still the one this process would finish. */
+const isPending = (code) => isSameCode(own || readFile().code, code);
+
+/** Whether a later code than `code` is waiting for the user. */
+function hasNewerCode(code) {
+  return [own, readFile().code].some(
+    (other) => other && !isExpired(other) && issuedAt(other) > issuedAt(code)
+  );
+}
+
+/**
+ * Keep a code this process was issued, in memory and in the file.
+ * @param {object} code
+ * @param {object} [replaces] - The code it is a fallback for: kept only while
+ *   that one is pending, and not written over another process's code
+ * @returns {Promise<boolean>} Whether it was kept
+ */
+function savePendingCode(code, replaces) {
+  return withLock(() => {
+    if (replaces && !isPending(replaces)) return false;
+    own = code;
+    const inFile = readFile().code;
+    if (replaces && inFile && !isSameCode(inFile, replaces)) return true;
+    try {
+      writePrivateFile(PENDING_PATH, JSON.stringify(code));
+    } catch (error) {
+      log.debug(`[AUTH] Failed to save device code state: ${error.message}`);
+    }
+    return true;
+  });
+}
+
+/**
+ * Forget `code`, now that its sign-in has ended. Any other code stays.
+ * @param {object} code
+ */
+async function clearPendingCode(code) {
+  if (isSameCode(own, code)) own = null;
+  await withLock(() => {
+    if (isSameCode(readFile().code, code)) deleteFile();
+  });
+}
+
+/** Forget whichever code is pending: the user is starting over. */
+async function dropPendingCode() {
+  own = null;
+  await withLock(deleteFile);
+}
+
+module.exports = {
+  signInId,
+  getPendingCode,
+  isPending,
+  hasNewerCode,
+  savePendingCode,
+  clearPendingCode,
+  dropPendingCode,
+};

@@ -6,6 +6,7 @@
  * still holds the session it started from.
  */
 const fs = require('fs');
+const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
 
 /** Tries to read a file that may be half-written, and the wait between. */
@@ -100,6 +101,18 @@ async function readTokenFile(filePath) {
   return { problem };
 }
 
+/**
+ * Release a lock. What it protected is done by now, so a failure must not undo
+ * that; a lock that stays behind is taken over once it is stale.
+ */
+function removeLock(lockPath) {
+  try {
+    fs.rmSync(lockPath, { force: true });
+  } catch (error) {
+    log.debug('Could not remove a lock file:', error.code);
+  }
+}
+
 /** Remove a lock left behind by a crash. */
 function removeStaleLock(lockPath) {
   try {
@@ -131,10 +144,10 @@ async function takeLock(lockPath) {
 }
 
 /**
- * Run `fn` while no other process saves the token file. Never hold it across
- * a network request.
+ * Run `fn` while no other process saves the token file, or another file they
+ * share (`auth/pending-code.js`). Never hold it across a network request.
  * @template T
- * @param {string} filePath - The token file
+ * @param {string} filePath - The shared file
  * @param {() => T|Promise<T>} fn
  * @returns {Promise<T>}
  */
@@ -144,7 +157,7 @@ async function withTokenFileLock(filePath, fn) {
   try {
     return await fn();
   } finally {
-    if (locked) fs.rmSync(lockPath, { force: true });
+    if (locked) removeLock(lockPath);
   }
 }
 

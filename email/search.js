@@ -1039,6 +1039,8 @@ async function runSearchLadder(
         log.debug('Combined search failed outright; sending it once more');
         response = await sendCombined();
       }
+      // Only an answered `$search` read message bodies (#492).
+      if (params.$search) scanState.searchAnswered = true;
       // With `to` the filter goes out without a sort (buildSearchParams). (#435)
       if (params.$filter && !params.$orderby) {
         orderUnsortedPage(response, 'recipient');
@@ -1576,6 +1578,8 @@ async function runSearchLadder(
         originalTerms: searchTerms,
         filterTerms: filterTerms,
         noResults: true,
+        // Whether `query` really went through `$search` (#492).
+        ...(scanState.searchAnswered && { searchAnswered: true }),
         // The terms a local scan actually matched; a scan that failed is
         // left out (#413).
         locallyMatched: scanState.locallyMatched || [],
@@ -2959,6 +2963,24 @@ function searchWindowNote(searchInfo) {
 }
 
 /**
+ * What `query` was matched against when nothing was found. Message bodies are
+ * searched only by a `$search` that answered; beside `from`, `to` or
+ * `subject` none is sent. (#492)
+ * @param {object} searchInfo - The no-results `_searchInfo` block
+ * @returns {string}
+ */
+function queryNote(searchInfo) {
+  if (searchInfo.searchAnswered) {
+    return '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly';
+  }
+  const { from, to, subject } = searchInfo.originalTerms || {};
+  const unread = 'Message bodies were not searched for `query`';
+  return from || to || subject
+    ? `${unread}: beside \`from\`, \`to\` or \`subject\` it is matched against the subject, preview and sender only — to search bodies, use \`query\` without them; otherwise try fewer words`
+    : `${unread}: the Graph \`$search\` failed, which leaves the subject, preview and sender — try fewer words, or \`subject\` directly`;
+}
+
+/**
  * Build no-results guidance from what the caller actually supplied and what the
  * progressive-search ladder actually attempted, rather than printing the same
  * four lines on every empty search. (#231)
@@ -3161,9 +3183,7 @@ function buildNoResultsSuggestions(
   }
 
   if (filters.query) {
-    suggestions.push(
-      '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly'
-    );
+    suggestions.push(queryNote(searchInfo));
   }
 
   if (filters.subject) {

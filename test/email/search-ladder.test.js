@@ -4220,3 +4220,86 @@ describe('what a locally narrowed read claims (#486 follow-up)', () => {
     expect(text).not.toContain('More emails available.');
   });
 });
+
+describe('a no-match reply says how `query` was really checked (#492)', () => {
+  const TRIED = '`query` was tried as a Graph `$search`';
+  const NOT_READ = 'Message bodies were not searched for `query`';
+  const box = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: 'Report',
+        from: 'bob@corp.com',
+        to: i % 2 ? 'x@empresio.com' : 'me@live.com',
+      })
+    );
+  const FROM = { from: 'bob@corp.com' };
+  const refused = failWhen(
+    (p) => p.$search,
+    graphError(400, 'ErrorInvalidRequest')
+  );
+  const down = failWhen(
+    (p) => p.$search,
+    graphError(503, 'ServiceUnavailable')
+  );
+
+  describe.each([40, 700])('%i messages', (n) => {
+    test.each([
+      [FROM],
+      [{ to: 'empresio' }],
+      [{ subject: 'report' }],
+      [{ ...FROM, to: 'empresio' }],
+      [{ ...FROM, unreadOnly: true }],
+      [{ subject: 'report', receivedAfter: day(5) }],
+    ])('`query` with %j: no `$search` sent, none claimed', async (args) => {
+      for (const opts of [{}, { lambdaOk: true }]) {
+        const { text, calls } = await run(
+          { query: 'zebra', count: 10, ...args },
+          opts,
+          box(n)
+        );
+
+        expect(calls.some((c) => c.$search)).toBe(false);
+        expect(text).toContain('No emails found');
+        expect(text).not.toContain(TRIED);
+        expect(text).toContain(NOT_READ);
+        expect(text).toContain('use `query` without them');
+      }
+    });
+
+    test.each([[{}], [{ unreadOnly: true }], [{ receivedAfter: day(5) }]])(
+      '`query` with %j: `$search` answered, and is named',
+      async (args) => {
+        const { text, calls } = await run(
+          { query: 'zebra', count: 10, ...args },
+          {},
+          box(n)
+        );
+
+        expect(calls.some((c) => c.$search)).toBe(true);
+        expect(
+          calls.some((c) => /contains\(subject, 'zebra'/.test(c.$filter))
+        ).toBe(true);
+        expect(text).toContain(TRIED);
+        expect(text).not.toContain(NOT_READ);
+      }
+    );
+
+    test.each([
+      ['refused', refused],
+      ['down', down],
+    ])('`$search` sent but %s: bodies were not searched', async (_, opts) => {
+      const { text, calls } = await run(
+        { query: 'zebra', count: 10 },
+        opts,
+        box(n)
+      );
+
+      expect(calls.some((c) => c.$search)).toBe(true);
+      expect(text).toContain('No emails found');
+      expect(text).not.toContain(TRIED);
+      expect(text).toContain(`${NOT_READ}: the Graph \`$search\` failed`);
+    });
+  });
+});

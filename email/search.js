@@ -661,7 +661,17 @@ async function progressiveSearch(
     result = scan;
   } else if (scan) {
     const merged = newestFirstUnique([...response.value, ...scan.value]);
+    const answered = new Set(response.value.map((m) => m.id));
     response.value = merged.slice(0, maxCount);
+    // Rows only an unsorted read found are in the list: newer matches may lie
+    // between them and the rest, so it is marked as that read was. (#435)
+    if (
+      scan._unsortedPage &&
+      !response._unsortedPage &&
+      response.value.some((m) => !answered.has(m.id))
+    ) {
+      response._unsortedPage = scan._unsortedPage;
+    }
     if (merged.length > maxCount || scan.hasMore) response.hasMore = true;
   }
   // A held-back read that was not a local scan (a single-term read a failed
@@ -753,6 +763,8 @@ function holdBack(scanState, result, searchAttempts) {
     ...result,
     value: newestFirstUnique([...(result.value || []), ...held]),
     ...((prev?.hasMore || result.hasMore) && { hasMore: true }),
+    ...(!result._unsortedPage &&
+      prev?._unsortedPage && { _unsortedPage: prev._unsortedPage }),
     _searchInfo: {
       ...result._searchInfo,
       ...(keepScan && {
@@ -1026,6 +1038,10 @@ async function runSearchLadder(
         log.debug('Combined search failed outright; sending it once more');
         response = await sendCombined();
       }
+      // With `to` the filter goes out without a sort (buildSearchParams). (#435)
+      if (params.$filter && !params.$orderby) {
+        orderUnsortedPage(response, 'recipient');
+      }
       const narrowCtx = {
         accessToken,
         pageSize,
@@ -1140,8 +1156,8 @@ async function runSearchLadder(
       // Sorted, with `receivedDateTime` leading, so the newest matches come
       // back: unsorted, Graph returns the oldest first. The recipient lambda
       // stays unsorted (unverified where Graph accepts it). If Graph refuses
-      // the sort, the unsorted request this step always sent is retried, and
-      // its page is put in date order locally. (#331)
+      // the sort, the unsorted request this step always sent is retried.
+      // Either way an unsorted page is put in date order locally. (#331, #435)
       const termClause = simplifiedParams.$filter;
       addBooleanFilters(simplifiedParams, filterTerms);
       const sortedParams =
@@ -1220,11 +1236,10 @@ async function runSearchLadder(
         // from either end: one more request for the other end of the range.
         // Not when the unsorted shape is what answered (that page already is
         // the oldest matches), nor when the newest page fills `count`.
-        const oldestOnly = Boolean(response._unsortedPage);
         if (
           secondaryApplied.length > 0 &&
           sortedParams &&
-          !oldestOnly &&
+          !response._unsortedPage &&
           matched.length < maxCount &&
           hadMore(response)
         ) {
@@ -1313,7 +1328,7 @@ async function runSearchLadder(
           examined,
           hadMore(response),
           bothEnds,
-          oldestOnly
+          response._unsortedPage
         );
         log.debug(
           `Search with ${term} found ${response.value.length} results, but none also satisfied ${secondaryApplied.join(', ')} — continuing`
@@ -1473,7 +1488,14 @@ async function runSearchLadder(
           // Graph returns this page in its own order, so it is put in date
           // order here, as the single-term steps do. (#342)
           const response = orderUnsortedPage(
-            await graphPage(accessToken, 'GET', endpoint, retryParams, maxCount)
+            await graphPage(
+              accessToken,
+              'GET',
+              endpoint,
+              retryParams,
+              maxCount
+            ),
+            'refused'
           );
           const { matched, secondaryApplied } = applySecondarySearchTerms(
             response.value || [],
@@ -1503,7 +1525,7 @@ async function runSearchLadder(
             response.value.length,
             hadMore(response),
             false,
-            true
+            response._unsortedPage
           );
           log.debug(
             `Boolean filter retry found ${response.value.length} results, but none satisfied ${secondaryApplied.join(', ')} — continuing`
@@ -1565,6 +1587,7 @@ async function runSearchLadder(
             ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
             ...(scanState.narrowedOldestOnly &&
               !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
+            ...(scanState.narrowedUnsorted && { narrowedUnsorted: true }),
             ...(scanState.narrowedCapped && { narrowedCapped: true }),
           }),
         // A step failed without answering (a 5xx, a timeout), so nothing
@@ -1622,11 +1645,6 @@ async function runSearchLadder(
 }
 
 /**
- * Run `sorted` (a date-first `$filter` with `$orderby`); if Graph refuses the
- * sort, run `unsorted` and order that page newest first locally.
- * @param {object|null} sorted - Sorted params, or null to go straight to unsorted
- */
-/**
  * Whether every row of `page` is older than every row of `newest`, i.e. the
  * page really is the other end of a newest-first read (#377).
  * @param {Array} page
@@ -1653,6 +1671,13 @@ function requestKey(params) {
   );
 }
 
+/**
+ * Run `sorted` (a date-first `$filter` with `$orderby`); if Graph refuses the
+ * sort, or there is no sorted form, run `unsorted` and order that page newest
+ * first locally.
+ * @param {object|null} sorted - Sorted params, or null (a `to` filter) to go
+ *   straight to unsorted
+ */
 async function fetchSortedOrUnsorted(
   accessToken,
   endpoint,
@@ -1675,19 +1700,22 @@ async function fetchSortedOrUnsorted(
     unsorted,
     maxCount
   );
-  return sorted ? orderUnsortedPage(response) : response;
+  return orderUnsortedPage(response, sorted ? 'refused' : 'recipient');
 }
 
 /**
  * Put the page Graph returned for an unsorted request in date order, newest
  * first, and mark it: it is whichever matches Graph chose to return (usually
  * its oldest), not the newest, and the advice in the result has to say so.
+ * @param {object} response - The Graph response, changed in place
+ * @param {'refused'|'recipient'} why - Graph refused the sort, or the filter
+ *   was the recipient lambda, which is sent without one (#435)
  */
-function orderUnsortedPage(response) {
+function orderUnsortedPage(response, why) {
   if (Array.isArray(response?.value)) {
     const time = (m) => Date.parse(m.receivedDateTime) || 0;
     response.value = [...response.value].sort((a, b) => time(b) - time(a));
-    response._unsortedPage = true;
+    response._unsortedPage = why;
   }
   return response;
 }
@@ -2142,7 +2170,8 @@ function hadMore(response) {
  * @param {number} examined - How many rows the narrowing pass saw
  * @param {boolean} [more] - Whether Graph had rows beyond those examined
  * @param {boolean} [bothEnds] - The newest and the oldest pages were both read
- * @param {boolean} [oldestOnly] - The page read was Graph's unsorted one
+ * @param {'refused'|'recipient'} [unsorted] - The page read was an unsorted
+ *   one, and why (orderUnsortedPage)
  * @param {boolean} [capped] - The read stopped at NARROW_SCAN_LIMIT, which no
  *   `count` raises (#368)
  */
@@ -2151,7 +2180,7 @@ function recordNarrowingMiss(
   examined,
   more = true,
   bothEnds = false,
-  oldestOnly = false,
+  unsorted = undefined,
   capped = false
 ) {
   // With no further page, the pass saw every message the server-side filter
@@ -2161,7 +2190,9 @@ function recordNarrowingMiss(
   // between them, which changes the advice.
   if (bothEnds) scanState.narrowedBothEnds = true;
   // Graph refused the sort, so the page read was its oldest matches.
-  if (oldestOnly) scanState.narrowedOldestOnly = true;
+  if (unsorted === 'refused') scanState.narrowedOldestOnly = true;
+  // Not asked to sort: the page is whichever matches Graph chose. (#435)
+  if (unsorted === 'recipient') scanState.narrowedUnsorted = true;
   if (capped) scanState.narrowedCapped = true;
   scanState.narrowedCandidates = Math.max(
     scanState.narrowedCandidates || 0,
@@ -2261,7 +2292,7 @@ async function narrowSearchPage(response, ctx) {
         collected.scanned,
         unreadBeyond(collected),
         false,
-        false,
+        undefined,
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
@@ -2330,7 +2361,7 @@ async function narrowStructuredPage(response, ctx) {
         collected.scanned,
         unreadBeyond(collected),
         false,
-        false,
+        response._unsortedPage,
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
@@ -2340,7 +2371,12 @@ async function narrowStructuredPage(response, ctx) {
     return null;
   }
 
-  finishNarrowed(response, collected, ctx.maxCount, false);
+  finishNarrowed(
+    response,
+    collected,
+    ctx.maxCount,
+    Boolean(response._unsortedPage)
+  );
   log.debug(
     `Combined search successful: ${collected.kept.length} of ${collected.scanned} matched query`
   );
@@ -3047,6 +3083,8 @@ function buildNoResultsSuggestions(
     let narrowedNote;
     if (searchInfo.narrowedBothEnds) {
       narrowedNote = `The other filters were applied locally to ${examined} the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
+    } else if (searchInfo.narrowedUnsorted) {
+      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — ${raise}set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedOldestOnly) {
       narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${raise}set \`receivedAfter\``;
     }
@@ -3186,9 +3224,11 @@ function formatSearchResults(
         incomplete: true,
         partialCoverage: true,
       }),
-      // Graph refused the sort, so the page is its unsorted one, put in date
-      // order locally: not necessarily the newest matches. (#342)
-      ...(response._unsortedPage && { sortRefused: true }),
+      // The page is one Graph did not sort, put in date order locally: not
+      // necessarily the newest matches. Either Graph refused the sort (#342)
+      // or the search was by recipient, which is sent without one (#435).
+      ...(response._unsortedPage && { unsorted: true }),
+      ...(response._unsortedPage === 'refused' && { sortRefused: true }),
       // `$search` never reached the date window; a fallback step answered.
       ...(response._searchInfo.searchWindowUnreached && {
         partialCoverage: true,

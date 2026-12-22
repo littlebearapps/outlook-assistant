@@ -229,6 +229,10 @@ function formatEmailList(
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)
     output += `\n\n---\n_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  } else if (meta.hasMore && meta.searchMetadata?.unsorted) {
+    // The same for a `to` filter Graph accepted: it is sent without a sort,
+    // so nothing was refused, but the page is still Graph's choice. (#435)
+    output += `\n\n---\n_More emails available. A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && readCapped) {
     output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {

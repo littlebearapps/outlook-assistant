@@ -780,6 +780,225 @@ describe('a page from an unsorted request (#342)', () => {
   );
 });
 
+// #435: where Graph accepts the recipient filter (Microsoft 365), `to` goes out
+// without a sort, so the page is Graph's choice of matches. Only the fake Graph
+// can show it here: personal accounts refuse the filter, and the order a real
+// tenant returns has not been measured (#334).
+describe('a `to` search Graph answers itself is unsorted, and says so (#435)', () => {
+  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  const footer = (raise) =>
+    `A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  const RAISE = 'raise `count` (up to 50) or ';
+  const M365 = { lambdaOk: true };
+  const isLambda = (p) => /toRecipients\/any/.test(p.$filter || '');
+  /** d`from` down to d`to`, every `step` days. */
+  const down = (from, to, step = 1) =>
+    Array.from(
+      { length: Math.floor((from - to) / step) + 1 },
+      (_, i) => `d${from - i * step}`
+    );
+  const newestFirst = (ids) =>
+    [...ids].sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
+
+  /** In date order, marked, with honest advice. */
+  function expectUnsorted({ result, text, meta, ids }, raise = RAISE) {
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(newestFirst(ids));
+    expect(meta.unsorted).toBe(true);
+    // Graph was never asked to sort, so it refused nothing.
+    expect(meta.sortRefused).toBeUndefined();
+    expect(text).not.toContain('refused to sort');
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).toContain(footer(raise));
+    expect(text).not.toContain(OLD_FOOTER);
+  }
+
+  test('the issue: 61 matches, count 10, no advice that would skip the 51 newer ones', async () => {
+    const out = await run({ to: 'empresio', count: 10 }, M365);
+
+    expectUnsorted(out);
+    expect(out.ids).toEqual(down(109, 100));
+    expect(out.meta.finalStrategy).toBe('combined-search');
+    expect(out.calls).toHaveLength(1);
+  });
+
+  test('count 50: no advice to raise count', async () => {
+    const out = await run({ to: 'empresio', count: 50 }, M365);
+
+    expectUnsorted(out, '');
+    expect(out.ids).toEqual(down(149, 100));
+  });
+
+  test('a tenant that returns the newest first gets the same careful wording', async () => {
+    const out = await run(
+      { to: 'empresio', count: 10 },
+      { ...M365, unsortedNewest: true }
+    );
+
+    expectUnsorted(out);
+    expect(out.ids).toEqual(down(160, 151));
+  });
+
+  test.each([
+    [{ subject: 'invoice' }, down(129, 102, 3)],
+    [{ from: 'bob@corp.com' }, down(145, 100, 5)],
+    [{ unreadOnly: true }, null],
+    [{ receivedAfter: day(120) }, down(129, 120)],
+  ])('to with %j: in date order and marked', async (extra, expected) => {
+    const args = { to: 'empresio', count: expected ? 10 : 3, ...extra };
+    const out = await run(args, M365);
+
+    expectUnsorted(out);
+    if (expected) expect(out.ids).toEqual(expected);
+  });
+
+  test('every match fits: newest first, and nothing more is claimed', async () => {
+    const { ids, text, result, meta } = await run(
+      { to: 'empresio', receivedAfter: day(150), count: 25 },
+      M365
+    );
+
+    expect(ids).toEqual(down(160, 150));
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.unsorted).toBe(true);
+    expect(text).not.toContain('may not be the newest');
+  });
+
+  test('a read of several short pages is put in order as a whole', async () => {
+    // Two matches to a page: the client follows the links itself.
+    const inner = makeGraph(BOX, M365);
+    callGraphAPIPaginated.mockImplementation(async (t, m, e, p, max) => {
+      const value = [];
+      let page = await inner(t, m, e, { ...p, $top: 2 }, 2);
+      value.push(...page.value);
+      while (page['@odata.nextLink'] && value.length < max) {
+        page = await inner(t, m, page['@odata.nextLink'], {}, 2);
+        value.push(...page.value);
+      }
+      return { ...page, value };
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'empresio',
+      count: 10,
+    });
+    const text = result.content[0].text;
+    const ids = [...text.matchAll(/ID: `?(d\d+)/g)].map((x) => x[1]);
+
+    expect(ids).toEqual(down(109, 100));
+    expect(text).toContain(footer(RAISE));
+  });
+
+  test('to + query, matched locally: ordered over every page read, not page by page', async () => {
+    // Bob is every fifth message, so ten to a page of 50 and all 13 need two.
+    const out = await run({ to: 'empresio', query: 'bob', count: 12 }, M365);
+
+    expectUnsorted(out);
+    expect(out.meta.finalStrategy).toBe('combined-search');
+    expect(out.ids).toEqual(down(160, 105, 5));
+  });
+
+  test('to + query stopped at the read cap: order and marker kept, no "raise `count`"', async () => {
+    const out = await run({ to: 'me@live.com', query: 'bob', count: 50 }, M365);
+
+    expectUnsorted(out, '');
+  });
+
+  test('to + query, nothing found in what was read: not called "newest first"', async () => {
+    const { text, result } = await run(
+      { to: 'me@live.com', query: 'zzqq', count: 10 },
+      M365
+    );
+
+    expect(result._meta.returned).toBe(0);
+    expect(text).not.toContain('newest first');
+    expect(text).not.toContain('refused to sort');
+    expect(text).toContain(
+      'in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — set `receivedAfter` and `receivedBefore` around the dates you expect'
+    );
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('the single-term `to` step: the same order, marker and footer', async () => {
+    // The combined filter is refused, so `to` alone is sent.
+    const out = await run(
+      { to: 'empresio', subject: 'invoice', count: 3 },
+      {
+        ...M365,
+        fail: (n) => (n === 0 ? graphError(400, 'InefficientFilter') : null),
+      }
+    );
+
+    expectUnsorted({ ...out, meta: { ...out.meta } });
+    expect(out.meta.finalStrategy).toBe('single-term-to');
+    expect(out.calls.filter(isLambda)).toHaveLength(2);
+  });
+
+  test('a translated searchExpression: the same', async () => {
+    const out = await run({ searchExpression: 'to:empresio', count: 10 }, M365);
+
+    expectUnsorted(out);
+    expect(out.meta.finalStrategy).toBe('raw-kql-translated');
+    expect(out.ids).toEqual(down(109, 100));
+  });
+
+  test('unsorted rows merged with a sorted scan: the gap between them is not skipped', async () => {
+    // Both `to` requests stop after their first 20 rows (days 100–119); the
+    // scan of the window's newest 500 then finds days 141–160.
+    const out = await run(
+      { to: 'empresio', receivedBefore: day(640), count: 30 },
+      {
+        ...M365,
+        failPage: (_n, p) =>
+          isLambda(p)
+            ? { page: 1, size: 20, error: graphError(500, 'X') }
+            : null,
+      }
+    );
+
+    expect(out.meta.finalStrategy).toBe('client-side-to');
+    expect(out.ids).toEqual([...down(160, 141), ...down(119, 110)]);
+    expectUnsorted(out);
+  });
+
+  test('control: unsorted rows that the merge drops leave the sorted result unmarked', async () => {
+    // The scan alone fills `count` with newer matches.
+    const { ids, meta, text } = await run(
+      { to: 'me@live.com', count: 30 },
+      {
+        ...M365,
+        failPage: (_n, p) =>
+          isLambda(p)
+            ? { page: 1, size: 20, error: graphError(500, 'X') }
+            : null,
+      }
+    );
+
+    expect(ids).toEqual(down(2999, 2970));
+    expect(meta.unsorted).toBeUndefined();
+    expect(text).toContain(OLD_FOOTER);
+  });
+
+  test('control: a refused sort is still reported as one', async () => {
+    const { meta, text } = await run(
+      { subject: 'invoice', count: 10 },
+      { noSort: true }
+    );
+
+    expect(meta.sortRefused).toBe(true);
+    expect(meta.unsorted).toBe(true);
+    expect(text).toContain('Graph refused to sort this search');
+  });
+
+  test('control: a personal account’s local scan is sorted, so it is not marked', async () => {
+    const { meta, text } = await run({ to: 'me@live.com', count: 10 });
+
+    expect(meta.finalStrategy).toBe('client-side-to');
+    expect(meta.unsorted).toBeUndefined();
+    expect(text).toContain(OLD_FOOTER);
+  });
+});
+
 describe('the oldest page is read only when it can add something', () => {
   test('not when the newest page already fills count', async () => {
     // `from` answers before the recipient scan; Bob's newest ten all pass.

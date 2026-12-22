@@ -25,8 +25,8 @@ const { safeAttachmentFilename } = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const {
   writeClaimedFile,
-  ensureOutputDir,
   writeExplicitFile,
+  writeInDir,
   confineOutputDir,
   confineOutputTarget,
   fileExistsError,
@@ -178,14 +178,15 @@ async function handleExportEmail(args) {
         }
       ));
     } else {
-      ensureOutputDir(targetDir);
-      finalPath = writeClaimedFile(
-        targetDir,
-        defaultBase,
-        extension,
-        claimedPaths,
-        content,
-        'utf8'
+      finalPath = writeInDir(targetDir, () =>
+        writeClaimedFile(
+          targetDir,
+          defaultBase,
+          extension,
+          claimedPaths,
+          content,
+          'utf8'
+        )
       );
     }
 
@@ -400,14 +401,15 @@ async function handleBatchExportEmails(args) {
 
       const csvContent = formatEmailsAsCSV(emails);
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      ensureOutputDir(outputDir);
-      const csvPath = writeClaimedFile(
-        outputDir,
-        `batch_export_${timestamp}`,
-        'csv',
-        null,
-        csvContent,
-        'utf8'
+      const csvPath = writeInDir(outputDir, () =>
+        writeClaimedFile(
+          outputDir,
+          `batch_export_${timestamp}`,
+          'csv',
+          null,
+          csvContent,
+          'utf8'
+        )
       );
       const totalBytes = Buffer.byteLength(csvContent, 'utf8');
 
@@ -854,14 +856,15 @@ async function exportSingleForBatch(
     );
 
     const base = `${timestamp}_${safeSubject}`;
-    ensureOutputDir(outputDir);
-    const filePath = writeClaimedFile(
-      outputDir,
-      base,
-      extension,
-      claimedPaths,
-      content,
-      'utf8'
+    const filePath = writeInDir(outputDir, () =>
+      writeClaimedFile(
+        outputDir,
+        base,
+        extension,
+        claimedPaths,
+        content,
+        'utf8'
+      )
     );
 
     // Handle attachments if requested

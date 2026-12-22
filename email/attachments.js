@@ -12,7 +12,7 @@ const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
-  ensureOutputDir,
+  writeInDir,
   confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
@@ -191,21 +191,19 @@ async function handleDownloadAttachment(args) {
         return toolError('Error: No content found in attachment');
       }
 
-      // Auto-create the target directory.
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
-      ensureOutputDir(outputDir);
-
-      // Decode base64 and save to file
       const buffer = Buffer.from(contentBytes, 'base64');
       const safeName = safeAttachmentFilename(filename);
       const ext = path.extname(safeName);
-      const outputPath = writeClaimedFile(
-        outputDir,
-        safeName.slice(0, safeName.length - ext.length),
-        ext.slice(1),
-        null,
-        buffer
+      const outputPath = writeInDir(outputDir, () =>
+        writeClaimedFile(
+          outputDir,
+          safeName.slice(0, safeName.length - ext.length),
+          ext.slice(1),
+          null,
+          buffer
+        )
       );
 
       const sizeKB = (buffer.length / 1024).toFixed(1);

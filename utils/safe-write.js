@@ -312,29 +312,81 @@ function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
 }
 
 /**
- * Create `dir` and any missing parents with mode 0700. Directories that
- * already exist keep their mode. Call it just before writing, not earlier, so
- * a call that fails leaves no empty folder behind (#451).
+ * Create `dir` and any missing parents with mode 0700, outermost first.
+ * Directories that already exist keep their mode. If one can't be made, those
+ * this call made are removed again. Call it just before writing, not earlier,
+ * so a call that fails leaves no empty folder behind (#451): use writeInDir,
+ * or pass the returned list to removeCreatedDirs when nothing was written.
  * @param {string} dir
+ * @returns {string[]} The directories this call created, outermost first
  * @throws {OutputPathError} When a file is in the way
  */
 function ensureOutputDir(dir) {
   const target = path.resolve(dir);
-  let first;
+  const missing = [];
+  let current = target;
+  while (!fs.existsSync(current) && path.dirname(current) !== current) {
+    missing.unshift(current);
+    current = path.dirname(current);
+  }
+  if (!fs.statSync(current).isDirectory()) throw notAFolderError(target);
+
+  const created = [];
   try {
-    first = fs.mkdirSync(target, { recursive: true, mode: DIR_MODE });
+    for (const folder of missing) {
+      if (makeDir(folder)) created.push(folder);
+    }
   } catch (error) {
+    removeCreatedDirs(created);
     if (error.code !== 'EEXIST' && error.code !== 'ENOTDIR') throw error;
     throw notAFolderError(target);
   }
-  if (!first) return; // Nothing was created
-  const below = segmentsBelow(first, target) || [];
-  let current = first;
-  forceMode(() => fs.chmodSync(current, DIR_MODE));
-  for (const segment of below) {
-    current = path.join(current, segment);
-    const created = current;
-    forceMode(() => fs.chmodSync(created, DIR_MODE));
+  return created;
+}
+
+/**
+ * Create one directory with mode 0700.
+ * @param {string} folder
+ * @returns {boolean} False when another process made it in the meantime, so
+ *   it isn't ours to remove
+ */
+function makeDir(folder) {
+  try {
+    fs.mkdirSync(folder, { mode: DIR_MODE });
+  } catch (error) {
+    const stat = fs.statSync(folder, { throwIfNoEntry: false });
+    if (error.code === 'EEXIST' && stat?.isDirectory()) return false;
+    throw error;
+  }
+  forceMode(() => fs.chmodSync(folder, DIR_MODE));
+  return true;
+}
+
+/**
+ * Remove the directories one call created, innermost first. One that has
+ * anything in it stays, and so do those above it.
+ * @param {string[]} created - ensureOutputDir's result
+ */
+function removeCreatedDirs(created) {
+  for (const folder of [...created].reverse()) removeIfEmpty(folder);
+}
+
+/**
+ * Run `write` with `dir` in place, creating it if need be. If `write` throws,
+ * the directories created for it are removed again (#451). Synchronous, so
+ * messages of a batch written at the same time can't get in between.
+ * @template T
+ * @param {string} dir
+ * @param {() => T} write
+ * @returns {T}
+ */
+function writeInDir(dir, write) {
+  const created = ensureOutputDir(dir);
+  try {
+    return write();
+  } catch (error) {
+    removeCreatedDirs(created);
+    throw error;
   }
 }
 
@@ -526,9 +578,8 @@ function writeExplicitFile(
   { overwrite = false, encoding, displayPath = filePath, base } = {}
 ) {
   const dir = path.dirname(filePath);
-  ensureOutputDir(dir);
   try {
-    writeNewFile(filePath, data, encoding);
+    writeInDir(dir, () => writeNewFile(filePath, data, encoding));
     return { path: filePath, replaced: false };
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
@@ -575,6 +626,8 @@ module.exports = {
   FILE_MODE,
   DIR_MODE,
   ensureOutputDir,
+  removeCreatedDirs,
+  writeInDir,
   writeClaimedFile,
   makeClaimedDir,
   removeIfEmpty,

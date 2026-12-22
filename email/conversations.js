@@ -18,8 +18,10 @@ const { saveAttachments } = require('./export');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
+  writeInDir,
   ensureOutputDir,
   makeClaimedDir,
+  removeCreatedDirs,
   removeIfEmpty,
   confineOutputDir,
   OutputPathError,
@@ -495,6 +497,7 @@ const messageFailureOptions = (sharedMailbox) => ({
  */
 async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
   const result = { folder: null, files: [], bytes: 0, failed: [] };
+  const created = []; // Folders made on the way to the export's own
   const shouldStop = createStopRule();
   let tried = 0;
   let stopped = false;
@@ -509,7 +512,7 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
         20
       );
       if (!result.folder) {
-        ensureOutputDir(dir);
+        created.push(...ensureOutputDir(dir));
         result.folder = makeClaimedDir(dir, folderBase);
       }
       result.files.push(
@@ -529,7 +532,10 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
       stopped = shouldStop(cause);
     }
   }
-  if (result.folder && result.files.length === 0) removeIfEmpty(result.folder);
+  if (result.files.length === 0) {
+    if (result.folder) removeIfEmpty(result.folder);
+    removeCreatedDirs(created);
+  }
   return { ...result, notTried: messages.slice(tried).map((m) => m.id) };
 }
 
@@ -823,10 +829,10 @@ async function handleExportConversation(args) {
     // Every file is written exclusively (never overwrites, never follows a
     // symlink); a name already taken gets a -1, -2, … suffix. The folder is
     // created only now that there is something to write (#451).
-    const writeExport = (dir, base, extension, content) => {
-      ensureOutputDir(dir);
-      return writeClaimedFile(dir, base, extension, null, content, 'utf8');
-    };
+    const writeExport = (dir, base, extension, content) =>
+      writeInDir(dir, () =>
+        writeClaimedFile(dir, base, extension, null, content, 'utf8')
+      );
 
     const exportedFiles = [];
     const exportStats = { messages: messages.length, bytes: 0 };

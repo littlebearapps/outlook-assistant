@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the call names; every `draft action=update` as that mailbox sets it back. Graph
   stores the primary address there, so a mailbox named by an alias is
   matched by looking the draft up through the stored address.
+
+### Changed
+
 - `draft action=create` with `checkRecipients` saves nothing when the check
-  fails outright, and its dry run says so.
+  fails with an error, in your own mailbox too, and its dry run says so.
 
 ## [3.14.4] - 2026-12-22
 

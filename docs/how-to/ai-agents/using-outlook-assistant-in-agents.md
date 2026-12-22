@@ -33,6 +33,7 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Out-of-office / working hours | `mailbox-settings` | `action` |
 | Read a shared mailbox or list its folders | `access-shared-mailbox` | `sharedMailbox`, `folder`/`folderId`, `listFolders` |
 | Search, read, export or organise shared mail | `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category`, `folders` | `sharedMailbox` (alias `email`; opt-in via `OUTLOOK_SHARED_MAILBOX`) |
+| Send or draft as a shared mailbox | `send-email`, `draft` | `sharedMailbox` (no alias; opt-in via `OUTLOOK_SHARED_MAILBOX=send`) |
 | Find meeting rooms | `find-meeting-rooms` | `building`, `capacity` |
 | Auth status/connect | `auth` | `action` |
 
@@ -124,7 +125,7 @@ Common error patterns:
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
 | `Rule refused` or `Rule update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules`) | A `forwardTo`/`redirectTo` address isn't on the allowlist, so the whole rule was refused | Inform the user; remove the blocked address only if they ask |
 | `Event refused` / `Event update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee …` | An attendee isn't on the allowlist, so nothing was created or changed | Inform the user; remove the attendee only if they ask |
-| `Draft not sent: …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
+| `Draft not sent: …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted. Or, for a shared draft, its From isn't the mailbox the call names | Read which one the message gives and inform the user; don't strip or swap recipients unless they ask. For a From mismatch, follow the `Next step` |
 | `dryRun is not supported for …; nothing was changed.` | `dryRun: true` on a call that can't preview | Nothing ran. Confirm the change with the user, then call without `dryRun` |
 | `File already exists: …` or `Refusing to write to …` (`export`, `attachments`) | The file exists and `overwrite` wasn't passed, or the path is relative or outside the allowed folders (temp, `~/Downloads`, `~/Documents`, `OUTLOOK_EXPORT_DIR`) | Nothing was written. Pick a new name or allowed folder; pass `overwrite: true` only if the user asked to replace that file |
 | `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
@@ -201,7 +202,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 - Use `searchExpression` (formerly `kqlQuery`) for boolean searches (`AND`/`OR`/`NOT`, `received>=…`), standard params for simple filters — since v3.14.2 KQL works on personal accounts too; structured filters match substrings and cover every folder
 - After any search, check `_meta.searchMetadata`: `finalStrategy` names the rung that answered, and `droppedFilters` lists any filter that could not be honoured. Treat a non-empty `droppedFilters` as "these results are broader than I asked for" and narrow again rather than acting on them
 - Batch operations (`ids`, `messageIds`, `emailIds`) reduce API calls
-- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. Sending and drafting always use the signed-in user's own mailbox
+- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. `send-email` and `draft` take `sharedMailbox` only with `OUTLOOK_SHARED_MAILBOX=send`; without the argument they use the signed-in user's own mailbox
 
 ## Related
 

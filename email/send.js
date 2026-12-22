@@ -216,7 +216,7 @@ async function handleSendEmail(args) {
         if (tipsResult.isError) {
           refusalNote =
             '\n\nNote: a real send would be refused because the recipient check failed (see above).';
-          // A shared mailbox's 403 is final, and its guidance above says so.
+          // The tips text above has its own next step; a shared 403 is final.
           if (!sharedMailbox) {
             refusalNote +=
               ' Retry the check, or call send-email without checkRecipients to send without it.';

@@ -4106,6 +4106,75 @@ describe('both ends of a narrowed search (#435)', () => {
     expect(text).toContain('There may be more emails');
     expect(text).not.toContain(OLD_FOOTER);
   });
+
+  test('a subject-only `query` page holding every subject match is still partial', async () => {
+    // Mail to empresio is older than the newest 500, so the scan misses it.
+    // Eleven subjects say "invoice", so the newest and oldest ten overlap,
+    // but d50 says it only in its body, which that step never reads.
+    const subjects = [10, 20, 30, 40, 200, 250, 300, 350, 400, 450, 500];
+    const box = Array.from({ length: 600 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: subjects.includes(i) ? 'Invoice' : 'Note',
+        to: [10, 20, 30, 50].includes(i) ? 'x@empresio.com' : 'me@live.com',
+        att: subjects.includes(i) || i === 50,
+      })
+    );
+    box[50].body = 'please see invoice attached';
+    const { ids, text, meta, result } = await run(
+      { to: 'empresio', query: 'invoice', hasAttachments: true, count: 10 },
+      {},
+      box
+    );
+
+    expect(ids).toEqual(['d30', 'd20', 'd10']);
+    expect(meta.finalStrategy).toBe('single-term-query');
+    expect(text).toContain('Partial coverage');
+    expect(meta.partialCoverage).toBe(true);
+    expect(result._meta.hasMore).toBe(true);
+  });
+});
+
+describe('a complete scan settles what a narrowed page left open (#435)', () => {
+  const SEE_BELOW = 'part of the mailbox (see below)';
+  const box = Array.from({ length: 300 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: 'Report',
+      from: 'bob@corp.com',
+      to: i % 2 ? 'x@empresio.com' : 'me@live.com',
+    })
+  );
+
+  test.each([
+    [{ to: 'empresio', from: 'bob@corp.com', query: 'zebra' }],
+    [{ from: 'bob@corp.com', query: 'zebra' }],
+    [{ subject: 'report', query: 'zebra' }],
+  ])('%j: no "would not have been seen"', async (args) => {
+    const { text } = await run({ ...args, count: 10 }, {}, box);
+
+    expect(text).toContain('No emails found');
+    expect(text).toMatch(/all 300 messages were checked/);
+    expect(text).not.toContain('would not have been seen');
+    expect(text).not.toContain(SEE_BELOW);
+    // The scan did not read bodies, so nothing is claimed absent.
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('`query` alone keeps it: `$search` read bodies, the scan did not', async () => {
+    // Every body says "zebra" and none is unread; the read stops at 250.
+    const bodies = box.map((m) => ({ ...m, body: 'a zebra' }));
+    const { text } = await run(
+      { query: 'zebra', unreadOnly: true, count: 10 },
+      {},
+      bodies
+    );
+
+    expect(text).toMatch(/all 300 messages were checked/);
+    expect(text).toContain('would not have been seen');
+  });
 });
 
 describe('what a locally narrowed read claims (#486 follow-up)', () => {

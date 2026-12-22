@@ -1264,7 +1264,9 @@ async function runSearchLadder(
               );
               rows = oldest.value || [];
               bothEnds = true;
-              allRead = pagesOverlap(response.value, rows);
+              // Not for `query`: its filter covers subjects only, so every
+              // message it matched is not every match (#435).
+              allRead = term !== 'query' && pagesOverlap(response.value, rows);
             } catch (ascError) {
               if (classifyFailure(ascError) !== 'refusal') throw ascError;
               log.debug('Ascending sort refused, reading the unsorted page');
@@ -1593,11 +1595,16 @@ async function runSearchLadder(
         // the winning filter returned, so say how much that was (#229). Not
         // after a scan that read everything in scope and matched every
         // filter exactly: that settles it. Nor after one that read everything
-        // when the pass was a `to` page: both match `query` against the same
-        // fields, so the scan covered that page and the rest (#435).
+        // when `from`, `to` or `subject` is given: the pass matched `query`
+        // against the same fields, so the scan covered that page and the rest.
+        // `query` alone keeps it: its pass is `$search`, which reads bodies
+        // (#435).
         ...(scanState.narrowedCandidates !== undefined &&
           !scanState.scanExact &&
-          !(scanState.scanComplete && scanState.narrowedUnsorted) && {
+          !(
+            scanState.scanComplete &&
+            (searchTerms.from || searchTerms.to || searchTerms.subject)
+          ) && {
             narrowedCandidates: scanState.narrowedCandidates,
             ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
             ...(scanState.narrowedOldestOnly &&

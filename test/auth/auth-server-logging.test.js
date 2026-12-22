@@ -20,12 +20,46 @@ const SECRET = 'super-secret-client-value';
 const ADDRESS = 'jane.doe@example.com';
 
 /**
- * Answers every HTTPS request from the child with a token response, or an
- * error for a request with no time limit (#428). `code=malformed` gets a 200
- * that isn't JSON, `code=refused` an OAuth error.
+ * Sends every HTTPS request from the child to a local server instead, which
+ * answers by authorisation code: `malformed` gets a 200 that isn't JSON,
+ * `empty` a 200 without tokens, `refused` an OAuth error, `echo` an error that
+ * repeats the secret and the code, `dropped` a reply cut off half way, and
+ * anything else tokens. A request with no time limit gets an error (#428).
  */
 const STUB = `
+const http = require('http');
 const https = require('https');
+const querystring = require('querystring');
+const REPLIES = {
+  malformed: () => [200, 'x{"SECRET'],
+  empty: () => [200, '{}'],
+  refused: () => [400, JSON.stringify({ error: 'invalid_grant', error_description: 'AADSTS70000: code used', extra: 'SECRET' })],
+  echo: (form) => [400, JSON.stringify({ error: 'invalid_client', error_description: 'AADSTS1: ' + form.client_secret + ' for ' + form.code })],
+  untimed: () => [500, '{}'],
+  tokens: () => [200, JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 })],
+};
+const endpoint = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const form = querystring.parse(body);
+  if (form.code === 'dropped') {
+    res.writeHead(200, { 'Content-Length': 100 });
+    res.write('{"access_token":', () => setTimeout(() => res.destroy(), 20));
+    return;
+  }
+  const kind = req.headers['x-timed'] ? form.code.split('-')[0] : 'untimed';
+  const [status, text] = (REPLIES[kind] || REPLIES.tokens)(form);
+  res.writeHead(status);
+  res.end(text);
+});
+endpoint.listen(0, '127.0.0.1');
+https.request = ({ method, headers, signal }, cb) => http.request({
+  host: '127.0.0.1',
+  port: endpoint.address().port,
+  method,
+  headers: signal instanceof AbortSignal ? { ...headers, 'x-timed': '1' } : headers,
+  signal,
+}, cb);
 // SIGUSR2 moves the child's clock on by 11 minutes.
 const now = Date.now;
 let ahead = 0;
@@ -33,27 +67,6 @@ Date.now = () => now() + ahead;
 process.on('SIGUSR2', () => {
   ahead += 11 * 60 * 1000;
   console.log('clock moved');
-});
-https.request = (options, cb) => ({
-  on() { return this; },
-  write(data) {
-    this.malformed = data.includes('code=malformed');
-    this.refused = data.includes('code=refused');
-  },
-  end() {
-    const { malformed, refused } = this;
-    const body = refused
-      ? { error: 'invalid_grant', error_description: 'AADSTS70000: code used', extra: 'SECRET' }
-      : { access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 };
-    cb({
-      statusCode: refused ? 400 : options.signal instanceof AbortSignal ? 200 : 500,
-      on(event, fn) {
-        if (event === 'data') fn(malformed ? 'x{"SECRET' : JSON.stringify(body));
-        if (event === 'end') fn();
-        return this;
-      },
-    });
-  },
 });
 `;
 
@@ -201,6 +214,49 @@ test('a refused exchange reports the OAuth error, not the response body', async 
     /failed with status 400: invalid_grant: AADSTS70000: code used/
   );
   expect(res.body + output).not.toContain('SECRET');
+});
+
+/** Finish a sign-in with this authorisation code. */
+async function callback(code) {
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  return get(`/auth/callback?code=${code}&state=${state}`);
+}
+
+test('a secret or code echoed in the error is masked', async () => {
+  if (!available) return;
+  const res = await callback('echo-1234-auth-code');
+  expect(res.statusCode).toBe(500);
+  await pause(100);
+  expect(output).toMatch(/invalid_client: AADSTS1: \S+ for /);
+  expect(res.body + output).not.toContain(SECRET);
+  expect(res.body + output).not.toContain('echo-1234-auth-code');
+});
+
+test('the same for an error on the callback itself', async () => {
+  if (!available) return;
+  output = '';
+  const res = await get(
+    `/auth/callback?error=server_error&error_description=${encodeURIComponent(`bad ${SECRET}`)}`
+  );
+  await pause(100);
+  expect(res.body).toContain('server_error');
+  expect(res.body + output).not.toContain(SECRET);
+});
+
+test('a reply without tokens is a failure, and nothing is saved', async () => {
+  if (!available) return;
+  const before = fs.readFileSync(tokenPath, 'utf8');
+  const res = await callback('empty');
+  expect(res.statusCode).toBe(500);
+  expect(res.body).not.toContain('Authentication Successful');
+  expect(fs.readFileSync(tokenPath, 'utf8')).toBe(before);
+});
+
+test('a connection dropped mid-reply shows the error page', async () => {
+  if (!available) return;
+  const res = await Promise.race([callback('dropped'), pause(2000)]);
+  expect(res?.statusCode).toBe(500);
 });
 
 test('a sign-in state is refused once it is 10 minutes old (#458)', async () => {

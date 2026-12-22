@@ -106,6 +106,25 @@ describe('device-code', () => {
       expect(isScopeConsentError(error)).toBe(true);
     });
 
+    it.each(['user_code', 'verification_uri', 'device_code', 'expires_in'])(
+      'refuses a reply without %s',
+      async (field) => {
+        const reply = {
+          user_code: 'ABCD-EFGH',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          device_code: 'device_code_123',
+          expires_in: 900,
+        };
+        delete reply[field];
+        mockHttpsResponse(200, reply);
+        const error = await initiateDeviceCodeFlow('id', ['Mail.Read']).catch(
+          (e) => e
+        );
+        expect(error.message).toMatch(/incomplete reply/);
+        expect(util.inspect(error)).not.toContain('device_code_123');
+      }
+    );
+
     it('defaults interval to 5 when not provided', async () => {
       mockHttpsResponse(200, {
         user_code: 'XXXX-YYYY',
@@ -187,6 +206,86 @@ describe('device-code', () => {
       expect(error.message).toMatch(/could not be read \(status 200\)/);
       expect(util.inspect(error)).not.toMatch(/SECRET|access_token/);
     });
+
+    it('rejects a reply without an access token', async () => {
+      mockHttpsResponse(200, { expires_in: 3600 });
+      await expect(
+        pollForToken('test-client', 'dc', 0.001, 30)
+      ).rejects.toThrow(/without an access token/);
+    });
+
+    it('masks the device code in an error that echoes it', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'AADSTS70000: bad code DEVICE-CODE-1',
+      });
+      const error = await pollForToken(
+        'test-client',
+        'DEVICE-CODE-1',
+        0.001,
+        30
+      ).catch((e) => e);
+      expect(error.message).toMatch(/^AADSTS70000: bad code /);
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
+    it.each([
+      ['lower-case', 'a%2fb%7ec'],
+      ['mixed', 'a%2Fb~c'],
+      ['strict', 'a%2Fb%7Ec'],
+    ])('masks a secret in %s URL encoding', async (_name, encoded) => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: `AADSTS70000: bad code ${encoded}!`,
+      });
+      const error = await pollForToken('id', 'a/b~c', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.message).toBe('AADSTS70000: bad code <redacted>!');
+    });
+
+    it('never garbles the error code', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'code grant refused',
+      });
+      const error = await pollForToken('id', 'grant', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.oauth.error).toBe('invalid_grant');
+      expect(error.message).toBe('code <redacted> refused');
+    });
+
+    it('masks an error field that is not a code', async () => {
+      mockHttpsResponse(400, { error: 'bad DEVICE-CODE-1' });
+      const error = await pollForToken('id', 'DEVICE-CODE-1', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
+    it('rejects when the connection drops mid-reply', async () => {
+      const handlers = {};
+      const res = {
+        statusCode: 200,
+        complete: false,
+        on: (event, cb) => (handlers[event] = cb),
+      };
+      https.request.mockImplementationOnce((_url, _opts, cb) => {
+        cb(res);
+        return { on() {}, write() {}, end() {}, destroy() {} };
+      });
+      const reply = pollForToken('test-client', 'dc', 0.001, 30);
+      const check = expect(reply).rejects.toThrow(/connection .* closed/i);
+      while (!handlers.data) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1);
+        });
+      }
+      handlers.data('{"acc');
+      handlers.close?.();
+      await check;
+    }, 1000);
 
     it('increases interval on slow_down', async () => {
       // slow_down, then success

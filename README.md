@@ -586,7 +586,7 @@ Fixed in v3.7.2. Earlier versions sent `client_secret` in token refresh requests
 
 ### "Authentication required."
 
-You're signed out, or the saved token expired and couldn't be refreshed. The error says what to do next: sign in with the `auth` tool with `action=authenticate` (add `force=true` to replace an existing session), then retry the call. `auth action=status` shows the current state.
+You're signed out, or Microsoft refused to renew the saved session. The error says what to do next: sign in with the `auth` tool with `action=authenticate` (add `force=true` to replace an existing session), then retry the call. `auth action=status` shows the current state.
 
 ## Development
 

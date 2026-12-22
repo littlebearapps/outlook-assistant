@@ -18,6 +18,8 @@ process.env.OUTLOOK_CLIENT_ID = 'test-client-id';
 
 const https = require('https');
 const TokenStorage = require('../../auth/token-storage');
+const { tokenStorage: shared } = require('../../auth');
+const { handleCheckAuthStatus } = require('../../auth/tools');
 const { withTokenFileLock, saveSignIn } = require('../../auth/token-file');
 
 const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
@@ -314,6 +316,104 @@ describe('a refresh never overwrites another session', () => {
   });
 });
 
+describe('when the token file cannot be read', () => {
+  /** Reads fail, as for a file another user owns, until `restore`. */
+  function unreadable() {
+    const spy = jest
+      .spyOn(fs.promises, 'readFile')
+      .mockRejectedValue(
+        Object.assign(new Error('permission denied'), { code: 'EACCES' })
+      );
+    return () => spy.mockRestore();
+  }
+
+  test('a refresh leaves it alone: it may hold a newer sign-in', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    await saveSignIn(TOKEN_PATH, session('B'));
+    const restore = unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(sent).toEqual(['refresh-A']);
+    expect(readFile().access_token).toBe('access-B');
+
+    restore();
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+  });
+
+  test('the refresh is saved once it can be read, if nobody signed in', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    const restore = unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+    await storage.getValidAccessToken();
+    expect(readFile().access_token).toBe('access-A');
+    restore();
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(readFile().access_token).toBe('refresh-A>access');
+  });
+
+  test('a refresh that fails does not lose the session in memory', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    writeFile(session('A', { note: 'changed' }));
+    unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+    answer = () => ({ status: 503, body: {} });
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
+    answer = rotated;
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+});
+
+describe('a reply without an access token', () => {
+  test.each([
+    ['nothing', {}],
+    ['only an expiry', { expires_in: 3600 }],
+    ['an empty one', { access_token: '', refresh_token: 'r' }],
+    ['one that is not text', { access_token: { a: 1 }, expires_in: 3600 }],
+  ])('is not saved (%s)', async (_name, body) => {
+    writeFile(expired('A'));
+    const storage = newProcess();
+    answer = () => ({ status: 200, body });
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
+    expect(readFile().refresh_token).toBe('refresh-A');
+    answer = rotated;
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+
+  test('a file it was saved to before is refreshed', async () => {
+    writeFile({ refresh_token: 'refresh-A', expires_at: Date.now() + HOUR });
+    expect(await newProcess().getValidAccessToken()).toBe('refresh-A>access');
+  });
+});
+
+test('an error that echoes what was sent is masked', async () => {
+  writeFile(expired('A', { auth_method: 'browser' }));
+  const storage = newProcess();
+  storage.config.clientSecret = 'My~Secret/Value';
+  answer = (refreshToken) => ({
+    status: 400,
+    body: {
+      error: 'invalid_client',
+      error_description: `AADSTS7000215: got My~Secret/Value, My~Secret%2FValue and ${refreshToken}`,
+    },
+  });
+  await storage.getTokens();
+  const error = await storage.refreshAccessToken().catch((e) => e);
+  expect(error.message).toMatch(/^AADSTS7000215: got /);
+  expect(util.inspect(error)).not.toMatch(/My~Secret|refresh-A/);
+});
+
 describe('when the refreshed session cannot be saved', () => {
   /** Session A expires, and nothing can be written until `restore`. */
   async function refreshWithoutSaving(beforeFailure = () => {}) {
@@ -358,6 +458,19 @@ describe('when the refreshed session cannot be saved', () => {
     expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
   });
 
+  test('auth action=status uses it, not the used refresh token in the file', async () => {
+    writeFile(expired('A'));
+    shared.forgetCachedSession();
+    jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    });
+    expect(await shared.getValidAccessToken()).toBe('refresh-A>access');
+    const { text } = (await handleCheckAuthStatus()).content[0];
+    expect(text).toMatch(/^Authenticated and ready/);
+    expect(sent).toEqual(['refresh-A']);
+    shared.forgetCachedSession();
+  });
+
   test('it is saved at the next call that can', async () => {
     const { storage, restore } = await refreshWithoutSaving();
     restore();
@@ -373,7 +486,9 @@ describe('when the refreshed session cannot be saved', () => {
       status: 503,
       body: { error: 'temporarily_unavailable' },
     });
-    expect(await storage.getValidAccessToken()).toBeNull();
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
     answer = rotated;
     expect(await storage.getValidAccessToken()).toBe(
       'refresh-A>refresh>access'
@@ -415,6 +530,71 @@ describe('when the refreshed session cannot be saved', () => {
     expect(readFile().access_token).toBe('refresh-A>refresh>access');
   });
 
+  describe('a retried save that finishes after a newer refresh', () => {
+    /**
+     * The save of A>1 is retried but waits for the lock. Meanwhile A>1 is
+     * refreshed to A>2, which can't be saved. Then the lock is released.
+     */
+    async function overtakenSave(beforeRelease = () => {}) {
+      const { storage, restore } = await refreshWithoutSaving();
+      restore();
+      storage.tokens.expires_at = Date.now() - 1000;
+      const second = 'refresh-A>refresh>access';
+      const realWrite = fs.writeFileSync;
+      const full = jest
+        .spyOn(fs, 'writeFileSync')
+        .mockImplementation((file, data, ...rest) => {
+          if (String(data).includes(second)) {
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          }
+          return realWrite(file, data, ...rest);
+        });
+      const realOpen = fs.openSync;
+      let skipLock = false;
+      jest.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+        if (file === LOCK_PATH && skipLock) {
+          skipLock = false;
+          throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+        }
+        return realOpen(file, ...rest);
+      });
+      fs.closeSync(realOpen(LOCK_PATH, 'wx'));
+      const retried = storage.getTokens();
+      await new Promise(setImmediate);
+      answer = (refreshToken) => {
+        skipLock = true; // Only for the save that follows this answer
+        return rotated(refreshToken);
+      };
+      expect(await storage.refreshAccessToken()).toBe(second);
+      beforeRelease();
+      fs.rmSync(LOCK_PATH);
+      await retried;
+      return { storage, second, restore: () => full.mockRestore() };
+    }
+
+    test('does not bring the older tokens back', async () => {
+      const { storage, second, restore } = await overtakenSave();
+      expect(readFile().access_token).toBe('refresh-A>access');
+      expect(await storage.getValidAccessToken()).toBe(second);
+      restore();
+      expect(await storage.getValidAccessToken()).toBe(second);
+      expect(readFile().access_token).toBe(second);
+      expect(sent).toEqual(['refresh-A', 'refresh-A>refresh']);
+    });
+
+    test('still gives way to a new sign-in', async () => {
+      const { storage } = await overtakenSave(() => writeFile(session('B')));
+      expect(await storage.getValidAccessToken()).toBe('access-B');
+      expect(readFile().access_token).toBe('access-B');
+    });
+
+    test('still counts a deleted file as signed out', async () => {
+      const { storage } = await overtakenSave(() => fs.rmSync(TOKEN_PATH));
+      expect(await storage.getValidAccessToken()).toBeNull();
+      expect(fs.existsSync(TOKEN_PATH)).toBe(false);
+    });
+  });
+
   test('a later sign-in replaces it', async () => {
     const { storage, restore } = await refreshWithoutSaving();
     restore();
@@ -443,7 +623,7 @@ test('a refresh response that cannot be parsed is never quoted', async () => {
   jest.spyOn(JSON, 'stringify').mockReturnValueOnce('x{"SECRET');
   answer = () => ({ status: 200, body: {} });
   const error = await storage.refreshAccessToken().catch((e) => e);
-  expect(error.message).toMatch(/could not be read/);
+  expect(error.message).toMatch(/its reply was incomplete/);
   expect(util.inspect(error)).not.toContain('SECRET');
 });
 

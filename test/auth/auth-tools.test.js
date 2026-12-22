@@ -1218,11 +1218,13 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
   });
 
   test('status with no client ID guides the AI client', async () => {
-    TokenStorage.mockImplementation(() => ({
+    const auth = require('../../auth');
+    auth.tokenStorage = {
       getValidAccessToken: jest.fn().mockResolvedValue(null),
-    }));
+    };
 
     const text = (await handleCheckAuthStatus()).content[0].text;
+    delete auth.tokenStorage;
 
     expect(text).toMatch(/^Not authenticated/);
     expect(text).toContain('auth action=authenticate clientId=<id>');

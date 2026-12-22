@@ -113,7 +113,7 @@ Common error patterns:
 
 | Error | Cause | Recovery |
 |-------|-------|----------|
-| `Authentication required.` | Not signed in, or the token expired and couldn't be refreshed | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
+| `Authentication required.` | Not signed in, or Microsoft refused to renew the session | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
 | `API call failed with status 403` | Missing permission | Check required Graph API permissions; `auth action=about` lists what was granted |
 | `API call failed with status 404` | Invalid ID | Re-search for the item |
 | `API call failed with status 429` | Graph throttling, still failing after the automatic retries | Wait a minute, then retry with a smaller batch |

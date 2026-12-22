@@ -93,7 +93,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `auth action=status` says "Not authenticated" | No saved tokens, or they can't be refreshed | Run through the [initial setup](connect-outlook-to-claude.md), or re-authenticate with `force: true` |
-| A tool returns "Authentication required." | Signed out, or the token expired and couldn't be refreshed (refresh token revoked or expired; on the browser flow, a changed client secret) | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
+| A tool returns "Authentication required." | Signed out, or Microsoft refused to renew the session (refresh token revoked or expired; on the browser flow, a changed client secret) | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
 | Auth succeeds but API calls fail with 403 | Insufficient permissions | Add missing permissions in [Azure Portal](https://portal.azure.com), then re-authenticate with `force: true` to pick up new scopes. `auth action=about` lists what was granted |
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Set it, restart, and re-authenticate with `force: true` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md) (work/school accounts only) |
 | "AADSTS700082" | Refresh token expired (>90 days inactive) | Re-authenticate with `force: true` |

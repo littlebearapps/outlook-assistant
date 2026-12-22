@@ -258,19 +258,22 @@ describe('token refresh round trip', () => {
       );
     });
 
-    it('returns null rather than throwing at the caller', async () => {
-      await expect(tokenStorage.getValidAccessToken()).resolves.toBeNull();
+    it('says the user is still signed in, not signed out', async () => {
+      await expect(tokenStorage.getValidAccessToken()).rejects.toMatchObject({
+        message: expect.stringMatching(/couldn't be reached \(ENOTFOUND\)/),
+        nextStep: expect.stringMatching(/still signed in/),
+      });
     });
 
     it('does not overwrite the token file, so the refresh token survives', async () => {
       // A transient blip must not cost the user a full re-authentication.
       const before = fs.readFileSync(tokenStorePath, 'utf8');
-      await tokenStorage.getValidAccessToken();
+      await expect(tokenStorage.getValidAccessToken()).rejects.toThrow();
       expect(fs.readFileSync(tokenStorePath, 'utf8')).toBe(before);
     });
 
     it('recovers on a later attempt once the network returns', async () => {
-      await tokenStorage.getValidAccessToken();
+      await expect(tokenStorage.getValidAccessToken()).rejects.toThrow();
 
       delete networkFailures[LOGIN_HOST];
       refreshSucceeds();

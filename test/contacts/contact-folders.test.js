@@ -600,6 +600,22 @@ describe('manage-contact list wording (#412)', () => {
   });
 
   it.each([
+    [50, true],
+    [100, false],
+    [500, false],
+  ])('count: %i, offers a bigger page: %s', async (count, offered) => {
+    graph.callGraphAPI.mockResolvedValue({
+      value: [{ id: 'c1', displayName: 'Ann' }],
+      '@odata.count': 123,
+    });
+
+    const text = textOf(await run({ action: 'list', count }));
+
+    expect(text).toContain('**More available**: pass `skip: 1`');
+    expect(text.includes('raise the page size')).toBe(offered);
+  });
+
+  it.each([
     ['list', () => graph.callGraphAPI],
     ['list-folders', () => graph.callGraphAPIPaginated],
   ])('%s failures use the shared retry next step', async (action, mock) => {

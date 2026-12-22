@@ -142,11 +142,14 @@ function formatContact(contact, verbosity = 'standard') {
   return lines.join('\n');
 }
 
+/** The highest `count` (page size) of a listing. */
+const MAX_LIST_COUNT = 100;
+
 /**
  * List contacts handler
  */
 async function handleListContacts(args) {
-  const count = Math.min(args.count || 50, 100);
+  const count = Math.min(args.count || 50, MAX_LIST_COUNT);
   const verbosity = args.outputVerbosity || 'standard';
   // null = default contacts folder; an empty string means not given. An
   // empty or blank folderName is refused (resolveContactFolderName).
@@ -258,8 +261,12 @@ async function handleListContacts(args) {
       hasMore ||
       (totalAvailable && contacts.length + skip < totalAvailable)
     ) {
+      const raise =
+        count < MAX_LIST_COUNT
+          ? ` (or \`count\` to raise the page size up to ${MAX_LIST_COUNT})`
+          : '';
       output.push(
-        `**More available**: pass \`skip: ${skip + contacts.length}\` to fetch the next page (or \`count\` to raise the page size up to 100).`
+        `**More available**: pass \`skip: ${skip + contacts.length}\` to fetch the next page${raise}.`
       );
     }
     if (contacts.length === 0) {
@@ -341,6 +348,9 @@ async function handleListContactFolders() {
     });
   }
 }
+
+/** The highest `count` of a search. */
+const MAX_SEARCH_COUNT = 50;
 
 /** Most contacts a local search reads (`scanContacts`). */
 const CONTACT_SCAN_LIMIT = 2000;
@@ -452,11 +462,15 @@ async function scanContacts(accessToken, query, fields) {
 }
 
 /** The "Found" lines of a filtered search, which found something. */
-function describeFiltered({ matches, hasMore }, query) {
+function describeFiltered({ matches, hasMore }, query, count) {
   const shown = matches.length;
+  const advice =
+    count < MAX_SEARCH_COUNT
+      ? `Raise \`count\` (up to ${MAX_SEARCH_COUNT}) or use`
+      : 'Use';
   const lines = [
     hasMore
-      ? `**Found**: more than ${shown} (showing the first ${shown}). Raise \`count\` (up to 50) or use a more specific \`query\` to see the others.`
+      ? `**Found**: more than ${shown} (showing the first ${shown}). ${advice} a more specific \`query\` to see the others.`
       : `**Found**: ${shown}`,
   ];
   if (!FULL_ADDRESS.test(query)) {
@@ -495,7 +509,7 @@ function describeScan({ matches, scanned, truncated }, shown) {
  */
 async function handleSearchContacts(args) {
   const query = searchText(args.query);
-  const count = Math.min(args.count || 25, 50);
+  const count = Math.min(args.count || 25, MAX_SEARCH_COUNT);
   const verbosity = args.outputVerbosity || 'standard';
 
   if (!query) {
@@ -518,7 +532,7 @@ async function handleSearchContacts(args) {
     output.push(
       ...(scan
         ? describeScan(scan, contacts.length)
-        : describeFiltered(filtered, query))
+        : describeFiltered(filtered, query, count))
     );
     output.push('');
 

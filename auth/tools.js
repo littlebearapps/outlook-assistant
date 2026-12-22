@@ -109,7 +109,7 @@ function applyClientIdArg(clientId) {
             text: [
               `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored.`,
               '',
-              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate\` again. Nothing was saved.`,
+              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`. Nothing was saved.`,
             ].join('\n'),
           },
         ],
@@ -372,10 +372,9 @@ async function handleAbout() {
  * The answer to `authenticate` without `force` when a session already works,
  * or null when a sign-in is needed: nobody is signed in, or Microsoft Graph
  * rejects the token. Other Graph failures don't mean signed out.
- * @param {string} [prefix] - Optional leading line (e.g. "client ID saved")
  * @returns {Promise<object|null>}
  */
-async function alreadySignedIn(prefix) {
+async function alreadySignedIn() {
   let who = '';
   try {
     who = ` as ${await readMailboxIdentity()}`;
@@ -384,10 +383,8 @@ async function alreadySignedIn(prefix) {
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
   }
-  const text = `Already signed in${who}, so no new sign-in was started. To switch accounts, pick up new permissions or replace a session that isn't working, call \`auth action=authenticate force=true\`.`;
-  return {
-    content: [{ type: 'text', text: prefix ? `${prefix}\n\n${text}` : text }],
-  };
+  const text = `Already signed in${who}, so no new sign-in was started. To switch accounts, use a changed client ID, pick up new permissions or replace a session that isn't working, call \`auth action=authenticate force=true\`.`;
+  return { content: [{ type: 'text', text }] };
 }
 
 /**
@@ -414,19 +411,16 @@ async function handleAuthenticate(args) {
   // save, then carry on with the normal flow.
   // null / blank counts as not supplied: some clients send empty optionals.
   let savedPrefix;
-  let newClientId = false;
   const suppliedClientId = args?.clientId;
   if (
     suppliedClientId !== undefined &&
     suppliedClientId !== null &&
     String(suppliedClientId).trim() !== ''
   ) {
-    const previousId = config.AUTH_CONFIG.clientId;
     const result = applyClientIdArg(suppliedClientId);
     if (result.error) {
       return result.error;
     }
-    newClientId = previousId.toLowerCase() !== result.saved.toLowerCase();
     savedPrefix = `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
   }
 
@@ -436,9 +430,10 @@ async function handleAuthenticate(args) {
     forgetSharedSession();
     pendingDeviceCode = null;
     saveDeviceCodeState(null);
-  } else if (!newClientId) {
-    // A session belongs to the client ID it was made with.
-    const response = await alreadySignedIn(savedPrefix);
+  } else if (!savedPrefix) {
+    // Supplying a client ID asks for a sign-in with it. Whether the session
+    // was made with that ID isn't recorded, so don't guess.
+    const response = await alreadySignedIn();
     if (response) return response;
   }
 
@@ -642,7 +637,7 @@ function buildDeviceCodeErrorResponse(error) {
     code === 'ETIMEDOUT' ||
     code === 'ECONNREFUSED' ||
     code === 'ECONNRESET' ||
-    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|Failed to parse response/i.test(
+    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|could not be read/i.test(
       msg
     )
   ) {

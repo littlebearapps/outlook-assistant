@@ -1130,6 +1130,8 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
       expect(text).toContain(envName);
       expect(text).toMatch(/takes precedence/);
       expect(text).toMatch(/change or remove/);
+      // The old session may still work, so a plain call would keep it (#430).
+      expect(text).toContain('auth action=authenticate force=true');
       expect(text).not.toContain(OTHER_GUID);
       expect(fs.existsSync(CONFIG_PATH)).toBe(false);
       expect(initiateDeviceCodeFlow).not.toHaveBeenCalled();

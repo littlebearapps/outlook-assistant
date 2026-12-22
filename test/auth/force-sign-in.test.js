@@ -159,6 +159,26 @@ describe('without force', () => {
     });
     expect(text).toContain('NEWCODE');
   });
+
+  test('so does the same client ID again, if the first code went unused', async () => {
+    signedIn();
+    delete process.env.OUTLOOK_CLIENT_ID;
+    const args = {
+      action: 'authenticate',
+      clientId: '99999999-2222-3333-4444-555555555555',
+    };
+    await auth(args);
+    initiateDeviceCodeFlow.mockClear();
+    const { text } = await auth(args);
+    expect(text).toContain('NEWCODE');
+    expect(initiateDeviceCodeFlow).toHaveBeenCalledTimes(1);
+  });
+
+  test('"Already signed in" covers a client ID changed in the environment', async () => {
+    signedIn();
+    const { text } = await auth({ action: 'authenticate' });
+    expect(text).toMatch(/changed client ID/);
+  });
 });
 
 describe('with force', () => {

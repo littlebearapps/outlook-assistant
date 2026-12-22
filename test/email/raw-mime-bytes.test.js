@@ -46,6 +46,7 @@ const originalTestMode = config.USE_TEST_MODE;
 let outputDir;
 let raw;
 let rawStatus;
+let rawHeaders;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -55,6 +56,7 @@ beforeEach(() => {
   outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-raw-bytes-'));
   raw = LATIN1;
   rawStatus = 200;
+  rawHeaders = {};
   https.request.mockImplementation((url, _options, callback) => {
     const req = new EventEmitter();
     req.write = jest.fn();
@@ -65,7 +67,7 @@ beforeEach(() => {
         const isList = String(url).includes('conversationId');
         const res = new EventEmitter();
         res.statusCode = isRaw ? rawStatus : 200;
-        res.headers = {};
+        res.headers = isRaw ? rawHeaders : {};
         callback(res);
         const body = isRaw
           ? raw
@@ -262,4 +264,54 @@ describe('decodeMime', () => {
       );
     }
   );
+});
+
+describe('a refused raw download keeps what Graph said about it (#491)', () => {
+  const RUNS = [
+    [
+      'message',
+      () => handleExportEmail({ id: 'm1', format: 'eml', outputDir }),
+    ],
+    [
+      'messages',
+      () =>
+        handleBatchExportEmails({ emailIds: ['m1'], format: 'eml', outputDir }),
+    ],
+    ...['eml', 'mbox'].map((format) => [
+      `conversation ${format}`,
+      () =>
+        handleExportConversation({ conversationId: 'c1', format, outputDir }),
+    ]),
+    ['read-email mime', () => handleGetMimeContent({ id: 'm1' })],
+  ];
+  const refuse = (status, code, headers = {}) => {
+    rawStatus = status;
+    rawHeaders = headers;
+    raw = Buffer.from(
+      JSON.stringify({ error: { code, message: 'SECRET RESPONSE BODY' } })
+    );
+  };
+
+  test.each(RUNS)(
+    '%s: a long throttle gives the real wait',
+    async (_l, run) => {
+      refuse(429, 'TooManyRequests', { 'retry-after': '600' });
+      const result = await run();
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('429 TooManyRequests');
+      expect(result.content[0].text).toContain('600 seconds');
+      expect(result.content[0].text).not.toContain('wait a minute');
+      expect(result.content[0].text).not.toContain('SECRET');
+    }
+  );
+
+  test.each(RUNS)("%s: Graph's code is shown", async (_l, run) => {
+    refuse(404, 'ErrorItemNotFound');
+    const result = await run();
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('404 ErrorItemNotFound');
+    expect(result.content[0].text).not.toContain('SECRET');
+  });
 });

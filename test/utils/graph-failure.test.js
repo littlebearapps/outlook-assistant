@@ -568,3 +568,26 @@ describe('sharedSendError', () => {
     ).toBeNull();
   });
 });
+
+describe('a disk error and a network error with the same code (#491)', () => {
+  const { graphFailureError } = require('../../utils/graph-failure');
+  const uncertainNextStep = 'Check Sent Items before retrying.';
+  const textFor = (error) =>
+    graphFailureError(error, 'Failed', { uncertainNextStep }).content[0].text;
+
+  it('a disk error is about the disk', () => {
+    const error = Object.assign(new Error('EIO: i/o error, write'), {
+      code: 'EIO',
+      syscall: 'write',
+    });
+    expect(textFor(error)).toContain('The disk reported an error');
+  });
+
+  it('a request that failed on the network may still have gone through', () => {
+    const error = Object.assign(
+      new Error('Network error during API call: write EIO'),
+      { code: 'EIO' }
+    );
+    expect(textFor(error)).toContain(uncertainNextStep);
+  });
+});

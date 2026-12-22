@@ -492,6 +492,43 @@ async function requestWithRetry(request) {
 }
 
 /**
+ * The error for a response outside 2xx. Callers classify failures by its
+ * `status`, `graphCode`, `retryAfter` and `afterServerError`, never by the
+ * message text, which quotes the response.
+ * @param {{status: number, headers?: object, text: string, afterServerError?: boolean}} response
+ * @param {string} what - Start of the message, e.g. "API call failed"
+ * @returns {Error} 'UNAUTHORIZED' for a 401 (token expired or invalid)
+ */
+function httpFailure(response, what) {
+  const { status } = response;
+  const failure = new Error(
+    status === 401
+      ? 'UNAUTHORIZED'
+      : // Truncated to avoid leaking sensitive data in error messages
+        `${what} with status ${status}: ${response.text.substring(0, 200)}`
+  );
+  failure.status = status;
+  if (response.afterServerError) failure.afterServerError = true;
+  if (status === 401) return failure;
+
+  // The wait Graph asked for when it was too long to retry (#419): a
+  // number, never header text.
+  const retryAfter = parseRetryAfterSeconds(response.headers || {});
+  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
+  try {
+    // Tool errors show the code (failureLabel), so only a plain code
+    // shape is kept: anything else is body text by another name (#408).
+    const code = JSON.parse(response.text)?.error?.code;
+    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
+      failure.graphCode = code;
+    }
+  } catch {
+    // Not Graph's JSON error shape: the status is all there is.
+  }
+  return failure;
+}
+
+/**
  * Makes a request to the Microsoft Graph API
  * In test mode (USE_TEST_MODE=true), routes to mock data instead of the real API.
  * Throttled/transient responses are retried (see requestWithRetry); each
@@ -576,35 +613,7 @@ async function callGraphAPI(
       });
     }
   }
-  if (response.status === 401) {
-    // Token expired or invalid
-    throw Object.assign(new Error('UNAUTHORIZED'), {
-      status: 401,
-      ...(response.afterServerError && { afterServerError: true }),
-    });
-  }
-  // Truncate response to avoid leaking sensitive data in error messages
-  const failure = new Error(
-    `API call failed with status ${response.status}: ${response.text.substring(0, 200)}`
-  );
-  // Callers classify failures by these, not by the message text.
-  failure.status = response.status;
-  if (response.afterServerError) failure.afterServerError = true;
-  // The wait Graph asked for when it was too long to retry (#419): a
-  // number, never header text.
-  const retryAfter = parseRetryAfterSeconds(response.headers || {});
-  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
-  try {
-    // Tool errors show the code (failureLabel), so only a plain code
-    // shape is kept: anything else is body text by another name (#408).
-    const code = JSON.parse(response.text)?.error?.code;
-    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
-      failure.graphCode = code;
-    }
-  } catch {
-    // Not Graph's JSON error shape: the status is all there is.
-  }
-  throw failure;
+  throw httpFailure(response, 'API call failed');
 }
 
 /**
@@ -804,12 +813,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   if (response.status >= 200 && response.status < 300) {
     return response.bytes;
   }
-  if (response.status === 401) {
-    throw new Error('UNAUTHORIZED');
-  }
-  throw new Error(
-    `MIME export failed with status ${response.status}: ${response.text.substring(0, 200)}`
-  );
+  throw httpFailure(response, 'MIME export failed');
 }
 
 module.exports = {

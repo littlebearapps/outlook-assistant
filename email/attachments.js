@@ -62,6 +62,24 @@ function safeAttachmentFilename(name) {
 }
 
 /**
+ * The contents of a file attachment. An empty file is a file like any other
+ * (#491), whether Graph sends its content as '' or leaves it out.
+ * @param {object} att - Attachment from Graph
+ * @returns {Buffer|null} null when Graph sent no content for it
+ */
+function attachmentBytes(att) {
+  if (typeof att.contentBytes === 'string') {
+    return Buffer.from(att.contentBytes, 'base64');
+  }
+  return isFileAttachment(att) && att.size === 0 ? Buffer.alloc(0) : null;
+}
+
+/** Whether an attachment is a file, not a forwarded item or a cloud link. */
+function isFileAttachment(att) {
+  return att['@odata.type'] === '#microsoft.graph.fileAttachment';
+}
+
+/**
  * List attachments for a specific email
  * @param {object} args - Tool arguments
  * @param {string} args.messageId - The ID of the email message
@@ -184,16 +202,15 @@ async function handleDownloadAttachment(args) {
     const contentType = metadata.contentType || 'application/octet-stream';
 
     // For file attachments, the content is base64 encoded in contentBytes
-    if (metadata['@odata.type'] === '#microsoft.graph.fileAttachment') {
-      const contentBytes = metadata.contentBytes;
+    if (isFileAttachment(metadata)) {
+      const buffer = attachmentBytes(metadata);
 
-      if (!contentBytes) {
+      if (!buffer) {
         return toolError('Error: No content found in attachment');
       }
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
-      const buffer = Buffer.from(contentBytes, 'base64');
       const safeName = safeAttachmentFilename(filename);
       const ext = path.extname(safeName);
       const outputPath = writeInDir(outputDir, () =>
@@ -277,7 +294,7 @@ async function handleGetAttachmentContent(args) {
     const sizeKB = (sizeBytes / 1024).toFixed(1);
 
     // For file attachments, return metadata and indicate content is available
-    if (response['@odata.type'] === '#microsoft.graph.fileAttachment') {
+    if (isFileAttachment(response)) {
       // Check if it's a text-based file we can display
       const textTypes = [
         'text/',
@@ -287,10 +304,20 @@ async function handleGetAttachmentContent(args) {
       ];
       const isText = textTypes.some((t) => contentType.startsWith(t));
 
-      if (isText && response.contentBytes) {
-        const content = Buffer.from(response.contentBytes, 'base64').toString(
-          'utf-8'
-        );
+      const bytes = attachmentBytes(response);
+      if (bytes?.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
+            },
+          ],
+        };
+      }
+
+      if (isText && bytes) {
+        const content = bytes.toString('utf-8');
         return {
           content: [
             {
@@ -336,4 +363,6 @@ module.exports = {
   // Shared with email/export.js so exported attachments get the same
   // GHSA-755c-c45g-69rv filename hardening.
   safeAttachmentFilename,
+  attachmentBytes,
+  isFileAttachment,
 };

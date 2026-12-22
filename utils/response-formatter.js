@@ -445,7 +445,8 @@ function formatEmailsAsCSV(emails) {
 /**
  * Formats email headers for legal/forensic use
  * @param {Array} headers - Array of header objects
- * @param {boolean} includeAll - Include all headers (not just important ones)
+ * @param {boolean} includeAll - Every header with its whole value, for a
+ *   file (#491); otherwise the important ones, values cut at 60 characters
  * @returns {string} - Formatted headers section
  */
 function formatEmailHeaders(headers, includeAll = false) {
@@ -480,8 +481,13 @@ function formatEmailHeaders(headers, includeAll = false) {
   output += '| Header | Value |\n|--------|-------|\n';
 
   filteredHeaders.forEach((h) => {
-    const value = truncateText(h.value, 60);
-    output += `| ${h.name} | \`${value}\` |\n`;
+    const value = oneLine(h.value);
+    // A `|` ends the cell even inside a code span, unless it is escaped.
+    const cells = [
+      oneLine(h.name),
+      codeSpan(includeAll ? value : truncateText(value, 60)),
+    ].map((cell) => cell.replace(/\|/g, '\\|'));
+    output += `| ${cells.join(' | ')} |\n`;
   });
 
   return output;

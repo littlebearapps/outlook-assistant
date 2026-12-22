@@ -75,7 +75,12 @@ function formatDateForFilename(isoDate) {
  */
 function sanitizeForFilename(str, maxLength = 50) {
   if (!str) return 'untitled';
-  const cleaned = str.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, '-');
+  const cleaned = str
+    .replace(/[<>:"/\\|?*]/g, '')
+    .replace(/\s+/g, '-')
+    // Last, so a tab or line break between words is a "-" by now (#491).
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f]/g, '');
   return clipText(cleaned, { units: maxLength }).trim();
 }
 

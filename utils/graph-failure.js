@@ -202,6 +202,37 @@ function folderIdOptions(isId, param) {
 const FILESYSTEM_NEXT_STEP =
   'Check that the output folder exists and is writable, then retry.';
 
+/** Next step for a full disk or quota. */
+const DISK_FULL_NEXT_STEP =
+  'Free some space, or choose an output folder on another disk, then retry.';
+
+/**
+ * Next steps for a disk that can't take a file, by errno code. Node names no
+ * path when a write (rather than an open) fails, so these are known by code
+ * (#491).
+ */
+const DISK_NEXT_STEPS = new Map([
+  ['ENOSPC', DISK_FULL_NEXT_STEP],
+  ['EDQUOT', DISK_FULL_NEXT_STEP],
+  [
+    'EIO',
+    'The disk reported an error: choose an output folder on another disk, then retry.',
+  ],
+]);
+
+/**
+ * The next step for a failure of the local filesystem, or null for any other.
+ * A network failure can carry the same code (EIO), but its request may have
+ * gone through, so the Graph client's own errors never count.
+ * @param {unknown} error
+ * @returns {string|null}
+ */
+function filesystemNextStep(error) {
+  if (CLIENT_MESSAGE.test(error?.message || '')) return null;
+  const known = DISK_NEXT_STEPS.get(error?.code);
+  return known || (error?.path ? FILESYSTEM_NEXT_STEP : null);
+}
+
 /**
  * An error whose message is our own text, safe to show as it is (#408): it
  * names only what the caller passed or what we decided, never a Graph
@@ -282,8 +313,7 @@ function defaultNextStep(status, error) {
   const clientError =
     status >= 400 && status < 500 && status !== 408 && status !== 429;
   if (clientError) return BAD_REQUEST_NEXT_STEP;
-  if (!status && error?.path) return FILESYSTEM_NEXT_STEP;
-  return RETRY_NEXT_STEP;
+  return (!status && filesystemNextStep(error)) || RETRY_NEXT_STEP;
 }
 
 /**
@@ -294,7 +324,7 @@ function defaultNextStep(status, error) {
  */
 function mayHaveHappened(status, error) {
   if (status) return status >= 500 || status === 408;
-  return !error?.path;
+  return !filesystemNextStep(error);
 }
 
 /**

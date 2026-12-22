@@ -23,7 +23,11 @@ const { resolveFolderPath } = require('./folder-utils');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { buildFromFilter, receivedFirstClauses } = require('./search');
-const { safeAttachmentFilename } = require('./attachments');
+const {
+  attachmentBytes,
+  isFileAttachment,
+  safeAttachmentFilename,
+} = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const {
   writeClaimedFile,
@@ -44,6 +48,7 @@ const {
   batchFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
   folderIdOptions,
+  ownError,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
@@ -963,7 +968,8 @@ async function saveAttachments(
   }
 
   for (const att of response?.value || []) {
-    if (!att.contentBytes) {
+    const buffer = attachmentBytes(att);
+    if (!buffer && !isFileAttachment(att)) {
       // Display only: a forwarded item is named after its subject.
       const name = clipText(oneLine(att.name), { units: MAX_SKIPPED_NAME });
       skipped.push(name || att.id || 'unnamed attachment');
@@ -975,8 +981,13 @@ async function saveAttachments(
     // carry path characters; uniqueness comes from the exclusive write.
     const safeFilename = safeAttachmentFilename(att.name);
     try {
+      if (!buffer) {
+        throw ownError('Microsoft Graph sent no content for this file', {
+          nextStep:
+            'Retry with the `attachments` tool, or open the message in Outlook to check the file.',
+        });
+      }
       const { base, extension } = splitExtension(safeFilename);
-      const buffer = Buffer.from(att.contentBytes, 'base64');
       const filePath = writeClaimedFile(
         typeof outputDir === 'function' ? outputDir() : outputDir,
         `${tag}_${base}`,

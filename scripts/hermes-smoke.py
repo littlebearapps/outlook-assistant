@@ -153,6 +153,11 @@ def main() -> int:
         out = call("send_email", {"to": "bob@example.com", "subject": "Hi", "body": "x"})
         check("confirm_level is block" in out and "Email sent" not in out,
               "confirm_level block refuses the send", out[:400])
+        # A Hermes setting that skips every question must not skip `block`.
+        run(str(HERMES), "config", "set", "approvals.mode", "off")
+        out = call("send_email", {"to": "carol@example.com", "subject": "Hi", "body": "x"})
+        check("confirm_level is block" in out and "Email sent" not in out,
+              "confirm_level block holds with approvals turned off", out[:400])
 
         try:
             from tools.mcp.runtime import shutdown_mcp_servers  # Hermes 1.x

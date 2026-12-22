@@ -17,9 +17,14 @@ on:
       - 'test/hermes/**'
       - 'test/fixtures/hermes-*'
       - 'scripts/hermes-smoke.py'
-      - 'scripts/sync-risk-map.js'
-      - 'utils/risk-classes.js'
-      - 'utils/server-instructions.js'
+      - 'scripts/sync-*.js'
+      # The smoke test starts the server and calls email and rules tools.
+      - '*.js'
+      - 'package*.json'
+      - 'auth/**'
+      - 'email/**'
+      - 'rules/**'
+      - 'utils/**'
       - '.github/workflows/hermes.yml'
   pull_request:
     branches: [main]
@@ -28,9 +33,14 @@ on:
       - 'test/hermes/**'
       - 'test/fixtures/hermes-*'
       - 'scripts/hermes-smoke.py'
-      - 'scripts/sync-risk-map.js'
-      - 'utils/risk-classes.js'
-      - 'utils/server-instructions.js'
+      - 'scripts/sync-*.js'
+      # The smoke test starts the server and calls email and rules tools.
+      - '*.js'
+      - 'package*.json'
+      - 'auth/**'
+      - 'email/**'
+      - 'rules/**'
+      - 'utils/**'
       - '.github/workflows/hermes.yml'
   workflow_dispatch:
 

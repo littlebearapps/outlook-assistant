@@ -57,7 +57,7 @@ params:
 
 The two dates are the window: you get every event that overlaps it, so an event that began before `startAfter` and was still running is included. The window can span at most five years; a longer one is refused before anything is sent.
 
-To see your most recent past events, pass only `startBefore`. The search covers the year before that time, with the newest events first:
+To see your most recent past events, pass only `startBefore`. The search covers the five years before that time, with the newest events first:
 
 ```
 tool: list-events
@@ -76,7 +76,7 @@ params:
   subject: "quarterly planning"
 ```
 
-`subject` is a case-insensitive "contains" match (up to 255 characters). On its own it covers one year ahead, soonest first, then one year back, newest first, until `count` is reached. For the last time a regular meeting happened, look back only:
+`subject` is a case-insensitive "contains" match (up to 255 characters). On its own it covers five years ahead, soonest first, then five years back, newest first, until `count` is reached. For the last time a regular meeting happened, look back only:
 
 ```
 tool: list-events
@@ -86,7 +86,7 @@ params:
   count: 1
 ```
 
-Pass `startAfter` or `startBefore` to look further than a year either way.
+Pass `startAfter` or `startBefore` to look further than five years either way.
 
 ## How the Filters Work
 
@@ -94,9 +94,9 @@ Pass `startAfter` or `startBefore` to look further than a year either way.
 |----------|----------------|-------|
 | Nothing | The next 7 days | Soonest first |
 | `startAfter` and `startBefore` | That window (up to five years) | Soonest first |
-| `startAfter` only | One year from it | Soonest first |
-| `startBefore` only | The year before it | Newest first |
-| `subject` only | One year ahead, then one year back | Upcoming first, then past from the newest |
+| `startAfter` only | Five years from it | Soonest first |
+| `startBefore` only | The five years before it | Newest first |
+| `subject` only | Five years ahead, then five years back | Upcoming first, then past from the newest |
 
 - **`subject` with dates**: only events in the window whose subject matches.
 - **Dates need a timezone**: use ISO 8601 with `Z` or a ±hh:mm offset, such as `2026-01-01T00:00:00Z` or `2026-01-01T09:00:00+10:00`. They're converted to UTC before the search. Zone-less (`2026-01-01T09:00:00`) and date-only (`2026-01-01`) values are rejected rather than guessed, as are impossible dates such as 30 February and dates before 1900. `startAfter` must be earlier than `startBefore`.
@@ -123,8 +123,8 @@ Each event shows:
 | Parameter | What it does | Default |
 |-----------|-------------|---------|
 | `count` | Number of events to return (max 100) | 10 |
-| `startAfter` | Start of the window (ISO 8601 with `Z` or ±hh:mm) | now, or one year before `startBefore` |
-| `startBefore` | End of the window (ISO 8601 with `Z` or ±hh:mm) | 7 days from now, or one year after `startAfter` |
+| `startAfter` | Start of the window (ISO 8601 with `Z` or ±hh:mm) | now, or five years before `startBefore` |
+| `startBefore` | End of the window (ISO 8601 with `Z` or ±hh:mm) | 7 days from now, or five years after `startAfter` |
 | `subject` | Case-insensitive text the subject must contain (max 255 characters) | — |
 
 ## Tips

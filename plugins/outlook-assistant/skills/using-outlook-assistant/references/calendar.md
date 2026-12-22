@@ -65,8 +65,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 ## Finding events efficiently
 
 - `list-events` always searches a window of dates and names it in the result. Tell the user which dates you checked; "no events" means none in that window.
-- With no dates it covers the next 7 days. For anything else pass `startAfter` and `startBefore` (at most five years apart). One alone covers one year: forward from `startAfter`, or back from `startBefore`, newest first.
-- `subject` alone covers one year ahead, then one year back if `count` leaves room. For "when did we last meet about X", pass `subject` with `startBefore` set to now.
+- With no dates it covers the next 7 days. For anything else pass `startAfter` and `startBefore` (at most five years apart). One alone covers five years: forward from `startAfter`, or back from `startBefore`, newest first.
+- `subject` alone covers five years ahead, then five years back if `count` leaves room. For "when did we last meet about X", pass `subject` with `startBefore` set to now.
 - Events already under way when the window opens are included.
 - `count` defaults to 10 (max 100). When the result says there may be more events, narrow the window or raise `count` before saying the list is complete. If it says events could not be read or the search stopped early, tell the user the list has a gap.
 - An all-day event has an `All day:` line with its dates. Quote those, not the midnight UTC start.

@@ -37,6 +37,10 @@ const MAX_YEARS = 5;
  * day or two longer, so they are read in two parts.
  */
 const MAX_REQUEST_DAYS = 1825;
+const MAX_REQUEST_MS = MAX_REQUEST_DAYS * DAY_MS;
+
+/** How the length of a filled-in window reads in the result. */
+const OPEN_WINDOW = 'five years (1,825 days)';
 
 /** Most pages read from one window, in case Graph keeps sending short ones. */
 const MAX_PAGES = 5;
@@ -105,11 +109,15 @@ function addYears(ms, years) {
  *
  * - no arguments: the next 7 days, soonest first;
  * - `startAfter` and `startBefore`: that window, soonest first;
- * - `startAfter` alone: a year on from it, soonest first;
- * - `startBefore` alone: a year back from it, newest first;
- * - `subject` alone: the coming year, soonest first, then the past year,
+ * - `startAfter` alone: five years on from it, soonest first;
+ * - `startBefore` alone: five years back from it, newest first;
+ * - `subject` alone: the next five years, soonest first, then the past five,
  *   newest first. One pass in either order would fill up with the far end of
  *   a recurring event, so the nearest matches come first on both sides.
+ *
+ * A filled-in window is the widest one request can read. It takes Graph no
+ * longer than one year does (measured live), and a shorter one hid meetings
+ * from more than a year ago.
  *
  * Invalid values raise before any Graph call is made.
  *
@@ -136,7 +144,7 @@ function planReads({ startAfter, startBefore, subject }, now) {
         'Search a shorter window, or split it into several calls.'
       );
     }
-    const split = after + MAX_REQUEST_DAYS * DAY_MS;
+    const split = after + MAX_REQUEST_MS;
     const parts =
       before > split
         ? [
@@ -152,33 +160,35 @@ function planReads({ startAfter, startBefore, subject }, now) {
   }
   if (after !== null) {
     return {
-      reads: [{ from: after, to: addYears(after, 1), orderBy: SOONEST_FIRST }],
+      reads: [
+        { from: after, to: after + MAX_REQUEST_MS, orderBy: SOONEST_FIRST },
+      ],
       order: 'soonest first',
-      note: 'With no `startBefore`, the search ends one year after `startAfter`.',
+      note: `With no \`startBefore\`, the search ends ${OPEN_WINDOW} after \`startAfter\`.`,
     };
   }
   if (before !== null) {
     return {
       reads: [
-        { from: addYears(before, -1), to: before, orderBy: NEWEST_FIRST },
+        { from: before - MAX_REQUEST_MS, to: before, orderBy: NEWEST_FIRST },
       ],
       order: 'newest first',
-      note: 'With no `startAfter`, the search begins one year before `startBefore`.',
+      note: `With no \`startAfter\`, the search begins ${OPEN_WINDOW} before \`startBefore\`.`,
     };
   }
   if (subject) {
     return {
       reads: [
-        { from: now, to: addYears(now, 1), orderBy: SOONEST_FIRST },
+        { from: now, to: now + MAX_REQUEST_MS, orderBy: SOONEST_FIRST },
         {
-          from: addYears(now, -1),
+          from: now - MAX_REQUEST_MS,
           to: now,
           orderBy: NEWEST_FIRST,
           past: true,
         },
       ],
       order: 'upcoming first, then past events from the newest back',
-      note: 'With no dates, a `subject` search covers one year ahead and one year back. Pass `startAfter` or `startBefore` to look further.',
+      note: `With no dates, a \`subject\` search covers ${OPEN_WINDOW} ahead and five years back. Pass \`startAfter\` or \`startBefore\` to look further.`,
     };
   }
   return {
@@ -205,9 +215,11 @@ async function readPage(accessToken, read, subject, count, nextLink) {
     $top: count,
     $orderby: read.orderBy,
     $select: config.CALENDAR_SELECT_FIELDS,
-    // Quotes are escaped (`'` -> `''`) to prevent filter injection.
+    // Quotes are escaped (`'` -> `''`) to prevent filter injection. The null
+    // check must stay: without it the view answers 500 when the window holds
+    // an untitled event (measured live, #239).
     ...(subject && {
-      $filter: `contains(subject, '${escapeODataString(subject)}')`,
+      $filter: `subject ne null and contains(subject, '${escapeODataString(subject)}')`,
     }),
   };
   // Force UTC so Graph's returned instants are unambiguous regardless of
@@ -423,11 +435,12 @@ function allDayDates(event) {
  * read as a morning meeting, so it gets its dates instead.
  */
 function formatEvent(event, index) {
+  const subject = event.subject || '(no subject)';
   const location = event.location?.displayName || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
   const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
   const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
-  return `${index + 1}. ${event.subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
 }
 
 /** What to add about the window: why it is that one, and what is missing. */

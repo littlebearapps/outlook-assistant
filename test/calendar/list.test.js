@@ -8,8 +8,9 @@ jest.mock('../../auth');
 
 const mockAccessToken = 'test_token';
 const NOW = Date.parse('2026-12-22T01:00:00Z');
-const YEAR_AHEAD = '2027-12-22T01:00:00.000Z';
-const YEAR_BACK = '2025-12-22T01:00:00.000Z';
+// 1,825 days either way, the widest window Graph is known to read at once.
+const AHEAD = '2031-12-21T01:00:00.000Z';
+const BACK = '2021-12-23T01:00:00.000Z';
 
 /**
  * The query parameters of the nth Graph call.
@@ -92,33 +93,39 @@ describe('list-events window (#239)', () => {
     expect(queryOf().$orderby).toBe('start/dateTime');
     expect(queryOf().$filter).toBeUndefined();
     expect(text(result)).toContain('No calendar events found between');
-    expect(text(result)).not.toMatch(/7 days|one year/);
+    expect(text(result)).not.toMatch(/7 days|five years/);
   });
 
-  test('startAfter alone looks one year ahead, soonest first', async () => {
+  test('startAfter alone looks five years ahead, soonest first', async () => {
     const result = await handleListEvents({
       startAfter: '2026-01-01T00:00:00Z',
     });
 
     expect(windowOf()).toEqual([
       '2026-01-01T00:00:00.000Z',
-      '2027-01-01T00:00:00.000Z',
+      '2030-12-31T00:00:00.000Z',
     ]);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(queryOf().$orderby).toBe('start/dateTime');
-    expect(text(result)).toMatch(/one year after `startAfter`/);
+    expect(text(result)).toMatch(
+      /five years \(1,825 days\) after `startAfter`/
+    );
   });
 
-  test('startBefore alone looks one year back, newest first', async () => {
+  test('startBefore alone looks five years back, newest first', async () => {
     const result = await handleListEvents({
       startBefore: '2026-02-01T00:00:00Z',
     });
 
     expect(windowOf()).toEqual([
-      '2025-02-01T00:00:00.000Z',
+      '2021-02-02T00:00:00.000Z',
       '2026-02-01T00:00:00.000Z',
     ]);
+    expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(queryOf().$orderby).toBe('start/dateTime desc');
-    expect(text(result)).toMatch(/one year before `startBefore`/);
+    expect(text(result)).toMatch(
+      /five years \(1,825 days\) before `startBefore`/
+    );
   });
 
   test('five calendar years, two leap days included, are read in two parts', async () => {
@@ -178,11 +185,6 @@ describe('list-events window (#239)', () => {
     expect(ensureAuthenticated).not.toHaveBeenCalled();
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
-
-  test('one year is a calendar year, leap day included', async () => {
-    await handleListEvents({ startAfter: '2028-01-01T00:00:00Z' });
-    expect(windowOf()[1]).toBe('2029-01-01T00:00:00.000Z');
-  });
 });
 
 describe('list-events subject filter', () => {
@@ -197,12 +199,14 @@ describe('list-events subject filter', () => {
     });
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
-    expect(queryOf().$filter).toBe("contains(subject, 'Miele')");
+    expect(queryOf().$filter).toBe(
+      "subject ne null and contains(subject, 'Miele')"
+    );
     expect(windowOf()[1]).toBe('2026-02-01T00:00:00.000Z');
     expect(text(result)).toContain('ID: m1');
   });
 
-  test('alone, reads the coming year, then the past year for the room left', async () => {
+  test('alone, reads five years ahead, then five years back for the room left', async () => {
     callGraphAPI
       .mockResolvedValueOnce({
         value: [
@@ -222,11 +226,13 @@ describe('list-events subject filter', () => {
 
     const result = await handleListEvents({ subject: 'Standup', count: 4 });
 
-    expect(windowOf(0)).toEqual(['2026-12-22T01:00:00.000Z', YEAR_AHEAD]);
+    expect(windowOf(0)).toEqual(['2026-12-22T01:00:00.000Z', AHEAD]);
     expect(queryOf(0).$orderby).toBe('start/dateTime');
-    expect(windowOf(1)).toEqual([YEAR_BACK, '2026-12-22T01:00:00.000Z']);
+    expect(windowOf(1)).toEqual([BACK, '2026-12-22T01:00:00.000Z']);
     expect(queryOf(1).$orderby).toBe('start/dateTime desc');
-    expect(queryOf(1).$filter).toBe("contains(subject, 'Standup')");
+    expect(queryOf(1).$filter).toBe(
+      "subject ne null and contains(subject, 'Standup')"
+    );
     expect(result._meta.events.map((e) => e.id)).toEqual([
       'now',
       'soon',
@@ -235,11 +241,11 @@ describe('list-events subject filter', () => {
     ]);
     // "oldest" was read and left out, so there certainly is more.
     expect(result._meta.mayHaveMore).toBe(true);
-    expect(result._meta.window).toEqual({ start: YEAR_BACK, end: YEAR_AHEAD });
+    expect(result._meta.window).toEqual({ start: BACK, end: AHEAD });
     expect(text(result)).toMatch(/upcoming first/);
   });
 
-  test('alone, says so when the coming year used up the count', async () => {
+  test('alone, says so when upcoming events used up the count', async () => {
     callGraphAPI.mockResolvedValue({
       value: [
         event('a', '2026-12-29T09:00:00Z'),
@@ -256,6 +262,27 @@ describe('list-events subject filter', () => {
     expect(text(result)).toMatch(/`startBefore`/);
   });
 
+  test('alone, finds a meeting from years ago in two requests', async () => {
+    const old = event('old', '2023-05-02T09:00:00Z', { subject: 'Planning' });
+    callGraphAPI.mockImplementation((_token, _method, _path, _body, query) =>
+      Promise.resolve({
+        value:
+          Date.parse(query.startDateTime) <= Date.parse('2023-05-02T09:00Z') &&
+          Date.parse(query.endDateTime) > Date.parse('2023-05-02T09:00Z')
+            ? [old]
+            : [],
+      })
+    );
+
+    const result = await handleListEvents({ subject: 'Planning' });
+
+    expect(result._meta.events.map((e) => e.id)).toEqual(['old']);
+    expect(callGraphAPI).toHaveBeenCalledTimes(2);
+    expect(text(result)).toMatch(
+      /five years \(1,825 days\) ahead and five years back/
+    );
+  });
+
   test('alone, finds a past event when nothing is coming up', async () => {
     callGraphAPI
       .mockResolvedValueOnce({ value: [] })
@@ -267,14 +294,71 @@ describe('list-events subject filter', () => {
     expect(text(result)).not.toMatch(/not searched/);
   });
 
+  test('finds events in a window that also holds an untitled one', async () => {
+    const calendar = [
+      event('untitled', '2027-01-04T09:00:00Z', { subject: null }),
+      event('match', '2027-01-05T09:00:00Z', { subject: 'Team planning' }),
+      event('other', '2027-01-06T09:00:00Z', { subject: 'Lunch' }),
+    ];
+    // calendarView evaluates contains() on every event in the window and
+    // answers 500 on a null subject, unless a null check comes first
+    // (measured live).
+    callGraphAPI.mockImplementation((_token, _method, _path, _body, query) => {
+      const inWindow = calendar.filter((e) => {
+        const start = Date.parse(`${e.start.dateTime}Z`);
+        return (
+          start >= Date.parse(query.startDateTime) &&
+          start < Date.parse(query.endDateTime)
+        );
+      });
+      const [, guard, wanted] =
+        /^(subject ne null and )?contains\(subject, '(.*)'\)$/.exec(
+          query.$filter
+        );
+      if (!guard && inWindow.some((e) => e.subject === null)) {
+        return Promise.reject(
+          Object.assign(new Error('API call failed with status 500'), {
+            status: 500,
+            graphCode: 'ErrorInternalServerError',
+          })
+        );
+      }
+      return Promise.resolve({
+        value: inWindow.filter((e) =>
+          e.subject?.toLowerCase().includes(wanted.toLowerCase())
+        ),
+      });
+    });
+
+    const result = await handleListEvents({ subject: 'planning' });
+
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.events.map((e) => e.id)).toEqual(['match']);
+  });
+
+  test('alone, says how to look further whether or not it finds any', async () => {
+    const further = /Pass `startAfter` or `startBefore` to look further\./;
+    expect(text(await handleListEvents({ subject: 'Planning' }))).toMatch(
+      further
+    );
+    callGraphAPI.mockResolvedValue({
+      value: [event('a', '2026-12-29T09:00:00Z')],
+    });
+    const found = text(await handleListEvents({ subject: 'Planning' }));
+    expect(found).toContain('ID: a');
+    expect(found).toMatch(further);
+  });
+
   test('single quotes are escaped to prevent OData injection', async () => {
     await handleListEvents({ subject: "x') or '1'='1" });
 
     const filter = queryOf().$filter;
-    expect(filter).toBe("contains(subject, 'x'') or ''1''=''1')");
+    expect(filter).toBe(
+      "subject ne null and contains(subject, 'x'') or ''1''=''1')"
+    );
     // Outside the quoted literal there is no operator left.
     const skeleton = filter.replace(/'(?:[^']|'')*'/g, "''");
-    expect(skeleton).toBe("contains(subject, '')");
+    expect(skeleton).toBe("subject ne null and contains(subject, '')");
   });
 });
 
@@ -416,7 +500,7 @@ describe('list-events: more than was shown (#239)', () => {
       .mockResolvedValueOnce({ value: [event('p', '2026-03-01T09:00:00Z')] });
     const result = await handleListEvents({ subject: 'Planning' });
 
-    expect(windowOf(2)[0]).toBe(YEAR_BACK);
+    expect(windowOf(2)[0]).toBe(BACK);
     expect(text(result)).toContain('ID: p');
     expect(text(result)).not.toMatch(/not searched/);
   });
@@ -469,6 +553,20 @@ describe('list-events: a later read that fails (#239)', () => {
     expect(result.isError).toBe(true);
     expect(text(result)).toMatch(/503 ServiceUnavailable/);
   });
+});
+
+describe('list-events untitled events', () => {
+  test.each([[null], [''], [undefined]])(
+    'a subject of %j reads "(no subject)"',
+    async (subject) => {
+      callGraphAPI.mockResolvedValue({
+        value: [event('u', '2026-12-23T09:00:00Z', { subject })],
+      });
+      const shown = text(await handleListEvents({}));
+      expect(shown).toContain('1. (no subject) - Location: No location');
+      expect(shown).not.toMatch(/null|undefined/);
+    }
+  );
 });
 
 describe('list-events all-day events', () => {

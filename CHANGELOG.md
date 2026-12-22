@@ -128,8 +128,8 @@ updating, and read the other upgrade notes if you keep HTML exports, set
   `OUTLOOK_SEARCH_SCAN_LIMIT`.
 - **Cancel and decline previews say when an event is already cancelled**
   (#458).
-- **An update preview for an event that is gone or can't be read is an
-  error** (#479), like the real update. Before, it looked as if it would
+- **An update preview for an event that is gone, or that Microsoft Graph
+  refuses to show, is an error** (#479), like the real update. Before, it looked as if it would
   work.
 
 ### Changed

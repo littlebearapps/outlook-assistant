@@ -106,6 +106,25 @@ describe('device-code', () => {
       expect(isScopeConsentError(error)).toBe(true);
     });
 
+    it.each(['user_code', 'verification_uri', 'device_code', 'expires_in'])(
+      'refuses a reply without %s',
+      async (field) => {
+        const reply = {
+          user_code: 'ABCD-EFGH',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          device_code: 'device_code_123',
+          expires_in: 900,
+        };
+        delete reply[field];
+        mockHttpsResponse(200, reply);
+        const error = await initiateDeviceCodeFlow('id', ['Mail.Read']).catch(
+          (e) => e
+        );
+        expect(error.message).toMatch(/incomplete reply/);
+        expect(util.inspect(error)).not.toContain('device_code_123');
+      }
+    );
+
     it('defaults interval to 5 when not provided', async () => {
       mockHttpsResponse(200, {
         user_code: 'XXXX-YYYY',

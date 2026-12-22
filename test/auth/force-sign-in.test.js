@@ -286,6 +286,30 @@ describe('with force', () => {
     });
   });
 
+  test('an incomplete device-code reply is refused, with nothing pending', async () => {
+    initiateDeviceCodeFlow.mockImplementation(
+      jest.requireActual('../../auth/device-code').initiateDeviceCodeFlow
+    );
+    jest.spyOn(https, 'request').mockImplementation((_url, _options, cb) => ({
+      on() {},
+      write() {},
+      end() {
+        cb({
+          statusCode: 200,
+          on(event, fn) {
+            if (event === 'data') fn('{"expires_in":900}');
+            if (event === 'end') fn();
+          },
+        });
+      },
+    }));
+    const { text, isError } = await auth(force);
+    expect(isError).toBe(true);
+    expect(text).toMatch(/incomplete reply/);
+    expect(text).not.toMatch(/undefined|NaN/);
+    expect(fs.existsSync(PENDING_PATH)).toBe(false);
+  });
+
   test('the new session replaces the old one once completed', async () => {
     signedIn();
     await ensureAuthenticated();

@@ -105,6 +105,17 @@ async function initiateDeviceCodeFlow(clientId, scopes) {
     throw error;
   }
 
+  if (
+    !body.device_code ||
+    !body.user_code ||
+    !body.verification_uri ||
+    !(body.expires_in > 0)
+  ) {
+    throw new Error(
+      "Microsoft's sign-in service sent an incomplete reply to the device-code request. Try again in a minute."
+    );
+  }
+
   return {
     userCode: body.user_code,
     verificationUri: body.verification_uri,

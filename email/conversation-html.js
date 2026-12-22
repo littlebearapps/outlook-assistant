@@ -8,9 +8,14 @@
  * - each HTML body goes, escaped, into the `srcdoc` of its own
  *   `<iframe sandbox>`: no scripts, forms, pop-ups or navigation of the page;
  * - a Content-Security-Policy, in the page and again in each frame, allows
- *   inline styles and `data:` images only, so nothing is fetched;
+ *   inline styles and `data:` images only, so opening the file fetches nothing;
  * - `<link>`, `<iframe>` and `<frame>` elements in a body are renamed
  *   (`disarmBeacons`), as Chrome contacts their hosts despite both of these.
+ *
+ * Links stay live: a Ctrl-click or middle-click opens a new tab, and a plain
+ * click may connect. `<base target>` doesn't stop that, the message's own
+ * style overrides `pointer-events: none`, and `inert` also stops the reader
+ * selecting text and hides the message from screen readers.
  */
 const { stripHtml } = require('../utils/response-formatter');
 

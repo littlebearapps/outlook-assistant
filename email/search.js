@@ -1229,7 +1229,9 @@ async function runSearchLadder(
         let { matched } = narrowedPage;
         const firstRead = response.value.length;
         let examined = firstRead;
+        let secondRead = false;
         let bothEnds = false;
+        let allRead = false;
         // The sorted page is the newest matches, and the other terms are
         // matched locally, so it can miss a match that sits in old mail.
         // When Graph had more than this page, also read the unsorted page
@@ -1262,6 +1264,7 @@ async function runSearchLadder(
               );
               rows = oldest.value || [];
               bothEnds = true;
+              allRead = pagesOverlap(response.value, rows);
             } catch (ascError) {
               if (classifyFailure(ascError) !== 'refusal') throw ascError;
               log.debug('Ascending sort refused, reading the unsorted page');
@@ -1275,7 +1278,8 @@ async function runSearchLadder(
               rows = unsorted.value || [];
               bothEnds = isOlderPage(rows, response.value);
             }
-            examined += rows.length;
+            secondRead = true;
+            examined = newestFirstUnique([...response.value, ...rows]).length;
             const again = applySecondarySearchTerms(rows, searchTerms, term);
             matched = newestFirstUnique([...matched, ...again.matched]);
           } catch (oldestError) {
@@ -1293,17 +1297,23 @@ async function runSearchLadder(
           );
           narrowResponse(response, matched.slice(0, maxCount));
           if (matched.length > maxCount) response.moreSeen = true;
-          if (bothEnds) {
+          if (allRead) {
+            // Between them the two pages held every message the filter
+            // matched, so only `count` can leave a match out (#435).
+            delete response._partialNarrowing;
+            delete response['@odata.nextLink'];
+            response.hasMore = matched.length > maxCount;
+          } else if (bothEnds) {
             // Whatever lies between the two pages was not read.
             response.hasMore = true;
             response._partialNarrowing = { examined, bothEnds: true };
-          } else if (examined > firstRead) {
+          } else if (secondRead) {
             // A second page was read, but not provably the oldest. Not when
             // only the first read was narrowed: a read a failed page cut
             // short (#413) carries no `hasMore`, so its only note is the
             // failure's, not "more were available" (eighth live pass, R2).
             response.hasMore = true;
-            response._partialNarrowing = { examined };
+            response._partialNarrowing = { examined, mayHaveGap: true };
           }
           response._searchInfo = {
             attemptsCount: searchAttempts.length,
@@ -1328,7 +1338,7 @@ async function runSearchLadder(
         recordNarrowingMiss(
           scanState,
           examined,
-          hadMore(response),
+          hadMore(response) && !allRead,
           bothEnds,
           response._unsortedPage
         );
@@ -1582,9 +1592,12 @@ async function runSearchLadder(
         // A local narrowing pass that matched nothing looked only at the page
         // the winning filter returned, so say how much that was (#229). Not
         // after a scan that read everything in scope and matched every
-        // filter exactly: that settles it.
+        // filter exactly: that settles it. Nor after one that read everything
+        // when the pass was a `to` page: both match `query` against the same
+        // fields, so the scan covered that page and the rest (#435).
         ...(scanState.narrowedCandidates !== undefined &&
-          !scanState.scanExact && {
+          !scanState.scanExact &&
+          !(scanState.scanComplete && scanState.narrowedUnsorted) && {
             narrowedCandidates: scanState.narrowedCandidates,
             ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
             ...(scanState.narrowedOldestOnly &&
@@ -1658,6 +1671,21 @@ function isOlderPage(page, newest) {
   const time = (m) => Date.parse(m.receivedDateTime) || 0;
   const oldestOfNewest = Math.min(...newest.map(time));
   return page.every((m) => time(m) < oldestOfNewest);
+}
+
+/**
+ * Whether a newest-first page and an oldest-first page of the same filter
+ * meet, so that together they hold every message it matches (#435). Only when
+ * the oldest page reaches past the newest one's end: messages received at the
+ * same moment could be split between the two and one of them missed.
+ * @param {Array} newest
+ * @param {Array} oldest
+ * @returns {boolean}
+ */
+function pagesOverlap(newest, oldest) {
+  if (!newest?.length || !oldest?.length) return false;
+  const time = (m) => Date.parse(m.receivedDateTime) || 0;
+  return Math.min(...newest.map(time)) < Math.max(...oldest.map(time));
 }
 
 /**
@@ -3089,7 +3117,11 @@ function buildNoResultsSuggestions(
     if (searchInfo.narrowedBothEnds) {
       narrowedNote = `The other filters were applied locally to ${examined} the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedUnsorted) {
-      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — ${raise}set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
+      // A local scan then read the newest mail, so what is left is neither.
+      const missed = searchInfo.candidatesScanned
+        ? 'beyond both that page and the local scan'
+        : 'beyond that page, newer or older,';
+      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, in no set order (Graph does not sort a search by recipient), so a match ${missed} would not have been seen — ${raise}set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedOldestOnly) {
       narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${raise}set \`receivedAfter\``;
     }
@@ -3391,6 +3423,10 @@ function formatSearchResults(
       countAtMax,
       readCapped: Boolean(response._partialNarrowing?.capped),
       moreSeen: Boolean(response.moreSeen),
+      mayHaveGap: Boolean(
+        response._partialNarrowing?.bothEnds ||
+        response._partialNarrowing?.mayHaveGap
+      ),
       sentItems,
       inUse,
     }

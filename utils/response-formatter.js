@@ -164,12 +164,14 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, mayHaveGap?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
  *   moreSeen: an email past those shown was read, so more certainly exist.
  *   Without it `hasMore` rests on a next-page link, which Graph also sends
  *   when nothing is left (#486), so the footer says only that there may be;
+ *   mayHaveGap: the list joins two reads with unread mail between them, so
+ *   paging back from the oldest date shown would skip it (#435);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
  *   inUse: narrowing filters already applied, left out of the advice (#368)
@@ -184,6 +186,7 @@ function formatEmailList(
     countAtMax = false,
     readCapped = false,
     moreSeen = false,
+    mayHaveGap = false,
     sentItems = false,
     inUse = {},
   } = {}
@@ -229,6 +232,9 @@ function formatEmailList(
     : 'There may be more emails.';
   const them = moreSeen ? 'them' : 'any';
   const rest = moreSeen ? 'the rest' : 'any others';
+  const older = mayHaveGap
+    ? ''
+    : 'for older mail, set `receivedBefore` to the oldest date shown';
   // There is no page cursor yet (#286): say what reaches the rest today.
   // A raw `searchExpression` takes no date window, so pointing at
   // `receivedAfter`/`receivedBefore` there would change nothing. (#329)
@@ -250,9 +256,9 @@ function formatEmailList(
   } else if (meta.hasMore && readCapped) {
     output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {
-    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: for older mail, set \`receivedBefore\` to the oldest date shown, or add ${narrowBy}._`;
+    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${older ? `${older}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore) {
-    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\` (for older mail, set \`receivedBefore\` to the oldest date shown)._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\`${older ? ` (${older})` : ''}._`;
   }
 
   return output;

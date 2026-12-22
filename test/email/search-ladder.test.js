@@ -911,19 +911,88 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
     expectUnsorted(out, '');
   });
 
-  test('to + query, nothing found in what was read: not called "newest first"', async () => {
+  test('to + subject, nothing found and no local scan: not called "newest first"', async () => {
+    // The combined filter and the scan fail; `to` alone answers, unsorted.
     const { text, result } = await run(
-      { to: 'me@live.com', query: 'zzqq', count: 10 },
-      M365
+      { to: 'me@live.com', subject: 'zzqq', count: 10 },
+      {
+        ...M365,
+        fail: (n, p) =>
+          n === 0 || isScan(p) ? graphError(400, 'InefficientFilter') : null,
+      }
     );
 
     expect(result._meta.returned).toBe(0);
     expect(text).not.toContain('newest first');
     expect(text).not.toContain('refused to sort');
     expect(text).toContain(
-      'in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — set `receivedAfter` and `receivedBefore` around the dates you expect'
+      'in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — raise `count`, or set `receivedAfter` and `receivedBefore` around the dates you expect'
     );
     expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('to + query after a complete scan: nothing left to warn about', async () => {
+    // 60 messages, all to the recipient: the scan reads every one.
+    const all = Array.from({ length: 60 }, (_, i) =>
+      msg({ id: `d${i}`, date: day(i), to: 'x@empresio.com' })
+    );
+    const { text } = await run(
+      { to: 'empresio', query: 'zebra', count: 10 },
+      M365,
+      all
+    );
+
+    expect(text).toContain('all 60 messages were checked');
+    expect(text).not.toContain('would not have been seen');
+    expect(text).not.toContain('part of the mailbox (see below)');
+    // `query` was not checked against the bodies: that is still said.
+    expect(text).toContain('a match only in a message body may still exist');
+  });
+
+  test('to + query after a scan that stopped at its limit: newer mail was read, so not "newer or older"', async () => {
+    const { text } = await run(
+      { to: 'me@live.com', query: 'zzqq', count: 10 },
+      M365
+    );
+
+    expect(text).toContain('the scan stopped at its limit of 500');
+    expect(text).not.toContain('newer or older');
+    expect(text).toContain(
+      'in no set order (Graph does not sort a search by recipient), so a match beyond both that page and the local scan would not have been seen'
+    );
+  });
+
+  test('rows held back twice, the first of them unsorted: still marked', async () => {
+    // Bob wrote to the recipient on these days; 130 and 135 are never read.
+    const hits = [100, 105, 110, 130, 135, 600, 650, 690];
+    const box = Array.from({ length: 700 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: hits.includes(i) || i >= 695 ? 'bob@corp.com' : 'a@example.com',
+        to: hits.includes(i) ? 'x@empresio.com' : 'me@live.com',
+      })
+    );
+    const cut = (size) => ({ page: 1, size, error: graphError(500, 'X') });
+    const out = await run(
+      { from: 'bob@corp.com', to: 'empresio', count: 8 },
+      {
+        ...M365,
+        // `to` alone is refused; both reads before it stop part-way.
+        fail: (_n, p) =>
+          isLambda(p) && !/from\//.test(p.$filter)
+            ? graphError(400, 'InefficientFilter')
+            : null,
+        failPage: (_n, p) => {
+          if (isLambda(p)) return cut(3);
+          return /from\//.test(p.$filter || '') ? cut(6) : null;
+        },
+      },
+      box
+    );
+
+    expect(out.ids).toEqual(['d690', 'd650', 'd600', 'd110', 'd105', 'd100']);
+    expect(out.meta.unsorted).toBe(true);
   });
 
   test('the single-term `to` step: the same order, marker and footer', async () => {
@@ -3919,5 +3988,122 @@ describe('a full page is not proof of more (#486)', () => {
     expect(text).toContain(
       'so the window may lie beyond what `$search` paging can reach'
     );
+  });
+});
+
+// The newest and the oldest page of one filter, narrowed locally by another
+// (#435 follow-up). Bob's messages, `n` of them, one a day.
+describe('both ends of a narrowed search (#435)', () => {
+  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  const bobs = (n, hits, more = {}) =>
+    Array.from({ length: n }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: 'bob@corp.com',
+        fromName: 'Bob',
+        to: hits.includes(i) ? 'x@empresio.com' : 'me@live.com',
+        ...more,
+      })
+    );
+  const ARGS = { from: 'bob@corp.com', to: 'empresio', count: 10 };
+
+  test.each([10, 15, 18])(
+    '%i messages: the pages overlap, so all were read and nothing more is claimed',
+    async (n) => {
+      const { ids, text, meta, result } = await run(
+        ARGS,
+        {},
+        bobs(n, [0, 8, n - 1])
+      );
+
+      expect(ids).toEqual([`d${n - 1}`, 'd8', 'd0']);
+      expect(meta.finalStrategy).toBe('single-term-from');
+      expect(text).not.toContain('Partial coverage');
+      expect(text).not.toMatch(/more emails/i);
+      expect(meta.partialCoverage).toBeUndefined();
+      expect(result._meta.hasMore).toBe(false);
+    }
+  );
+
+  test('the pages overlap and none match: no "match between them"', async () => {
+    const { text } = await run(
+      { from: 'bob@corp.com', query: 'zzqq', count: 10 },
+      {},
+      bobs(15, [])
+    );
+
+    expect(text).toContain('No emails found');
+    expect(text).not.toContain('applied locally to');
+  });
+
+  test('more matches in the overlap than `count`: more, but not unread mail', async () => {
+    // Pages of eight: four matches in the newest, five in the oldest.
+    const { ids, text } = await run(
+      { ...ARGS, count: 8 },
+      {},
+      bobs(14, [0, 1, 2, 3, 4, 10, 11, 12, 13])
+    );
+
+    expect(ids).toHaveLength(8);
+    expect(text).toContain('More emails available.');
+    expect(text).not.toContain('Partial coverage');
+  });
+
+  test('pages that only touch: another message of that moment could be missed', async () => {
+    const { text } = await run(ARGS, {}, bobs(19, [0, 18]));
+
+    expect(text).toContain('from 19 messages');
+    expect(text).toContain('may exist between the two');
+  });
+
+  test('messages received at the same moment prove no overlap, and are counted once', async () => {
+    const { text } = await run(
+      ARGS,
+      {},
+      bobs(12, [0, 1], { date: day(5) }).map((m) => ({
+        ...m,
+        receivedDateTime: day(5),
+      }))
+    );
+
+    expect(text).toContain('may exist between the two');
+    expect(text).not.toContain('from 20 messages');
+  });
+
+  test('a gap between the pages: no advice to page back past it', async () => {
+    const { ids, text, meta } = await run(ARGS, {}, bobs(60, [0, 5, 30, 55]));
+
+    expect(ids).toEqual(['d55', 'd5', 'd0']);
+    expect(text).toContain('from 20 messages matching the server-side filter');
+    expect(text).toContain('may exist between the two');
+    expect(meta.partialCoverage).toBe(true);
+    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).toContain(
+      '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`._'
+    );
+  });
+
+  test('the same at count 50', async () => {
+    const { ids, text } = await run(
+      { ...ARGS, count: 50 },
+      {},
+      bobs(300, [0, 5, 150, 290])
+    );
+
+    expect(ids).toEqual(['d290', 'd5', 'd0']);
+    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).toContain('so narrow the search to see any: add ');
+  });
+
+  test('a second page that is not provably the oldest: no such advice either', async () => {
+    const { text } = await run(
+      ARGS,
+      { noAsc: true, unsortedNewest: true },
+      bobs(60, [0, 5, 30, 55])
+    );
+
+    expect(text).toContain('There may be more emails');
+    expect(text).not.toContain(OLD_FOOTER);
   });
 });

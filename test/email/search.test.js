@@ -4276,6 +4276,8 @@ describe('handleSearchEmails — advice matches the real state', () => {
   });
 
   test('the unread-part line stays when Graph had more to read', async () => {
+    const oldest = page(21, { hasMore: true });
+    oldest.value = oldest.value.map((m) => ({ ...m, id: `old-${m.id}` }));
     callGraphAPIPaginated
       .mockResolvedValueOnce({ value: [] })
       // single-term-from: the newest page, with more beyond it
@@ -4283,7 +4285,7 @@ describe('handleSearchEmails — advice matches the real state', () => {
         page(21, { hasMore: true, '@odata.nextLink': NEXT })
       )
       // …then the oldest page, also with no subject match
-      .mockResolvedValueOnce(page(21, { hasMore: true }))
+      .mockResolvedValueOnce(oldest)
       .mockResolvedValueOnce({ value: [] });
 
     const result = await handleSearchEmails({

@@ -3,14 +3,15 @@
  */
 
 /**
- * An ID as exactly one segment of a resource path. Use it wherever a value
- * from a caller or from Graph goes into a path:
+ * An ID, ready to go into a resource path. Use it wherever a value from a
+ * caller or from Graph goes into a path:
  *
  *   callGraphAPI(token, 'GET', `me/messages/${idSegment(id)}/attachments`)
  *
- * Only `/`, which would start another segment, and `%`, which marks an escape,
- * are escaped here. The Graph client encodes the rest and keeps these escapes,
- * so nothing is encoded twice; an ID without either comes back unchanged.
+ * It only marks a `/` in the ID as `%2F`, which tells it apart from the
+ * separators around it. That doesn't make the ID safe to send: Graph reads
+ * `%2F` as a separator too, so the Graph client refuses the path. An ID
+ * without a slash comes back unchanged, and the client encodes it once.
  * Don't use it for a folder path such as `Parent/Child`: `folder/resolve.js`
  * turns that into an ID first.
  *
@@ -20,7 +21,7 @@
  * @returns {string}
  */
 function idSegment(id) {
-  return String(id).replace(/[%/]/g, encodeURIComponent);
+  return String(id).replace(/\//g, '%2F');
 }
 
 module.exports = { idSegment };

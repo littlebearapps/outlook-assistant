@@ -4,6 +4,7 @@
 const https = require('https');
 const config = require('../config');
 const mockData = require('./mock-data');
+const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
 
@@ -54,6 +55,22 @@ const ASCII_ESCAPE = /%([0-7][0-9a-f])/gi;
 const MAX_DECODE_PASSES = 10;
 
 /**
+ * Undo percent-escapes however deeply they are nested.
+ * @param {string} text
+ * @returns {string|null} - null when it is nested too deeply to tell
+ */
+function decodeFully(text) {
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass++) {
+    const decoded = text.replace(ASCII_ESCAPE, (_match, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    if (decoded === text) return text;
+    text = decoded;
+  }
+  return null;
+}
+
+/**
  * Could this path segment act as `.` or `..`, or hold one, once every layer
  * that reads it has had its turn? Percent-escapes are undone however deeply
  * they are nested, tabs, newlines and other control characters are dropped
@@ -63,15 +80,8 @@ const MAX_DECODE_PASSES = 10;
  * @returns {boolean} - True also when it is nested too deeply to tell
  */
 function hidesDotSegment(segment) {
-  let text = segment;
-  for (let pass = 0; ; pass++) {
-    const decoded = text.replace(ASCII_ESCAPE, (_match, hex) =>
-      String.fromCharCode(parseInt(hex, 16))
-    );
-    if (decoded === text) break;
-    if (pass === MAX_DECODE_PASSES) return true;
-    text = decoded;
-  }
+  const text = decodeFully(segment);
+  if (text === null) return true;
   return text
     .replace(/\p{Cc}/gu, '')
     .split(/[/\\?#]/)
@@ -120,35 +130,39 @@ function graphUrlFor(encodedPath, queryString = '') {
   return queryString ? `${built}?${queryString}` : built;
 }
 
-/**
- * Percent-encode each segment of a relative path. A `%2F` or `%25` in it was
- * put there by `idSegment` (`graph-path.js`) for a `/` or `%` inside an ID,
- * and stays as it is.
- */
+/** Percent-encode each segment of a relative path. */
 function encodePath(path) {
   return path
     .split('/')
-    .map((segment) => encodeURIComponent(segment).replace(/%25(2F|25)/g, '%$1'))
+    .map((segment) => encodeURIComponent(segment))
     .join('/');
 }
 
-/** A slash or backslash inside a segment, however deeply it is encoded. */
-const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
+/** Does a segment hold a slash or backslash, however deeply it is encoded? */
+function hidesSlash(segment) {
+  const text = decodeFully(segment);
+  return text === null || /[/\\]/.test(text);
+}
+
+/** Shown as it is by `graphFailureError`, with this next step. */
+const SLASH_REFUSAL =
+  'Invalid resource path: an ID must not contain a slash or backslash, plain or percent-encoded, so the request was not sent';
+const SLASH_NEXT_STEP =
+  "Pass the ID exactly as the matching list or search returned it. A folder path such as `Projects/Archive` goes in the folder name parameter, not the ID one. If the listed ID itself has a slash in it, this server can't use it: make the change in Outlook.";
 
 /**
- * Refuse to delete by an ID with a slash in it. Elsewhere such an ID is sent
- * as one encoded segment and Graph answers that there is no such item. A
- * delete can't be undone, so it doesn't rely on how Graph reads `%2F`; the IDs
- * Graph's REST API returns contain no slash.
- * @param {string} method
- * @param {string} encodedPath - Percent-encoded path or URL, without a query
- * @throws {Error} If the method is DELETE and the path has an encoded slash
+ * Refuse a path with a slash or backslash inside one of its segments. Graph
+ * reads an encoded slash as a separator, so no encoding keeps an ID with one
+ * in a single segment; `idSegment` marks it as `%2F` for this check to find.
+ * Not for continuation links, which Graph wrote itself.
+ * @param {string} path - Relative path, without a query string
+ * @throws {Error} With a `nextStep`, if a segment holds a slash
  */
-function assertDeletable(method, encodedPath) {
-  if (/^delete$/i.test(method) && ENCODED_SLASH.test(encodedPath)) {
-    throw new Error(
-      'Invalid resource path: the ID of an item to delete must not contain a slash or backslash'
-    );
+function assertNoSlashInSegments(path) {
+  if (String(path).split('/').some(hidesSlash)) {
+    throw Object.assign(new Error(SLASH_REFUSAL), {
+      nextStep: SLASH_NEXT_STEP,
+    });
   }
 }
 
@@ -156,13 +170,14 @@ function assertDeletable(method, encodedPath) {
  * Build the request URL for a Graph resource path (or validate a full
  * continuation URL). Pure: never mutates `queryParams`, so retries and
  * callers that reuse the object always see the original `$filter`.
- * Host and dot-segment guards run here, once, before any attempt.
+ * Host, dot-segment and slash guards run here, once, before any attempt.
  * @param {string} path - Relative resource path without a query string (use
  *   `queryParams`), with every ID put in through `idSegment`, or a full
  *   nextLink/deltaLink URL
  * @param {object} [queryParams] - Query parameters (`$filter` gets OData-safe encoding)
  * @returns {string} Absolute URL
- * @throws {Error} If the full URL is not Graph, or the path has dot segments
+ * @throws {Error} If the full URL is not Graph, the path has dot segments, or
+ *   an ID in it has a slash
  */
 function buildGraphUrl(path, queryParams = {}) {
   if (path.startsWith('http://') || path.startsWith('https://')) {
@@ -176,6 +191,7 @@ function buildGraphUrl(path, queryParams = {}) {
   }
 
   assertSafeResourcePath(path);
+  assertNoSlashInSegments(path);
 
   // $filter is encoded separately to ensure proper OData URI encoding
   const { $filter: filter, ...rest } = queryParams || {};
@@ -198,19 +214,19 @@ function buildGraphUrl(path, queryParams = {}) {
  * The URL of a `$batch` sub-request, as sent: relative, with a leading slash.
  * It goes to Graph as written, so unlike `callGraphAPI`'s path it may carry a
  * query string, and the caller must already have encoded any ID in it with
- * `encodeURIComponent`.
+ * `encodeURIComponent`, which leaves a slash in the ID for the check to find.
  * @param {string} url - e.g. `/me/messages/<id>?$select=subject`
- * @param {string} [method] - The sub-request's method
  * @returns {string}
- * @throws {Error} If a URL parser would read a different path from it
+ * @throws {Error} If a URL parser would read a different path from it, or an
+ *   ID in it has a slash
  */
-function batchUrl(url, method = 'GET') {
+function batchUrl(url) {
   const relative = String(url).replace(/^\//, '');
   const mark = relative.indexOf('?');
   const path = mark === -1 ? relative : relative.slice(0, mark);
   assertSafeResourcePath(path);
+  assertNoSlashInSegments(path);
   graphUrlFor(path);
-  assertDeletable(method, path);
   return `/${relative}`;
 }
 
@@ -501,7 +517,6 @@ async function callGraphAPI(
   let finalUrl;
   try {
     finalUrl = buildGraphUrl(path, queryParams);
-    assertDeletable(method, finalUrl.split('?')[0]);
   } catch (error) {
     log.debug('Error calling Graph API:', error);
     throw error;
@@ -712,7 +727,7 @@ async function callGraphAPIBatch(accessToken, requests) {
     requests: requests.map((req) => ({
       id: req.id,
       method: req.method,
-      url: batchUrl(req.url, req.method),
+      url: batchUrl(req.url),
       ...(req.body && { body: req.body }),
       ...(req.headers && { headers: req.headers }),
     })),
@@ -748,12 +763,11 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
       : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`;
   }
 
-  // `emailId` is encoded as one segment, so a slash in it can't add another,
-  // but `.` and `..` survive encoding: judge the path as a whole first.
-  assertSafeResourcePath(`${mailboxPrefix}/messages/${emailId}`);
-  const url = graphUrlFor(
-    `${encodePath(mailboxPrefix)}/messages/${encodeURIComponent(emailId)}/$value`
-  );
+  // `$value` is sent as it is, so this path isn't built by buildGraphUrl.
+  const path = `${mailboxPrefix}/messages/${idSegment(emailId)}`;
+  assertSafeResourcePath(path);
+  assertNoSlashInSegments(path);
+  const url = graphUrlFor(`${encodePath(path)}/$value`);
 
   let response;
   try {

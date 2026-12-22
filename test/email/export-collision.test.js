@@ -181,6 +181,49 @@ describe('batch export — filename collisions', () => {
     // Never the pre-v3.12.1 `_2` style.
     const names = result._meta.manifest.map((e) => path.basename(e.filePath));
     expect(names.some((n) => /_2\.json$/.test(n))).toBe(false);
+    expect(result.content[0].text).toContain(
+      '1 file name(s) were disambiguated'
+    );
+  });
+
+  test('a subject that ends in digits is not reported as a rename', async () => {
+    mockMessages([
+      { ...THREAD[0], subject: 'Invoice 2023' },
+      { ...THREAD[1], subject: 'Report-1' },
+    ]);
+    const result = await handleBatchExportEmails({
+      target: 'messages',
+      emailIds: [THREAD[0].id, THREAD[1].id],
+      format: 'json',
+      outputDir,
+    });
+    const names = result._meta.manifest.map((e) => path.basename(e.filePath));
+    expect(names).toEqual([
+      '2023-06-15T01-26-00_Invoice_2023.json',
+      '2023-06-15T07-14-00_Report-1.json',
+    ]);
+    expect(result.content[0].text).not.toContain('disambiguated');
+  });
+
+  test('a name already in the directory is reported as a rename', async () => {
+    const name = '2023-06-15T01-26-00_Another_transfer';
+    fs.writeFileSync(path.join(outputDir, `${name}.md`), 'mine', 'utf8');
+    const result = await handleBatchExportEmails({
+      target: 'messages',
+      emailIds: [THREAD[0].id],
+      format: 'markdown',
+      outputDir,
+    });
+    expect(path.basename(result._meta.manifest[0].filePath)).toBe(
+      `${name}-1.md`
+    );
+    expect(Object.keys(result._meta.manifest[0])).toEqual([
+      'emailId',
+      'filePath',
+    ]);
+    expect(result.content[0].text).toContain(
+      '1 file name(s) were disambiguated'
+    );
   });
 
   test('should not overwrite a file already present in the output directory', async () => {

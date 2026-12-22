@@ -363,6 +363,19 @@ describe('more matches than count', () => {
     expect(result._meta).toMatchObject({ count: 10, hasMore: true });
   });
 
+  test.each([50, 80])(
+    'count: %i has no higher count to offer',
+    async (count) => {
+      addressBook(5, {
+        filterAnswer: (_filter, top) => ({ value: names(90).slice(0, top) }),
+      });
+      const { text } = await search('Smith', { count });
+      expect(text).toContain('**Found**: more than 50 (showing the first 50).');
+      expect(text).toContain('Use a more specific `query` to see the others.');
+      expect(text).not.toContain('`count`');
+    }
+  );
+
   test('says so when Graph sends a short page with a next link', async () => {
     addressBook(5, {
       filterAnswer: {

@@ -194,15 +194,48 @@ describe.each(ACTIONS)('%s', (_label, bucket, call) => {
 });
 
 test('a used-up limit refuses before sign-in', async () => {
-  for (const [label, , call] of ACTIONS) {
-    // draft update and send look the draft up first; the rest refuse at once.
-    if (label === 'draft update' || label === 'draft send') continue;
+  for (const [, , call] of ACTIONS) {
     await call();
     ensureAuthenticated.mockClear();
     const refused = await call();
     expect(refused.content[0].text).toMatch(/Rate limit reached/);
     expect(ensureAuthenticated).not.toHaveBeenCalled();
   }
+});
+
+// #433: the tips call ran first, so a blocked send still reached Graph and
+// could ask the user to acknowledge warnings for a send refused anyway.
+describe('checkRecipients with a limit that refuses (#433)', () => {
+  const args = {
+    to: 'a@example.com',
+    subject: 'S',
+    body: 'B',
+    checkRecipients: true,
+  };
+  const CHECKED = [
+    ['send-email', (extra) => require('../../email/send')(extra)],
+    [
+      'draft create',
+      (extra) => require('../../email/draft')({ action: 'create', ...extra }),
+    ],
+  ];
+
+  test.each(CHECKED)('%s refuses before the tips call', async (_l, run) => {
+    process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = '0';
+    const refused = await run(args);
+    expect(refused.content[0].text).toMatch(/is blocked/);
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test.each(CHECKED)('a %s dry run still checks', async (_l, run) => {
+    process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = '0';
+    const preview = await run({ ...args, dryRun: true });
+    expect(preview.isError).toBeUndefined();
+    expect(callGraphAPI.mock.calls.map(([, , path]) => path)).toEqual([
+      'me/getMailTips',
+    ]);
+  });
 });
 
 test('a reorder that went through keeps its slot when reading the order back fails', async () => {

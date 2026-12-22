@@ -162,6 +162,13 @@ async function handleSendEmail(args) {
       saveToSentItems,
     };
 
+    // A blocked or used-up limit refuses a real send before sign-in or any
+    // Graph request, the recipient check included (#433).
+    if (!dryRun) {
+      const limitError = peekRateLimit('send-email');
+      if (limitError) return limitError;
+    }
+
     // Pre-send mail tips check. The tips are kept out of emailObject: only
     // Graph message properties may go in the sendMail payload (#272).
     let mailTips = null;
@@ -230,14 +237,10 @@ async function handleSendEmail(args) {
       return formatDryRunPreview(emailObject);
     }
 
-    // Check rate limit (only for actual sends, not dry runs). Refuse before
-    // sign-in, but take the slot only once signed in (#431).
-    const limitError = peekRateLimit('send-email');
-    if (limitError) return limitError;
-
     // Get access token
     const accessToken = await ensureAuthenticated();
 
+    // Take the slot only once signed in, right before the write (#431)
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 

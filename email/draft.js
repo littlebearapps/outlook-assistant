@@ -247,6 +247,13 @@ async function handleCreateDraft(args) {
     if (allowlistError) return allowlistError;
   }
 
+  // A blocked or used-up limit refuses before sign-in or any Graph request,
+  // the recipient check included (#433); dry runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('draft');
+    if (limitError) return limitError;
+  }
+
   // Pre-save recipient validation via mail-tips. The tips are returned
   // with the result, never added to the draft payload (#272).
   let tipsResult = null;
@@ -287,10 +294,6 @@ async function handleCreateDraft(args) {
       ],
     };
   }
-
-  // Refuse before sign-in, but take the slot only once signed in (#431)
-  const limitError = peekRateLimit('draft');
-  if (limitError) return limitError;
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -335,6 +338,11 @@ async function handleUpdateDraft(args) {
     if (allowlistError) return allowlistError;
   }
 
+  // A blocked or used-up limit refuses before sign-in or any Graph request
+  // (#433); the slot itself is taken right before the write (#431).
+  const limitError = peekRateLimit('draft');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
@@ -361,6 +369,11 @@ async function handleSendDraft(args) {
   if (!id) {
     return toolError('Draft ID (id) is required for send.');
   }
+
+  // A blocked or used-up limit refuses before sign-in or any Graph request
+  // (#433); the slot itself is taken right before the write (#431).
+  const limitError = peekRateLimit('send-email');
+  if (limitError) return limitError;
 
   // Only a failure of the send POST itself may have sent the draft; a failed
   // lookup or check before it gets the ordinary retry step.

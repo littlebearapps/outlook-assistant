@@ -25,6 +25,7 @@ const attendee = (address, type = 'required') => ({
 // 6 people (2 external) plus a room; the organiser is the signed-in user.
 const EVENT = {
   id: 'evt-1',
+  type: 'singleInstance',
   subject: 'Team sync',
   start: { dateTime: '2026-04-02T22:00:00.0000000', timeZone: 'UTC' },
   end: { dateTime: '2026-04-02T23:00:00.0000000', timeZone: 'UTC' },
@@ -435,12 +436,13 @@ describe('manage-event dryRun through the tool', () => {
   test.each(['cancel', 'decline', 'delete'])(
     '%s without dryRun still writes',
     async (action) => {
-      callGraphAPI.mockResolvedValue({});
+      callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
       await callManageEvent({ action, id: 'evt-1' });
 
       expect(writeCalls()).toHaveLength(1);
-      expect(callGraphAPI).toHaveBeenCalledTimes(1);
+      // One read before it: is this a series? (#405)
+      expect(callGraphAPI).toHaveBeenCalledTimes(2);
     }
   );
 

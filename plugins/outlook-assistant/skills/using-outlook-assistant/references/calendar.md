@@ -20,6 +20,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 - `create-event` with `dryRun: true` creates nothing and sends nothing. It shows who would be invited and how many are external.
 - `manage-event` with `dryRun: true` changes and sends nothing for any action. Every action's preview says who would be emailed, with an external count. For `update` it also lists who an `attendees` change adds (invited) or removes (sent a cancellation); an `attendees`-only change emails just those people. It counts rooms and resources as recipients, says when nobody is emailed (no attendees, not the organiser, or only the user's own reminder, categories or show-as), and shows the PATCH body.
 - "External" means an address whose domain differs from the signed-in user's.
+- For a recurring event, the preview says whether one occurrence or the whole series would change.
 - Previews also warn when Graph would refuse, such as cancelling a meeting you didn't organise, and cancel and decline previews say when the event is already cancelled. If a preview says the event wasn't found or can't be read, follow its next step (usually a current ID from `list-events`) and don't make the real call with the old ID.
 
 ## Allowlist and caps
@@ -47,7 +48,9 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 ## Recurring meetings
 
 - `list-events` lists every occurrence of a recurring event in the window as its own event, with its own ID and a `Series:` line that gives the series ID.
-- An occurrence's ID stands for that occurrence only. The series ID stands for the whole series: `update`, `decline`, `cancel` or `delete` on it affects every occurrence. State which one you mean in the confirmation.
+- `manage-event` on an occurrence's ID acts on that occurrence only.
+- `manage-event` on the series ID is refused unless you pass `scope: "series"`, because it affects every occurrence. Don't add `scope` just to get past the refusal: ask the user whether they mean one occurrence or all of them, and say which in the confirmation.
+- `scope: "series"` on a single event or one occurrence is refused, so leave it out there.
 - `create-event` has no recurrence option; it creates one-off events only.
 
 ## Time zones
@@ -73,6 +76,6 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 ## Execute once
 
-`create-event` and the `manage-event` actions are not safe to replay. After an ambiguous failure (a timeout, a dropped connection or a server error), the change may have gone through: check with `list-events` (a `subject` filter, with `startAfter` and `startBefore` around the event's date) before trying again.
+`create-event` and the `manage-event` actions are not safe to replay. `manage-event` reads the event before acting: an error that says `could not read it first, so nothing was changed` is safe to retry. After an ambiguous failure (any other timeout, a dropped connection or a server error), the change may have gone through: check with `list-events` (a `subject` filter, with `startAfter` and `startBefore` around the event's date) before trying again.
 
 If a `create-event` isn't there after such a failure, repeat it with exactly the same details within five minutes: Graph then recognises a repeat and returns one event. A result that calls itself a repeat means one event, not two; tell the user so. Changing any detail first makes it a new event.

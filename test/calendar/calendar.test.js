@@ -111,9 +111,13 @@ describe('handleListEvents', () => {
   });
 });
 
+/** The calls that change something: each is preceded by a read (#405). */
+const writes = () =>
+  callGraphAPI.mock.calls.filter(([, method]) => method !== 'GET');
+
 describe('handleDeclineEvent', () => {
   it('should decline an event', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await handleDeclineEvent({ eventId: 'event-1' });
 
@@ -122,7 +126,7 @@ describe('handleDeclineEvent', () => {
   });
 
   it('should decline with a custom comment', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await handleDeclineEvent({
       eventId: 'event-1',
@@ -165,7 +169,7 @@ describe('handleDeclineEvent', () => {
     const result = await handleDeclineEvent({ eventId: 'event-1' });
 
     expect(result.content[0].text).toMatch(
-      /^Error declining event \(500 InternalServerError\)\.\n\nNext step: /
+      /^Error declining event: could not read it first, so nothing was changed \(500 InternalServerError\)\.\n\nNext step: /
     );
     expect(result.content[0].text).not.toContain('secret body text');
   });
@@ -173,7 +177,7 @@ describe('handleDeclineEvent', () => {
 
 describe('handleCancelEvent', () => {
   it('should cancel an event', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await handleCancelEvent({ eventId: 'event-1' });
 
@@ -182,7 +186,7 @@ describe('handleCancelEvent', () => {
   });
 
   it('should cancel with a custom comment', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleCancelEvent({
       eventId: 'event-1',
@@ -224,7 +228,7 @@ describe('handleCancelEvent', () => {
     const result = await handleCancelEvent({ eventId: 'event-1' });
 
     expect(result.content[0].text).toMatch(
-      /^Error cancelling event \(500 InternalServerError\)\.\n\nNext step: /
+      /^Error cancelling event: could not read it first, so nothing was changed \(500 InternalServerError\)\.\n\nNext step: /
     );
     expect(result.content[0].text).not.toContain('secret body text');
   });
@@ -232,7 +236,7 @@ describe('handleCancelEvent', () => {
 
 describe('handleDeleteEvent', () => {
   it('should delete an event', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await handleDeleteEvent({ eventId: 'event-1' });
 
@@ -267,7 +271,7 @@ describe('handleDeleteEvent', () => {
     const result = await handleDeleteEvent({ eventId: 'event-1' });
 
     expect(result.content[0].text).toMatch(
-      /^Error deleting event \(500 InternalServerError\)\.\n\nNext step: /
+      /^Error deleting event: could not read it first, so nothing was changed \(500 InternalServerError\)\.\n\nNext step: /
     );
     expect(result.content[0].text).not.toContain('secret body text');
   });
@@ -284,7 +288,7 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
   }
 
   it('decline without a comment sends an empty body', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleDeclineEvent({ eventId: 'event-1' });
 
@@ -297,7 +301,7 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
   });
 
   it('cancel without a comment sends an empty body', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleCancelEvent({ eventId: 'event-1' });
 
@@ -310,17 +314,17 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
   });
 
   it('omits an empty comment on decline and cancel', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleDeclineEvent({ eventId: 'event-1', comment: '' });
     await handleCancelEvent({ eventId: 'event-1', comment: '   ' });
 
-    expect(callGraphAPI.mock.calls[0][3]).toEqual({});
-    expect(callGraphAPI.mock.calls[1][3]).toEqual({});
+    expect(writes()[0][3]).toEqual({});
+    expect(writes()[1][3]).toEqual({});
   });
 
   it('decline passes sendResponse: false through', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleDeclineEvent({ eventId: 'event-1', sendResponse: false });
 
@@ -333,7 +337,7 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
   });
 
   it('decline sends comment and sendResponse: true together', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await handleDeclineEvent({
       eventId: 'event-1',
@@ -341,14 +345,14 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
       sendResponse: true,
     });
 
-    expect(callGraphAPI.mock.calls[0][3]).toEqual({
+    expect(writes()[0][3]).toEqual({
       comment: 'Cannot attend',
       sendResponse: true,
     });
   });
 
   it('manage-event coerces sendResponse "false" to a boolean on decline', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await callManageEvent({
       action: 'decline',
@@ -366,7 +370,7 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
   });
 
   it('manage-event cancel does not forward sendResponse (decline only)', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     await callManageEvent({
       action: 'cancel',
@@ -374,7 +378,7 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
       sendResponse: false,
     });
 
-    expect(callGraphAPI.mock.calls[0][3]).toEqual({});
+    expect(writes()[0][3]).toEqual({});
   });
 
   it('manage-event schema exposes a boolean sendResponse for decline', () => {

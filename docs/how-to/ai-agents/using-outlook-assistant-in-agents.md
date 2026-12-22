@@ -22,7 +22,7 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | List the next 7 days of calendar events | `list-events` | `count` |
 | Find events by date or name | `list-events` | `startAfter`, `startBefore` (ISO 8601 with `Z` or ±hh:mm), `subject` |
 | Create calendar event | `create-event` | `subject`, `start`, `end` |
-| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId` |
+| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId`, `scope: "series"` for a whole recurring series |
 | Manage mail folders | `folders` | `action` |
 | Manage inbox rules | `manage-rules` | `action` |
 | Find people | `search-people` | `query` |

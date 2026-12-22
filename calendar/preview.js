@@ -2,20 +2,19 @@
  * dryRun previews for calendar actions that email other people (#274):
  * create-event and manage-event cancel/decline/delete.
  *
- * A preview may read (the event, the signed-in address) but never writes,
- * and says exactly who would be emailed. "External" means an address whose
- * domain differs from the signed-in user's. That address comes from GET /me;
- * if that read fails, the organiser's address stands in on an event you
- * organised. Otherwise the external count is reported as unknown, never
- * guessed.
+ * A manage-event preview is given the event its handler read. It may read
+ * the signed-in address but never writes, and says exactly who would be
+ * emailed. "External" means an address whose domain differs from the
+ * signed-in user's. That address comes from GET /me; if that read fails, the
+ * organiser's address stands in on an event you organised. Otherwise the
+ * external count is reported as unknown, never guessed.
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
-const { failureDetails, localRefusal } = require('../utils/graph-failure');
-const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
+const { appliesTo } = require('./series');
 
 const { toUtcIso, formatLocal } = handleListEvents;
 
@@ -200,10 +199,22 @@ function theOrganiser(event) {
   return label ? `the organiser, ${label}` : 'the organiser';
 }
 
-/** "'Subject' on …", with a fallback for an event that has no subject. */
+/**
+ * "'Subject' on …", with a fallback for an event that has no subject. For a
+ * recurring event it says whether that is one occurrence or all of them
+ * (#405).
+ */
 function eventTitle(event) {
   const subject = event.subject ? `'${event.subject}'` : '(no subject)';
-  return `${subject} ${eventWhen(event)}`;
+  const when = eventWhen(event);
+  switch (appliesTo(event)) {
+    case 'series':
+      return `the whole series ${subject} (every occurrence, first ${when})`;
+    case 'occurrence':
+      return `one occurrence of ${subject} ${when}`;
+    default:
+      return `${subject} ${when}`;
+  }
 }
 
 /**
@@ -217,20 +228,6 @@ function alreadyCancelledLines(event) {
         'It is already cancelled. To take it off your calendar, use action=delete.',
       ]
     : [];
-}
-
-/** Read the fields a preview needs, with times in UTC. */
-function fetchEvent(accessToken, eventId) {
-  return callGraphAPI(
-    accessToken,
-    'GET',
-    `me/events/${idSegment(eventId)}`,
-    null,
-    {
-      $select: 'subject,start,end,isOrganizer,isCancelled,organizer,attendees',
-    },
-    { Prefer: 'outlook.timezone="UTC"' }
-  );
 }
 
 /** True when a dateTime names its own instant (`Z` or a ±hh:mm offset). */
@@ -305,9 +302,8 @@ async function previewCreateEvent(event) {
 }
 
 /** Preview manage-event cancel: who gets the cancellation. */
-async function previewCancelEvent(accessToken, { eventId, comment }) {
-  const event = await fetchEvent(accessToken, eventId);
-  const meta = { action: 'cancel', eventId };
+async function previewCancelEvent(accessToken, { eventId, comment }, event) {
+  const meta = { action: 'cancel', eventId, appliesTo: appliesTo(event) };
   const title = eventTitle(event);
 
   if (!event.isOrganizer) {
@@ -352,10 +348,10 @@ async function previewCancelEvent(accessToken, { eventId, comment }) {
 /** Preview manage-event decline: whether the organiser is emailed. */
 async function previewDeclineEvent(
   accessToken,
-  { eventId, comment, sendResponse }
+  { eventId, comment, sendResponse },
+  event
 ) {
-  const event = await fetchEvent(accessToken, eventId);
-  const meta = { action: 'decline', eventId };
+  const meta = { action: 'decline', eventId, appliesTo: appliesTo(event) };
   const title = eventTitle(event);
   const organiser = theOrganiser(event);
 
@@ -397,9 +393,8 @@ async function previewDeclineEvent(
 }
 
 /** Preview manage-event delete: who (if anyone) gets a cancellation. */
-async function previewDeleteEvent(accessToken, { eventId }) {
-  const event = await fetchEvent(accessToken, eventId);
-  const meta = { action: 'delete', eventId };
+async function previewDeleteEvent(accessToken, { eventId }, event) {
+  const meta = { action: 'delete', eventId, appliesTo: appliesTo(event) };
   const head = `Deletes ${eventTitle(event)} from your calendar`;
 
   if (!event.isOrganizer) {
@@ -456,48 +451,15 @@ const PERSONAL_FIELDS = new Set([
   'showAs',
 ]);
 
-/** 4xx answers that say nothing about the event: a timeout and throttling. */
-const PASSING_STATUSES = new Set([408, 429]);
-
-/** Whether a failed read settles it: this event can't be read. */
-function readRefused(error) {
-  if (localRefusal(error)) return true;
-  const { status } = failureDetails(error);
-  return status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
-}
-
 /**
  * Who a manage-event update would email (#303): the attendees of an event
  * you organise, plus who is added or removed when `attendees` is replaced.
  * @param {string} accessToken
- * @param {{eventId: string, patch: object, event?: object}} options
- *   The PATCH body, plus an optional event read for attendee type resolution.
+ * @param {{patch: object, event: object}} options - The PATCH body, and the
+ *   event as read by `readGuardedEvent`
  * @returns {Promise<{lines: string[], notified: number, external: (number|null)}>}
  */
-async function describeUpdateRecipients(
-  accessToken,
-  { eventId, patch, event: prefetchedEvent }
-) {
-  let event = prefetchedEvent;
-  if (event === undefined) {
-    try {
-      event = await fetchEvent(accessToken, eventId);
-    } catch (error) {
-      // A refused ID, or an event that is gone or not ours to read: the real
-      // update would be refused too, so say so (#479).
-      if (readRefused(error)) throw error;
-      // Fall through to the cautious wording below.
-    }
-  }
-  if (!event || typeof event !== 'object') {
-    return {
-      lines: [
-        "Couldn't read the event to check who would be emailed. If you organise it and it has attendees, saving this emails them an update.",
-      ],
-      notified: null,
-      external: null,
-    };
-  }
+async function describeUpdateRecipients(accessToken, { patch, event }) {
   const title = eventTitle(event);
   const fields = Object.keys(patch);
 
@@ -620,7 +582,6 @@ module.exports = {
   emailDomain,
   summariseAttendees,
   describeUpdateRecipients,
-  fetchEvent,
   previewCreateEvent,
   previewCancelEvent,
   previewDeclineEvent,

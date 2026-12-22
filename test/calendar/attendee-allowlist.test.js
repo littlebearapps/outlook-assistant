@@ -29,7 +29,11 @@ beforeEach(() => {
   handleUpdateEvent = require('../../calendar/update');
   ({ callGraphAPI } = require('../../utils/graph-api'));
   require('../../auth').ensureAuthenticated.mockResolvedValue('test_token');
-  callGraphAPI.mockResolvedValue({ id: 'evt-1', subject: 'Plans' });
+  callGraphAPI.mockResolvedValue({
+    id: 'evt-1',
+    type: 'singleInstance',
+    subject: 'Plans',
+  });
 });
 
 afterEach(() => {

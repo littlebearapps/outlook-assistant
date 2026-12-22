@@ -19,6 +19,11 @@ function patchBodyOf(call) {
   return body;
 }
 
+/** The calls that change something: each is preceded by a read (#405). */
+function writes() {
+  return callGraphAPI.mock.calls.filter(([, method]) => method !== 'GET');
+}
+
 describe('handleUpdateEvent', () => {
   beforeEach(() => {
     // mockReset() (vs mockClear()) clears both call history AND mock
@@ -46,12 +51,16 @@ describe('handleUpdateEvent', () => {
 
   test('PATCHes only the subject when subject-only update is requested', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1', subject: 'New' });
+    callGraphAPI.mockResolvedValue({
+      type: 'singleInstance',
+      id: 'evt_1',
+      subject: 'New',
+    });
 
     await handleUpdateEvent({ eventId: 'evt_1', subject: 'New' });
 
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
-    const [, method, endpoint, body] = callGraphAPI.mock.calls[0];
+    expect(writes()).toHaveLength(1);
+    const [, method, endpoint, body] = writes()[0];
     expect(method).toBe('PATCH');
     expect(endpoint).toBe('me/events/evt_1');
     expect(body).toEqual({ subject: 'New' });
@@ -59,14 +68,14 @@ describe('handleUpdateEvent', () => {
 
   test('uses default timezone when start is provided without timezone', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       start: '2026-05-12T10:00:00',
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.start.dateTime).toBe('2026-05-12T10:00:00');
     expect(body.start.timeZone).toBe(DEFAULT_TIMEZONE);
     expect(body.end).toBeUndefined();
@@ -74,27 +83,27 @@ describe('handleUpdateEvent', () => {
 
   test('honours explicit timezone on start when provided as object', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       start: { dateTime: '2026-05-12T10:00:00', timeZone: 'Europe/London' },
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.start.timeZone).toBe('Europe/London');
   });
 
   test('updates end with default timezone when string is provided', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       end: '2026-05-12T17:00:00',
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.end.dateTime).toBe('2026-05-12T17:00:00');
     expect(body.end.timeZone).toBe(DEFAULT_TIMEZONE);
     expect(body.start).toBeUndefined();
@@ -103,7 +112,11 @@ describe('handleUpdateEvent', () => {
   test('replaces the attendee list when attendees is provided', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
     callGraphAPI
-      .mockResolvedValueOnce({ id: 'evt_1', attendees: [] })
+      .mockResolvedValueOnce({
+        id: 'evt_1',
+        type: 'singleInstance',
+        attendees: [],
+      })
       .mockResolvedValueOnce({ id: 'evt_1' });
 
     await handleUpdateEvent({
@@ -112,7 +125,7 @@ describe('handleUpdateEvent', () => {
     });
 
     expect(callGraphAPI).toHaveBeenCalledTimes(2);
-    const body = patchBodyOf(callGraphAPI.mock.calls[1]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([
       { emailAddress: { address: 'alice@example.com' }, type: 'required' },
       { emailAddress: { address: 'bob@example.com' }, type: 'required' },
@@ -121,19 +134,20 @@ describe('handleUpdateEvent', () => {
 
   test('clears attendees when an empty array is passed', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', attendees: [] });
 
-    // [] needs no current-type lookup: a single PATCH, no GET.
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    // [] needs no lookup of current attendee types.
+    expect(writes()).toHaveLength(1);
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([]);
   });
 
   // ── Attendee types (#249) ────────────────────────────────────────────
 
   const CURRENT_ATTENDEES = {
+    type: 'singleInstance',
     id: 'evt_1',
     attendees: [
       {
@@ -166,9 +180,9 @@ describe('handleUpdateEvent', () => {
     expect(getMethod).toBe('GET');
     expect(getEndpoint).toBe('me/events/evt_1');
     expect(getBody).toBeNull();
-    expect(getQuery).toEqual({ $select: 'attendees' });
+    expect(getQuery).toEqual({ $select: 'type,seriesMasterId,attendees' });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[1]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([
       { emailAddress: { address: 'opt@example.com' }, type: 'optional' },
       { emailAddress: { address: 'room@example.com' }, type: 'resource' },
@@ -187,16 +201,16 @@ describe('handleUpdateEvent', () => {
       attendees: ['OPT@Example.com', 'Room@EXAMPLE.com'],
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[1]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([
       { emailAddress: { address: 'OPT@Example.com' }, type: 'optional' },
       { emailAddress: { address: 'Room@EXAMPLE.com' }, type: 'resource' },
     ]);
   });
 
-  test('fully typed attendees are sent as given without reading the event', async () => {
+  test('fully typed attendees are sent as given, without reading the current list', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
@@ -207,8 +221,9 @@ describe('handleUpdateEvent', () => {
       ],
     });
 
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    expect(writes()).toHaveLength(1);
+    expect(callGraphAPI.mock.calls[0][4].$select).toBe('type,seriesMasterId');
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([
       { emailAddress: { address: 'opt@example.com' }, type: 'required' },
       { emailAddress: { address: 'room@example.com' }, type: 'resource' },
@@ -231,7 +246,7 @@ describe('handleUpdateEvent', () => {
     });
 
     expect(callGraphAPI).toHaveBeenCalledTimes(2);
-    const body = patchBodyOf(callGraphAPI.mock.calls[1]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.attendees).toEqual([
       { emailAddress: { address: 'opt@example.com' }, type: 'required' },
       { emailAddress: { address: 'room@example.com' }, type: 'resource' },
@@ -271,7 +286,8 @@ describe('handleUpdateEvent', () => {
     );
     expect(eventReads).toHaveLength(1);
     expect(eventReads[0][4]).toEqual({
-      $select: 'subject,start,end,isOrganizer,isCancelled,organizer,attendees',
+      $select:
+        'type,seriesMasterId,subject,start,end,isOrganizer,isCancelled,organizer,attendees',
     });
     expect(eventReads[0][5]).toEqual({ Prefer: 'outlook.timezone="UTC"' });
     expect(result.content[0].text).toMatch(/^DRY RUN — nothing was changed\./);
@@ -298,7 +314,7 @@ describe('handleUpdateEvent', () => {
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][1]).toBe('GET');
     expect(result.content[0].text).toMatch(
-      /^Error updating event \(404 NotFound\)\./
+      /^Error updating event: could not read it first, so nothing was changed \(404 NotFound\)\./
     );
     expect(result.content[0].text).toContain('list-events');
     expect(result.content[0].text).not.toContain('not found');
@@ -306,33 +322,37 @@ describe('handleUpdateEvent', () => {
 
   test('updates body as HTML content', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       body: 'New notes',
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.body).toEqual({ contentType: 'HTML', content: 'New notes' });
   });
 
   test('updates location as displayName', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       location: '16 Apex Drive',
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.location).toEqual({ displayName: '16 Apex Drive' });
   });
 
   test('combines multiple fields in a single PATCH', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1', subject: 'Reschedule' });
+    callGraphAPI.mockResolvedValue({
+      type: 'singleInstance',
+      id: 'evt_1',
+      subject: 'Reschedule',
+    });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
@@ -341,8 +361,8 @@ describe('handleUpdateEvent', () => {
       end: '2026-05-12T17:00:00',
     });
 
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    expect(writes()).toHaveLength(1);
+    const body = patchBodyOf(writes()[0]);
     expect(body.subject).toBe('Reschedule');
     expect(body.start.dateTime).toBe('2026-05-12T10:00:00');
     expect(body.end.dateTime).toBe('2026-05-12T17:00:00');
@@ -375,14 +395,18 @@ describe('handleUpdateEvent', () => {
       subject: 'New',
     });
     expect(result.content[0].text).toMatch(
-      /^Error updating event \(500 InternalServerError\)\.\n\nNext step: /
+      /^Error updating event: could not read it first, so nothing was changed \(500 InternalServerError\)\.\n\nNext step: /
     );
     expect(result.content[0].text).not.toContain('secret body text');
   });
 
   test('reports which fields were changed in the success output', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1', subject: 'Reschedule' });
+    callGraphAPI.mockResolvedValue({
+      type: 'singleInstance',
+      id: 'evt_1',
+      subject: 'Reschedule',
+    });
 
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
@@ -403,31 +427,31 @@ describe('handleUpdateEvent', () => {
 
   test('updates isOnlineMeeting flag', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', isOnlineMeeting: true });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.isOnlineMeeting).toBe(true);
   });
 
   test('coerces truthy/falsy isOnlineMeeting to a real boolean', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', isOnlineMeeting: 0 });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.isOnlineMeeting).toBe(false);
   });
 
   test('updates sensitivity when value is allowed', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', sensitivity: 'private' });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.sensitivity).toBe('private');
   });
 
@@ -442,11 +466,11 @@ describe('handleUpdateEvent', () => {
 
   test('updates showAs when value is allowed', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', showAs: 'tentative' });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.showAs).toBe('tentative');
   });
 
@@ -461,11 +485,11 @@ describe('handleUpdateEvent', () => {
 
   test('updates importance when value is allowed', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', importance: 'high' });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.importance).toBe('high');
   });
 
@@ -480,37 +504,37 @@ describe('handleUpdateEvent', () => {
 
   test('replaces categories with the supplied list', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       categories: ['Personal', 'Travel'],
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.categories).toEqual(['Personal', 'Travel']);
   });
 
   test('clears categories when an empty array is passed', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({ eventId: 'evt_1', categories: [] });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.categories).toEqual([]);
   });
 
   test('updates reminderMinutesBeforeStart when given a valid number', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
 
     await handleUpdateEvent({
       eventId: 'evt_1',
       reminderMinutesBeforeStart: 30,
     });
 
-    const body = patchBodyOf(callGraphAPI.mock.calls[0]);
+    const body = patchBodyOf(writes()[0]);
     expect(body.reminderMinutesBeforeStart).toBe(30);
   });
 
@@ -540,6 +564,7 @@ describe('handleUpdateEvent', () => {
 
   test('dryRun returns the patch payload without writing', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
+    callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
@@ -588,6 +613,7 @@ describe('handleUpdateEvent', () => {
 // decline and delete previews.
 describe('handleUpdateEvent dryRun recipients (#303)', () => {
   const EVENT = {
+    type: 'singleInstance',
     subject: 'Planning',
     start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
     end: { dateTime: '2026-10-06T00:30:00.0000000', timeZone: 'UTC' },
@@ -725,21 +751,6 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
   });
 });
 
-test('update dryRun stays a preview when the event cannot be read (#303)', async () => {
-  callGraphAPI.mockReset();
-  ensureAuthenticated.mockResolvedValue('token');
-  callGraphAPI.mockRejectedValue(
-    Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
-  );
-  const result = await handleUpdateEvent({
-    eventId: 'evt_1',
-    subject: 'x',
-    dryRun: true,
-  });
-  expect(result.content[0].text).toMatch(/^DRY RUN — nothing was changed\./);
-  expect(result.content[0].text).toMatch(/Couldn't read the event/);
-});
-
 test.each([{ subject: 'x' }, { attendees: ['a@corp.com'] }])(
   'update dryRun reports an ID the client refuses (%j)',
   async (changes) => {
@@ -792,23 +803,31 @@ test.each([
   }
 );
 
-test.each([503, 408, 429])(
-  'update dryRun stays a cautious preview after a passing failure (%i)',
-  async (status) => {
+// Until #405 a dry run guessed after these. It can't say whether one
+// occurrence or a whole series would change, and the real call would refuse.
+test.each([
+  ['503', { status: 503 }],
+  ['408', { status: 408 }],
+  ['429', { status: 429 }],
+  ['a dropped connection', { code: 'ECONNRESET' }],
+])(
+  'update dryRun is refused when the event cannot be read (%s)',
+  async (_name, details) => {
     callGraphAPI.mockReset();
     ensureAuthenticated.mockResolvedValue('token');
     callGraphAPI.mockRejectedValue(
-      Object.assign(new Error(`API call failed with status ${status}`), {
-        status,
-      })
+      Object.assign(new Error('API call failed'), details)
     );
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
       subject: 'x',
       dryRun: true,
     });
-    expect(result.isError).toBeFalsy();
-    expect(result.content[0].text).toMatch(/Couldn't read the event/);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(
+      /could not read it first, so nothing was changed/
+    );
+    expect(result.content[0].text).not.toMatch(/Would PATCH/i);
   }
 );
 
@@ -816,6 +835,7 @@ test.each([503, 408, 429])(
 // a room-only meeting still notifies its room.
 describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {
   const base = {
+    type: 'singleInstance',
     subject: 'Planning',
     start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
     isOrganizer: true,
@@ -888,6 +908,7 @@ describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {
 // both count towards `notified`/`external`.
 describe('handleUpdateEvent dryRun counts removed attendees and rooms (#323)', () => {
   const base = {
+    type: 'singleInstance',
     subject: 'Planning',
     start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
     isOrganizer: true,
@@ -978,6 +999,7 @@ describe('handleUpdateEvent dryRun counts removed attendees and rooms (#323)', (
 // text saw a smaller number. Both now come from one helper.
 describe('preview headline and _meta agree (#323)', () => {
   const base = {
+    type: 'singleInstance',
     subject: 'Planning',
     start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
     isOrganizer: true,

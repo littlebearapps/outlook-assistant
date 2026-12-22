@@ -530,6 +530,29 @@ describe('reasons', () => {
     );
   });
 
+  test.each([
+    [
+      { action: 'cancel' },
+      'Cancels every occurrence of the recurring series «E1» and emails a cancellation to every attendee.',
+    ],
+    [
+      { action: 'decline' },
+      'Declines every occurrence of the recurring series «E1» and emails the organiser.',
+    ],
+    [
+      { action: 'delete' },
+      'Deletes every occurrence of the recurring series «E1» from your calendar.',
+    ],
+    [
+      { action: 'update', subject: 'New' },
+      'Updates every occurrence of the recurring series «E1» (subject).',
+    ],
+  ])('with scope, %j says every occurrence (#405)', (args, expected) => {
+    expect(
+      reason(pre('manage-event', { ...args, eventId: 'E1', scope: 'series' }))
+    ).toContain(expected);
+  });
+
   test('decline says whether the organiser is told', () => {
     expect(
       reason(pre('manage-event', { action: 'decline', id: 'E1' }))

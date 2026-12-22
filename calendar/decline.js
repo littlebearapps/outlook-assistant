@@ -6,12 +6,8 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
-
-/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
-const EVENT_ID_NEXT_STEP =
-  'Take a current event ID from list-events, then retry.';
-const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { previewDeclineEvent } = require('./preview');
+const { EVENT_ID_STEPS, readGuardedEvent } = require('./series');
 
 /**
  * Decline event handler
@@ -29,9 +25,16 @@ async function handleDeclineEvent(args) {
     // Get access token
     const accessToken = await ensureAuthenticated();
 
-    // dryRun: read the event and say whether the organiser would be
+    // A series ID needs `scope: "series"`; otherwise nothing is sent (#405).
+    const { event, refusal } = await readGuardedEvent(accessToken, args, {
+      what: 'Error declining event',
+      refused: 'decline',
+    });
+    if (refusal) return refusal;
+
+    // dryRun: say whether the organiser would be
     // emailed; send nothing.
-    if (dryRun) return await previewDeclineEvent(accessToken, args);
+    if (dryRun) return await previewDeclineEvent(accessToken, args, event);
 
     // Build API endpoint
     const endpoint = `me/events/${idSegment(eventId)}/decline`;

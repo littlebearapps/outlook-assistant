@@ -113,7 +113,7 @@ Each event shows:
 - **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative.
 - **Summary**: the start of the event description
 - **Series**: only on recurring events. It says whether this is one occurrence or a changed occurrence, and gives the series ID
-- **ID**: pass this to `manage-event` to update, decline, cancel or delete the event
+- **ID**: pass this to `manage-event` to update, decline, cancel or delete the event. For a recurring event this is the ID of that one occurrence; see [Recurring Events](manage-event-responses.md#recurring-events) to act on the whole series
 
 ![Event list output showing formatted calendar entries](../../assets/screenshots/view-upcoming-events-01.png)
 

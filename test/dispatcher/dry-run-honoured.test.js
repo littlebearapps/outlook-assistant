@@ -38,6 +38,7 @@ const READ_POSTS = [/getMailTips$/];
 
 const EVENT = {
   id: 'e1',
+  type: 'singleInstance',
   subject: 'Planning',
   isOrganizer: true,
   responseRequested: true,

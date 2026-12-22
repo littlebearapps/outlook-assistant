@@ -23,9 +23,9 @@
  *
  * `dryRun: true` returns a preview of the PATCH payload without changing
  * anything — useful for confirming behaviour before mutating real data.
- * When an attendee has no explicit type, the event's current attendees are
- * read first (also on dryRun) so existing optional/resource attendees keep
- * their type (#249).
+ * The event is read first, once: its type, because a series ID needs
+ * `scope: "series"` (#405), and its current attendees when an attendee has no
+ * explicit type, so existing optional/resource attendees keep theirs (#249).
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -38,13 +38,9 @@ const {
 } = require('./attendees');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
-
-/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
-const EVENT_ID_NEXT_STEP =
-  'Take a current event ID from list-events, then retry.';
-const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { dryRunResult } = require('../utils/safety');
-const { describeUpdateRecipients, fetchEvent } = require('./preview');
+const { describeUpdateRecipients } = require('./preview');
+const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
 
 const SENSITIVITY_VALUES = new Set([
   'normal',
@@ -196,42 +192,29 @@ async function handleUpdateEvent(args) {
   }
 
   try {
-    let accessToken;
-    let previewEvent;
+    const accessToken = await ensureAuthenticated();
+    const { event, refusal } = await readGuardedEvent(accessToken, args, {
+      what: 'Error updating event',
+      refused: 'event update',
+      fields: untypedAttendees ? ['attendees'] : [],
+    });
+    if (refusal) return refusal;
 
     // Keep the type of attendees already on the event: an entry without an
     // explicit type takes its current type, so a room or optional attendee
     // isn't turned into a required one. Runs before the dryRun return so the
     // preview shows the resolved types.
     if (untypedAttendees) {
-      accessToken = await ensureAuthenticated();
-      // A dry run needs the full event for the recipient preview as well.
-      // Reuse that read to resolve attendee types rather than fetching the
-      // same event again. Actual updates retain their minimal lookup.
-      const current = dryRun
-        ? await fetchEvent(accessToken, eventId)
-        : await callGraphAPI(
-            accessToken,
-            'GET',
-            `me/events/${idSegment(eventId)}`,
-            null,
-            {
-              $select: 'attendees',
-            }
-          );
-      if (dryRun) previewEvent = current;
-      patch.attendees = buildAttendees(untypedAttendees, current?.attendees);
+      patch.attendees = buildAttendees(untypedAttendees, event.attendees);
     }
 
     // dryRun: show the caller what would be sent without changing anything.
     if (dryRun) {
       // Say who would be emailed, as the cancel/decline/delete previews do
       // (#303); the PATCH body follows.
-      accessToken = accessToken || (await ensureAuthenticated());
       const recipients = await describeUpdateRecipients(accessToken, {
-        eventId,
         patch,
-        event: previewEvent,
+        event,
       });
       return dryRunResult(
         [
@@ -247,6 +230,7 @@ async function handleUpdateEvent(args) {
         ],
         {
           eventId,
+          appliesTo: appliesTo(event),
           patch,
           fieldsChanged: Object.keys(patch),
           notified: recipients.notified,
@@ -255,7 +239,6 @@ async function handleUpdateEvent(args) {
       );
     }
 
-    accessToken = accessToken || (await ensureAuthenticated());
     const endpoint = `me/events/${idSegment(eventId)}`;
 
     const response = await callGraphAPI(accessToken, 'PATCH', endpoint, patch);

@@ -110,7 +110,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      "Manage an existing calendar event. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` edits fields via PATCH (subject, start, end, attendees, body, location, isOnlineMeeting, sensitivity, showAs, importance, categories, reminderMinutesBeforeStart); only fields you pass change. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. Returns the updated event on update; a confirmation otherwise. There is no `accept` action: accept invitations in the Outlook UI, as Graph's accept verb is unreliable.",
+      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action: accept invitations in the Outlook UI, as Graph\'s accept verb is unreliable.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -128,6 +128,12 @@ const calendarTools = [
           type: 'string',
           description:
             'Alias for `eventId` (canonical per the v3.7.3 alias pass).',
+        },
+        scope: {
+          type: 'string',
+          enum: ['series'],
+          description:
+            'Pass "series" to act on every occurrence of a recurring event, with the series ID as `eventId`. Leave it out for a single event or one occurrence, where it is refused.',
         },
         comment: {
           type: 'string',

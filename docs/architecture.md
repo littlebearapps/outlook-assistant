@@ -39,6 +39,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
 
 calendar/             # 3 tools: list-events, create-event, manage-event
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
+  ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
   └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
 folder/               # 1 tool: folders (action: list|create|move|stats|delete)

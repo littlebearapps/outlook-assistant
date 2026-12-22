@@ -331,6 +331,16 @@ function named(noun, input, fields) {
   return `the ${noun} ${wrap(idText(input[field]))}`;
 }
 
+/**
+ * What a manage-event call names: "the event «E1»", or with `scope` every
+ * occurrence of the series (the server refuses `scope` on any other ID).
+ */
+function eventTarget(input) {
+  return present(input.scope)
+    ? `every occurrence of ${named('recurring series', input, EVENT_ID)}`
+    : named('event', input, EVENT_ID);
+}
+
 // Identifier fields in the order the server prefers them, so a call that
 // passes two names the one that is acted on.
 const EVENT_ID = ['eventId', 'id']; // calendar/index.js: eventId, then id
@@ -409,22 +419,24 @@ function describe(tool, action, input) {
     }
     case 'manage-event:update': {
       const changed = Object.keys(input)
-        .filter((k) => !['action', 'eventId', 'id', 'dryRun'].includes(k))
+        .filter(
+          (k) => !['action', 'eventId', 'id', 'scope', 'dryRun'].includes(k)
+        )
         .map(clean);
       const invited = addresses(input.attendees);
       const to = invited.length
         ? ` and sets its attendees to ${list(invited)}, who are sent the update`
         : '. If you organise it, attendees are sent the update';
-      return `Updates ${named('event', input, EVENT_ID)} (${changed.join(', ') || 'no fields'})${to}.`;
+      return `Updates ${eventTarget(input)} (${changed.join(', ') || 'no fields'})${to}.`;
     }
     case 'manage-event:decline':
       return falsy(input.sendResponse)
-        ? `Declines ${named('event', input, EVENT_ID)} without notifying the organiser.`
-        : `Declines ${named('event', input, EVENT_ID)} and emails the organiser.`;
+        ? `Declines ${eventTarget(input)} without notifying the organiser.`
+        : `Declines ${eventTarget(input)} and emails the organiser.`;
     case 'manage-event:cancel':
-      return `Cancels ${named('event', input, EVENT_ID)} and emails a cancellation to every attendee.`;
+      return `Cancels ${eventTarget(input)} and emails a cancellation to every attendee.`;
     case 'manage-event:delete':
-      return `Deletes ${named('event', input, EVENT_ID)} from your calendar. If you organise it and it has attendees, they're emailed a cancellation.`;
+      return `Deletes ${eventTarget(input)} from your calendar. If you organise it and it has attendees, they're emailed a cancellation.`;
     case 'manage-rules:create':
     case 'manage-rules:update': {
       return describeRule(action, input);

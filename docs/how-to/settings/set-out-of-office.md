@@ -38,6 +38,8 @@ params:
 
 Scheduled mode automatically activates and deactivates at the specified times. The result, `get` and the dry run show each scheduled time as the UTC instant followed by a labelled local time in your display timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne), for example `2026-03-10T00:00:00.000Z (10 Mar 2026, 11:00 am GMT+11:00)`.
 
+A schedule needs both times. The call is refused, and nothing changes, when only one of `startDateTime` and `endDateTime` is given, when the end isn't later than the start, when a time can't be read, or when a schedule comes with `enabled: false`. You can leave `enabled` out when you give a schedule.
+
 ## Set Separate Messages for Internal and External Senders
 
 > "Set different out-of-office messages for internal and external people"
@@ -119,8 +121,8 @@ This shows whether auto-replies are enabled, the schedule (UTC plus a labelled l
 |-----------|-------------|---------|
 | `action` | Must be `set-auto-replies` | `"set-auto-replies"` |
 | `enabled` | Turn on (`true`) or off (`false`) | `true` |
-| `startDateTime` | When auto-replies activate (ISO 8601) | `"2026-03-10T00:00:00Z"` |
-| `endDateTime` | When auto-replies stop (ISO 8601) | `"2026-03-15T23:59:59Z"` |
+| `startDateTime` | When auto-replies activate (ISO 8601; needs `endDateTime` too) | `"2026-03-10T00:00:00Z"` |
+| `endDateTime` | When auto-replies stop (ISO 8601; needs `startDateTime`, and must be later) | `"2026-03-15T23:59:59Z"` |
 | `internalReplyMessage` | Message for people in your organisation | `"On leave until Monday."` |
 | `externalReplyMessage` | Message for people outside your organisation | `"Out of office until 15 March."` |
 | `externalAudience` | Who gets the external reply: `none`, `contactsOnly`, `all` | `"all"` |

@@ -15,26 +15,7 @@ const { graphFailureError } = require('../utils/graph-failure');
 const SETTINGS_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the settings as sent: check the values (dates, times, time zone; personal accounts support fewer options), preview with dryRun: true where offered, then retry.';
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
-const { DEFAULT_TIMEZONE } = require('../config');
-const { toUtcIso, formatLocal } = require('../calendar/list');
-
-/**
- * A Graph dateTimeTimeZone as the UTC instant plus a labelled local time in
- * the display timezone, e.g. "2026-10-05T01:45:00.000Z (5 Oct 2026, 12:45 pm
- * GMT+11:00)" (#304). A zone Graph returns that can't be converted is shown
- * as given, with its zone.
- * @param {{dateTime: string, timeZone?: string}} dtz
- * @returns {string}
- */
-function formatScheduleTime(dtz) {
-  try {
-    const utc = toUtcIso(dtz);
-    const local = formatLocal(utc, DEFAULT_TIMEZONE);
-    return local ? `${utc} (${local})` : utc;
-  } catch (_error) {
-    return `${dtz?.dateTime} (${dtz?.timeZone || 'UTC'})`;
-  }
-}
+const { formatScheduleTime, readSchedule } = require('./schedule');
 
 // Days of the week for working hours
 const DAYS_OF_WEEK = [
@@ -310,86 +291,94 @@ async function handleGetMailboxSettings(args) {
 }
 
 /**
- * Set automatic replies (out of office) handler
+ * The automaticRepliesSetting a set-auto-replies call asks for, built from
+ * its arguments alone, so a bad call is refused before sign-in.
+ * @param {object} args - Tool arguments
+ * @returns {{error: object}|{settings: object}} a tool error, or the PATCH
  */
-async function handleSetAutomaticReplies(args) {
+function buildAutomaticReplies(args) {
   const {
     enabled,
-    startDateTime,
-    endDateTime,
     internalReplyMessage,
     externalReplyMessage,
     externalAudience,
-    dryRun = false,
   } = args;
+  const settings = {};
+
+  const schedule = readSchedule(args);
+  if (schedule?.error) return schedule;
+
+  // Determine status
+  if (enabled === false) {
+    settings.status = 'disabled';
+    // F-6: Graph keeps schedule timestamps when transitioning out of
+    // 'scheduled' mode unless they're explicitly cleared, which leaves
+    // status stuck at 'scheduled'. Reset both to the unix epoch so the
+    // disable actually applies. Graph rejects null here.
+    settings.scheduledStartDateTime = {
+      dateTime: '1970-01-01T00:00:00.000',
+      timeZone: 'UTC',
+    };
+    settings.scheduledEndDateTime = {
+      dateTime: '1970-01-01T00:00:00.000',
+      timeZone: 'UTC',
+    };
+  } else if (schedule) {
+    settings.status = 'scheduled';
+    settings.scheduledStartDateTime = schedule.start;
+    settings.scheduledEndDateTime = schedule.end;
+  } else if (enabled === true) {
+    settings.status = 'alwaysEnabled';
+  }
+
+  // Reply messages
+  if (internalReplyMessage !== undefined) {
+    settings.internalReplyMessage = internalReplyMessage;
+  }
+
+  if (externalReplyMessage !== undefined) {
+    settings.externalReplyMessage = externalReplyMessage;
+  }
+
+  // External audience
+  if (externalAudience) {
+    if (!['none', 'contactsOnly', 'all'].includes(externalAudience)) {
+      return {
+        error: toolError(
+          "externalAudience must be 'none', 'contactsOnly', or 'all'."
+        ),
+      };
+    }
+    settings.externalAudience = externalAudience;
+  }
+
+  // F-4: refuse to claim "updated" when nothing meaningful changed.
+  // Catches the misleading-success case where the caller passed only
+  // externalAudience without enabled/scheduled — previously the wrapper
+  // announced "Automatic replies updated!" with no actual state change.
+  if (Object.keys(settings).length === 0) {
+    return {
+      error: toolError(
+        'No automatic-reply settings were provided. To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.'
+      ),
+    };
+  }
+
+  return { settings };
+}
+
+/**
+ * Set automatic replies (out of office) handler
+ */
+async function handleSetAutomaticReplies(args) {
+  const { internalReplyMessage, externalReplyMessage, dryRun = false } = args;
+
+  const { error: refusal, settings } = buildAutomaticReplies(args);
+  if (refusal) return refusal;
+  const requestedStatus = settings.status || null;
 
   try {
     const accessToken = await ensureAuthenticated();
-
-    // Build the settings object
-    const settings = {};
-    let requestedStatus = null;
-
-    // Determine status
-    if (enabled === false) {
-      settings.status = 'disabled';
-      requestedStatus = 'disabled';
-      // F-6: Graph keeps schedule timestamps when transitioning out of
-      // 'scheduled' mode unless they're explicitly cleared, which leaves
-      // status stuck at 'scheduled'. Reset both to the unix epoch so the
-      // disable actually applies. Graph rejects null here.
-      settings.scheduledStartDateTime = {
-        dateTime: '1970-01-01T00:00:00.000',
-        timeZone: 'UTC',
-      };
-      settings.scheduledEndDateTime = {
-        dateTime: '1970-01-01T00:00:00.000',
-        timeZone: 'UTC',
-      };
-    } else if (startDateTime && endDateTime) {
-      settings.status = 'scheduled';
-      requestedStatus = 'scheduled';
-      settings.scheduledStartDateTime = {
-        dateTime: new Date(startDateTime).toISOString(),
-        timeZone: 'UTC',
-      };
-      settings.scheduledEndDateTime = {
-        dateTime: new Date(endDateTime).toISOString(),
-        timeZone: 'UTC',
-      };
-    } else if (enabled === true) {
-      settings.status = 'alwaysEnabled';
-      requestedStatus = 'alwaysEnabled';
-    }
-
-    // Reply messages
-    if (internalReplyMessage !== undefined) {
-      settings.internalReplyMessage = internalReplyMessage;
-    }
-
-    if (externalReplyMessage !== undefined) {
-      settings.externalReplyMessage = externalReplyMessage;
-    }
-
-    // External audience
-    if (externalAudience) {
-      if (!['none', 'contactsOnly', 'all'].includes(externalAudience)) {
-        return toolError(
-          "externalAudience must be 'none', 'contactsOnly', or 'all'."
-        );
-      }
-      settings.externalAudience = externalAudience;
-    }
-
-    // F-4: refuse to claim "updated" when nothing meaningful changed.
-    // Catches the misleading-success case where the caller passed only
-    // externalAudience without enabled/scheduled — previously the wrapper
-    // announced "Automatic replies updated!" with no actual state change.
-    if (Object.keys(settings).length === 0) {
-      return toolError(
-        'No automatic-reply settings were provided. To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.'
-      );
-    }
 
     // dryRun: read the current setting to fill in what this call leaves
     // alone, and say who would get a reply; change nothing.
@@ -643,7 +632,7 @@ const settingsTools = [
   {
     name: 'mailbox-settings',
     description:
-      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, optional `startDateTime`/`endDateTime` (ISO 8601) for scheduled mode, `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
+      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
     ...toolMetadata('mailbox-settings', 'Mailbox Settings'),
     inputSchema: {
       type: 'object',
@@ -670,17 +659,17 @@ const settingsTools = [
         enabled: {
           type: 'boolean',
           description:
-            'Enable (true) or disable (false) automatic replies (action=set-auto-replies)',
+            'Enable (true) or disable (false) automatic replies (action=set-auto-replies). false is refused together with startDateTime/endDateTime.',
         },
         startDateTime: {
           type: 'string',
           description:
-            'Start date/time for scheduled mode, ISO 8601 format (action=set-auto-replies)',
+            'When scheduled replies start, ISO 8601 (action=set-auto-replies). Needs endDateTime too.',
         },
         endDateTime: {
           type: 'string',
           description:
-            'End date/time for scheduled mode, ISO 8601 format (action=set-auto-replies)',
+            'When scheduled replies stop, ISO 8601 (action=set-auto-replies). Needs startDateTime too, and must be later than it.',
         },
         internalReplyMessage: {
           type: 'string',

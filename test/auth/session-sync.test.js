@@ -524,6 +524,71 @@ describe('when the refreshed session cannot be saved', () => {
     expect(readFile().access_token).toBe('refresh-A>refresh>access');
   });
 
+  describe('a retried save that finishes after a newer refresh', () => {
+    /**
+     * The save of A>1 is retried but waits for the lock. Meanwhile A>1 is
+     * refreshed to A>2, which can't be saved. Then the lock is released.
+     */
+    async function overtakenSave(beforeRelease = () => {}) {
+      const { storage, restore } = await refreshWithoutSaving();
+      restore();
+      storage.tokens.expires_at = Date.now() - 1000;
+      const second = 'refresh-A>refresh>access';
+      const realWrite = fs.writeFileSync;
+      const full = jest
+        .spyOn(fs, 'writeFileSync')
+        .mockImplementation((file, data, ...rest) => {
+          if (String(data).includes(second)) {
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+          }
+          return realWrite(file, data, ...rest);
+        });
+      const realOpen = fs.openSync;
+      let skipLock = false;
+      jest.spyOn(fs, 'openSync').mockImplementation((file, ...rest) => {
+        if (file === LOCK_PATH && skipLock) {
+          skipLock = false;
+          throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+        }
+        return realOpen(file, ...rest);
+      });
+      fs.closeSync(realOpen(LOCK_PATH, 'wx'));
+      const retried = storage.getTokens();
+      await new Promise(setImmediate);
+      answer = (refreshToken) => {
+        skipLock = true; // Only for the save that follows this answer
+        return rotated(refreshToken);
+      };
+      expect(await storage.refreshAccessToken()).toBe(second);
+      beforeRelease();
+      fs.rmSync(LOCK_PATH);
+      await retried;
+      return { storage, second, restore: () => full.mockRestore() };
+    }
+
+    test('does not bring the older tokens back', async () => {
+      const { storage, second, restore } = await overtakenSave();
+      expect(readFile().access_token).toBe('refresh-A>access');
+      expect(await storage.getValidAccessToken()).toBe(second);
+      restore();
+      expect(await storage.getValidAccessToken()).toBe(second);
+      expect(readFile().access_token).toBe(second);
+      expect(sent).toEqual(['refresh-A', 'refresh-A>refresh']);
+    });
+
+    test('still gives way to a new sign-in', async () => {
+      const { storage } = await overtakenSave(() => writeFile(session('B')));
+      expect(await storage.getValidAccessToken()).toBe('access-B');
+      expect(readFile().access_token).toBe('access-B');
+    });
+
+    test('still counts a deleted file as signed out', async () => {
+      const { storage } = await overtakenSave(() => fs.rmSync(TOKEN_PATH));
+      expect(await storage.getValidAccessToken()).toBeNull();
+      expect(fs.existsSync(TOKEN_PATH)).toBe(false);
+    });
+  });
+
   test('a later sign-in replaces it', async () => {
     const { storage, restore } = await refreshWithoutSaving();
     restore();

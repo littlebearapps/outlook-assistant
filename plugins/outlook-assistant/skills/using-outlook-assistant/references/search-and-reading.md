@@ -52,7 +52,7 @@ Every search response carries it. Read it before acting on results:
 
 ## Paging: use date windows
 
-There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50. When a result says there may be more, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, add `from` or `subject` so the window is applied server-side.
+There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50 (a higher number is cut to 50, and 0 is refused). When a result says there may be more, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, add `from` or `subject` so the window is applied server-side.
 
 ## Verbosity and body length
 

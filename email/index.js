@@ -22,6 +22,7 @@ const {
   handleGetConversation,
   handleExportConversation,
 } = require('./conversations');
+const { withCount } = require('./count');
 const { handleGetMailTips } = require('./mail-tips');
 const handleDraft = require('./draft');
 
@@ -128,10 +129,13 @@ const emailTools = [
           type: 'boolean',
           description: 'Search across all mail folders',
         },
+        // No `maximum`: a client that checks schemas would refuse a higher
+        // number, which is cut to 50 here (count.js). (#437)
         count: {
           type: 'number',
+          minimum: 1,
           description:
-            'Number of results (list default: 25, search default: 10, max: 50). There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
         },
         outputVerbosity: {
           type: 'string',
@@ -175,8 +179,10 @@ const emailTools = [
         return handleGetConversation(args);
       }
       if (args.groupByConversation) {
-        return handleListConversations(args);
+        return withCount(handleListConversations, args, ['count']);
       }
+      // `maxResults` sizes delta pages; here it is another name for `count`.
+      const countNames = ['count', 'maxResults'];
       // If any search params provided, use search handler
       if (
         args.query ||
@@ -191,10 +197,10 @@ const emailTools = [
         args.receivedBefore ||
         args.searchAllFolders
       ) {
-        return handleSearchEmails(args);
+        return withCount(handleSearchEmails, args, countNames);
       }
       // Default: list mode
-      return handleListEmails(args);
+      return withCount(handleListEmails, args, countNames);
     },
   },
   {
@@ -648,6 +654,7 @@ const emailTools = [
             },
             maxResults: {
               type: 'number',
+              minimum: 0,
               description:
                 'Most messages to export (default: 25, max: 100 per call), newest first.',
             },
@@ -697,7 +704,8 @@ const emailTools = [
         },
         maxSize: {
           type: 'number',
-          description: 'Max content size in bytes (target=mime, default: 1MB)',
+          description:
+            'Max content size in bytes (target=mime, default: 1MB, 0 = no limit)',
         },
       },
       additionalProperties: false,

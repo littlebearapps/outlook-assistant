@@ -35,6 +35,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
+  ├── count.js            # search-emails `count`: 1 to 50; a higher number is cut and the result says so
   └── conversations.js    # Thread listing, retrieval, export
 
 calendar/             # 3 tools: list-events, create-event, manage-event

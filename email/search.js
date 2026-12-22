@@ -34,6 +34,7 @@ const {
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
+const { MAX_COUNT } = require('./count');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 const { readScanLimit, pageSizePastLimit } = require('../utils/scan-limit');
@@ -258,11 +259,6 @@ const CLIENT_SCAN_LIMIT = readScanLimit().limit;
  */
 async function handleSearchEmails(args) {
   const folder = args.folder || 'inbox';
-
-  // Validate count
-  if (args.count !== undefined && args.count < 1) {
-    return toolError('count must be at least 1.');
-  }
 
   // F-17: accept `maxResults` as an alias for `count` in non-delta mode.
   // The schema declares both, but `maxResults` was only consumed by
@@ -2086,9 +2082,6 @@ function narrowResponse(response, matched) {
 
 /** Page size a narrowing search requests, so a window costs few requests. */
 const NARROW_PAGE_SIZE = 50;
-
-/** The most results one search-emails call returns. */
-const MAX_COUNT = 50;
 
 /**
  * Most messages a narrowing search reads (five full pages) before it stops

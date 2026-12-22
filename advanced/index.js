@@ -938,6 +938,7 @@ const advancedTools = [
         },
         count: {
           type: 'number',
+          minimum: 0,
           description: 'Number of emails to retrieve (default: 25, max: 50)',
         },
         outputVerbosity: {

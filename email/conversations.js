@@ -50,6 +50,7 @@ const {
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
+const { MAX_COUNT } = require('./count');
 
 /** A 400 on a conversation read: the ID is likely stale or malformed. */
 const CONVERSATION_ID_NEXT_STEP =
@@ -99,7 +100,7 @@ async function handleListConversations(args) {
   if (dates.error) return dates.error;
   const { receivedAfter, receivedBefore } = dates.window;
   const folder = args.folder || 'inbox';
-  const count = Math.min(args.count || 20, 50);
+  const count = Math.min(args.count || 20, MAX_COUNT);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
   const sharedMailbox = args.sharedMailbox || args.email || null;

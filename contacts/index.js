@@ -978,8 +978,9 @@ const contactsTools = [
         // list params
         count: {
           type: 'number',
+          minimum: 0,
           description:
-            'Number of results (action=list default: 50, action=search default: 25)',
+            'Number of results (action=list default: 50, max: 100; action=search default: 25, max: 50)',
         },
         skip: {
           type: 'integer',
@@ -1104,6 +1105,7 @@ const contactsTools = [
         },
         count: {
           type: 'number',
+          minimum: 0,
           description: 'Maximum results to return (default: 25, max: 50)',
         },
       },

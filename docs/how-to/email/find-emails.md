@@ -199,6 +199,8 @@ params:
 | List (no query) | 25 | 50 |
 | Search | 10 | 50 |
 
+A higher `count` is cut to 50 and the result says so; 0 or a negative number is refused.
+
 There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
@@ -240,7 +242,7 @@ Delta sync is useful for inbox monitoring workflows, audit trails, and notificat
 | `receivedAfter` | Received after this date (ISO 8601) | `"2026-01-01"` |
 | `receivedBefore` | Received before this date | `"2026-02-01"` |
 | `searchAllFolders` | Search every folder | `true` |
-| `count` | Number of results to return | `10` |
+| `count` | Number of results to return, 1 to 50 | `10` |
 | `searchExpression` | Raw Graph `$search` expression for advanced queries (formerly `kqlQuery`) — see the [KQL Search Reference](../advanced/kql-search-reference.md) for personal-account support | `"subject:\"quarterly report\""` |
 | `outputVerbosity` | Detail level: minimal, standard, full | `"minimal"` |
 | `sharedMailbox` | Search a shared mailbox instead of your own (alias `email`; opt-in, work/school only) | `"support@company.com"` |

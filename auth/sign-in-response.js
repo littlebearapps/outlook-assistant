@@ -8,6 +8,9 @@ const querystring = require('querystring');
 /** Form fields of a sign-in request that must not be logged or shown. */
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
+/** Longest error text to search for secrets; real ones are far shorter. */
+const MAX_ERROR_TEXT = 5000;
+
 /**
  * Where a secret ends if it starts at a position of the text, or -1. Any of
  * its characters may be URL-encoded, in either case. Compares text rather
@@ -92,8 +95,9 @@ function readReply(res, onEnd, onError) {
 
 /**
  * Parse a reply. The error never includes the parser's message, which quotes
- * the body. In an error reply, secrets from the request are masked, except in
- * an OAuth error code (`invalid_grant`), which decides what happens next.
+ * the body. In an error reply, secrets from the request are masked and very
+ * long texts left out. An OAuth error code (`invalid_grant`) is kept as it
+ * is, because it decides what happens next.
  * @param {string} data
  * @param {number} statusCode
  * @param {string} postData - The form that was sent
@@ -108,6 +112,7 @@ function parseReply(data, statusCode, postData) {
     body = JSON.parse(data, (key, value) => {
       if (!failed || typeof value !== 'string') return value;
       if (key === 'error' && /^[a-z_]+$/.test(value)) return value;
+      if (value.length > MAX_ERROR_TEXT) return '<long text left out>';
       return maskSecrets(value, secrets);
     });
   } catch {

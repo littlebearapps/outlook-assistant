@@ -2,7 +2,7 @@
  * Secrets from a sign-in request must not appear in an error, however the
  * reply encoded them (#428).
  */
-const { maskSecrets } = require('../../auth/sign-in-response');
+const { maskSecrets, parseReply } = require('../../auth/sign-in-response');
 
 describe('maskSecrets', () => {
   test.each([
@@ -41,5 +41,27 @@ describe('maskSecrets', () => {
     expect(maskSecrets('abc ab', ['ab', undefined, '', ['abc']])).toBe(
       '<redacted> <redacted>'
     );
+  });
+});
+
+describe('parseReply', () => {
+  const reply = (description, status = 400) =>
+    parseReply(
+      JSON.stringify({
+        error: 'invalid_grant',
+        error_description: description,
+      }),
+      status,
+      'refresh_token=s3cret'
+    ).error_description;
+
+  test('masks an ordinary error text and leaves out a very long one', () => {
+    expect(reply('token s3cret expired')).toBe('token <redacted> expired');
+    expect(reply(`${'a'.repeat(5000)}s3cret`)).toBe('<long text left out>');
+  });
+
+  test('leaves a successful reply alone, however long', () => {
+    const long = 'a'.repeat(6000);
+    expect(reply(long, 200)).toBe(long);
   });
 });

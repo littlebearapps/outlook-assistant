@@ -94,8 +94,7 @@
     "husky": "^9.1.7",
     "jest": "^30.2.0",
     "lint-staged": "^17.6.0",
-    "prettier": "^3.9.10",
-    "supertest": "^7.3.1"
+    "prettier": "^3.9.10"
   },
   "engines": {
     "node": ">=18.18.0"

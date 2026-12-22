@@ -29,8 +29,16 @@ const SECURITY_HEADERS = {
 // Limit for the whole token exchange, as in auth/token-storage.js
 const TOKEN_REQUEST_TIMEOUT_MS = 15000;
 
-// Pending OAuth state tokens for CSRF validation
+// Pending OAuth state tokens for CSRF validation: state -> when it was issued
 const pendingStates = new Map();
+const STATE_LIFETIME_MS = 10 * 60 * 1000;
+
+/** Use a state up: true when it was issued here and hasn't expired. */
+function consumeState(state) {
+  const issuedAt = pendingStates.get(state);
+  pendingStates.delete(state);
+  return issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS;
+}
 
 // Load environment variables from .env file
 require('dotenv').config();
@@ -110,7 +118,7 @@ const server = http.createServer((req, res) => {
 
     if (query.code) {
       // Validate OAuth state parameter for CSRF protection
-      if (!query.state || !pendingStates.has(query.state)) {
+      if (!consumeState(query.state)) {
         console.error('Invalid or missing OAuth state parameter');
         res.writeHead(403, SECURITY_HEADERS);
         res.end(`
@@ -134,8 +142,6 @@ const server = http.createServer((req, res) => {
           `);
         return;
       }
-      pendingStates.delete(query.state);
-
       console.log('Authorization code received, exchanging for tokens...');
 
       // Exchange code for tokens
@@ -252,10 +258,9 @@ const server = http.createServer((req, res) => {
     const state = crypto.randomUUID();
     pendingStates.set(state, Date.now());
 
-    // Clean up expired states (older than 10 minutes)
-    const TEN_MINUTES = 10 * 60 * 1000;
+    // Clean up expired states
     for (const [key, timestamp] of pendingStates) {
-      if (Date.now() - timestamp > TEN_MINUTES) pendingStates.delete(key);
+      if (Date.now() - timestamp > STATE_LIFETIME_MS) pendingStates.delete(key);
     }
 
     // Build the authorization URL

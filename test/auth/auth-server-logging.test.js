@@ -26,6 +26,14 @@ const ADDRESS = 'jane.doe@example.com';
  */
 const STUB = `
 const https = require('https');
+// SIGUSR2 moves the child's clock on by 11 minutes.
+const now = Date.now;
+let ahead = 0;
+Date.now = () => now() + ahead;
+process.on('SIGUSR2', () => {
+  ahead += 11 * 60 * 1000;
+  console.log('clock moved');
+});
 https.request = (options, cb) => ({
   on() { return this; },
   write(data) { this.malformed = data.includes('code=malformed'); },
@@ -174,4 +182,17 @@ test('a response that cannot be parsed is never quoted', async () => {
   await pause(100);
   expect(res.body + output).toMatch(/could not be read/);
   expect(res.body + output).not.toContain('SECRET');
+});
+
+test('a sign-in state is refused once it is 10 minutes old (#458)', async () => {
+  if (!available) return;
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  child.kill('SIGUSR2');
+  while (!output.includes('clock moved')) await pause(10);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await get(`/auth/callback?code=auth-code&state=${state}`);
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toContain('invalid or expired');
+  }
 });

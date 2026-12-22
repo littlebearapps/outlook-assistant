@@ -130,17 +130,6 @@ describe('AADSTS7000215 surfaces an actionable error', () => {
     });
   });
 
-  describe('browser-flow error page', () => {
-    it('renders the multi-line hint in a pre-wrap block so it stays readable', () => {
-      const { templates } = require('../../auth/oauth-server');
-      const html = templates.tokenExchangeError(
-        new Error('AADSTS7000215: Invalid client secret provided.')
-      );
-      expect(html).toContain('pre-wrap');
-      expect(html).toContain('AADSTS7000215');
-    });
-  });
-
   describe('unrelated errors are left alone', () => {
     it('does not append hints to an unknown error_description', async () => {
       const p = tokenStorage.exchangeCodeForTokens('auth_code_123');

@@ -36,6 +36,7 @@ const {
 const { looksLikeFolderId } = require('../folder/resolve');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
+const { readScanLimit } = require('../utils/scan-limit');
 const { AsyncLocalStorage } = require('async_hooks');
 
 /** A 404 on every search request: the folder (or an ID in it) is stale. */
@@ -206,14 +207,7 @@ async function graphPage(...args) {
 // matches that an inbox-only window retained. Surfaced as `truncated` in
 // searchMetadata when the budget is exhausted. Override with
 // OUTLOOK_SEARCH_SCAN_LIMIT. (#169 V37-F-2)
-const _parsedScanLimit = Number.parseInt(
-  process.env.OUTLOOK_SEARCH_SCAN_LIMIT || '',
-  10
-);
-const CLIENT_SCAN_LIMIT =
-  Number.isSafeInteger(_parsedScanLimit) && _parsedScanLimit > 0
-    ? Math.min(_parsedScanLimit, 5000)
-    : 500;
+const CLIENT_SCAN_LIMIT = readScanLimit().limit;
 
 /**
  * Search emails handler
@@ -1109,7 +1103,6 @@ async function runSearchLadder(
     // here just falls through to the one client-side fallback below).
     try {
       log.debug(`Attempting search with only ${term}: "${searchTerms[term]}"`);
-      searchAttempts.push(`single-term-${term}`);
 
       const simplifiedParams = {
         $top: Math.min(50, maxCount),
@@ -1185,24 +1178,27 @@ async function runSearchLadder(
         !sortedParams &&
         failedCombinedRequest !== null &&
         singleKey === failedCombinedRequest;
-      if (sameAsCombined || sameAsRefused || sameAsFailed) {
+      const alreadySent = sameAsCombined || sameAsRefused || sameAsFailed;
+      if (alreadySent) {
         let outcome = 'with no results';
         if (sameAsRefused) outcome = 'which Graph refused';
         else if (sameAsFailed) outcome = 'which failed after retries';
         log.debug(
           `Search with only ${term} is the request combined-search already sent, ${outcome}; not sending it again`
         );
+      } else {
+        // Only a step that sends a request counts as attempted (#458).
+        searchAttempts.push(`single-term-${term}`);
       }
-      const response =
-        sameAsCombined || sameAsRefused || sameAsFailed
-          ? { value: [] }
-          : await fetchSortedOrUnsorted(
-              accessToken,
-              endpoint,
-              sortedParams,
-              simplifiedParams,
-              maxCount
-            );
+      const response = alreadySent
+        ? { value: [] }
+        : await fetchSortedOrUnsorted(
+            accessToken,
+            endpoint,
+            sortedParams,
+            simplifiedParams,
+            maxCount
+          );
       if (response.value && response.value.length > 0) {
         // This $filter carried only `term`. Apply every other supplied search
         // term locally before returning — otherwise we hand back the

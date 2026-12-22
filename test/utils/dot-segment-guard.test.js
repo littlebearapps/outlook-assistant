@@ -17,6 +17,7 @@ const { ensureAuthenticated } = require('../../auth');
 const {
   assertSafeResourcePath,
   callGraphAPI,
+  callGraphAPIPaginated,
   callGraphAPIRaw,
   callGraphAPIBatch,
 } = require('../../utils/graph-api');
@@ -58,6 +59,30 @@ const TRAVERSALS = [
   '%2E%2E/x',
   '%252e%252e/x',
   './AAA',
+  // A `?` or `#` in an ID is part of the path that is sent, not its end
+  'AAA?/../../contacts',
+  'AAA?x=y/../../contacts',
+  'AAA#/../../contacts',
+  'AAA%3F/../../contacts',
+  'AAA%23/../../contacts',
+  'AAA?/%2e%2e/.%2E/contacts',
+  '..?',
+  '..#',
+  // Separators a later decoder would see
+  'AAA%2F..%2F..%2Fcontacts',
+  'AAA%252f..%252f..%252fcontacts',
+  'AAA\\..\\..\\contacts',
+  'AAA?\\..\\..\\contacts',
+  'AAA%5C..%5C..%5Ccontacts',
+  // Characters URL parsers strip
+  'AAA/.\t./.\n./contacts',
+  'AAA?/.\r./contacts',
+  'AAA/.%09./contacts',
+  'AAA/%0d../contacts',
+  // Mixed and deep encodings, and a broken escape beside a good one
+  'AAA/%25%32%65%2e/contacts',
+  'AAA/..%2f%zz/contacts',
+  `AAA/%${'25'.repeat(40)}2e./contacts`,
 ];
 
 beforeEach(() => {
@@ -91,21 +116,69 @@ describe('assertSafeResourcePath', () => {
     ).not.toThrow();
   });
 
-  test('ignores the query string', () => {
-    expect(() =>
-      assertSafeResourcePath("me/messages?$filter=subject eq '../..'")
-    ).not.toThrow();
+  test('accepts a literal percent, `?` or `#` that hides nothing', () => {
+    for (const id of ['50%', 'a%zz', 'a?b', 'a#b', 'a...b', '...']) {
+      expect(() => assertSafeResourcePath(`me/messages/${id}`)).not.toThrow();
+    }
   });
 });
 
 describe('callGraphAPI never issues a request for dot-segment paths', () => {
-  test.each(['GET', 'PATCH', 'DELETE'])('%s is refused', async (method) => {
+  describe.each(['GET', 'POST', 'PATCH', 'PUT', 'DELETE'])('%s', (method) => {
+    test.each(TRAVERSALS)('%j is refused', async (id) => {
+      await expect(
+        callGraphAPI('tok', method, `me/messages/${id}`, { isRead: true })
+      ).rejects.toThrow(/Invalid resource path/);
+      expect(https.request).not.toHaveBeenCalled();
+    });
+  });
+
+  test.each(TRAVERSALS)('paginated: %j is refused', async (id) => {
     await expect(
-      callGraphAPI('tok', method, `me/messages/${TRAVERSALS[0]}`, {
-        isRead: true,
-      })
+      callGraphAPIPaginated('tok', 'GET', `me/mailFolders/${id}/messages`)
     ).rejects.toThrow(/Invalid resource path/);
     expect(https.request).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    'me/messages/../../contacts',
+    'me/messages/%2e%2e/contacts?$top=1',
+    'me/messages/.\t./contacts',
+    'me\\..\\users/x/messages',
+    'me/messages/x%2F..%2F..%2Fcontacts',
+    '..',
+  ])('full continuation link: %j is refused', async (path) => {
+    const link = `https://graph.microsoft.com/v1.0/${path}`;
+    await expect(callGraphAPI('tok', 'GET', link)).rejects.toThrow(
+      /Invalid resource path/
+    );
+    expect(https.request).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    "https://graph.microsoft.com/v1.0/me/mailFolders('AAMk..x%3D')/messages/delta?$skiptoken=a/../b",
+    "https://graph.microsoft.com/v1.0/users/first.last@contoso.com/messages?$filter=subject%20eq%20'../..'",
+    'https://graph.microsoft.com/v1.0/me/messages?$skip=10',
+  ])('full continuation link: %s goes out unchanged', async (link) => {
+    await callGraphAPI('tok', 'GET', link);
+    expect(https.request.mock.calls[0][0]).toBe(link);
+  });
+
+  test('every printable character in an ID is sent as one segment', async () => {
+    const printable = Array.from({ length: 95 }, (_, i) =>
+      String.fromCharCode(32 + i)
+    )
+      .filter((c) => c !== '/')
+      .join('');
+    for (const id of [printable, 'é日本', "o'brien", 'a?b=c#d']) {
+      https.request.mockClear();
+      await callGraphAPI('tok', 'GET', `me/messages/${id}`, null, {
+        $select: 'id',
+      });
+      const url = new URL(https.request.mock.calls[0][0]);
+      expect(url.pathname).toBe(`/v1.0/me/messages/${encodeURIComponent(id)}`);
+      expect(url.search).toBe('?%24select=id');
+    }
   });
 
   test('normal paths still go out', async () => {
@@ -118,11 +191,21 @@ describe('callGraphAPI never issues a request for dot-segment paths', () => {
 });
 
 describe('callGraphAPIRaw / callGraphAPIBatch', () => {
-  test('raw MIME refuses a bare ".." id', async () => {
-    await expect(callGraphAPIRaw('tok', '..')).rejects.toThrow(
-      /Invalid resource path/
+  test.each(['..', '.', ...TRAVERSALS])(
+    'raw MIME refuses the id %j',
+    async (id) => {
+      await expect(callGraphAPIRaw('tok', id)).rejects.toThrow(
+        /Invalid resource path/
+      );
+      expect(https.request).not.toHaveBeenCalled();
+    }
+  );
+
+  test('raw MIME keeps a slash inside the id', async () => {
+    await callGraphAPIRaw('tok', 'AA/B?c', 'users/a@x.com');
+    expect(https.request.mock.calls[0][0]).toBe(
+      'https://graph.microsoft.com/v1.0/users/a%40x.com/messages/AA%2FB%3Fc/$value'
     );
-    expect(https.request).not.toHaveBeenCalled();
   });
 
   test('raw MIME refuses a dot segment in the mailbox prefix', async () => {
@@ -132,14 +215,52 @@ describe('callGraphAPIRaw / callGraphAPIBatch', () => {
     expect(https.request).not.toHaveBeenCalled();
   });
 
-  test('$batch refuses a sub-request with a dot segment', async () => {
+  // `$batch` URLs are sent as written: a literal `?` starts the query there,
+  // so what follows it is not part of the path.
+  const inPath = TRAVERSALS.filter((id) => !/^(?!\.\.\?)[^?]*\?/.test(id));
+  test.each(inPath)('$batch refuses a sub-request with %j', async (id) => {
     await expect(
       callGraphAPIBatch('tok', [
         { id: '1', method: 'GET', url: '/me/messages/AAA' },
-        { id: '2', method: 'DELETE', url: `/me/messages/${TRAVERSALS[0]}` },
+        { id: '2', method: 'DELETE', url: `/me/messages/${id}` },
       ])
     ).rejects.toThrow(/Invalid resource path/);
     expect(https.request).not.toHaveBeenCalled();
+  });
+
+  test.each(['/me/messages/A#B', '/me/messages/A B', 'me\\messages'])(
+    '$batch refuses %j, which a URL parser would change',
+    async (url) => {
+      await expect(
+        callGraphAPIBatch('tok', [{ id: '1', method: 'GET', url }])
+      ).rejects.toThrow(/Invalid resource path/);
+      expect(https.request).not.toHaveBeenCalled();
+    }
+  );
+
+  test('$batch sends a query string as written', async () => {
+    let body;
+    mockOk({ responses: [] });
+    const send = https.request.getMockImplementation();
+    https.request.mockImplementation((...args) => {
+      const req = send(...args);
+      req.write = (chunk) => {
+        body = JSON.parse(chunk);
+      };
+      return req;
+    });
+    await callGraphAPIBatch('tok', [
+      {
+        id: '1',
+        method: 'GET',
+        url: "me/messages?$filter=subject eq '../..'&$select=id",
+      },
+      { id: '2', method: 'GET', url: '/me/messages/AAMk%3D?$select=id' },
+    ]);
+    expect(body.requests.map((r) => r.url)).toEqual([
+      "/me/messages?$filter=subject eq '../..'&$select=id",
+      '/me/messages/AAMk%3D?$select=id',
+    ]);
   });
 });
 

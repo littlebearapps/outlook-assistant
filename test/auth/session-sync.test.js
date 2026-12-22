@@ -134,6 +134,31 @@ describe('following the file', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  test('a call that joins a check from before a sign-in checks again', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    const { open, opened } = gate();
+    const realStat = fs.promises.stat;
+    const stat = jest
+      .spyOn(fs.promises, 'stat')
+      .mockImplementationOnce(async (...args) => {
+        const before = await realStat(...args);
+        await opened;
+        return before;
+      });
+    const early = storage.getValidAccessToken();
+    await saveSignIn(TOKEN_PATH, session('B'));
+    const later = Array.from({ length: 20 }, () =>
+      storage.getValidAccessToken()
+    );
+    open();
+    await early;
+    expect(new Set(await Promise.all(later))).toEqual(new Set(['access-B']));
+    // The joined calls share one more check: its stat, and the load's.
+    expect(stat.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
   test('refreshes the new session, not the old one', async () => {
     writeFile(session('A'));
     const storage = newProcess();
@@ -331,6 +356,63 @@ describe('when the refreshed session cannot be saved', () => {
     restore();
     writeFile(readFile());
     expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+
+  test('it is saved at the next call that can', async () => {
+    const { storage, restore } = await refreshWithoutSaving();
+    restore();
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(readFile().access_token).toBe('refresh-A>access');
+    expect(sent).toEqual(['refresh-A']);
+  });
+
+  test('it survives a refresh that fails for another reason', async () => {
+    const { storage } = await refreshWithoutSaving();
+    storage.tokens.expires_at = Date.now() - 1000;
+    answer = () => ({
+      status: 503,
+      body: { error: 'temporarily_unavailable' },
+    });
+    expect(await storage.getValidAccessToken()).toBeNull();
+    answer = rotated;
+    expect(await storage.getValidAccessToken()).toBe(
+      'refresh-A>refresh>access'
+    );
+    expect(sent).toEqual([
+      'refresh-A',
+      'refresh-A>refresh',
+      'refresh-A>refresh',
+    ]);
+  });
+
+  test('it is dropped once Microsoft rejects its refresh token', async () => {
+    const { storage } = await refreshWithoutSaving();
+    storage.tokens.expires_at = Date.now() - 1000;
+    answer = rejected;
+    expect(await storage.getValidAccessToken()).toBeNull();
+    answer = rotated;
+    await storage.getValidAccessToken();
+    expect(sent.at(-1)).toBe('refresh-A');
+  });
+
+  test('saving it while it is being refreshed does not lose the refresh', async () => {
+    const { storage, restore } = await refreshWithoutSaving();
+    storage.tokens.expires_at = Date.now() - 1000;
+    const { open, opened } = gate();
+    answer = async (refreshToken) => {
+      await opened;
+      return refreshToken === 'refresh-A>refresh' && sent.length === 2
+        ? rotated(refreshToken)
+        : rejected();
+    };
+    const token = storage.getValidAccessToken();
+    while (sent.length === 1) await new Promise(setImmediate);
+    restore();
+    await storage.getTokens();
+    expect(readFile().access_token).toBe('refresh-A>access');
+    open();
+    expect(await token).toBe('refresh-A>refresh>access');
+    expect(readFile().access_token).toBe('refresh-A>refresh>access');
   });
 
   test('a later sign-in replaces it', async () => {

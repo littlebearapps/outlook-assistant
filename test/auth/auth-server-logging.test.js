@@ -22,7 +22,7 @@ const ADDRESS = 'jane.doe@example.com';
 /**
  * Answers every HTTPS request from the child with a token response, or an
  * error for a request with no time limit (#428). `code=malformed` gets a 200
- * that isn't JSON.
+ * that isn't JSON, `code=refused` an OAuth error.
  */
 const STUB = `
 const https = require('https');
@@ -36,13 +36,19 @@ process.on('SIGUSR2', () => {
 });
 https.request = (options, cb) => ({
   on() { return this; },
-  write(data) { this.malformed = data.includes('code=malformed'); },
+  write(data) {
+    this.malformed = data.includes('code=malformed');
+    this.refused = data.includes('code=refused');
+  },
   end() {
-    const { malformed } = this;
+    const { malformed, refused } = this;
+    const body = refused
+      ? { error: 'invalid_grant', error_description: 'AADSTS70000: code used', extra: 'SECRET' }
+      : { access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 };
     cb({
-      statusCode: options.signal instanceof AbortSignal ? 200 : 500,
+      statusCode: refused ? 400 : options.signal instanceof AbortSignal ? 200 : 500,
       on(event, fn) {
-        if (event === 'data') fn(malformed ? 'x{"SECRET' : JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 }));
+        if (event === 'data') fn(malformed ? 'x{"SECRET' : JSON.stringify(body));
         if (event === 'end') fn();
         return this;
       },
@@ -181,6 +187,19 @@ test('a response that cannot be parsed is never quoted', async () => {
   expect(res.statusCode).toBe(500);
   await pause(100);
   expect(res.body + output).toMatch(/could not be read/);
+  expect(res.body + output).not.toContain('SECRET');
+});
+
+test('a refused exchange reports the OAuth error, not the response body', async () => {
+  if (!available) return;
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  const res = await get(`/auth/callback?code=refused&state=${state}`);
+  expect(res.statusCode).toBe(500);
+  await pause(100);
+  expect(output).toMatch(
+    /failed with status 400: invalid_grant: AADSTS70000: code used/
+  );
   expect(res.body + output).not.toContain('SECRET');
 });
 

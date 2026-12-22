@@ -47,6 +47,11 @@ function isSameSession(a, b) {
   );
 }
 
+/** Whether `tokens` is a session, and none of `known`. */
+function isOtherSession(tokens, known) {
+  return Boolean(tokens) && !known.some((one) => isSameSession(tokens, one));
+}
+
 /**
  * Read the token file. Half-written content (an older server version writes
  * in place) is read again before it counts as unusable.
@@ -142,19 +147,19 @@ function saveSignIn(filePath, tokens) {
 }
 
 /**
- * Save a refreshed session, but only over the session it was refreshed from.
+ * Save a refreshed session, but only over one it replaces.
  * A file that is damaged rather than changed is replaced.
  * @param {string} filePath
- * @param {object} previous - The session the refresh started from
+ * @param {object[]} replaces - Sessions it may overwrite: the one it was
+ *   refreshed from, and the one the file held then if that is older
  * @param {object} refreshed
  * @returns {Promise<object|null>} null when saved, else what the file holds
  *   instead (see readTokenFile): a newer session, or `missing` (signed out)
  */
-function saveRefresh(filePath, previous, refreshed) {
+function saveRefresh(filePath, replaces, refreshed) {
   return withTokenFileLock(filePath, async () => {
     const file = await readTokenFile(filePath);
-    const changed = file.tokens && !isSameSession(file.tokens, previous);
-    if (changed || file.missing) return file;
+    if (file.missing || isOtherSession(file.tokens, replaces)) return file;
     writeTokens(filePath, refreshed);
     return null;
   });
@@ -163,6 +168,7 @@ function saveRefresh(filePath, previous, refreshed) {
 module.exports = {
   fileStamp,
   isSameSession,
+  isOtherSession,
   readTokenFile,
   withTokenFileLock,
   saveSignIn,

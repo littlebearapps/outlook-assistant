@@ -14,6 +14,8 @@
  *       the auto-tag steps still missing, so a re-run finishes only those (#455).
  *       <tag-refs> is `git ls-remote` output; <releases> and <publish-runs> are
  *       `gh release list` / `gh run list` JSON.
+ *   node scripts/release-check.js ref <github.ref> <version>
+ *     → no output; exits 1 unless the ref is the tag v<version> (#458)
  *
  * Exits 1 when <current> (or <version>) isn't a semver version, or a lookup
  * passed to `plan` isn't a JSON list.
@@ -81,6 +83,21 @@ function compareSemver(a, b) {
  */
 function isPrerelease(version) {
   return parse(version).pre.length > 0;
+}
+
+/**
+ * publish.yml publishes package.json's version, whatever ref it runs on, so
+ * the ref has to be that version's tag.
+ * @param {string} ref - github.ref, e.g. refs/tags/v3.14.4
+ * @param {string} version - package.json's version at that ref
+ * @throws {Error} When they don't match
+ */
+function assertReleaseRef(ref, version) {
+  if (ref !== `refs/tags/v${version}`) {
+    throw new Error(
+      `package.json is at ${version}, so publish from the tag v${version}, not from "${ref}"`
+    );
+  }
 }
 
 /**
@@ -218,6 +235,10 @@ function main(argv) {
     process.stdout.write(`prerelease=${isPrerelease(args[0])}\n`);
     return 0;
   }
+  if (command === 'ref' && args.length === 2) {
+    assertReleaseRef(args[0], args[1]);
+    return 0;
+  }
   if (command === 'plan' && args.length === 4) {
     const plan = planRelease({
       tag: args[0],
@@ -235,6 +256,7 @@ function main(argv) {
   }
   console.error(
     'usage: release-check.js compare <previous> <current> | prerelease <version>' +
+      ' | ref <github.ref> <version>' +
       ' | plan <tag> <tag-refs> <releases> <publish-runs>'
   );
   return 2;
@@ -252,6 +274,7 @@ if (require.main === module) {
 module.exports = {
   compareSemver,
   isPrerelease,
+  assertReleaseRef,
   decideRelease,
   planRelease,
   pluginVersion,

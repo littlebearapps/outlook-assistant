@@ -35,6 +35,14 @@ permissions:
   contents: write
   actions: write
 
+# One at a time, so publish runs are dispatched in merge order. `queue: max`: by
+# default a third push cancels the run already waiting, and that version would
+# never be tagged.
+concurrency:
+  group: auto-tag
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   auto-tag:
     name: Create version tag

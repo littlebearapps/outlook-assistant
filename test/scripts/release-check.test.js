@@ -7,6 +7,7 @@ const path = require('path');
 const {
   compareSemver,
   isPrerelease,
+  assertReleaseRef,
   decideRelease,
   planRelease,
   pluginVersion,
@@ -257,7 +258,38 @@ describe('pluginVersion', () => {
   });
 });
 
+// publish.yml publishes whatever package.json says, so a mistyped tag or a
+// dispatch on main could publish, or go green on, the wrong version (SM-REL-5).
+describe('assertReleaseRef', () => {
+  test.each([
+    ['refs/tags/v3.14.4', '3.14.4'],
+    ['refs/tags/v3.15.0-rc.1', '3.15.0-rc.1'],
+  ])('%s matches %s', (ref, version) => {
+    expect(() => assertReleaseRef(ref, version)).not.toThrow();
+  });
+
+  test.each([
+    ['refs/heads/main', '3.14.4'],
+    ['refs/heads/v3.14.4', '3.14.4'],
+    ['refs/tags/v3.14.5', '3.14.4'],
+    ['refs/tags/3.14.4', '3.14.4'],
+    ['refs/tags/v3.14.4-rc.1', '3.14.4'],
+    ['', '3.14.4'],
+  ])('%s does not match %s', (ref, version) => {
+    expect(() => assertReleaseRef(ref, version)).toThrow(
+      `package.json is at ${version}, so publish from the tag v${version}`
+    );
+  });
+});
+
 describe('CLI', () => {
+  test('ref exits 0 on a match and non-zero otherwise', () => {
+    expect(run('ref', 'refs/tags/v3.14.4', '3.14.4')).toBe('');
+    expect(() => run('ref', 'refs/heads/main', '3.14.4')).toThrow(
+      /publish from the tag v3\.14\.4/
+    );
+  });
+
   test('plan prints GITHUB_OUTPUT lines', () => {
     expect(
       run(

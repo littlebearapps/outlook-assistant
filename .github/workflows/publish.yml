@@ -9,6 +9,7 @@
 # 2. workflow_dispatch (from auto-tag.yml): gh workflow run publish.yml --ref v3.4.1
 #    GitHub exempts workflow_dispatch from the GITHUB_TOKEN trigger restriction,
 #    so auto-tag can chain into publish without needing a PAT.
+# Either way the ref must be the tag for package.json's version.
 #
 # Prerequisites:
 # 1. npm Trusted Publisher configured at
@@ -49,6 +50,14 @@ on:
 
 permissions: {} # Set per job
 
+# One publish at a time, first come first served, so two releases close together
+# can't leave npm `latest` on the older one. `queue: max`: by default a third run
+# cancels the one already waiting, and that version would never be published.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   publish:
     name: Publish to npm and MCP Registry
@@ -63,6 +72,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read version and check the ref
+        id: meta
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          # A run on main, or on a tag for another version, stops here.
+          node scripts/release-check.js ref "$REF" "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          node scripts/release-check.js prerelease "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -91,13 +111,6 @@ jobs:
 
       - name: Test
         run: npm test
-
-      - name: Read version
-        id: meta
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          node scripts/release-check.js prerelease "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Publish to npm
         id: npm-publish

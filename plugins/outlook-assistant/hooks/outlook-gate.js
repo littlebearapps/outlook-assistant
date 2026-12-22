@@ -24,8 +24,10 @@
  * reversible ones; `off` asks before nothing. An unknown value counts as
  * `outward`.
  *
- * Fails closed: an unknown Outlook tool or action, unreadable input or any
- * internal error produces `ask`, never `allow`.
+ * Fails closed at `outward` and `all-writes`: an unknown Outlook tool or
+ * action, unreadable arguments or an internal error produces `ask`, never
+ * `allow`. At `off` the user has turned the checks off, so those calls pass
+ * silently too; only an internal error or unreadable hook input still asks.
  *
  * No dependencies, so the plugin runs it with plain `node`.
  */

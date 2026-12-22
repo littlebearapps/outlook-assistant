@@ -136,6 +136,8 @@ Common error patterns:
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
 | `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |
 
+Passing `null` for an argument is the same as leaving it out. To clear a list that supports it, such as `attendees` or `categories` on `manage-event` update, pass `[]`.
+
 ## Common Agent Workflows
 
 ### Search and Summarise

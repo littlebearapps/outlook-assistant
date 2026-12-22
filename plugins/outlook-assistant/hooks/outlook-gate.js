@@ -706,7 +706,8 @@ function ask(reason, client = 'claude') {
  * often a read, instead of the action the call runs. A JSON string is parsed
  * once (Cursor sends one). A missing, null or empty tool_input means no
  * arguments, as it does to the server (utils/schema-coerce.js), and is how a
- * client may report a plain read such as `folders` list.
+ * client may report a plain read such as `folders` list. A null argument is
+ * dropped, as the server drops it (utils/without-nulls.js).
  * @param {*} toolInput
  * @returns {object|null}
  */
@@ -720,7 +721,10 @@ function readInput(toolInput) {
     }
   }
   if (input == null) return {};
-  return typeof input === 'object' && !Array.isArray(input) ? input : null;
+  if (typeof input !== 'object' || Array.isArray(input)) return null;
+  return Object.fromEntries(
+    Object.entries(input).filter(([, value]) => value !== null)
+  );
 }
 
 /**

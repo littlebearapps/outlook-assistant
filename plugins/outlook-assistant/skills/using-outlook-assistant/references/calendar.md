@@ -41,7 +41,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 - `update` changes only the fields you pass. `body` replaces the whole body.
 - `body` takes `bodyFormat` here and on `create-event`: `text` keeps line breaks and shows `<` as written, `html` renders tags. Left out, it's guessed; the dry run shows which. It's refused on `update` without `body`.
-- `attendees` is a full replacement list: pass everyone who should be on the event, or `[]` to clear it. Adding one person means passing the existing list plus them.
+- `attendees` is a full replacement list: pass everyone who should be on the event, or `[]` to clear it (`null` means left out). Adding one person means passing the existing list plus them.
 - An attendee without a type keeps the type they already have (required, optional or resource); new addresses are required. Pass `{email, type}` to set a type.
 - `categories` is also a full replacement list.
 - `manage-event` and `create-event` always work on the signed-in user's own calendar.

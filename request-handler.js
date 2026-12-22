@@ -19,6 +19,7 @@
 const { McpError, ErrorCode } = require('@modelcontextprotocol/sdk/types.js');
 const config = require('./config');
 const { coerceArgsAgainstSchema } = require('./utils/schema-coerce');
+const { withoutNulls } = require('./utils/without-nulls');
 const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
@@ -132,7 +133,7 @@ async function runTool(tool, args, signal) {
  */
 function loggableAction(tool, args) {
   const action = args && args.action;
-  if (action === undefined) return undefined;
+  if (action === undefined || action === null) return undefined;
   const allowed = tool?.inputSchema?.properties?.action?.enum;
   return Array.isArray(allowed) && allowed.includes(action) ? action : '?';
 }
@@ -203,9 +204,12 @@ async function runToolCall(tool, name, args, signal) {
     // Coerce + validate args against the tool's inputSchema before
     // dispatching. Catches array-as-string, boolean-as-string, unknown
     // params, and out-of-enum action values at the MCP boundary so
-    // handlers receive properly-typed JS values. (#160, #162)
+    // handlers receive properly-typed JS values. (#160, #162) A null argument
+    // is dropped first, so everything from here on, the gates included, sees
+    // it as left out (#494).
+    const given = withoutNulls(args);
     if (tool.inputSchema) {
-      const coerced = coerceArgsAgainstSchema(args, tool.inputSchema);
+      const coerced = coerceArgsAgainstSchema(given, tool.inputSchema);
       if (coerced.error) {
         return {
           result: toolErrorResult(
@@ -213,9 +217,11 @@ async function runToolCall(tool, name, args, signal) {
           ),
         };
       }
-      return { result: await runTool(tool, coerced.args, signal) };
+      // Once more, for nulls inside an object that was sent as JSON text.
+      const checked = withoutNulls(coerced.args);
+      return { result: await runTool(tool, checked, signal) };
     }
-    return { result: await runTool(tool, args, signal) };
+    return { result: await runTool(tool, given, signal) };
   } catch (error) {
     log.debug('Error in tools/call:', error);
     // Our own refusal (`ownError`, e.g. the #338 shared-mailbox opt-in or an

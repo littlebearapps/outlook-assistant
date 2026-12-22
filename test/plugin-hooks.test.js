@@ -389,6 +389,19 @@ describe('PreToolUse at the default confirm level (outward)', () => {
     expect(pre('folders', { action: null })).toBeNull(); // list
   });
 
+  test('a null argument is described as left out (#494)', () => {
+    const text = reason(
+      pre('manage-event', {
+        action: 'update',
+        eventId: 'E1',
+        subject: 'New',
+        attendees: null,
+      })
+    );
+    expect(text).toMatch(/\(subject\)/);
+    expect(text).not.toMatch(/subject.*attendees\)/);
+  });
+
   test('moving mail into Deleted Items asks', () => {
     const out = pre('folders', {
       action: 'move',

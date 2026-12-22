@@ -214,13 +214,14 @@ test('the hook names the messages and audience the server saves', async () => {
   }
   expect(wrong).toEqual([]);
   // Every message and audience, for each `enabled` that gives the status;
-  // unchanged leaves out the 2 calls with nothing to save, for each of 2.
+  // unchanged leaves out the calls with nothing to save (both messages and
+  // the audience undefined or null), for each of 2.
   const all = 4 * 4 * 5;
   expect(accepted).toEqual({
     disabled: 2 * all,
     alwaysEnabled: 2 * all,
     scheduled: 4 * all,
-    unchanged: 2 * (all - 2),
+    unchanged: 2 * (all - 2 * 2 * 2),
   });
 });
 

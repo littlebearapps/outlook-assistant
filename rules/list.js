@@ -18,7 +18,8 @@ async function handleListRules(args) {
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
-    const formattedRules = formatRulesList(rules, includeDetails);
+    const sortedRules = sortBySequence(rules);
+    const formattedRules = formatRulesList(sortedRules, includeDetails);
 
     return {
       content: [
@@ -27,6 +28,14 @@ async function handleListRules(args) {
           text: formattedRules,
         },
       ],
+      _meta: {
+        rules: sortedRules.map((r) => ({
+          id: r.id,
+          name: r.displayName,
+          sequence: r.sequence,
+          isEnabled: r.isEnabled,
+        })),
+      },
     };
   } catch (error) {
     return graphFailureError(error, 'Error listing rules', {
@@ -56,9 +65,23 @@ async function getInboxRules(accessToken) {
   }
 }
 
+/** A copy of the rules in the order they run. */
+function sortBySequence(rules) {
+  return [...rules].sort((a, b) => (a.sequence || 9999) - (b.sequence || 9999));
+}
+
+/**
+ * "[2] Name (Disabled) - ID `AQ…`". The ID is always shown (#489): names can
+ * repeat, and update, reorder and delete then need it (#441). Rule IDs are
+ * short, unlike message IDs.
+ */
+function ruleLine(rule) {
+  return `[${rule.sequence || 'N/A'}] ${rule.displayName}${rule.isEnabled ? '' : ' (Disabled)'} - ID \`${rule.id}\``;
+}
+
 /**
  * Format rules list for display
- * @param {Array} rules - Array of rule objects
+ * @param {Array} rules - Array of rule objects, in the order they run
  * @param {boolean} includeDetails - Whether to include detailed conditions and actions
  * @returns {string} - Formatted rules list
  */
@@ -67,13 +90,9 @@ function formatRulesList(rules, includeDetails) {
     return 'No inbox rules found.\n\nTip: You can create rules using manage-rules with action=create. Rules are processed in order of their sequence number (lower numbers are processed first).';
   }
 
-  const sortedRules = [...rules].sort((a, b) => {
-    return (a.sequence || 9999) - (b.sequence || 9999);
-  });
-
   if (includeDetails) {
-    const detailedRules = sortedRules.map((rule) => {
-      let ruleText = `[${rule.sequence || 'N/A'}] ${rule.displayName}${rule.isEnabled ? '' : ' (Disabled)'}`;
+    const detailedRules = rules.map((rule) => {
+      let ruleText = ruleLine(rule);
 
       const conditions = formatRuleConditions(rule);
       if (conditions) {
@@ -96,9 +115,7 @@ function formatRulesList(rules, includeDetails) {
     return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${detailedRules.join('\n\n')}\n\nRules are processed in order of their sequence number. You can change rule order using manage-rules with action=reorder.`;
   }
 
-  const simpleRules = sortedRules.map((rule) => {
-    return `[${rule.sequence || 'N/A'}] ${rule.displayName}${rule.isEnabled ? '' : ' (Disabled)'}`;
-  });
+  const simpleRules = rules.map(ruleLine);
 
   return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${simpleRules.join('\n')}\n\nTip: Use manage-rules with includeDetails=true to see conditions, actions, and exceptions for each rule.`;
 }

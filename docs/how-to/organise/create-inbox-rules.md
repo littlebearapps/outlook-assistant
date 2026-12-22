@@ -18,6 +18,8 @@ params:
   action: "list"
 ```
 
+Each line shows the rule's sequence, name, whether it's disabled, and its ID. Pass that ID as `ruleId` to `update`, `reorder` or `delete`.
+
 For full details on conditions, actions, and exceptions:
 
 ```
@@ -273,7 +275,7 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 | Parameter | Used with | Description |
 |-----------|-----------|-------------|
 | `action` | All | `list`, `create`, `update`, `reorder`, `delete` |
-| `includeDetails` | `list` | Show conditions, actions, exceptions |
+| `includeDetails` | `list` | Also show conditions, actions, exceptions |
 | `name` | `create`, `update` | Rule name (required for create, rename for update) |
 | `dryRun` | `create`, `update` | Preview without committing |
 | `isEnabled` | `create`, `update` | Enable/disable (default on `create`: true; `update` leaves it as it is) |

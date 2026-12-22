@@ -49,7 +49,7 @@ function findRule(rules, { ruleId, ruleName }) {
       `${matches.length} rules are named "${ruleName}", so nothing was changed:\n${lines.join('\n')}`,
       {
         nextStep:
-          'Call again with the `ruleId` of the one you mean. `manage-rules` action=list with includeDetails: true shows what each does, by sequence; if it is still unclear, ask the user.',
+          'Call again with the `ruleId` of the one you mean. `manage-rules` action=list with includeDetails: true shows what each ID does; if it is still unclear, ask the user.',
       }
     ),
   };

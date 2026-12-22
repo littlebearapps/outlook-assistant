@@ -41,6 +41,7 @@ const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   failureDetails,
   localRefusal,
+  isOwnError,
   graphFailureError,
   failureReason,
   batchNextSteps,
@@ -464,8 +465,9 @@ async function handleGetConversation(args) {
  *   and the client has already waited and retried a throttled one;
  * - after two failures in a row of any other kind that isn't about one
  *   message (a 403, an outage, a timeout, a full disk);
- * - never on another 4xx, such as the 404 of a deleted message: that says
- *   nothing about the next one.
+ * - never on another 4xx, such as the 404 of a deleted message, nor on a
+ *   refusal of our own about one file, such as one Graph sent no content for:
+ *   those say nothing about the next message. A refused output folder does.
  * @returns {(error: unknown) => boolean}
  */
 function createStopRule() {
@@ -475,6 +477,7 @@ function createStopRule() {
     if (status === 401 || status === 429) return true;
     const aboutOneMessage =
       Boolean(localRefusal(error)) ||
+      (isOwnError(error) && !(error instanceof OutputPathError)) ||
       (status >= 400 && status < 500 && status !== 403 && status !== 408);
     inARow = !error || aboutOneMessage ? 0 : inARow + 1;
     return inARow >= 2;

@@ -408,3 +408,15 @@ describe('eml, when some messages failed (#448)', () => {
     );
   });
 });
+
+test('files without content, two messages in a row, do not stop the run', async () => {
+  const noContent = { ...file('gone.pdf'), size: 900, contentBytes: null };
+  mockThread([[noContent], [noContent], [file('c.pdf')], [file('d.pdf')]]);
+
+  const result = await run();
+
+  expect(attachmentRequests()).toHaveLength(4);
+  expect(result._meta.attachmentsSaved).toBe(2);
+  expect(result._meta.attachmentErrors).toHaveLength(2);
+  expect(result._meta.attachmentsNotTried).toBeUndefined();
+});

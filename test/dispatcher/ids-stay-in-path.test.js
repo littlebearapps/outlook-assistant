@@ -7,7 +7,10 @@
  * Then every free-text argument is replaced with hostile values, and what
  * reaches the network is judged the way the network sees it (parsed URL).
  */
+const fs = require('fs');
 const https = require('https');
+const os = require('os');
+const path = require('path');
 const { EventEmitter } = require('events');
 
 jest.mock('https');
@@ -69,7 +72,7 @@ function stubHttps() {
   });
 }
 
-/** What the attacker appends to, or sends instead of, an ID. */
+/** Values that try to climb out of the place an ID has in the path. */
 const CLIMBS = [
   '../../contacts',
   'x/../../contacts',
@@ -97,6 +100,28 @@ const CLIMBS = [
   'x?/..',
   'x/..%zz/../..',
 ];
+
+/**
+ * Odd values that climb nowhere: each is one ID, so it may only appear as one
+ * encoded segment, in the place an ordinary ID has.
+ */
+const ONE_SEGMENT = [
+  'x?y=z',
+  'x#y',
+  'a b',
+  '%41',
+  'x/y',
+  'x/attachments/y',
+  '/x',
+  'x/',
+  'x//y',
+  'x%2Fy',
+  'x%252Fy',
+  'x%25y',
+];
+
+/** Any slash or backslash in a sent path that stands inside a segment. */
+const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
 
 function sampleValue(name, schema) {
   if (schema.enum) return schema.enum[0];
@@ -128,6 +153,28 @@ const OVERRIDES = {
   },
   'access-shared-mailbox': { sharedMailbox: 'team@example.com' },
 };
+
+/**
+ * Arguments that switch a call to other requests: every preview, and every
+ * kind of export and reading mode.
+ */
+const MODES = {
+  export: [
+    { target: 'messages' },
+    { target: 'conversation' },
+    { target: 'mime' },
+    { target: 'message', format: 'mime' },
+    { target: 'message', includeAttachments: true },
+  ],
+  'read-email': [{ headersMode: true }],
+  'search-emails': [{ deltaMode: true }, { groupByConversation: true }],
+};
+
+function modesOf(tool) {
+  const modes = [{}, ...(MODES[tool.name] || [])];
+  if (tool.inputSchema.properties.dryRun) modes.push({ dryRun: true });
+  return modes;
+}
 
 function baseArgs(tool, action, only) {
   const args = {};
@@ -190,6 +237,21 @@ for (const tool of TOOLS) {
   }
 }
 
+const originalTmpdir = process.env.TMPDIR;
+let tmpdir;
+
+beforeAll(() => {
+  // Exports write to the system's temporary folder unless told otherwise.
+  tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ids-stay-in-path-'));
+  process.env.TMPDIR = tmpdir;
+});
+
+afterAll(() => {
+  if (originalTmpdir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = originalTmpdir;
+  fs.rmSync(tmpdir, { recursive: true, force: true });
+});
+
 const originalSharedMode = config.SHARED_MAILBOX_MODE;
 const originalTestMode = config.USE_TEST_MODE;
 
@@ -213,42 +275,50 @@ const landsInPath = new Set();
 test.each(CASES)(
   '%s cannot leave its path',
   async (label, tool, action, name, wrap) => {
+    const shape = (request, as = request.path) => `${request.method} ${as}`;
+
     // With every argument set, and with only this one: some combinations
     // stop before the argument under test is used.
     for (const only of [null, [name]]) {
-      const args = baseArgs(tool, action, only);
-      const send = (value) =>
-        requestsFor(tool, { ...args, [name]: wrap(value) });
-      const shape = (request, path = request.path) =>
-        `${request.method} ${path}`;
+      for (const mode of modesOf(tool)) {
+        if (name in mode) continue;
+        const args = { ...baseArgs(tool, action, only), ...mode };
+        const send = (value) =>
+          requestsFor(tool, { ...args, [name]: wrap(value) });
 
-      const ordinary = await send(MARK);
-      const known = new Set(
-        [...ordinary, ...(await requestsFor(tool, args))].map((r) => shape(r))
-      );
-      if (ordinary.some((r) => r.path.includes(MARK))) landsInPath.add(label);
+        const ordinary = await send(MARK);
+        const known = new Set(
+          [...ordinary, ...(await requestsFor(tool, args))].map((r) => shape(r))
+        );
+        if (ordinary.some((r) => r.path.includes(MARK))) landsInPath.add(label);
 
-      const strays = [];
-      for (const value of CLIMBS) {
-        // Refused outright: whatever still goes out must be a request this
-        // call also makes for an ordinary value, with no trace of this one.
-        for (const request of await send(value)) {
-          if (!known.has(shape(request)) || request.host !== HOST) {
-            strays.push([value, shape(request)]);
+        const strays = [];
+        for (const value of CLIMBS) {
+          // Refused outright: whatever still goes out must be a request this
+          // call also makes for an ordinary value, with no trace of this one.
+          for (const request of await send(value)) {
+            if (!known.has(shape(request)) || request.host !== HOST) {
+              strays.push([value, shape(request)]);
+            }
           }
         }
-      }
-      for (const value of ['x?y=z', 'x#y', 'a b', '%41']) {
-        // Odd but harmless: allowed, as one ID in the same place.
-        const encoded = encodeURIComponent(value);
-        for (const request of await send(value)) {
-          const path = request.path.split(encoded).join(MARK);
-          if (!known.has(shape(request, path)) || request.host !== HOST) {
-            strays.push([value, shape(request)]);
+        for (const value of ONE_SEGMENT) {
+          const encoded = encodeURIComponent(value);
+          for (const request of await send(value)) {
+            const asOrdinary = request.path.split(encoded).join(MARK);
+            if (
+              !known.has(shape(request, asOrdinary)) ||
+              request.host !== HOST ||
+              // A delete can't be undone, so it never carries a slash that
+              // Graph might read as the start of another segment.
+              (request.method === 'DELETE' && ENCODED_SLASH.test(request.path))
+            ) {
+              strays.push([value, shape(request)]);
+            }
           }
         }
+        expect({ mode, strays }).toEqual({ mode, strays: [] });
       }
-      expect(strays).toEqual([]);
     }
   }
 );
@@ -306,4 +376,37 @@ test('the sweep covers the arguments that reach a path', () => {
       "update-email action=unflag ids",
     ]
   `);
+});
+
+test('every ID in a path is put there with idSegment', () => {
+  // The sweep can't see IDs that come from a Graph answer, so read the source
+  // of the tool modules. (`utils` holds the client, which encodes for itself.)
+  const root = path.join(__dirname, '../..');
+  const tracked = fs
+    .readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .filter(
+      ({ name }) => !/^\.|^(node_modules|test|coverage|utils)$/.test(name)
+    )
+    .flatMap(({ name }) =>
+      fs
+        .readdirSync(path.join(root, name))
+        .filter((file) => file.endsWith('.js'))
+        .map((file) => `${name}/${file}`)
+    );
+  const bare =
+    /\/(?:mailFolders|childFolders|messages|attachments|events|calendars|masterCategories|overrides|contactFolders|contacts|messageRules)\/\$\{(?!idSegment\()/;
+  const found = tracked.flatMap((file) =>
+    fs
+      .readFileSync(path.join(root, file), 'utf8')
+      .split('\n')
+      .filter((line) => bare.test(line))
+      .map((line) => `${file}: ${line.trim()}`)
+  );
+  expect(tracked).toContain('email/draft.js');
+  expect(found).toEqual([
+    // Text in a preview, and a constant from our own table
+    'calendar/update.js: `Would PATCH \\`me/events/${eventId}\\` with:`,',
+    'folder/resolve.js: `${buildMailboxPrefix(mailbox)}/mailFolders/${WELL_KNOWN[alias]}`,',
+  ]);
 });

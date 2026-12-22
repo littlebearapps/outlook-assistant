@@ -21,6 +21,7 @@ const {
   callGraphAPIRaw,
   callGraphAPIBatch,
 } = require('../../utils/graph-api');
+const { idSegment } = require('../../utils/graph-path');
 const handleReadEmail = require('../../email/read');
 const handleMarkAsRead = require('../../email/mark-as-read');
 const handleDraft = require('../../email/draft');
@@ -190,6 +191,74 @@ describe('callGraphAPI never issues a request for dot-segment paths', () => {
   });
 });
 
+describe('an ID put into a path with idSegment is one segment', () => {
+  const requestLine = () => {
+    const url = https.request.mock.calls[0][0];
+    return url.replace('https://graph.microsoft.com/v1.0/', '');
+  };
+  const printable = String.fromCharCode(
+    ...Array.from({ length: 95 }, (_, i) => 32 + i)
+  );
+  const ODD = [
+    'x/y',
+    'x/attachments/y',
+    '/x',
+    'x/',
+    'x//y',
+    '%',
+    '%2F',
+    '%25',
+    '%252F',
+    '%25%2F/%',
+    '%2f',
+    'a%zz/b',
+    '2F',
+    'é/日本',
+    printable,
+  ];
+
+  test.each(ODD)('%j is encoded exactly once', async (id) => {
+    await callGraphAPI('tok', 'PATCH', `me/messages/${idSegment(id)}/move`, {});
+    expect(requestLine()).toBe(`me/messages/${encodeURIComponent(id)}/move`);
+  });
+
+  test.each(['AAMkAGI2_-THVS+AAA=', 'inbox', '0e1f-22', "o'brien", 'a.b..c'])(
+    'the ordinary ID %j is left alone',
+    async (id) => {
+      expect(idSegment(id)).toBe(id);
+      await callGraphAPI('tok', 'DELETE', `me/messages/${idSegment(id)}`);
+      expect(requestLine()).toBe(`me/messages/${encodeURIComponent(id)}`);
+    }
+  );
+
+  test.each(TRAVERSALS)('%j is still refused', async (id) => {
+    await expect(
+      callGraphAPI('tok', 'GET', `me/messages/${idSegment(id)}`)
+    ).rejects.toThrow(/Invalid resource path/);
+    expect(https.request).not.toHaveBeenCalled();
+  });
+
+  test.each(['x/y', 'x/', 'x%2Fy', 'x%252fy', 'x\\y', 'x%5Cy'])(
+    'nothing is deleted by the ID %j',
+    async (id) => {
+      const refusal = /^Invalid resource path: .*slash or backslash/;
+      await expect(
+        callGraphAPI('tok', 'DELETE', `me/events/${idSegment(id)}`)
+      ).rejects.toThrow(refusal);
+      await expect(
+        callGraphAPIBatch('tok', [
+          {
+            id: '1',
+            method: 'DELETE',
+            url: `/me/events/${encodeURIComponent(id)}`,
+          },
+        ])
+      ).rejects.toThrow(refusal);
+      expect(https.request).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('callGraphAPIRaw / callGraphAPIBatch', () => {
   test.each(['..', '.', ...TRAVERSALS])(
     'raw MIME refuses the id %j',
@@ -256,10 +325,17 @@ describe('callGraphAPIRaw / callGraphAPIBatch', () => {
         url: "me/messages?$filter=subject eq '../..'&$select=id",
       },
       { id: '2', method: 'GET', url: '/me/messages/AAMk%3D?$select=id' },
+      {
+        id: '3',
+        method: 'PATCH',
+        url: `/me/messages/${encodeURIComponent('A/B%')}`,
+        body: {},
+      },
     ]);
     expect(body.requests.map((r) => r.url)).toEqual([
       "/me/messages?$filter=subject eq '../..'&$select=id",
       '/me/messages/AAMk%3D?$select=id',
+      '/me/messages/A%2FB%25',
     ]);
   });
 });

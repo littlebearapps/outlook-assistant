@@ -149,10 +149,12 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 
 ### Input and File Hardening
 
-- Caller-supplied IDs can't contain `.` or `..` path segments (literal or
-  encoded, anywhere in the ID), and the final URL is parsed and compared with
-  the intended path before it is sent, so an ID can't redirect a request to a
-  different Graph resource.
+- Every ID is sent as exactly one segment of the request path: a `/` in it is
+  percent-encoded, and `.` or `..` segments (literal or encoded, anywhere in
+  the ID) are refused. The final URL is parsed and compared with the intended
+  path before it is sent, so an ID can't redirect a request to a different
+  Graph resource. A delete refuses an ID with a slash or backslash in it,
+  encoded or not.
 - Continuation links (`deltaToken`, `nextLink`) must be `https` URLs on
   `graph.microsoft.com`; the access token is never sent anywhere else.
 - Attachment downloads and exports (including conversation exports) write

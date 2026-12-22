@@ -24,6 +24,7 @@
  * names in a shared mailbox exactly as it does in the signed-in account.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   ownError,
@@ -132,7 +133,7 @@ async function listChildFolders(
   const prefix = buildMailboxPrefix(mailbox);
   const all = [];
   let path = parentId
-    ? `${prefix}/mailFolders/${parentId}/childFolders`
+    ? `${prefix}/mailFolders/${idSegment(parentId)}/childFolders`
     : `${prefix}/mailFolders`;
   let params = { $top: 100, $select: select };
   // Follow pagination; nextLink already encodes params. Guard against a
@@ -180,7 +181,7 @@ async function resolveById(accessToken, id, mailbox, extraSelect) {
   const resp = await callGraphAPI(
     accessToken,
     'GET',
-    `${buildMailboxPrefix(mailbox)}/mailFolders/${id}`,
+    `${buildMailboxPrefix(mailbox)}/mailFolders/${idSegment(id)}`,
     null,
     { $select: extraSelect ? `${FOLDER_SELECT},${extraSelect}` : FOLDER_SELECT }
   );

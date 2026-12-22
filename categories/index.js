@@ -4,6 +4,7 @@
  * Manages Outlook master categories and Focused Inbox overrides.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
@@ -262,7 +263,7 @@ async function handleUpdateCategory(args) {
     await callGraphAPI(
       accessToken,
       'PATCH',
-      `me/outlook/masterCategories/${id}`,
+      `me/outlook/masterCategories/${idSegment(id)}`,
       updateData
     );
 
@@ -274,7 +275,7 @@ async function handleUpdateCategory(args) {
     const fresh = await callGraphAPI(
       accessToken,
       'GET',
-      `me/outlook/masterCategories/${id}`
+      `me/outlook/masterCategories/${idSegment(id)}`
     );
 
     const warnings = [];
@@ -326,7 +327,7 @@ async function handleDeleteCategory(args) {
     await callGraphAPI(
       accessToken,
       'DELETE',
-      `me/outlook/masterCategories/${id}`
+      `me/outlook/masterCategories/${idSegment(id)}`
     );
 
     return {
@@ -428,7 +429,7 @@ async function handleApplyCategory(args) {
           const current = await callGraphAPI(
             accessToken,
             'GET',
-            `${prefix}/messages/${id}`,
+            `${prefix}/messages/${idSegment(id)}`,
             null,
             { $select: 'categories' }
           );
@@ -444,9 +445,14 @@ async function handleApplyCategory(args) {
           }
         }
 
-        await callGraphAPI(accessToken, 'PATCH', `${prefix}/messages/${id}`, {
-          categories: newCategories,
-        });
+        await callGraphAPI(
+          accessToken,
+          'PATCH',
+          `${prefix}/messages/${idSegment(id)}`,
+          {
+            categories: newCategories,
+          }
+        );
 
         results.push({ id, success: true, categories: newCategories });
       } catch (err) {
@@ -690,7 +696,7 @@ async function handleSetFocusedInboxOverride(args) {
       await callGraphAPI(
         accessToken,
         'DELETE',
-        `me/inferenceClassification/overrides/${existing.id}`
+        `me/inferenceClassification/overrides/${idSegment(existing.id)}`
       );
 
       return {
@@ -718,7 +724,7 @@ async function handleSetFocusedInboxOverride(args) {
       response = await callGraphAPI(
         accessToken,
         'PATCH',
-        `me/inferenceClassification/overrides/${existing.id}`,
+        `me/inferenceClassification/overrides/${idSegment(existing.id)}`,
         overrideData
       );
     } else {

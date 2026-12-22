@@ -4,6 +4,7 @@
  * Provides access to personal contacts and people search via Microsoft Graph API.
  */
 const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
@@ -187,7 +188,7 @@ async function handleListContacts(args) {
 
     const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
     const endpoint = folder
-      ? `me/contactFolders/${folder}/contacts`
+      ? `me/contactFolders/${idSegment(folder)}/contacts`
       : 'me/contacts';
 
     const queryParams = {
@@ -301,7 +302,7 @@ async function contactFolderDisplayName(accessToken, folderId) {
     const found = await callGraphAPI(
       accessToken,
       'GET',
-      `me/contactFolders/${folderId}`,
+      `me/contactFolders/${idSegment(folderId)}`,
       null,
       { $select: 'displayName' }
     );
@@ -556,7 +557,7 @@ async function handleGetContact(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const endpoint = `me/contacts/${contactId}`;
+    const endpoint = `me/contacts/${idSegment(contactId)}`;
     const queryParams = {
       $select: CONTACT_FIELDS.full.join(','),
     };
@@ -748,7 +749,7 @@ async function handleUpdateContact(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const endpoint = `me/contacts/${id}`;
+    const endpoint = `me/contacts/${idSegment(id)}`;
     const contact = await callGraphAPI(
       accessToken,
       'PATCH',
@@ -780,7 +781,7 @@ async function previewDeleteContact(accessToken, contactId) {
   const contact = await callGraphAPI(
     accessToken,
     'GET',
-    `me/contacts/${contactId}`,
+    `me/contacts/${idSegment(contactId)}`,
     null,
     { $select: 'displayName,emailAddresses,companyName' }
   );
@@ -816,7 +817,7 @@ async function handleDeleteContact(args) {
       return await previewDeleteContact(accessToken, contactId);
     }
 
-    const endpoint = `me/contacts/${contactId}`;
+    const endpoint = `me/contacts/${idSegment(contactId)}`;
     await callGraphAPI(accessToken, 'DELETE', endpoint);
 
     return {

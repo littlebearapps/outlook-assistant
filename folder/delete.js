@@ -2,6 +2,7 @@
  * Delete folder functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders, WELL_KNOWN } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -114,7 +115,7 @@ async function protectedById(accessToken, resolved, mailbox) {
     const folder = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${segment}`,
+      `${prefix}/mailFolders/${idSegment(segment)}`,
       null,
       { $select: 'id,parentFolderId' }
     );
@@ -203,7 +204,7 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
     (await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${resolved.id}`,
+      `${prefix}/mailFolders/${idSegment(resolved.id)}`,
       null,
       { $select: COUNT_SELECT }
     ));
@@ -340,7 +341,7 @@ async function handleDeleteFolder(args) {
     await callGraphAPI(
       accessToken,
       'DELETE',
-      `${prefix}/mailFolders/${resolved.id}`
+      `${prefix}/mailFolders/${idSegment(resolved.id)}`
     );
     return {
       content: [

@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
@@ -126,7 +127,7 @@ async function handleExportEmail(args) {
     const email = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}`,
+      `${prefix}/messages/${idSegment(emailId)}`,
       null,
       { $select: selectFields }
     );
@@ -383,7 +384,7 @@ async function handleBatchExportEmails(args) {
           const email = await callGraphAPI(
             accessToken,
             'GET',
-            `${prefix}/messages/${emailId}`,
+            `${prefix}/messages/${idSegment(emailId)}`,
             null,
             { $select: selectFields }
           );
@@ -817,7 +818,7 @@ async function exportSingleForBatch(
     const email = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}`,
+      `${prefix}/messages/${idSegment(emailId)}`,
       null,
       { $select: selectFields }
     );
@@ -913,7 +914,7 @@ async function saveAttachments(
     response = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}/attachments`
+      `${prefix}/messages/${idSegment(emailId)}/attachments`
     );
   } catch (error) {
     // A Graph failure: status and code only in the result, the detail in

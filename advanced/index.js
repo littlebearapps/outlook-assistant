@@ -9,6 +9,7 @@
  * definitions have moved to the email module's `update-email` tool.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
 const config = require('../config');
@@ -197,7 +198,7 @@ async function handleAccessSharedMailbox(args) {
     }
 
     // Build endpoint for shared mailbox
-    const endpoint = `${mailboxPrefix}/mailFolders/${resolvedFolder}/messages`;
+    const endpoint = `${mailboxPrefix}/mailFolders/${idSegment(resolvedFolder)}/messages`;
     const fieldSet = verbosity === 'full' ? 'read' : 'list';
     const queryParams = {
       $top: pageSize.toString(),
@@ -493,9 +494,14 @@ async function handleSetMessageFlag(args) {
 
     for (const id of ids) {
       try {
-        await callGraphAPI(accessToken, 'PATCH', `${prefix}/messages/${id}`, {
-          flag,
-        });
+        await callGraphAPI(
+          accessToken,
+          'PATCH',
+          `${prefix}/messages/${idSegment(id)}`,
+          {
+            flag,
+          }
+        );
         results.push({ id, success: true });
       } catch (err) {
         // Status and code only, never the Graph body (#408).
@@ -578,9 +584,14 @@ async function handleClearMessageFlag(args) {
 
     for (const id of ids) {
       try {
-        await callGraphAPI(accessToken, 'PATCH', `${prefix}/messages/${id}`, {
-          flag,
-        });
+        await callGraphAPI(
+          accessToken,
+          'PATCH',
+          `${prefix}/messages/${idSegment(id)}`,
+          {
+            flag,
+          }
+        );
         results.push({ id, success: true });
       } catch (err) {
         // Status and code only, never the Graph body (#408).

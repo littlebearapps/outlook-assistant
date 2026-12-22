@@ -5,6 +5,7 @@
  * plus creating reply/reply-all/forward drafts from existing messages.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
@@ -165,7 +166,7 @@ async function assertIsDraft(accessToken, id, action, extraFields = []) {
     message = await callGraphAPI(
       accessToken,
       'GET',
-      `me/messages/${id}`,
+      `me/messages/${idSegment(id)}`,
       null,
       {
         $select: ['id', 'isDraft', 'subject', ...extraFields].join(','),
@@ -352,7 +353,12 @@ async function handleUpdateDraft(args) {
     if (rateLimitError) return rateLimitError;
 
     const draft = await writeWithSlot('draft', () =>
-      callGraphAPI(accessToken, 'PATCH', `me/messages/${id}`, message)
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `me/messages/${idSegment(id)}`,
+        message
+      )
     );
     return formatDraftResponse(draft, 'Draft updated');
   } catch (error) {
@@ -405,7 +411,7 @@ async function handleSendDraft(args) {
 
     sendAttempted = true;
     await writeWithSlot('send-email', () =>
-      callGraphAPI(accessToken, 'POST', `me/messages/${id}/send`)
+      callGraphAPI(accessToken, 'POST', `me/messages/${idSegment(id)}/send`)
     );
     return {
       content: [
@@ -433,7 +439,7 @@ async function handleDeleteDraft(args) {
   try {
     const accessToken = await ensureAuthenticated();
     await assertIsDraft(accessToken, id, 'delete');
-    await callGraphAPI(accessToken, 'DELETE', `me/messages/${id}`);
+    await callGraphAPI(accessToken, 'DELETE', `me/messages/${idSegment(id)}`);
     return {
       content: [
         {
@@ -497,7 +503,7 @@ async function handleReplyDraft(args, endpoint) {
       callGraphAPI(
         accessToken,
         'POST',
-        `me/messages/${id}/${endpoint}`,
+        `me/messages/${idSegment(id)}/${endpoint}`,
         Object.keys(requestBody).length > 0 ? requestBody : null
       )
     );
@@ -540,7 +546,7 @@ async function refuseBlockedReply(accessToken, draft, actionName) {
       message = await callGraphAPI(
         accessToken,
         'GET',
-        `me/messages/${draft.id}`,
+        `me/messages/${idSegment(draft.id)}`,
         null,
         { $select: ['id', ...RECIPIENT_FIELDS].join(',') }
       );
@@ -557,7 +563,11 @@ async function refuseBlockedReply(accessToken, draft, actionName) {
   }
 
   try {
-    await callGraphAPI(accessToken, 'DELETE', `me/messages/${draft.id}`);
+    await callGraphAPI(
+      accessToken,
+      'DELETE',
+      `me/messages/${idSegment(draft.id)}`
+    );
   } catch (error) {
     const stillThere = toolError(
       `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in Drafts with ID \`${draft.id}\`. Do not send it.`,
@@ -632,7 +642,7 @@ async function handleForwardDraft(args) {
       callGraphAPI(
         accessToken,
         'POST',
-        `me/messages/${id}/createForward`,
+        `me/messages/${idSegment(id)}/createForward`,
         requestBody
       )
     );

@@ -11,6 +11,7 @@
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
@@ -222,7 +223,7 @@ function fetchEvent(accessToken, eventId) {
   return callGraphAPI(
     accessToken,
     'GET',
-    `me/events/${eventId}`,
+    `me/events/${idSegment(eventId)}`,
     null,
     {
       $select: 'subject,start,end,isOrganizer,isCancelled,organizer,attendees',

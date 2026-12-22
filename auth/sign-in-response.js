@@ -8,19 +8,43 @@ const querystring = require('querystring');
 /** Form fields of a sign-in request that must not be logged or shown. */
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
-/** Matches a secret with any of its characters URL-encoded, in either case. */
-function secretPattern(secret) {
-  const characters = [...secret].map((char) => {
-    if (/[A-Za-z0-9]/.test(char)) return char;
-    const encoded = [...Buffer.from(char)]
-      .map((byte) => {
-        const hex = byte.toString(16).padStart(2, '0');
-        return `%(?:${hex}|${hex.toUpperCase()})`;
-      })
-      .join('');
-    return `(?:${char.replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&')}|${encoded})`;
-  });
-  return new RegExp(characters.join(''), 'g');
+/**
+ * Replace a secret in a text, with any of its characters URL-encoded in
+ * either case. Compares text rather than building a pattern from the secret.
+ */
+function maskSecret(text, secret) {
+  const characters = [...secret].map((char) => ({
+    char,
+    encoded: [...Buffer.from(char)]
+      .map((byte) => `%${byte.toString(16).padStart(2, '0')}`)
+      .join(''),
+  }));
+
+  // Where the secret ends if it starts here, or -1. A "%" can be a plain
+  // character or the start of an encoded one, so both readings are followed.
+  const endOfSecret = (start) => {
+    let ends = new Set([start]);
+    for (const { char, encoded } of characters) {
+      const next = new Set();
+      for (const end of ends) {
+        if (text.startsWith(char, end)) next.add(end + char.length);
+        const after = end + encoded.length;
+        if (text.slice(end, after).toLowerCase() === encoded) next.add(after);
+      }
+      if (next.size === 0) return -1;
+      ends = next;
+    }
+    return Math.max(...ends);
+  };
+
+  let masked = '';
+  let position = 0;
+  while (position < text.length) {
+    const end = endOfSecret(position);
+    masked += end === -1 ? text[position] : '<redacted>';
+    position = end === -1 ? position + 1 : end;
+  }
+  return masked;
 }
 
 /**
@@ -34,10 +58,7 @@ function maskSecrets(text, secrets) {
     .flat() // A repeated form field is an array.
     .filter((secret) => typeof secret === 'string' && secret)
     .sort((a, b) => b.length - a.length) // One may contain another.
-    .reduce(
-      (masked, secret) => masked.replace(secretPattern(secret), '<redacted>'),
-      text
-    );
+    .reduce(maskSecret, text);
 }
 
 /**

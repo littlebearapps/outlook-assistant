@@ -291,6 +291,13 @@ function list(items) {
   return `${items.slice(0, MAX_LIST).join(', ')} and ${hidden.length} more (at ${domains.join(', ')})`;
 }
 
+/** "a, b and c", for the hook's own words. */
+function sentenceList(parts) {
+  return [parts.slice(0, -1).join(', '), parts.at(-1)]
+    .filter(Boolean)
+    .join(' and ');
+}
+
 /** "to a, b; cc c; bcc d", or null if there are no recipients. */
 function recipients(input) {
   const parts = [];
@@ -516,9 +523,7 @@ function describeRule(action, input) {
     effects.push('stops later rules running');
   }
 
-  const what = effects.length
-    ? `: it ${[effects.slice(0, -1).join(', '), effects.at(-1)].filter(Boolean).join(' and ')}`
-    : '';
+  const what = effects.length ? `: it ${sentenceList(effects)}` : '';
   return `${subject}, which keeps acting on new mail until removed${what}.`;
 }
 
@@ -571,6 +576,20 @@ function checkWindow(start, end) {
 }
 
 /**
+ * Which reply messages a set-auto-replies call saves. The server keeps any
+ * message given (settings/index.js), whatever happens to the status, and an
+ * empty one replaces what was there.
+ */
+function savedMessages(input) {
+  return ['internal', 'external']
+    .filter((who) => input[`${who}ReplyMessage`] !== undefined)
+    .map(
+      (who) =>
+        `${input[`${who}ReplyMessage`] ? 'saves a new' : 'clears the'} ${who} reply message`
+    );
+}
+
+/**
  * What set-auto-replies does and for how long, decided as the server decides
  * it (settings/schedule.js): blank times count as not given, and a lone time,
  * a time beside `enabled: false`, an unreadable time or a window that doesn't
@@ -582,22 +601,30 @@ function describeAutoReplies(input) {
   const { startDateTime: start, endDateTime: end } = input;
   const refused = (why) =>
     `The server will refuse this and change nothing: ${why}.`;
+  const saved = savedMessages(input);
+  const alsoSaves = saved.length ? ` It also ${sentenceList(saved)}.` : '';
   const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
 
   if (falsy(input.enabled)) {
-    return present(start) || present(end)
-      ? refused(
-          "turning replies off can't be combined with a start or end time"
-        )
+    if (present(start) || present(end)) {
+      return refused(
+        "turning replies off can't be combined with a start or end time"
+      );
+    }
+    if (input.externalAudience) {
+      saved.push(`sets external senders to ${clean(input.externalAudience)}`);
+    }
+    return saved.length
+      ? `Turns off automatic replies. It also ${sentenceList(saved)}, for when they are next on.`
       : 'Turns off automatic replies.';
   }
   if (present(start) && present(end)) {
     const { refusal, unsure } = checkWindow(start, end);
     if (refusal) return refused(refusal);
     const note = unsure
-      ? ' The server refuses it if the end turns out not to be after the start in its time zone.'
+      ? ' The server refuses the call if the end turns out not to be after the start in its time zone.'
       : '';
-    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.${note}`;
+    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.${note}${alsoSaves}`;
   }
   if (present(start)) {
     return refused(`a start time (${quoted(start)}) needs an end time too`);
@@ -606,9 +633,10 @@ function describeAutoReplies(input) {
     return refused(`an end time (${quoted(end)}) needs a start time too`);
   }
   if (input.enabled == null) {
-    return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.`;
+    const saves = saved.length ? ` It ${sentenceList(saved)}.` : '';
+    return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.${saves}`;
   }
-  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.`;
+  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.${alsoSaves}`;
 }
 
 function confirmLevel(env) {

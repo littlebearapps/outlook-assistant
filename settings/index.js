@@ -122,15 +122,18 @@ const EXTERNAL_AUDIENCE_LABELS = {
 /** Longest stretch of a reply message quoted in a preview. */
 const REPLY_PREVIEW_CHARS = 100;
 
+/** The start of a reply message, quoted. */
+function quoteReply(message) {
+  return message.length > REPLY_PREVIEW_CHARS
+    ? `"${message.substring(0, REPLY_PREVIEW_CHARS)}…"`
+    : `"${message}"`;
+}
+
 /** "get a 25-character reply: "…"" (or no message) for a preview. */
 function describeReply(message, unchanged) {
   const tag = unchanged ? ' (unchanged)' : '';
   if (!message) return `— no reply message is set${tag}`;
-  const quoted =
-    message.length > REPLY_PREVIEW_CHARS
-      ? `${message.substring(0, REPLY_PREVIEW_CHARS)}…`
-      : message;
-  return `get a ${message.length}-character reply${tag}: "${quoted}"`;
+  return `get a ${message.length}-character reply${tag}: ${quoteReply(message)}`;
 }
 
 /** "scheduled, from A to B (UTC)" */
@@ -143,6 +146,8 @@ function describeSchedule(start, end) {
  * dryRun preview for set-auto-replies (#274): who would get an automatic
  * reply, when, and how long each message is. Fields the call doesn't set
  * keep their current values, so those are read first and marked unchanged.
+ * With replies off nobody gets one, but the messages and audience in the call
+ * are still saved, so those are listed.
  * @param {object} changes - The automaticRepliesSetting the call would PATCH
  * @param {object} current - The current automaticRepliesSetting
  * @param {string|null} [zoneNote] - Which zone a time without one was read in
@@ -154,10 +159,35 @@ function previewAutomaticReplies(changes, current, zoneNote) {
 
   const status = effective.status;
   const statusTag = unchanged('status') ? ' (unchanged)' : '';
+
+  const internalLine = `Internal senders (your organisation): ${describeReply(effective.internalReplyMessage, unchanged('internalReplyMessage'))}`;
+  const audience = effective.externalAudience;
+  const audienceTag = `externalAudience=${audience || 'unknown'}${unchanged('externalAudience') ? '; unchanged' : ''}`;
+  const newExternal = !unchanged('externalReplyMessage');
+  const externalLines = [
+    audience === 'none'
+      ? `External senders: nobody (${audienceTag}).`
+      : `External senders: ${EXTERNAL_AUDIENCE_LABELS[audience] || 'unknown audience'} (${audienceTag}) ${describeReply(effective.externalReplyMessage, unchanged('externalReplyMessage'))}`,
+  ];
+  if (newExternal && audience === 'none') {
+    const message = effective.externalReplyMessage;
+    externalLines.push(
+      `External reply message, saved but not sent while externalAudience=none: ${message ? `${message.length} characters: ${quoteReply(message)}` : 'empty'}`
+    );
+  }
+
   if (status === 'disabled') {
     lines.push(
       `Status: off (disabled)${statusTag}. Nobody gets an automatic reply.`
     );
+    const saved = [];
+    if (!unchanged('internalReplyMessage')) saved.push(internalLine);
+    if (newExternal || !unchanged('externalAudience')) {
+      saved.push(...externalLines);
+    }
+    if (saved.length > 0) {
+      lines.push('Also saved, for when replies are next on:', ...saved);
+    }
     return dryRunResult(lines, { settings: effective });
   }
   if (status === 'alwaysEnabled') {
@@ -169,20 +199,7 @@ function previewAutomaticReplies(changes, current, zoneNote) {
     if (zoneNote) lines.push(zoneNote);
   }
 
-  lines.push(
-    `Internal senders (your organisation): ${describeReply(effective.internalReplyMessage, unchanged('internalReplyMessage'))}`
-  );
-
-  const audience = effective.externalAudience;
-  const audienceTag = `externalAudience=${audience || 'unknown'}${unchanged('externalAudience') ? '; unchanged' : ''}`;
-  if (audience === 'none') {
-    lines.push(`External senders: nobody (${audienceTag}).`);
-  } else {
-    const who = EXTERNAL_AUDIENCE_LABELS[audience] || 'unknown audience';
-    lines.push(
-      `External senders: ${who} (${audienceTag}) ${describeReply(effective.externalReplyMessage, unchanged('externalReplyMessage'))}`
-    );
-  }
+  lines.push(internalLine, ...externalLines);
 
   lines.push('', PERSONAL_DELIVERY_NOTE);
 

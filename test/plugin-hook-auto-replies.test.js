@@ -4,14 +4,17 @@
  * The hook can't require server code, so it restates the schedule rules of
  * settings/schedule.js. It went stale when those rules changed: it said a
  * lone start was ignored after the server had begun to refuse it. Here every
- * combination of arguments goes through both the hook and the real handler's
- * dry run (via the dispatcher, which coerces them), and they must agree.
+ * combination of enabled, start and end goes through both the hook and the
+ * real handler's dry run (via the dispatcher, which coerces them), and they
+ * must agree. The messages and audience are compared with the PATCH a real
+ * call sends, because the preview of a switch-off doesn't list them.
  */
 jest.mock('../utils/graph-api', () => ({
   ...jest.requireActual('../utils/graph-api'),
   callGraphAPI: jest.fn(() => Promise.resolve({ status: 'disabled' })),
 }));
 
+const { callGraphAPI } = require('../utils/graph-api');
 const { createRequestHandler } = require('../request-handler');
 const { TOOLS } = require('../tools');
 const { tokenStorage } = require('../auth');
@@ -65,16 +68,22 @@ async function serverOutcome(args) {
   return /^(off|on now|scheduled)/.exec(status)?.[1] ?? status;
 }
 
-function hookOutcome(args) {
-  const text = preToolUse(
+function hookReason(args) {
+  return preToolUse(
     {
       tool_name: 'mcp__plugin_outlook-assistant_outlook__mailbox-settings',
       tool_input: args,
     },
     {}
   ).hookSpecificOutput.permissionDecisionReason;
+}
+
+function hookOutcome(args) {
+  const text = hookReason(args);
   if (text.includes('will refuse this and change nothing')) return 'refused';
-  if (text.includes('The server refuses it if')) return 'scheduled or refused';
+  if (text.includes('The server refuses the call if')) {
+    return 'scheduled or refused';
+  }
   if (text.includes('Turns off')) return 'off';
   if (text.includes('until switched off')) return 'on now';
   if (text.includes('in that time')) return 'scheduled';
@@ -124,6 +133,95 @@ test.each([
     'scheduled',
     'unchanged',
   ]);
+});
+
+const MESSAGES = [undefined, null, '', 'Away'];
+const AUDIENCES = [undefined, null, 'none', 'contactsOnly', 'all'];
+const WINDOW = {
+  startDateTime: '2026-03-10T09:00:00Z',
+  endDateTime: '2026-03-15T17:00:00Z',
+};
+
+/** The automaticRepliesSetting a real call PATCHes, or null when refused. */
+async function serverPatch(args) {
+  callGraphAPI.mockClear();
+  await handler({
+    method: 'tools/call',
+    params: { name: 'mailbox-settings', arguments: args },
+  });
+  const patch = callGraphAPI.mock.calls.find((call) => call[1] === 'PATCH');
+  return patch ? patch[3].automaticRepliesSetting : null;
+}
+
+/** What the hook must say about each message, from the PATCH. */
+function savedMessages(patch) {
+  return ['internal', 'external']
+    .filter((who) => patch[`${who}ReplyMessage`] !== undefined)
+    .map((who) =>
+      patch[`${who}ReplyMessage`]
+        ? `saves a new ${who} reply message`
+        : `clears the ${who} reply message`
+    );
+}
+
+/** What the hook must say about the audience, from the PATCH. */
+function savedAudience({ status, externalAudience }) {
+  if (status !== 'disabled') {
+    return [
+      `external senders: ${externalAudience || 'the current external setting'}`,
+    ];
+  }
+  return externalAudience
+    ? [`sets external senders to ${externalAudience}`]
+    : [];
+}
+
+test('the hook names the messages and audience the server saves', async () => {
+  const wrong = [];
+  const accepted = {};
+  for (const enabled of ENABLED) {
+    for (const times of [{}, WINDOW]) {
+      for (const internalReplyMessage of MESSAGES) {
+        for (const externalReplyMessage of MESSAGES) {
+          for (const externalAudience of AUDIENCES) {
+            const args = {
+              action: 'set-auto-replies',
+              enabled,
+              ...times,
+              internalReplyMessage,
+              externalReplyMessage,
+              externalAudience,
+            };
+            const patch = await serverPatch(args);
+            if (!patch) continue;
+            const text = hookReason(args);
+            const messages =
+              text.match(/(saves a new|clears the) \w+ reply message/g) || [];
+            const audience =
+              text.match(
+                /sets external senders to \w+|external senders: [\w ]+/g
+              ) || [];
+            const agrees =
+              messages.join() === savedMessages(patch).join() &&
+              audience.join() === savedAudience(patch).join();
+            const status = patch.status || 'unchanged';
+            accepted[status] = (accepted[status] || 0) + 1;
+            if (!agrees) wrong.push({ args, patch, text });
+          }
+        }
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+  // Every message and audience, for each `enabled` that gives the status;
+  // unchanged leaves out the 2 calls with nothing to save, for each of 2.
+  const all = 4 * 4 * 5;
+  expect(accepted).toEqual({
+    disabled: 2 * all,
+    alwaysEnabled: 2 * all,
+    scheduled: 4 * all,
+    unchanged: 2 * (all - 2),
+  });
 });
 
 // The clocks go forward at 2 am, so 02:30 is read as 03:30: the later clock

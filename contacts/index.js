@@ -11,7 +11,6 @@ const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
 const {
-  classifyFailure,
   failureDetails,
   failureLabel,
   graphFailureError,
@@ -342,23 +341,78 @@ async function handleListContactFolders() {
   }
 }
 
-/** Most contacts the local search reads when Graph refuses the filter. */
+/** Most contacts a local search reads (`scanContacts`). */
 const CONTACT_SCAN_LIMIT = 2000;
 
+/** One whole email address; "@acme.com" or "ann@" is only part of one. */
+const FULL_ADDRESS = /^[^\s@]+@[^\s@]+$/;
+
+/** Whether one of the contact's addresses passes `test` (lower case). */
+function someAddress(contact, test) {
+  return (contact.emailAddresses || []).some(
+    (e) => typeof e?.address === 'string' && test(e.address.toLowerCase())
+  );
+}
+
 /**
- * Whether Graph refused the search's `$filter` itself, so matching locally is
- * the answer (#445). The filter is the only part of the request that varies,
- * and Graph names it in the code (ErrorInvalidUrlQueryFilter) or only in the
- * message ("BadRequest", "Invalid filter clause"). Everything else (sign-in,
- * permission, throttling, an outage) is a failure to report.
+ * The Graph `$filter` that answers this query, or null when none can. Graph
+ * filters contact addresses only by `any` and `eq`, so part of an address
+ * can't be filtered. `$orderby` can't be combined with `$filter` here.
+ */
+function searchFilter(query) {
+  const quoted = query.replace(/'/g, "''");
+  if (FULL_ADDRESS.test(query)) {
+    return `emailAddresses/any(a:a/address eq '${quoted}')`;
+  }
+  return query.includes('@') ? null : `contains(displayName,'${quoted}')`;
+}
+
+/**
+ * Whether Graph refused the filtered request as sent, so matching locally is
+ * the answer (#445). Any 400 or 501 counts, because the codes differ between
+ * accounts: if the filter wasn't the reason, the scan (the same request
+ * without it) fails the same way and that is reported. Everything else
+ * (sign-in, permission, throttling, an outage) is a failure to report.
  */
 function isFilterRefusal(error) {
-  const { status, code, message } = failureDetails(error);
-  if (status !== 400) return false;
-  return (
-    classifyFailure(error) === 'refusal' ||
-    /filter|restriction/i.test(`${code} ${message}`)
-  );
+  const { status } = failureDetails(error);
+  return status === 400 || status === 501;
+}
+
+/**
+ * Search with Graph's filter.
+ * @returns {Promise<{matches: object[], hasMore: boolean}|null>} null when
+ *   Graph can't or won't filter for this query, or found nothing: the name
+ *   filter doesn't look at addresses, and the address filter isn't reliable
+ *   on personal accounts, so neither can say a contact doesn't exist
+ */
+async function filterContacts(accessToken, query, fields, count) {
+  const filter = searchFilter(query);
+  if (!filter) return null;
+  let response;
+  try {
+    response = await callGraphAPI(accessToken, 'GET', 'me/contacts', null, {
+      $select: fields.join(','),
+      $filter: filter,
+      $top: count + 1, // one extra shows whether there are more
+    });
+  } catch (error) {
+    if (!isFilterRefusal(error)) throw error;
+    log.debug(
+      `Contact $filter refused (${failureLabel(error)}), matching locally`
+    );
+    return null;
+  }
+  let found = response?.value || [];
+  if (FULL_ADDRESS.test(query)) {
+    const q = query.toLowerCase();
+    found = found.filter((c) => someAddress(c, (address) => address === q));
+  }
+  if (found.length === 0) return null;
+  return {
+    matches: found.slice(0, count),
+    hasMore: found.length > count || Boolean(response['@odata.nextLink']),
+  };
 }
 
 /**
@@ -379,30 +433,55 @@ async function scanContacts(accessToken, query, fields) {
   const matches = value.filter(
     (c) =>
       c.displayName?.toLowerCase().includes(q) ||
-      c.emailAddresses?.some((e) => e.address?.toLowerCase().includes(q))
+      someAddress(c, (address) => address.includes(q))
   );
   return { matches, scanned: value.length, truncated: hasMore };
+}
+
+/** The "Found" lines of a filtered search, which found something. */
+function describeFiltered({ matches, hasMore }, query) {
+  const shown = matches.length;
+  const lines = [
+    hasMore
+      ? `**Found**: more than ${shown} (showing the first ${shown}). Raise \`count\` (up to 50) or use a more specific \`query\` to see the others.`
+      : `**Found**: ${shown}`,
+  ];
+  if (!FULL_ADDRESS.test(query)) {
+    lines.push(
+      '**Note**: matched by name only. To search email addresses, pass a whole address, or part of one with its `@` (e.g. `@example.com`).'
+    );
+  }
+  return lines;
 }
 
 /** The "Found" lines of a local scan: never "0" flat when it stopped early. */
 function describeScan({ matches, scanned, truncated }, shown) {
   const showing = matches.length > shown ? ` (showing the first ${shown})` : '';
-  if (!truncated) return [`**Found**: ${matches.length}${showing}`];
-  const consequence =
-    matches.length === 0
-      ? 'the contact may still be in the address book'
-      : 'there may be more matches';
-  return [
-    `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
-    `**Note**: Microsoft Graph refused the search filter, so contacts were matched here one page at a time, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`,
-  ];
+  if (truncated) {
+    const consequence =
+      matches.length === 0
+        ? 'the contact may still be in the address book'
+        : 'there may be more matches';
+    return [
+      `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
+      `**Note**: Contacts were matched here one page at a time, because Microsoft Graph's own search didn't answer this query, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`,
+    ];
+  }
+  const lines = [`**Found**: ${matches.length}${showing}`];
+  if (matches.length === 0) {
+    lines.push(
+      '**Note**: only the default Contacts folder is searched. action=`list-folders` shows any others, and action=`list` with `folder` lists one.'
+    );
+  }
+  return lines;
 }
 
 /**
- * Search contacts handler
+ * Search contacts handler: Graph's filter first, then every contact locally
+ * when that can't answer.
  */
 async function handleSearchContacts(args) {
-  const query = args.query;
+  const query = String(args.query || '').trim();
   const count = Math.min(args.count || 25, 50);
   const verbosity = args.outputVerbosity || 'standard';
 
@@ -414,36 +493,20 @@ async function handleSearchContacts(args) {
     const accessToken = await ensureAuthenticated();
 
     const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
-    const endpoint = 'me/contacts';
-
-    // Build filter for name — emailAddresses/any() lambda is unreliable on personal accounts
-    // and $orderby is incompatible with $filter on the contacts endpoint
-    const escapedQuery = query.replace(/'/g, "''");
-    const filter = `contains(displayName,'${escapedQuery}')`;
-
-    let contacts;
-    let scan = null;
-    try {
-      const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {
-        $select: fields.join(','),
-        $filter: filter,
-        $top: count,
-      });
-      contacts = response.value || [];
-    } catch (filterError) {
-      if (!isFilterRefusal(filterError)) throw filterError;
-      log.debug(
-        `Contact $filter refused (${failureLabel(filterError)}), matching locally`
-      );
-      scan = await scanContacts(accessToken, query, fields);
-      contacts = scan.matches.slice(0, count);
-    }
+    const filtered = await filterContacts(accessToken, query, fields, count);
+    const scan = filtered
+      ? null
+      : await scanContacts(accessToken, query, fields);
+    const contacts = (filtered || scan).matches.slice(0, count);
 
     const output = [];
     output.push(`# Contact Search Results\n`);
     output.push(`**Query**: "${query}"`);
-    if (scan) output.push(...describeScan(scan, contacts.length));
-    else output.push(`**Found**: ${contacts.length}`);
+    output.push(
+      ...(scan
+        ? describeScan(scan, contacts.length)
+        : describeFiltered(filtered, query))
+    );
     output.push('');
 
     contacts.forEach((contact) => {
@@ -455,6 +518,9 @@ async function handleSearchContacts(args) {
       _meta: {
         query,
         count: contacts.length,
+        hasMore: scan
+          ? scan.truncated || scan.matches.length > contacts.length
+          : filtered.hasMore,
         ...(scan && { scanned: scan.scanned, truncated: scan.truncated }),
       },
     };
@@ -893,7 +959,7 @@ const contactsTools = [
         query: {
           type: 'string',
           description:
-            'Search query for name or email (action=search, required)',
+            'Name or part of one, a whole email address, or part of one with its `@`, e.g. `@example.com` (action=search, required)',
         },
         // get/update/delete params
         id: {

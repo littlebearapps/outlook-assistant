@@ -2,8 +2,9 @@
 // even a 401, a 429 or an outage, the search quietly read the first 100
 // contacts and reported "Found: 0" for anyone after them. It now falls back
 // only when Graph refuses the filter itself, reads every page up to a limit,
-// and says when it stopped there. The real paging helper runs here, over a
-// fake HTTPS transport.
+// and says when it stopped there. When the filter did work, only names were
+// searched, so an existing contact's email address came back "Found: 0". The
+// real paging helper runs here, over a fake HTTPS transport.
 
 jest.mock('https');
 jest.mock('../../auth');
@@ -23,7 +24,8 @@ let requests;
 
 /**
  * An address book of `total` contacts, "Person 0001" onwards. A filtered
- * request gets `filterAnswer`, and the page starting at `failAt` fails.
+ * request gets `filterAnswer` (a function is called with the filter and
+ * `$top`), and the page starting at `failAt` fails.
  */
 function addressBook(total, { filterAnswer = REFUSED, failAt, failure } = {}) {
   const error = ([status, code, message]) => ({
@@ -31,12 +33,14 @@ function addressBook(total, { filterAnswer = REFUSED, failAt, failure } = {}) {
     body: { error: { code, message } },
   });
   const answer = (url) => {
-    if (url.searchParams.has('$filter')) {
-      return Array.isArray(filterAnswer)
-        ? error(filterAnswer)
-        : { status: 200, body: filterAnswer };
-    }
     const top = Number(url.searchParams.get('$top'));
+    if (url.searchParams.has('$filter')) {
+      const reply =
+        typeof filterAnswer === 'function'
+          ? filterAnswer(url.searchParams.get('$filter'), top)
+          : filterAnswer;
+      return Array.isArray(reply) ? error(reply) : { status: 200, body: reply };
+    }
     const skip = Number(url.searchParams.get('$skip') || 0);
     if (failure && skip === failAt) return error(failure);
     const value = [];
@@ -119,6 +123,8 @@ describe('Graph refuses the filter', () => {
       'ErrorInvalidRestriction',
       [400, 'ErrorInvalidRestriction', 'The restriction is not valid.'],
     ],
+    ['a 400 with a code we have not seen', [400, 'SomethingNew', 'No.']],
+    ['a 501', [501, 'NotImplemented', 'x']],
   ])('%s: every page is read', async (_name, filterAnswer) => {
     addressBook(250, { filterAnswer });
     const result = await search('Person 0249');
@@ -184,24 +190,22 @@ const FAILURES = [
   ['429', [429, 'TooManyRequests', 'x'], '429 TooManyRequests'],
   ['500', [500, 'InternalServerError', 'x'], '500 InternalServerError'],
   ['404', [404, 'ErrorItemNotFound', 'x'], '404 ErrorItemNotFound'],
-  [
-    'a 400 that is not about the filter',
-    [400, 'ErrorInvalidRequest', 'secret body text'],
-    '400 ErrorInvalidRequest',
-  ],
 ];
 
 describe.each(FAILURES)('%s', (_name, failure, expected) => {
-  test('on the filtered request is an error, with no scan', async () => {
-    addressBook(5, { filterAnswer: failure });
-    const result = await search('Ann');
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain(expected);
-    expect(result.text).toMatch(/\n\nNext step: /);
-    expect(result.text).not.toContain('**Found**');
-    expect(result.text).not.toContain('secret body text');
-    expect(scans()).toEqual([]);
-  });
+  test.each(['Ann', 'ann@example.com'])(
+    'on the filtered request for %s is an error, with no scan',
+    async (query) => {
+      addressBook(5, { filterAnswer: failure });
+      const result = await search(query);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(expected);
+      expect(result.text).toMatch(/\n\nNext step: /);
+      expect(result.text).not.toContain('**Found**');
+      expect(result.text).not.toContain('secret body text');
+      expect(scans()).toEqual([]);
+    }
+  );
 
   test('part-way through the scan is an error, not a partial answer', async () => {
     addressBook(300, { failAt: 100, failure });
@@ -209,5 +213,149 @@ describe.each(FAILURES)('%s', (_name, failure, expected) => {
     expect(result.isError).toBe(true);
     expect(result.text).toContain(expected);
     expect(result.text).not.toContain('**Found**');
+  });
+});
+
+test('a 400 for some other reason comes back from the scan as an error', async () => {
+  const failure = [400, 'ErrorInvalidRequest', 'secret body text'];
+  addressBook(5, { filterAnswer: failure, failAt: 0, failure });
+  const result = await search('Ann');
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain('400 ErrorInvalidRequest');
+  expect(result.text).not.toContain('secret body text');
+  expect(result.text).not.toContain('**Found**');
+});
+
+describe('searching by email address', () => {
+  const filters = () =>
+    requests
+      .filter((u) => u.searchParams.has('$filter'))
+      .map((u) => u.searchParams.get('$filter'));
+  const person = (n) => ({
+    id: `c${n}`,
+    displayName: `Person ${n}`,
+    emailAddresses: [
+      { address: 'other@example.org' },
+      { address: `P${n}@Example.com` },
+    ],
+  });
+
+  test('a full address is looked up with the filter Graph documents', async () => {
+    addressBook(250, { filterAnswer: { value: [person('0249')] } });
+    const result = await search(' p0249@example.com ');
+    expect(filters()).toEqual([
+      "emailAddresses/any(a:a/address eq 'p0249@example.com')",
+    ]);
+    expect(result.text).toContain('**Found**: 1\n');
+    expect(result.text).toContain('Person 0249');
+    expect(scans()).toEqual([]);
+  });
+
+  test('a quote in the address is escaped', async () => {
+    addressBook(1, { filterAnswer: { value: [] } });
+    await search("o'brien@example.com");
+    expect(filters()).toEqual([
+      "emailAddresses/any(a:a/address eq 'o''brien@example.com')",
+    ]);
+  });
+
+  test.each([
+    ['finds nothing', { value: [] }],
+    ['returns contacts without that address', { value: [person('0001')] }],
+    ['is refused', REFUSED],
+    ['is refused with an unknown code', [400, 'RequestBroker--ParseUri', 'x']],
+    ['is not implemented', [501, 'NotImplemented', 'x']],
+  ])(
+    'when the filter %s, the contacts are checked',
+    async (_n, filterAnswer) => {
+      addressBook(250, { filterAnswer });
+      const result = await search('P0249@example.com');
+      expect(result.isError).toBeUndefined();
+      expect(result.text).toContain('**Found**: 1\n');
+      expect(result.text).toContain('Person 0249');
+      expect(result.text).not.toContain('Person 0001');
+      expect(scans()).toHaveLength(3);
+    }
+  );
+
+  test('part of an address goes straight to the contacts', async () => {
+    addressBook(30, { filterAnswer: { value: [person('0001')] } });
+    const result = await search('@example.com', { count: 5 });
+    expect(filters()).toEqual([]);
+    expect(result.text).toContain('**Found**: 30 (showing the first 5)');
+  });
+
+  test('a word no name contains is still found in an address', async () => {
+    addressBook(250, { filterAnswer: { value: [] } });
+    const result = await search('p0249');
+    expect(result.text).toContain('p0249@example.com');
+    expect(result.text).toContain('**Found**: 1\n');
+  });
+
+  test('nothing found says which contacts were checked', async () => {
+    addressBook(250, { filterAnswer: { value: [] } });
+    const result = await search('nobody@example.com');
+    expect(result.text).toContain('**Found**: 0\n');
+    expect(result.text).toContain('only the default Contacts folder');
+    expect(result.text).toContain('`list-folders`');
+  });
+
+  test('past the limit it never says the address is missing', async () => {
+    addressBook(2300, { filterAnswer: { value: [] } });
+    const result = await search('p2299@example.com');
+    expect(result.text).not.toMatch(/\*\*Found\*\*: 0\n/);
+    expect(result.text).toContain('may still be in the address book');
+    expect(result.text).not.toContain('refused');
+  });
+
+  test('a blank query is refused', async () => {
+    const result = await search('  ');
+    expect(result.isError).toBe(true);
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('more matches than count', () => {
+  const names = (n) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `s${i}`,
+      displayName: `Smith ${i}`,
+    }));
+
+  test('says so when Graph has more', async () => {
+    addressBook(5, {
+      filterAnswer: (_filter, top) => ({ value: names(40).slice(0, top) }),
+    });
+    const result = await search('Smith', { count: 10 });
+    expect(result.text).toContain(
+      '**Found**: more than 10 (showing the first 10)'
+    );
+    expect(result.text).toContain('`count`');
+    expect(result.text).not.toContain('Smith 10');
+    expect(result._meta).toMatchObject({ count: 10, hasMore: true });
+  });
+
+  test('says so when Graph sends a short page with a next link', async () => {
+    addressBook(5, {
+      filterAnswer: {
+        value: names(3),
+        '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/contacts?x=1',
+      },
+    });
+    const result = await search('Smith', { count: 10 });
+    expect(result.text).toContain('**Found**: more than 3');
+  });
+
+  test('exactly count matches is not "more"', async () => {
+    addressBook(5, { filterAnswer: { value: names(10) } });
+    const result = await search('Smith', { count: 10 });
+    expect(result.text).toContain('**Found**: 10\n');
+    expect(result._meta.hasMore).toBe(false);
+  });
+
+  test('a name match says addresses were not searched', async () => {
+    addressBook(5, { filterAnswer: { value: names(2) } });
+    const result = await search('Smith');
+    expect(result.text).toContain('matched by name only');
   });
 });

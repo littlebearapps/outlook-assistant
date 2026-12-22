@@ -15,8 +15,9 @@ effect at once and is never overwritten by an older session (#424), a send
 stops when a recipient couldn't be checked (#432), rules and automatic
 replies are refused instead of saved with a part missing (#440, #443),
 protected folders can't be deleted by another name (#442), and HTML
-conversation exports are safe to open (#453). Read the upgrade notes if you
-keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
+conversation exports are safe to open (#453). Restart every client after
+updating, and read the other upgrade notes if you keep HTML exports, set
+`USE_TEST_MODE`, or schedule automatic replies.
 
 ### Upgrade notes
 
@@ -127,8 +128,9 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   `OUTLOOK_SEARCH_SCAN_LIMIT`.
 - **Cancel and decline previews say when an event is already cancelled**
   (#458).
-- **An update preview for an event that no longer exists is an error**
-  (#479), like the real update. Before, it looked as if it would work.
+- **An update preview for an event that is gone or can't be read is an
+  error** (#479), like the real update. Before, it looked as if it would
+  work.
 
 ### Changed
 

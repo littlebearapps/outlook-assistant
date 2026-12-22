@@ -11,7 +11,7 @@
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
-const { nothingWritten } = require('../utils/graph-failure');
+const { failureDetails, localRefusal } = require('../utils/graph-failure');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { dryRunResult } = require('../utils/safety');
@@ -456,6 +456,16 @@ const PERSONAL_FIELDS = new Set([
   'showAs',
 ]);
 
+/** 4xx answers that say nothing about the event: a timeout and throttling. */
+const PASSING_STATUSES = new Set([408, 429]);
+
+/** Whether a failed read settles it: this event can't be read. */
+function readRefused(error) {
+  if (localRefusal(error)) return true;
+  const { status } = failureDetails(error);
+  return status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
+}
+
 /**
  * Who a manage-event update would email (#303): the attendees of an event
  * you organise, plus who is added or removed when `attendees` is replaced.
@@ -474,8 +484,8 @@ async function describeUpdateRecipients(
       event = await fetchEvent(accessToken, eventId);
     } catch (error) {
       // A refused ID, or an event that is gone or not ours to read: the real
-      // update would be refused too, so say so.
-      if (nothingWritten(error)) throw error;
+      // update would be refused too, so say so (#479).
+      if (readRefused(error)) throw error;
       // Fall through to the cautious wording below.
     }
   }

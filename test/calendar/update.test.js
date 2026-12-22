@@ -728,7 +728,9 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
 test('update dryRun stays a preview when the event cannot be read (#303)', async () => {
   callGraphAPI.mockReset();
   ensureAuthenticated.mockResolvedValue('token');
-  callGraphAPI.mockRejectedValue(new Error('404'));
+  callGraphAPI.mockRejectedValue(
+    Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  );
   const result = await handleUpdateEvent({
     eventId: 'evt_1',
     subject: 'x',
@@ -760,18 +762,20 @@ test.each([{ subject: 'x' }, { attendees: ['a@corp.com'] }])(
 );
 
 test.each([
-  [401, 'InvalidAuthenticationToken'],
-  [403, 'ErrorAccessDenied'],
-  [404, 'ErrorItemNotFound'],
+  [401, { graphCode: 'InvalidAuthenticationToken' }, /Authentication required/],
+  [403, { graphCode: 'ErrorAccessDenied' }, /403 ErrorAccessDenied/],
+  [404, { graphCode: 'ErrorItemNotFound' }, /list-events/],
+  // A retry after a 5xx got the real answer.
+  [404, { graphCode: 'ErrorItemNotFound', afterServerError: true }, /404/],
 ])(
-  'update dryRun reports an event Graph refuses to read (%i)',
-  async (status, graphCode) => {
+  'update dryRun reports an event Graph refuses to read (%i %j)',
+  async (status, details, expected) => {
     callGraphAPI.mockReset();
     ensureAuthenticated.mockResolvedValue('token');
     callGraphAPI.mockRejectedValue(
       Object.assign(new Error(`API call failed with status ${status}`), {
         status,
-        graphCode,
+        ...details,
       })
     );
     const result = await handleUpdateEvent({
@@ -780,6 +784,7 @@ test.each([
       dryRun: true,
     });
     expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(expected);
     expect(result.content[0].text).not.toMatch(/Would PATCH/i);
     expect(
       callGraphAPI.mock.calls.every(([, method]) => method === 'GET')
@@ -787,7 +792,7 @@ test.each([
   }
 );
 
-test.each([503, 408])(
+test.each([503, 408, 429])(
   'update dryRun stays a cautious preview after a passing failure (%i)',
   async (status) => {
     callGraphAPI.mockReset();

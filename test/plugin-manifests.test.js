@@ -218,4 +218,74 @@ describe('scripts/sync-version.js', () => {
       stderr: expect.stringContaining('mcp.json'),
     });
   }, 30000);
+
+  // With no version line there is nothing to compare, which used to look the
+  // same as "in sync" (#324).
+  test.each([
+    ['is missing', "  version: '8.1.0'\n", ''],
+    ['is not quoted', "'8.1.0'", '8.1.0'],
+    [
+      'is there twice',
+      "  version: '8.1.0'\n",
+      "  version: '8.1.0'\n  version: '8.0.0'\n",
+    ],
+  ])(
+    'fails, with or without --check, when the SKILL.md version %s',
+    async (_name, from, to) => {
+      await bump('8.1.0');
+      edit(FILES[4], from, to);
+      for (const args of [['--check'], []]) {
+        await expect(sync(...args)).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringMatching(/SKILL\.md.*metadata\.version/),
+        });
+      }
+    },
+    30000
+  );
+
+  test('a version line in the SKILL.md body does not count', async () => {
+    await bump('8.1.0');
+    edit(FILES[4], "  version: '8.1.0'\n", '');
+    fs.appendFileSync(
+      path.join(dir, 'plugins/outlook-assistant', FILES[4]),
+      "\n  version: '8.1.0'\n"
+    );
+    await expect(sync('--check')).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringMatching(/SKILL\.md.*metadata\.version/),
+    });
+  }, 30000);
+
+  test.each(['.claude-plugin/plugin.json', 'mcp.json'])(
+    'fails, with or without --check, when %s has no npx launcher',
+    async (file) => {
+      await bump('8.1.0');
+      const absent = [
+        (json) => {
+          const [server] = Object.values(json.mcpServers);
+          server.args = server.args.filter((arg) => !arg.startsWith(pkg.name));
+        },
+        (json) => {
+          json.mcpServers = {};
+        },
+      ];
+      const original = readPlugin(file);
+      for (const remove of absent) {
+        const json = JSON.parse(original);
+        remove(json);
+        fs.writeFileSync(
+          path.join(dir, 'plugins/outlook-assistant', file),
+          JSON.stringify(json)
+        );
+        for (const args of [['--check'], []]) {
+          await expect(sync(...args)).rejects.toMatchObject({
+            code: 1,
+            stderr: expect.stringContaining(`${file} has no`),
+          });
+        }
+      }
+    },
+    30000
+  );
 });

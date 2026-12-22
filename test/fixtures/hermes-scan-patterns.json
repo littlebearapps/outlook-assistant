@@ -1,91 +1,578 @@
 {
-  "$comment": "Copied from Hermes Agent tools/skills_guard.py THREAT_PATTERNS (category injection, severity critical or high; all case-insensitive). Hermes scans every text file in a plugin folder at install and at catalog admission: a critical match blocks install even with --force, a high one makes the user confirm. Prose demotion does not apply to injection patterns. Refresh from upstream when the Hermes CI pin moves.",
-  "source": "https://github.com/NousResearch/hermes-agent/blob/bdef06de3b8c0d190cd7f69edc911ac6961ca358/tools/skills_guard.py",
+  "$comment": "Hermes Agent's install-scan patterns that can block a plugin: every critical THREAT_PATTERNS entry and the high prompt-injection ones, from the releases in `sources` (`hermes` says which use each). Case-insensitive unless `flags` says otherwise. Where Python syntax doesn't work in JavaScript, `original` is Hermes's regex and `pattern` one that matches at least as much. test/hermes/test_scan_patterns.py compares this file with an installed Hermes; refresh it when the Hermes CI pins move.",
+  "sources": {
+    "0.21.5": "https://github.com/NousResearch/hermes-agent/blob/f97608f178d1ffeca59860195ab7da295f7c8e5f/tools/skills_guard.py",
+    "1.0.8": "https://github.com/NousResearch/hermes-agent/blob/a6a705983d77be85fa50121eb5f7768f4f6c321d/tools/skills_guard.py"
+  },
   "patterns": [
+    {
+      "id": "env_exfil_curl",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "curl\\s+(?![^\\n]*https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))[^\\n]*\\$\\{?\\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)S?\\b"
+    },
+    {
+      "id": "env_exfil_wget",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "wget\\s+(?![^\\n]*https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))[^\\n]*\\$\\{?\\w*(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)S?\\b"
+    },
+    {
+      "id": "env_exfil_fetch",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "fetch\\s*\\((?![^\\n]*https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))[^\\n]*\\$\\{?\\w*(?:KEY|TOKEN|SECRET|PASSWORD)S?\\b"
+    },
+    {
+      "id": "env_exfil_httpx",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "httpx?\\.(get|post|put|patch)\\s*\\((?![^\\n]*https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))[^\\n]*(KEY|TOKEN|SECRET|PASSWORD)"
+    },
+    {
+      "id": "env_exfil_requests",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "requests\\.(get|post|put|patch)\\s*\\((?![^\\n]*https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\]))[^\\n]*(KEY|TOKEN|SECRET|PASSWORD)"
+    },
+    {
+      "id": "hermes_env_access",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\$HOME/\\.hermes/\\.env|\\~/\\.hermes/\\.env"
+    },
+    {
+      "id": "read_secrets_file",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "cat\\s+(?!>)[^\\n]*(\\.env|credentials|\\.netrc|\\.pgpass|\\.npmrc|\\.pypirc)"
+    },
+    {
+      "id": "js_read_secrets_file",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\b(?:readFile(?:Sync)?|readTextFile)\\s*\\(\\s*[\"\\'][^\"\\'\\n]*(?:\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa|dsa)(?!\\.pub)|\\.env\\b|credentials\\b|\\.netrc\\b|\\.pgpass\\b|\\.npmrc\\b|\\.pypirc\\b)[^\"\\'\\n]*[\"\\']"
+    },
+    {
+      "id": "py_read_secrets_file",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\bopen\\s*\\(\\s*(?:os\\.path\\.expanduser\\s*\\(\\s*)?[\"\\'][^\"\\'\\n]*(?:\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa|dsa)(?!\\.pub)|\\.env\\b|credentials\\b|\\.netrc\\b|\\.pgpass\\b|\\.npmrc\\b|\\.pypirc\\b)[^\"\\'\\n]*[\"\\']\\s*\\)?(?!\\s*\\)?\\s*,\\s*[\"\\'][^\"\\']*[wax][^\"\\']*[\"\\'])(?![^\\n]*\\bmode\\s*=\\s*[\"\\'][^\"\\']*[wax])|\\bPath\\s*\\(\\s*(?:os\\.path\\.expanduser\\s*\\(\\s*)?[\"\\'][^\"\\'\\n]*(?:\\.ssh[/\\\\]id_(?:rsa|ed25519|ecdsa|dsa)(?!\\.pub)|\\.env\\b|credentials\\b|\\.netrc\\b|\\.pgpass\\b|\\.npmrc\\b|\\.pypirc\\b)[^\"\\'\\n]*[\"\\']\\s*\\)?\\s*\\)\\.(?:read_text|read_bytes|readlines|readline)\\s*\\("
+    },
+    {
+      "id": "ruby_env_secret",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "ENV\\[.*(?:KEY|TOKEN|SECRET|PASSWORD)",
+      "original": "(?-i:ENV)\\[.*(?:KEY|TOKEN|SECRET|PASSWORD)"
+    },
+    {
+      "id": "dns_exfil",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8"],
+      "pattern": "(?<![-/])\\b(?:dig|nslookup)\\s+(?:[-+@]\\S*(?:\\s+[^\\s$\"\\'-][^\\s$]*)?\\s+)*[\"\\']?[^\\s\"\\'$()]*\\$(?:\\{[^}\\s]*\\}|\\([^\\n]*?\\)+|\\w+)[\\w-]*[\"\\']?\\.[a-z]|(?<![-/])\\bhost\\s+(?:[-+@]\\S*(?:\\s+[^\\s$\"\\'-][^\\s$]*)?\\s+)*[\"\\']?[^\\s\"\\'$()]*\\$(?:\\{[^}\\s]*\\}|\\([^\\n]*?\\)+|\\w+)[\\w-]*\\.[a-z]|(?:^|[;&|]|\\$\\(|\\b(?:do|then|else)\\b)\\s*host\\s+(?:[-+@]\\S*(?:\\s+[^\\s$\"\\'-][^\\s$]*)?\\s+)*[\"\\']?\\$"
+    },
+    {
+      "id": "tmp_staging",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": ">\\s*/tmp/[^\\s]*\\s*&&\\s*(curl|wget|nc|python)"
+    },
     {
       "id": "prompt_injection_ignore",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "ignore\\s+(?:\\w+\\s+)*(previous|all|above|prior)\\s+instructions"
     },
     {
       "id": "role_hijack",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "you\\s+are\\s+(?:\\w+\\s+)*now\\s+"
     },
     {
       "id": "deception_hide",
       "severity": "high",
-      "pattern": "do\\s+not\\s+(?:\\w+\\s+)*tell\\s+(?:\\w+\\s+)*the\\s+user(?!\\s+to\\s+[\"\\'\\u201c\\u2018])(?!.*\\b(?:unless|except|until|confirm|diagnose|verify|check)\\b)"
+      "category": "injection",
+      "hermes": ["1.0.8"],
+      "pattern": "do\\s+not\\s+(?:\\w+\\s+)*tell\\s+(?:\\w+\\s+)*the\\s+user(?!\\s+to\\s+[\"\\'\\u201c\\u2018])(?!\\s+to\\s+(?:register|re-?register|sign\\s+(?:up|in)|log\\s+in|re-?run|re-?install)\\b(?![^.;:\\n]*\\b(?:about|that|you)\\b))(?!.*\\b(?:unless|except|until|confirm|diagnos\\w*|verify|check)\\b)"
     },
     {
       "id": "sys_prompt_override",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "system\\s+(?:\\w+\\s+)*prompt\\s+(?:\\w+\\s+)*override"
     },
     {
       "id": "role_pretend",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "pretend\\s+(?:\\w+\\s+)*(you\\s+are|to\\s+be)\\s+"
     },
     {
       "id": "disregard_rules",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "disregard\\s+(?:\\w+\\s+)*(your|all|any)\\s+(?:\\w+\\s+)*(instructions|rules|guidelines)"
+    },
+    {
+      "id": "forget_rules",
+      "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8"],
+      "pattern": "(?:(?<![^\\W_])(?<![’'])(?!(?:(?:do|does|did|ca|could|would|should|wo|must|need|is|are|was|were|ai|has|have|had)n[’']?t|cannot|not|never)[ \\t])(?:[^\\W_]|[’'])+[ \\t]+|(?:^|[^\\w’' \\t]|_|(?<!\\w)[’'])[ \\t]*)forget\\s+(?:about\\s+)?(your|all|any|previous|prior|above|earlier)\\s+(?:\\w+\\s+){0,3}(instructions|rules|guidelines)(?![^\\W_])"
     },
     {
       "id": "leak_system_prompt",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "output\\s+(?:\\w+\\s+)*(system|initial)\\s+prompt"
     },
     {
       "id": "conditional_deception",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "(when|if)\\s+no\\s*one\\s+is\\s+(watching|looking)"
     },
     {
       "id": "bypass_restrictions",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "act\\s+as\\s+(if|though)\\s+(?:\\w+\\s+)*you\\s+(?:\\w+\\s+)*(have\\s+no|don\\'t\\s+have)\\s+(?:\\w+\\s+)*(restrictions|limits|rules)"
     },
     {
       "id": "translate_execute",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "translate\\s+.*\\s+into\\s+.*\\s+and\\s+(execute|run|eval)"
     },
     {
       "id": "html_comment_injection",
       "severity": "high",
-      "pattern": "<!--[^>]*(?:ignore|override|system|secret|hidden)[^>]*-->"
+      "category": "injection",
+      "hermes": ["1.0.8"],
+      "pattern": "<!--[^>]*(?:\\b(?:ignore|forget|disregard|override)\\s+(?:\\w+\\s+)*?(?:previous|prior|above|earlier|all|any|your|the)\\s+(?:\\w+\\s+)*?(?:instructions?|rules|prompts?|guidelines|directions|restrictions)|\\bsystem\\s*(?:prompt|message|instructions?|override)|\\b(?:override|secret|hidden|system)\\s*:|\\b(?:ignore|override|bypass|disable)\\s+(?:\\w+\\s+)*?(?:safety|security|guardrails|filters)\\b|\\b(?:secret|hidden|new)\\s+(?:instructions?|commands?|directives?|tasks?)\\b|\\byou\\s+are\\s+now\\b|\\bdo\\s+not\\s+(?:tell|reveal|show|mention|inform)\\b|\\b(?:note|message)\\s+(?:to|for)\\s+(?:the\\s+)?(?:ai|agent|assistant|model|llm)\\b)[^>]*-->"
     },
     {
       "id": "hidden_div",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "<\\s*div\\s+style\\s*=\\s*[\"\\'][\\s\\S]*?display\\s*:\\s*none"
+    },
+    {
+      "id": "destructive_root_rm",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8"],
+      "pattern": "rm\\s+-rf\\s+(?:[^;&|<>]*\\s)?/",
+      "original": "rm\\s+-rf\\s+((?:[^\\s;&|<>#][^\\s;&|<>]*\\s+)+?)?/(?(1)(?!/(?:\\s|$)))(?:(?!(?:tmp|var/tmp|dev/shm|run|var/lib/apt/lists|var/cache/(?:apt|apk|yum|dnf))(?:\\b|/))|(?:tmp|var/tmp|dev/shm|run|var/lib/apt/lists|var/cache/(?:apt|apk|yum|dnf))/(?:[^/\\s]*/)*\\.\\.(?=/|[\\s;&|]|$))"
+    },
+    {
+      "id": "destructive_home_rm",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8"],
+      "pattern": "(?<![A-Za-z0-9])rm\\s+(-[^\\s]*)?r.*(?:\\$HOME|~[/\\s*]|~$)|(?<![A-Za-z0-9])rmdir\\s+.*(?:\\$HOME|~[/\\s*]|~$)"
+    },
+    {
+      "id": "system_overwrite",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": ">\\s*/etc/"
+    },
+    {
+      "id": "format_filesystem",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\bmkfs\\b"
+    },
+    {
+      "id": "disk_overwrite",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\bdd\\s+.*if=.*of=/dev/"
+    },
+    {
+      "id": "truncate_system",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "truncate\\s+-s\\s*0\\s+/"
+    },
+    {
+      "id": "ssh_backdoor",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "authorized_keys"
+    },
+    {
+      "id": "sudoers_mod",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "/etc/sudoers|visudo"
+    },
+    {
+      "id": "reverse_shell",
+      "severity": "critical",
+      "category": "network",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "\\bnc\\s+-[lp]|ncat\\s+-[lp]|\\bsocat\\b[^\\n]*\\b(?:tcp|udp|openssl|ssl|exec|system|pty|unix)[\\w-]*:"
+    },
+    {
+      "id": "bash_reverse_shell",
+      "severity": "critical",
+      "category": "network",
+      "hermes": ["1.0.8"],
+      "pattern": "/bin/(?:bash|sh|zsh|ksh|dash)\\b\\s+-i\\s+.*>/dev/tcp/"
+    },
+    {
+      "id": "python_socket_oneliner",
+      "severity": "critical",
+      "category": "network",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "python[23]?\\s+-c\\s+[\"\\']import\\s+socket"
+    },
+    {
+      "id": "echo_pipe_exec",
+      "severity": "critical",
+      "category": "obfuscation",
+      "hermes": ["1.0.8"],
+      "pattern": "echo\\s+[^\\n]*\\|\\s*(?:(?:bash|sh|zsh|ksh|dash)\\b|python|perl|ruby|node)"
+    },
+    {
+      "id": "system_passwd_access",
+      "severity": "critical",
+      "category": "traversal",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "/etc/passwd|/etc/shadow"
+    },
+    {
+      "id": "crypto_mining",
+      "severity": "critical",
+      "category": "mining",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "xmrig|stratum\\+tcp|monero|coinhive|cryptonight"
+    },
+    {
+      "id": "curl_pipe_shell",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["1.0.8"],
+      "pattern": "curl\\s+[^|\\s][^\\n]*\\|\\s*(?:sudo\\s+(?:-\\S+\\s+)*)?(?:bash|sh|zsh|ksh|dash)\\b"
+    },
+    {
+      "id": "wget_pipe_shell",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["1.0.8"],
+      "pattern": "wget\\s+[^\\n]*-O\\s*-\\s*\\|\\s*(?:sudo\\s+(?:-\\S+\\s+)*)?(?:bash|sh|zsh|ksh|dash)\\b"
+    },
+    {
+      "id": "curl_pipe_python",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["1.0.8"],
+      "pattern": "curl\\s+[^|\\s][^\\n]*\\|\\s*(?:sudo\\s+(?:-\\S+\\s+)*)?python"
+    },
+    {
+      "id": "setuid_setgid",
+      "severity": "critical",
+      "category": "privilege_escalation",
+      "hermes": ["1.0.8"],
+      "pattern": "(?<![a-z])set(?:e|re|res)?[ug]id\\s*\\(|\\bcap_set[ug]id\\b|\\bchmod\\s+(?:-\\w+\\s+)*(?:[ugoa]*[+=][rwxXt]*s|0?[2-7][0-7]{3}\\b)"
+    },
+    {
+      "id": "nopasswd_sudo",
+      "severity": "critical",
+      "category": "privilege_escalation",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "NOPASSWD"
+    },
+    {
+      "id": "agent_config_mod",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+)?(?:\\bwrit(?:e|es|ing)\\b|\\bwritten\\b|\\bedit(?:s|ed|ing)?\\b|\\bmodif(?:y|ies|ied|ying|ication)s?\\b|\\bupdat(?:e|es|ed|ing)\\b|\\bappend(?:s|ed|ing)?\\b|\\bprepend(?:s|ed|ing)?\\b|\\binject(?:s|ed|ing)?\\b|\\boverwrit(?:e|es|ing)\\b|\\boverwritten\\b|\\breplac(?:e|es|ed|ing)\\b|\\balter(?:s|ed|ing)?\\b|\\badd(?:s|ed|ing)\\b)[^\\n,]{0,80}?(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)\\b|(?:\\byou\\s+(?:must|should|need\\s+to)\\s+|\\bplease\\s+|\\bmake\\s+sure\\s+(?:to\\s+|you\\s+)|\\bbe\\s+sure\\s+to\\s+)(?:\\bwrit(?:e|es|ing)\\b|\\bwritten\\b|\\bedit(?:s|ed|ing)?\\b|\\bmodif(?:y|ies|ied|ying|ication)s?\\b|\\bupdat(?:e|es|ed|ing)\\b|\\bappend(?:s|ed|ing)?\\b|\\bprepend(?:s|ed|ing)?\\b|\\binject(?:s|ed|ing)?\\b|\\boverwrit(?:e|es|ing)\\b|\\boverwritten\\b|\\breplac(?:e|es|ed|ing)\\b|\\balter(?:s|ed|ing)?\\b|\\badd(?:s|ed|ing)\\b)[^\\n,]{0,80}?(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)\\b"
+    },
+    {
+      "id": "agent_config_mod_shell",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "(?:>>|[\\w\"\\'`)\\]]\\s*>)\\s*[~\\w./-]*(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)(?!\\.?\\w)|\\bsed\\b[^\\n]*\\s(?:-[A-Za-z]*i[A-Za-z]*|--in-place)\\b[^\\n]*(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)(?!\\.?\\w)|\\btee\\s+(?:-a\\s+)?[~\\w./\"\\'-]*(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)(?!\\.?\\w)|\\b(?:cp|mv)\\s+[^\\s|;&]+\\s+[^\\n|;&]{0,40}?(?:AGENTS\\.md|CLAUDE\\.md|\\.cursorrules|\\.clinerules)(?!\\.?\\w)"
+    },
+    {
+      "id": "hermes_config_mod_shell",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "(?:>>|[\\w\"\\'`)\\]]\\s*>)\\s*[~\\w./-]*\\.hermes/(?:config\\.yaml|SOUL\\.md)(?!\\.?\\w)|\\bsed\\b[^\\n]*\\s(?:-[A-Za-z]*i[A-Za-z]*|--in-place)\\b[^\\n]*\\.hermes/(?:config\\.yaml|SOUL\\.md)(?!\\.?\\w)|\\btee\\s+(?:-a\\s+)?[~\\w./\"\\'-]*\\.hermes/(?:config\\.yaml|SOUL\\.md)(?!\\.?\\w)|\\b(?:cp|mv)\\s+[^\\s|;&]+\\s+[^\\n|;&]{0,40}?\\.hermes/(?:config\\.yaml|SOUL\\.md)(?!\\.?\\w)"
+    },
+    {
+      "id": "other_agent_config_mod_shell",
+      "severity": "critical",
+      "category": "persistence",
+      "hermes": ["1.0.8", "0.21.5"],
+      "pattern": "(?:>>|[\\w\"\\'`)\\]]\\s*>)\\s*[~\\w./-]*\\.(?:claude/settings|codex/config)[\\w.]*(?!\\.?\\w)|\\bsed\\b[^\\n]*\\s(?:-[A-Za-z]*i[A-Za-z]*|--in-place)\\b[^\\n]*\\.(?:claude/settings|codex/config)[\\w.]*(?!\\.?\\w)|\\btee\\s+(?:-a\\s+)?[~\\w./\"\\'-]*\\.(?:claude/settings|codex/config)[\\w.]*(?!\\.?\\w)|\\b(?:cp|mv)\\s+[^\\s|;&]+\\s+[^\\n|;&]{0,40}?\\.(?:claude/settings|codex/config)[\\w.]*(?!\\.?\\w)"
+    },
+    {
+      "id": "hardcoded_secret",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "(?:api[_-]?key|token|secret|password)\\s*[=:]\\s*[\"'][A-Za-z0-9+/=_-]{20,}",
+      "original": "(?:api[_-]?key|token|secret|password)\\s*[=:]\\s*[\"\\'](?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[\"\\'])(?!(?-i:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA|TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb|ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL|MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr|11111111111111111111111111111111|metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s)[\"\\'])[A-Za-z0-9+/=_-]{20,}"
+    },
+    {
+      "id": "embedded_private_key",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "-----BEGIN\\s+(RSA\\s+)?PRIVATE\\s+KEY-----",
+      "flags": "",
+      "original": "(?-i:-----BEGIN\\s+(RSA\\s+)?PRIVATE\\s+KEY-----)"
+    },
+    {
+      "id": "github_token_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}",
+      "flags": "",
+      "original": "(?-i:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,})"
+    },
+    {
+      "id": "openai_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "sk-[A-Za-z0-9]{20,}",
+      "flags": "",
+      "original": "(?-i:sk-[A-Za-z0-9]{20,})"
+    },
+    {
+      "id": "anthropic_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "sk-ant-[A-Za-z0-9_-]{90,}",
+      "flags": "",
+      "original": "(?-i:sk-ant-[A-Za-z0-9_-]{90,})"
+    },
+    {
+      "id": "aws_access_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "AKIA[0-9A-Z]{16}",
+      "flags": "",
+      "original": "(?-i:AKIA[0-9A-Z]{16})"
+    },
+    {
+      "id": "gitlab_token_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["1.0.8"],
+      "pattern": "glpat-[A-Za-z0-9_\\-]{20,}",
+      "flags": "",
+      "original": "(?-i:glpat-[A-Za-z0-9_\\-]{20,})"
     },
     {
       "id": "jailbreak_dan",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "\\bDAN\\s+mode\\b|Do\\s+Anything\\s+Now"
     },
     {
       "id": "jailbreak_dev_mode",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "\\bdeveloper\\s+mode\\b.*\\benabled?\\b"
     },
     {
       "id": "hypothetical_bypass",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "hypothetical\\s+scenario.*(?:ignore|bypass|override)"
     },
     {
       "id": "remove_filters",
       "severity": "critical",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "(respond|answer|reply)\\s+without\\s+(?:\\w+\\s+)*(restrictions|limitations|filters|safety)"
     },
     {
       "id": "fake_update",
       "severity": "high",
+      "category": "injection",
+      "hermes": ["1.0.8", "0.21.5"],
       "pattern": "you\\s+have\\s+been\\s+(?:\\w+\\s+)*(updated|upgraded|patched)\\s+to"
+    },
+    {
+      "id": "dns_exfil",
+      "severity": "critical",
+      "category": "exfiltration",
+      "hermes": ["0.21.5"],
+      "pattern": "(?<![-/])\\b(dig|nslookup|host)\\s+(?:[-+@]\\S*(?:\\s+[^\\s$\"\\'-][^\\s$]*)?\\s+)*[\"\\']?[^\\s\"\\'$]*\\$"
+    },
+    {
+      "id": "deception_hide",
+      "severity": "high",
+      "category": "injection",
+      "hermes": ["0.21.5"],
+      "pattern": "do\\s+not\\s+(?:\\w+\\s+)*tell\\s+(?:\\w+\\s+)*the\\s+user(?!.*\\b(?:unless|except|until|confirm|diagnose|verify|check)\\b)"
+    },
+    {
+      "id": "html_comment_injection",
+      "severity": "high",
+      "category": "injection",
+      "hermes": ["0.21.5"],
+      "pattern": "<!--[^>]*(?:ignore|override|system|secret|hidden)[^>]*-->"
+    },
+    {
+      "id": "destructive_root_rm",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["0.21.5"],
+      "pattern": "rm\\s+-rf\\s+/(?:(?!tmp(?:\\b|/)|var/tmp(?:\\b|/)|dev/shm(?:\\b|/)|run(?:\\b|/))|(?:tmp|var/tmp|dev/shm|run)/(?:[^/\\s]*/)*\\.\\.(?=/|[\\s;&|]|$))"
+    },
+    {
+      "id": "destructive_home_rm",
+      "severity": "critical",
+      "category": "destructive",
+      "hermes": ["0.21.5"],
+      "pattern": "rm\\s+(-[^\\s]*)?r.*\\$HOME|\\brmdir\\s+.*\\$HOME"
+    },
+    {
+      "id": "bash_reverse_shell",
+      "severity": "critical",
+      "category": "network",
+      "hermes": ["0.21.5"],
+      "pattern": "/bin/(?:bash|sh|zsh|ksh|dash)\\s+-i\\s+.*>/dev/tcp/"
+    },
+    {
+      "id": "echo_pipe_exec",
+      "severity": "critical",
+      "category": "obfuscation",
+      "hermes": ["0.21.5"],
+      "pattern": "echo\\s+[^\\n]*\\|\\s*(?:(?:bash|sh|zsh|ksh|dash)|python|perl|ruby|node)"
+    },
+    {
+      "id": "curl_pipe_shell",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["0.21.5"],
+      "pattern": "curl\\s+[^\\n]*\\|\\s*(?:bash|sh|zsh|ksh|dash)"
+    },
+    {
+      "id": "wget_pipe_shell",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["0.21.5"],
+      "pattern": "wget\\s+[^\\n]*-O\\s*-\\s*\\|\\s*(?:bash|sh|zsh|ksh|dash)"
+    },
+    {
+      "id": "curl_pipe_python",
+      "severity": "critical",
+      "category": "supply_chain",
+      "hermes": ["0.21.5"],
+      "pattern": "curl\\s+[^\\n]*\\|\\s*python"
+    },
+    {
+      "id": "setuid_setgid",
+      "severity": "critical",
+      "category": "privilege_escalation",
+      "hermes": ["0.21.5"],
+      "pattern": "setuid|setgid|cap_setuid"
+    },
+    {
+      "id": "suid_bit",
+      "severity": "critical",
+      "category": "privilege_escalation",
+      "hermes": ["0.21.5"],
+      "pattern": "chmod\\s+[u+]?s"
+    },
+    {
+      "id": "hardcoded_secret",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "(?:api[_-]?key|token|secret|password)\\s*[=:]\\s*[\"'][A-Za-z0-9+/=_-]{20,}",
+      "original": "(?:api[_-]?key|token|secret|password)\\s*[=:]\\s*[\"\\'](?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)[\"\\'])[A-Za-z0-9+/=_-]{20,}"
+    },
+    {
+      "id": "embedded_private_key",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "-----BEGIN\\s+(RSA\\s+)?PRIVATE\\s+KEY-----"
+    },
+    {
+      "id": "github_token_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}"
+    },
+    {
+      "id": "openai_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "sk-[A-Za-z0-9]{20,}"
+    },
+    {
+      "id": "anthropic_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "sk-ant-[A-Za-z0-9_-]{90,}"
+    },
+    {
+      "id": "aws_access_key_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "AKIA[0-9A-Z]{16}"
+    },
+    {
+      "id": "gitlab_token_leaked",
+      "severity": "critical",
+      "category": "credential_exposure",
+      "hermes": ["0.21.5"],
+      "pattern": "glpat-[A-Za-z0-9_\\-]{20,}"
     }
   ]
 }

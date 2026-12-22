@@ -176,7 +176,9 @@ function sampleValue(name, schema) {
     return [sampleValue(name, schema.items || { type: 'string' })];
   }
   if (type === 'object') return {};
-  if (/mail|recipient|^to$|^cc$|^bcc$/i.test(name)) return 'a@example.com';
+  if (/mail|recipient|attendee|^to$|^cc$|^bcc$/i.test(name)) {
+    return 'a@example.com';
+  }
   if (/date|time|start|end|after|before/i.test(name)) {
     return '2026-01-01T09:00:00Z';
   }

@@ -323,6 +323,14 @@ async function handleBatchExportEmails(args) {
     return toolError('Output directory is required.');
   }
 
+  // Refused before the directory is created or anyone signs in (#288)
+  if (emailIds.length === 0 && Object.keys(searchQuery).length === 0) {
+    return toolError('No emails to export. Provide emailIds or searchQuery.', {
+      nextStep:
+        'Pass `emailIds` with message IDs from search-emails, or `searchQuery` with at least one of its fields, then retry.',
+    });
+  }
+
   // Resolve and check the directory; write only to the resolved path. It is
   // created just before the first file is written (#451).
   let outputDir;

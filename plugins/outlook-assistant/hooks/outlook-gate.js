@@ -624,9 +624,16 @@ function savedMessages(input) {
  * a time beside `enabled: false`, an unreadable time or a window that doesn't
  * end after it starts is refused. A refusal is stated only when it is
  * certain: "nothing changes" must never be said of a call that goes through.
+ * The server also takes 0 or false for a time or message as not given.
  * test/plugin-hook-auto-replies.test.js compares this with the server.
  */
-function describeAutoReplies(input) {
+function describeAutoReplies(given) {
+  const input = Object.fromEntries(
+    Object.entries(given).filter(
+      ([name, value]) =>
+        !(/(DateTime|Message)$/.test(name) && (value === 0 || value === false))
+    )
+  );
   const { startDateTime: start, endDateTime: end } = input;
   const refused = (why) =>
     `The server will refuse this and change nothing: ${why}.`;

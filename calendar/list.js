@@ -63,8 +63,8 @@ class ListEventsArgumentError extends Error {
  * Parse an ISO 8601 instant (with `Z` or a ±hh:mm offset) to epoch
  * milliseconds, so an offset input such as +10:00 is sent as the right
  * instant in UTC.
- * The schema declares `format: "date-time"` but the MCP schema-coerce layer
- * does not enforce JSON Schema `format`, so we enforce here at runtime.
+ * The dispatcher checks the schema's `format: "date-time"` with the same parser
+ * (`utils/validate-args.js`); this covers direct calls.
  */
 function parseBound(value, paramName) {
   const parsed = parseIsoInstant(value);

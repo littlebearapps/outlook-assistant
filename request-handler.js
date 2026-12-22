@@ -19,6 +19,8 @@
 const { McpError, ErrorCode } = require('@modelcontextprotocol/sdk/types.js');
 const config = require('./config');
 const { coerceArgsAgainstSchema } = require('./utils/schema-coerce');
+const { schemaProblems, capProblems } = require('./utils/validate-args');
+const { argProblems } = require('./utils/arg-checks');
 const { withoutNulls } = require('./utils/without-nulls');
 const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
@@ -196,6 +198,18 @@ function callTool(TOOLS, params, signal) {
 }
 
 /**
+ * The refusal for arguments that don't fit the tool, naming each wrong field
+ * (#288).
+ * @param {string} name
+ * @param {string} problems
+ */
+function invalidArguments(name, problems) {
+  return toolError(`Invalid arguments for tool '${name}':\n${problems}`, {
+    nextStep: `Correct what is named above, then call \`${name}\` again. Nothing was sent to Microsoft Graph.`,
+  });
+}
+
+/**
  * Coerce and validate the arguments, then run the handler.
  * @returns {Promise<{result: object, error?: Error}>}
  */
@@ -204,21 +218,25 @@ async function runToolCall(tool, name, args, signal) {
     // Coerce + validate args against the tool's inputSchema before
     // dispatching. Catches array-as-string, boolean-as-string, unknown
     // params, and out-of-enum action values at the MCP boundary so
-    // handlers receive properly-typed JS values. (#160, #162) A null argument
-    // is dropped first, so everything from here on, the gates included, sees
-    // it as left out (#494).
+    // handlers receive properly-typed JS values. (#160, #162) Then the
+    // whole schema, nested values included, and the checks a schema can't
+    // carry (#288). A null argument is dropped first, so everything from
+    // here on, the gates included, sees it as left out (#494).
     const given = withoutNulls(args);
     if (tool.inputSchema) {
       const coerced = coerceArgsAgainstSchema(given, tool.inputSchema);
       if (coerced.error) {
-        return {
-          result: toolErrorResult(
-            `Invalid arguments for tool '${name}':\n${coerced.error}`
-          ),
-        };
+        return { result: invalidArguments(name, coerced.error) };
       }
-      // Once more, for nulls inside an object that was sent as JSON text.
+      // Once more, for nulls inside an object that was sent as JSON text, and
+      // for the fillers coercion turned into null.
       const checked = withoutNulls(coerced.args);
+      let problems = schemaProblems(checked, tool.inputSchema);
+      if (problems.length === 0) problems = argProblems(name, checked);
+      if (problems.length > 0) {
+        const lines = capProblems(problems).join('\n');
+        return { result: invalidArguments(name, lines) };
+      }
       return { result: await runTool(tool, checked, signal) };
     }
     return { result: await runTool(tool, given, signal) };

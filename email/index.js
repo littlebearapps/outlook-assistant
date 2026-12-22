@@ -321,6 +321,9 @@ const emailTools = [
         },
         sharedMailbox: {
           type: 'string',
+          // Not blank, 0 or false: a call that names a shared mailbox must never
+          // go out as the signed-in user (#422).
+          minLength: 1,
           description:
             'Email address of a shared mailbox to send as (default: the signed-in account). The mail goes out from that address, and its sent copy is saved in that mailbox\'s Sent Items; saveToSentItems: false skips that, unless an Exchange admin setting keeps a copy anyway. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=send (otherwise the call is refused with setup guidance) and Exchange permissions on the mailbox: Full Access, plus "Send As" (the shared address is the sender) or "Send on Behalf" ("you on behalf of" it). Without them, Graph answers 403 and the email is not sent. When OUTLOOK_SEND_AS_MAILBOXES is set, only a mailbox on that list is accepted.',
         },
@@ -404,6 +407,9 @@ const emailTools = [
         },
         sharedMailbox: {
           type: 'string',
+          // Not blank, 0 or false: a call that names a shared mailbox must never
+          // go out as the signed-in user (#422).
+          minLength: 1,
           description:
             'Email address of a shared mailbox to draft in and send as (default: the signed-in account). Drafts are created in, updated in, sent from and deleted from that mailbox\'s Drafts; reply/reply-all/forward take a message id from that mailbox. Pass it on every call for those ids. `update` with it also sets From to that mailbox. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=send (otherwise the call is refused with setup guidance) and Exchange permissions on the mailbox: Full Access, plus "Send As" (the shared address is the sender) or "Send on Behalf" ("you on behalf of" it). Without them, Graph answers 403. When OUTLOOK_SEND_AS_MAILBOXES is set, only a mailbox on that list is accepted.',
         },
@@ -646,6 +652,7 @@ const emailTools = [
                 'Most messages to export (default: 25, max: 100 per call), newest first.',
             },
           },
+          additionalProperties: false,
           description:
             'Search to find emails (target=messages, alternative to emailIds)',
         },

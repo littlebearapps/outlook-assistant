@@ -784,7 +784,7 @@ describe('handleSetMessageFlag', () => {
   it('should require message IDs', async () => {
     const result = await handleSetMessageFlag({});
 
-    expect(result.content[0].text).toContain('Message ID');
+    expect(result.content[0].text).toContain('message ID');
     expect(result.content[0].text).toContain('required');
   });
 
@@ -849,7 +849,7 @@ describe('handleClearMessageFlag', () => {
   it('should require message IDs', async () => {
     const result = await handleClearMessageFlag({});
 
-    expect(result.content[0].text).toContain('Message ID');
+    expect(result.content[0].text).toContain('message ID');
     expect(result.content[0].text).toContain('required');
   });
 

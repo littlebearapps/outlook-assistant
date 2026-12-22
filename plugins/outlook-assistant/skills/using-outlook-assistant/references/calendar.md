@@ -58,8 +58,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 - `list-events` `startAfter` and `startBefore` need a zoned ISO 8601 datetime: `Z` or a `±hh:mm` offset, for example `2026-03-10T00:00:00+11:00`. Date-only or unzoned values are refused before any call to Graph.
 - `list-events` returns each start and end as a UTC instant plus a labelled local rendering. The UTC value is authoritative.
-- `create-event` `start`/`end`: pass local wall-clock time without `Z`, for example `2026-03-10T10:00:00`. It is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`, default `Australia/Melbourne`).
-- `manage-event` `start`/`end` on `update` take the same local string, or a `{dateTime, timeZone}` object for a different zone.
+- `create-event` `start`/`end`: pass local wall-clock time without `Z`, for example `2026-03-10T10:00:00`. It is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`, default `Australia/Melbourne`). For a different zone, pass a `{dateTime, timeZone}` object.
+- `manage-event` `start`/`end` on `update` take the same two forms. Words such as "tomorrow" and dates that don't exist are refused.
 - The configured zone may not be the user's zone. Check `auth action=about` (Timezone row) or `mailbox-settings` action=`get` with `section: "timeZone"`, and convert before creating. State the zone in your confirmation.
 
 ## Finding events efficiently

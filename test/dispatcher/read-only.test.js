@@ -27,7 +27,8 @@ function spiedTools() {
 }
 
 /** A valid value for a schema property. */
-function sampleValue(schema) {
+function sampleValue(schema, name) {
+  if (/^(start|end)$/.test(name)) return '2026-01-01T09:00:00';
   if (schema.enum) return schema.enum[0];
   const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
   if (type === 'boolean') return false;
@@ -42,7 +43,7 @@ function validArgs(name, action) {
   const schema = TOOLS.find((t) => t.name === name).inputSchema || {};
   const args = {};
   for (const prop of schema.required || []) {
-    args[prop] = sampleValue(schema.properties[prop]);
+    args[prop] = sampleValue(schema.properties[prop], prop);
   }
   if (action) args.action = action;
   return args;

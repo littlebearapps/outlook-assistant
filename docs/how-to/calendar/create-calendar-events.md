@@ -128,6 +128,7 @@ Times are interpreted using the server's configured timezone (default: `Australi
 
 - **Local time** — omit the `Z` suffix: `2026-03-10T10:00:00` → interpreted as your configured timezone
 - **UTC time** — include the `Z` suffix: `2026-03-10T10:00:00Z` → always UTC, converted to your timezone
+- **Another timezone** — pass an object: `start: { dateTime: "2026-03-10T10:00:00", timeZone: "Europe/Paris" }`
 
 > **Common pitfall**: If your times include the `Z` (Zulu/UTC) suffix but you intended local time, events will be created at the wrong time. For example, `2026-03-10T10:00:00Z` in Melbourne (UTC+11) would create an event at 9pm, not 10am.
 

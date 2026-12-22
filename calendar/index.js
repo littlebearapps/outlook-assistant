@@ -15,8 +15,7 @@ const {
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
-// One attendee: an email string, or {email, type} (#249). schema-coerce
-// doesn't validate inside array items, so calendar/attendees.js re-checks.
+// One attendee: an email string, or {email, type} (#249).
 const ATTENDEE_ITEM_SCHEMA = {
   oneOf: [
     { type: 'string' },
@@ -27,6 +26,22 @@ const ATTENDEE_ITEM_SCHEMA = {
         type: { type: 'string', enum: [...ATTENDEE_TYPES] },
       },
       required: ['email'],
+      additionalProperties: false,
+    },
+  ],
+};
+
+// A start or end: ISO 8601 text, or Graph's {dateTime, timeZone}.
+const EVENT_TIME_SCHEMA = {
+  oneOf: [
+    { type: 'string' },
+    {
+      type: 'object',
+      properties: {
+        dateTime: { type: 'string' },
+        timeZone: { type: 'string' },
+      },
+      required: ['dateTime'],
       additionalProperties: false,
     },
   ],
@@ -83,12 +98,14 @@ const calendarTools = [
           description: 'The subject of the event',
         },
         start: {
-          type: 'string',
-          description: 'The start time of the event in ISO 8601 format',
+          ...EVENT_TIME_SCHEMA,
+          description:
+            'The start time of the event as ISO 8601 string or {dateTime, timeZone} object',
         },
         end: {
-          type: 'string',
-          description: 'The end time of the event in ISO 8601 format',
+          ...EVENT_TIME_SCHEMA,
+          description:
+            'The end time of the event as ISO 8601 string or {dateTime, timeZone} object',
         },
         attendees: {
           type: 'array',
@@ -159,34 +176,12 @@ const calendarTools = [
           description: 'New subject (action=update only)',
         },
         start: {
-          oneOf: [
-            { type: 'string' },
-            {
-              type: 'object',
-              properties: {
-                dateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-              },
-              required: ['dateTime'],
-              additionalProperties: false,
-            },
-          ],
+          ...EVENT_TIME_SCHEMA,
           description:
             'New start time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
         },
         end: {
-          oneOf: [
-            { type: 'string' },
-            {
-              type: 'object',
-              properties: {
-                dateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-              },
-              required: ['dateTime'],
-              additionalProperties: false,
-            },
-          ],
+          ...EVENT_TIME_SCHEMA,
           description:
             'New end time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
         },

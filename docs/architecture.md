@@ -61,8 +61,10 @@ utils/
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, timeout, concurrency gate
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
-  ├── schema-coerce.js    # MCP-boundary param coercion and validation
+  ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out
+  ├── validate-args.js    # Checks coerced arguments against the published schema with Ajv: nested fields, ranges, formats
   ├── without-nulls.js    # A null argument means left out: dropped by the dispatcher before anything reads the arguments
+  ├── arg-checks.js       # Per-tool argument checks a schema can't carry: event times, one address per attendee
   ├── odata-helpers.js    # OData filter building and escaping
   ├── datetime.js         # ISO 8601 parsing, Graph dateTimeTimeZone envelopes, IANA-zone conversion (no server-local time)
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
@@ -130,7 +132,7 @@ plugins/outlook-assistant/
 `server.js` creates the SDK `Server` with `instructions` from `utils/server-instructions.js`; the SDK answers `initialize` and `ping` itself. Everything else goes to `request-handler.js`:
 
 - **`tools/list`**: each tool's public fields, plus `_meta` from `riskMeta()` (`anthropic/requiresUserInteraction` on `send-email` and `create-event`).
-- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → drop null arguments, at any depth (`utils/without-nulls.js`) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`; failure → `isError`) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
+- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → drop null arguments, at any depth (`utils/without-nulls.js`) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`, then `utils/validate-args.js` for nested values, ranges and formats, then `utils/arg-checks.js`; failure → `isError` that names the field) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
 
 ## Tool Consolidation Map (v1 → v3)
 

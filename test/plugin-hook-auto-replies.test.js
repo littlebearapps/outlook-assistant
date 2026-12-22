@@ -27,6 +27,8 @@ const ENABLED = [undefined, null, true, 'true', false, 'false'];
 const TIMES = [
   undefined,
   null,
+  0,
+  false,
   '',
   ' \t',
   '2026-03-10T09:00',
@@ -135,7 +137,7 @@ test.each([
   ]);
 });
 
-const MESSAGES = [undefined, null, '', 'Away'];
+const MESSAGES = [undefined, null, 0, false, '', 'Away'];
 const AUDIENCES = [undefined, null, 'none', 'contactsOnly', 'all'];
 const WINDOW = {
   startDateTime: '2026-03-10T09:00:00Z',
@@ -214,14 +216,14 @@ test('the hook names the messages and audience the server saves', async () => {
   }
   expect(wrong).toEqual([]);
   // Every message and audience, for each `enabled` that gives the status;
-  // unchanged leaves out the calls with nothing to save (both messages and
-  // the audience undefined or null), for each of 2.
-  const all = 4 * 4 * 5;
+  // unchanged leaves out the calls with nothing to save (both messages one of
+  // the 4 left-out values, audience undefined or null), for each of 2.
+  const all = 6 * 6 * 5;
   expect(accepted).toEqual({
     disabled: 2 * all,
     alwaysEnabled: 2 * all,
     scheduled: 4 * all,
-    unchanged: 2 * (all - 2 * 2 * 2),
+    unchanged: 2 * (all - 4 * 4 * 2),
   });
 });
 

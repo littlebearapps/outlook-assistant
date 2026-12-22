@@ -49,6 +49,7 @@ const ROOMS = {
   ],
 };
 
+let signIn;
 let tmpDir;
 beforeEach(() => {
   jest.useFakeTimers({
@@ -57,7 +58,9 @@ beforeEach(() => {
   });
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
-  jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+  signIn = jest
+    .spyOn(tokenStorage, 'getValidAccessToken')
+    .mockResolvedValue('token');
   graph.callGraphAPI.mockResolvedValue(EVENT);
   graph.callGraphAPIPaginated.mockResolvedValue({ value: [] });
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-null-args-'));
@@ -81,6 +84,7 @@ describe('manage-event update', () => {
     [{ categories: null }],
     [{ start: null, end: null }],
     [{ start: { dateTime: null, timeZone: null } }],
+    [{ start: '{"dateTime":null}' }],
     [{ location: null, reminderMinutesBeforeStart: null, showAs: null }],
   ])('%j changes nothing else', async (nulls) => {
     const { isError } = await run('manage-event', { ...UPDATE, ...nulls });
@@ -93,6 +97,22 @@ describe('manage-event update', () => {
     expect(writes()).toEqual([
       ['PATCH', { subject: 'New', attendees: [], categories: [] }],
     ]);
+  });
+
+  test('a time zone without a time is still refused', async () => {
+    const start = { dateTime: null, timeZone: 'UTC' };
+    const { text, isError } = await run('manage-event', { ...UPDATE, start });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/start\.dateTime is missing/);
+    expect(signIn).not.toHaveBeenCalled();
+  });
+
+  test('a null list item is still refused', async () => {
+    for (const attendees of [[null], [{ email: null }]]) {
+      const { text } = await run('manage-event', { ...UPDATE, attendees });
+      expect(text).toMatch(/Invalid arguments.*\n.*attendees\[0\]/);
+    }
+    expect(signIn).not.toHaveBeenCalled();
   });
 });
 
@@ -116,6 +136,22 @@ test('bodyFormat: null has the format guessed', async () => {
   expect(writes()[0][1].body.content).toBe('a &lt; b<br>c');
   await run('manage-event', { ...UPDATE, body: null, bodyFormat: null });
   expect(writes()[1][1]).toEqual({ subject: 'New' });
+});
+
+test('a searchQuery holding only nulls is no search', async () => {
+  for (const searchQuery of [
+    { from: null, subject: null, maxResults: null },
+    '{"from":null}',
+  ]) {
+    const { text, isError } = await run('export', {
+      target: 'messages',
+      outputDir: tmpDir,
+      searchQuery,
+    });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/No emails to export/);
+  }
+  expect(signIn).not.toHaveBeenCalled();
 });
 
 test('maxSize: null keeps the 1 MB limit', async () => {
@@ -151,6 +187,23 @@ test('a new rule is enabled when isEnabled is null', async () => {
     isEnabled: null,
   });
   expect(writes()[0][1].isEnabled).toBe(true);
+});
+
+test('a required argument given as null is missing', async () => {
+  const { text, isError } = await run('create-event', {
+    subject: 'S',
+    start: '{"dateTime":null}',
+    end: null,
+  });
+  expect(isError).toBe(true);
+  expect(text).toMatch(/Required parameter 'end' is missing/);
+  const nested = await run('create-event', {
+    subject: 'S',
+    start: '{"dateTime":null}',
+    end: '2026-03-01T10:00:00',
+  });
+  expect(nested.text).toMatch(/Required parameter 'start' is missing/);
+  expect(signIn).not.toHaveBeenCalled();
 });
 
 test('read-only mode reads a null action as the default one', async () => {

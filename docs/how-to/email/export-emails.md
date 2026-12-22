@@ -196,7 +196,7 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `overwrite` | Replace an existing file at `savePath` (default: false) | `message` |
 | `outputDir` | Directory for the export (also accepted for `message`, where it is always treated as a directory) | `message`, `messages`, `conversation` |
 | `emailIds` | Array of email IDs | `messages` |
-| `searchQuery` | Search criteria for batch export (`folder`, `from`, `subject`, `receivedAfter`, `receivedBefore`, `maxResults`) | `messages` |
+| `searchQuery` | Search criteria for batch export (`folder`, `from`, `subject`, `receivedAfter`, `receivedBefore`, `maxResults`; any other field is refused) | `messages` |
 | `query` | Shortcut for `searchQuery: { subject: … }` | `messages` |
 | `conversationId` | Thread ID | `conversation` |
 | `order` | `chronological` or `reverse` | `conversation` |

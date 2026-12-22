@@ -56,7 +56,7 @@ npm install
 # Run tests
 npm test
 
-# Start in test mode (no real API calls)
+# Start in test mode (no real API calls); call auth action=authenticate first
 npm run test-mode
 
 # Interactive testing with MCP Inspector
@@ -76,7 +76,7 @@ npm run inspect
 When adding new tools:
 
 1. Create a new module directory if needed (e.g. `tasks/`)
-2. Implement tool handlers in separate files
+2. Implement tool handlers in separate files. Put IDs into Graph paths with `idSegment` (`utils/graph-path.js`); a test fails otherwise
 3. Export tool definitions from the module's `index.js` — prefer consolidating related operations into a single tool with an `action` parameter (STRAP pattern)
 4. Classify the tool, and each of its actions, in `utils/risk-classes.js` (`TOOL_RISK`) as `read`, `reversible`, `outward`, `destructive` or `persistent`, then spread `...toolMetadata(name, title)` into the definition. The annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are derived from the class, and a test fails on anything unclassified — see the [Tools Reference](docs/quickrefs/tools-reference.md#safety-annotations). If an action returns a preview for `dryRun: true`, add it to `DRY_RUN_ACTIONS` in the same file
 5. Run `node scripts/sync-risk-map.js` to copy the classes into the plugin hook's `plugins/outlook-assistant/hooks/risk-map.json` and the skill's risk table (`--check` reports drift; a test fails while either is stale)

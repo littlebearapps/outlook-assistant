@@ -150,7 +150,7 @@ params:
   hasAttachments: true
 ```
 
-> **Personal accounts**: Free-text `query` searches use Microsoft's `$search` API, which has limited support on personal Outlook.com accounts. Use structured filters (`subject`, `receivedAfter`, `hasAttachments`) for the most reliable results in any folder. These use `$filter` which works consistently across both personal and work accounts.
+> **Personal accounts**: Free-text `query` searches use Microsoft's `$search` API, which takes no other filters. Use structured filters (`subject`, `receivedAfter`, `hasAttachments`) for the most reliable results in any folder. These use `$filter` which works consistently across both personal and work accounts.
 >
 > `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set an earlier `receivedBefore` or name a `folder`, or raise the setting.
 
@@ -252,7 +252,7 @@ If a request to Microsoft Graph fails part-way, the search keeps what it had alr
 ## Tips
 
 - No query parameters = list mode (most recent emails first)
-- Use `outputVerbosity: "minimal"` when you just need subject lines and dates
+- Use `outputVerbosity: "minimal"` when you just need IDs, subject lines and senders (dates need `standard`)
 - For advanced queries, see the [KQL Search Reference](../advanced/kql-search-reference.md)
 - Combine `from` + `receivedAfter` for the most targeted searches
 - To search a shared mailbox, add `sharedMailbox` — every mode works, including `folder` paths and `searchAllFolders`. It needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting; see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md)

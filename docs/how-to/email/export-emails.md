@@ -164,7 +164,7 @@ Not every target takes every format:
 | `messages` (batch, by IDs or search) | `mime` (or `eml`), `markdown`, `json`, `csv` |
 | `conversation` | `eml`, `mbox`, `markdown`, `json`, `html`, `csv` |
 
-An `html` export is safe to open in a browser: scripts in a message never run, and remote images, fonts and styles are not loaded, so opening the file contacts nobody. Each formatted message sits in its own frame, sized from its text; scroll it, or drag its bottom corner if your browser shows a handle, to see more. Remote pictures and inline attachments show their description only. Links are still live: a plain click opens nothing in the page but can contact the link's site, and Ctrl-click, Cmd-click or middle-click opens it in a new tab, so treat them like links in any email. Open the message in Outlook to see it exactly as sent.
+An `html` export made with v3.14.4 or later is safe to open in a browser (don't open ones from earlier versions; export the conversation again): scripts in a message never run, and remote images, fonts and styles are not loaded, so opening the file contacts nobody. Each formatted message sits in its own frame, sized from its text; scroll it, or drag its bottom corner if your browser shows a handle, to see more. Remote pictures and inline attachments show their description only. Links are still live: a plain click opens nothing in the page but can contact the link's site, and Ctrl-click, Cmd-click or middle-click opens it in a new tab, so treat them like links in any email. Open the message in Outlook to see it exactly as sent.
 
 Without a `format`, these targets write `markdown`. Any other pair is refused before anything is fetched or written, and the error lists the formats that target can write. `target: "mime"` ignores `format`: it returns raw MIME and writes no file.
 
@@ -203,15 +203,17 @@ Two guarantees now hold:
   message in the same batch, the exporter appends `-1`, `-2`, ... rather than
   clobbering (before v3.12.1 batch export used `_2`, `_3`, ...). A note in the
   output tells you when that happened.
-- **Every requested ID is accounted for.** `_meta.manifest` maps each requested
-  message ID to the path actually written, so you can reconcile without listing
-  the directory:
+- **Every exported ID is accounted for.** `_meta.manifest` maps each exported
+  message ID to the path actually written, in the order you gave them, so you can
+  reconcile without listing the directory. An ID given twice is exported once, and
+  the result says so. Failed messages are counted and listed separately. A `csv`
+  export is one file, so it has no manifest:
 
   ```json
   { "emailId": "AAMk...", "filePath": "/Users/you/Downloads/export/2023-06-15T01-26-00_Another_transfer.json" }
   ```
 
-Attachment files are named the same way and carry the same guarantee.
+Attachment files are named `<message tag>_<attachment name>` and are never overwritten either.
 
 - **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0).
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.

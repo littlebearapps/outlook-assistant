@@ -122,7 +122,10 @@ updating, and read the other upgrade notes if you keep HTML exports, set
   disconnects during a call is no longer logged as a crash.
 - **Batch exports write a repeated ID once** (#458), list files in the order
   requested and report sizes in bytes. The note about renamed files
-  appears only when a file was renamed.
+  appears only when a file was renamed (#450).
+- **`search-emails` with `groupByConversation` sorts threads by their newest
+  message** (#481) and shows dates from oldest to newest. Before, an old
+  thread with a new reply could sort last or be left out.
 - **Startup warnings name settings that do nothing** (#458): a recipient
   allowlist that restricts nothing, and an unusable
   `OUTLOOK_SEARCH_SCAN_LIMIT`.
@@ -158,6 +161,9 @@ updating, and read the other upgrade notes if you keep HTML exports, set
 - Device code sign-in: a password manager that fills in a passkey on Microsoft's email page can
   leave sign-in unfinished. The guides now say so, and no longer say the "wrongplace" page always
   means sign-in completed (#480).
+- Every guide was checked against the code: corrected error messages, `minimal` output, folder and
+  delta sync descriptions, and the settings list, which now has `OUTLOOK_IMMUTABLE_IDS` and
+  `OUTLOOK_AUTH_METHOD`.
 
 ## [3.14.3] - 2026-12-18
 

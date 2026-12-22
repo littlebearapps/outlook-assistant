@@ -114,7 +114,7 @@ Outlook Assistant needs permission to access your mailbox data. These are **dele
 |------------|----------------|
 | `Mail.Read.Shared` | Read shared mailboxes. Requested only when you set `OUTLOOK_SHARED_MAILBOX=read` or `true` (work/school accounts) |
 | `Mail.ReadWrite.Shared` | Organise shared mailboxes — move/categorise/flag/mark-read/create folders via `sharedMailbox`. Requested only with `OUTLOOK_SHARED_MAILBOX=true`. Sending/drafting from a shared mailbox isn't supported, so `Mail.Send.Shared` is not requested |
-| `Place.Read.All` | Search for meeting rooms (only if you use the `find-meeting-rooms` tool) |
+| `Place.Read.All` | Full meeting room list for `find-meeting-rooms` (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337)) |
 
 > **Tip**: You can add all permissions now, or start with the required ones and add optional ones later. You'll need to re-authenticate (`auth action=authenticate force=true`) after adding new permissions — a token refresh keeps the scopes you were originally granted. See [Access Shared Mailboxes](../how-to/advanced/access-shared-mailboxes.md) for turning on the `.Shared` scopes.
 
@@ -238,7 +238,7 @@ USE_TEST_MODE=false
 In your AI assistant, use the `auth` tool with `action=authenticate`. With the default device code flow it returns a short code and the URL `microsoft.com/devicelogin`.
 
 1. Open the URL in a private/incognito browser window, on any device
-2. Enter the code and sign in with your Microsoft account
+2. Enter the code and sign in with your Microsoft account. Type your email address yourself: if a password manager uses a passkey there, sign-in can stop early (see [Common Connection Problems](../how-to/getting-started/verify-your-connection.md#common-connection-problems))
 3. Review and accept the requested permissions
 4. Back in your AI assistant, use the `auth` tool with `action=device-code-complete`
 

@@ -49,7 +49,7 @@ Follow the full walkthrough in the [Azure Setup Guide](../../guides/azure-setup.
 **Optional** (work/school accounts only):
    - `Mail.Read.Shared` — shared mailbox read access
    - `Mail.ReadWrite.Shared` — shared mailbox writes (move/categorise/flag/mark-read)
-   - `Place.Read.All` — meeting room search (requires admin consent)
+   - `Place.Read.All` — full meeting room list (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337))
 
    The two `.Shared` scopes are only requested when you opt in with `OUTLOOK_SHARED_MAILBOX` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
 
@@ -183,7 +183,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 3. Enter the code, sign in with your Microsoft account, and grant permissions.
 
-> **Using a password manager?** Type your email address yourself instead of letting it fill in the email page. If it uses a saved passkey there, it can skip the later steps and leave you on a page telling you to close the browser and try again, with sign-in unfinished. If that happens, open the URL again and enter the same code; it lasts about 15 minutes.
+> **Using a password manager?** Type your email address yourself instead of letting it fill in the email page. If it uses a saved passkey there, it can skip the later steps and leave you on a page telling you to close the browser and try again, with sign-in unfinished. If that happens, open the URL again in a private window and enter the same code; it lasts about 15 minutes. If your assistant is already waiting on `device-code-complete`, leave it waiting. More in [Common Connection Problems](verify-your-connection.md#common-connection-problems).
 
 ![Microsoft permissions consent screen during OAuth](../../assets/screenshots/connect-outlook-to-claude-02.png)
 
@@ -221,7 +221,7 @@ node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"
 
 Your AI assistant will call the `auth` tool with `action: authenticate, method: browser` and return a URL.
 
-3. Open the URL in your browser, sign in, and grant permissions. After granting access, the browser redirects to `localhost:3333` and tokens are saved automatically to `~/.outlook-assistant-tokens.json`.
+3. Open the URL in your browser, sign in, and grant permissions. Finish within 10 minutes of opening it; after that you'll see "Invalid Request" and need to open it again. After granting access, the browser redirects to `localhost:3333` and tokens are saved automatically to `~/.outlook-assistant-tokens.json`.
 
 4. You can stop the auth server after authentication succeeds.
 

@@ -17,6 +17,8 @@ Machine-readable results and real paging, Hermes Agent support, and the v3.14.0 
 - **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
 - **#288** fix: input validation gaps — the silently dropped date window moved to #402 (v3.14.3).
 - **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
+- **#476** fix(draft): send doesn't check or report the draft's From address
+- **#421** chore: info-level notes from the v3.14.3 live tests (entities, Retry-After, status names)
 - **#404** fix(email): explicit text/html body type; stop guessing from tags — the bug half of #358.
 - **#243** fix(docs): tool descriptions contradict implemented behaviour — adds a description↔schema test.
 - **#93** docs: audit and improve all tool descriptions — umbrella issue; closes once #243's test lands.
@@ -64,14 +66,15 @@ Later backlog, after the v4.0.0 SDK move and tool split. Larger or Microsoft 365
 
 ## Recently shipped
 
-- **v3.14.4** (Dec 2026) — **Audit fixes** (milestone #12). Signing in
+- **v3.14.4** (Dec 2026) — **Audit fixes** (milestone #12, 27 issues). Signing in
   again takes effect at once and is never overwritten by an older session
   (#424, #430); test mode is fully separate from your account (#425); a
   send stops when a recipient couldn't be checked (#432); rules, automatic
   replies and exports are refused instead of half-applied (#440, #443,
   #447); protected folders can't be deleted by another name (#442); HTML
   conversation exports are safe to open (#453); a failed release can be
-  finished by running it again (#455).
+  finished by running it again (#455). **Upgrade
+  note:** restart every client after updating (#424).
 - **v3.14.3** (Dec 2026) — **Live-test fixes, part 2** (milestone #11, 11
   issues). Tool errors give Graph's status and code with a next step, never
   Graph's error text (#408, #389); `manage-contact` gains `list-folders` and

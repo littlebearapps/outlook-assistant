@@ -51,6 +51,7 @@ contacts/             # 2 tools: manage-contact (full CRUD, list-folders), searc
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
+  └── schedule.js         # Automatic-reply schedule: validation, default zone, display
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
 utils/
@@ -68,6 +69,7 @@ utils/
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
   ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
+  ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
   ├── private-file.js     # Owner-only (0600) atomic writes for the token and pending sign-in files
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700

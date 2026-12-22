@@ -53,7 +53,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 > **Search metadata**: every `search-emails` response carries `_meta.searchMetadata`. `finalStrategy` names the rung that answered (`combined-search`, `single-term-*`, `client-side-*`, `boolean-filters-only`, `raw-kql` for a `searchExpression` answered by `$search`, `raw-kql-translated`, `recent-emails`); `filterApplied` says whether every supplied filter was honoured; `droppedFilters` lists any that were not, and a non-empty value means the result set is broader than the query (#229); the expected case is a date or boolean filter passed with a raw `searchExpression` (#329). `orderedWithinPage` and `clientSideFilters` say that a `query` result was sorted and filtered locally (#261); `partialCoverage` with `narrowedCandidates` says filters were applied locally to that many messages while Graph had more, so other matches may exist. `searchWindowUnreached` (with `searchResultsRead`) says a `query`'s date window lay beyond what `$search` paging returned, so a subject-only fallback answered. `sortRefused` says Graph refused to sort the request, so the results are an unsorted page put in date order locally and, with `hasMore`, may not be the newest matches (#342). `incomplete` says a request failed without answering (a 5xx, a timeout) or Graph rejected the `searchExpression`, so an empty result is not proof that nothing matches. `candidatesScanned` (with `scanLimit` and `truncated`) discloses how many messages a client-side fallback examined, so a bounded scan never reads as a whole-mailbox answer; `kqlTranslatedTo` records the rewrite when a field-scoped `searchExpression` was translated. An empty search additionally reports in its guidance text how many messages any local narrowing pass looked at.
 
-> **Delta sync** is designed for inbox monitoring workflows. The first call returns current emails and a `deltaToken`; subsequent calls with that token return only new, modified, and deleted messages. `maxResults` (1–200, default 100) sets the page size, sent as `Prefer: odata.maxpagesize` on every request; when a page returns a continuation token (`_meta.tokenType: "continuation"`), keep passing it back with the same `maxResults` until a delta token arrives. Every page of an initial sync is labelled initial and every page of an incremental sync incremental (`_meta.syncType`); a continuation token the server didn't issue (for example from before a restart) is labelled `unknown`. At `outputVerbosity: "minimal"` each page lists changed messages as `ID | subject | sender` and removed ones by ID (#322); an updated message carries only the properties that changed, so it shows as `ID | changed: isRead` — read it by ID for the rest. See [Monitor Inbox with Delta Sync](../how-to/ai-agents/monitor-inbox-with-delta-sync.md).
+> **Delta sync** is designed for inbox monitoring workflows. The first call returns current emails and a `deltaToken`; subsequent calls with that token return only new, modified and removed (deleted or moved) messages. `maxResults` (1–200, default 100) sets the page size, sent as `Prefer: odata.maxpagesize` on every request; when a page returns a continuation token (`_meta.tokenType: "continuation"`), keep passing it back with the same `maxResults` until a delta token arrives. Every page of an initial sync is labelled initial and every page of an incremental sync incremental (`_meta.syncType`); a continuation token the server didn't issue (for example from before a restart) is labelled `unknown`. At `outputVerbosity: "minimal"` each page lists changed messages as `ID | subject | sender` and removed ones by ID (#322); an updated message carries only the properties that changed, so it shows as `ID | changed: isRead` — read it by ID for the rest. See [Monitor Inbox with Delta Sync](../how-to/ai-agents/monitor-inbox-with-delta-sync.md).
 
 ### update-email actions
 
@@ -106,7 +106,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `name`, `parentFolder`/`parentFolderId` (create), `emailIds`, `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
+| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `name`, `parentFolder`/`parentFolderId` (create), `emailIds`, `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost; system folders such as Inbox are refused however they're named, dry runs included), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
 
 ## Rules (1 tool)
 
@@ -195,6 +195,7 @@ Check recipients before sending — detects out-of-office, mailbox full, deliver
 | `maxMessageSize` | Maximum message size limit |
 | `totalMemberCount` | Group size (total members) |
 | `externalMemberCount` | How many group members are external |
+| `recipientSuggestions` | Suggested recipients (requested, but not shown in the result) |
 
 These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external`, `externalMembers` or `notChecked` (Graph returned an error, or nothing, for that recipient). Mail tips are Microsoft 365 only; personal accounts return none.
 
@@ -220,7 +221,7 @@ These are the names you pass in `tipTypes`. Graph's response uses some different
 ## Common Patterns
 
 ```
-// Create a draft for review
+// Preview a draft without saving it
 draft(action: "create", to: "sarah@company.com", subject: "Project Update", body: "Hi Sarah...", dryRun: true)
 
 // Save draft, then update it
@@ -273,7 +274,7 @@ mailbox-settings(action: "set-auto-replies", enabled: true, internalReplyMessage
 update-email(action: "flag", id: "...", dueDateTime: "2026-03-01T09:00:00Z")
 update-email(action: "flag", id: "...", dueDateTime: "2026-03-01T17:00:00")
 
-// Access shared mailbox (needs OUTLOOK_SHARED_MAILBOX for listFolders / custom names)
+// Access shared mailbox (needs OUTLOOK_SHARED_MAILBOX)
 access-shared-mailbox(sharedMailbox: "team@company.com", folder: "inbox")
 
 // Discover a shared mailbox's custom subfolders (names, paths, IDs)

@@ -23,7 +23,7 @@ Returns the name, size, content type, and ID of each attachment.
 
 ## View Attachment Content
 
-Preview an attachment's content inline (works best for text, markdown, and simple documents):
+Preview an attachment's content inline (text, CSV, Markdown, JSON and XML files; Word, PDF and other binary files need `download`):
 
 ```
 tool: attachments

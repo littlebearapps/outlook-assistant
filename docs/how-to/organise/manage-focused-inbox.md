@@ -77,7 +77,7 @@ params:
 
 ## Tips
 
-- Focused Inbox is an Exchange Online / Outlook.com feature — it may not be available on all account types
+- Focused Inbox overrides are meant for work/school Microsoft 365 accounts. On a personal Outlook.com account an override may be saved without changing where mail lands
 - Overrides apply to future emails from that sender, not retroactively
 - Use this alongside inbox rules for comprehensive email sorting
 

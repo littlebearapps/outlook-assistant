@@ -93,7 +93,7 @@ params:
   outputVerbosity: "minimal"
 ```
 
-This returns only subject, sender, and date — significantly reducing token usage for large result sets.
+This returns only the ID, subject and sender — significantly reducing token usage for large result sets.
 
 | Level | Tokens per email (approx.) | Use when |
 |-------|---------------------------|----------|
@@ -114,9 +114,11 @@ Common error patterns:
 | Error | Cause | Recovery |
 |-------|-------|----------|
 | `Authentication required.` | Not signed in, or Microsoft refused to renew the session | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
-| `API call failed with status 403` | Missing permission | Check required Graph API permissions; `auth action=about` lists what was granted |
-| `API call failed with status 404` | Invalid ID | Re-search for the item |
-| `API call failed with status 429` | Graph throttling, still failing after the automatic retries | Wait a minute, then retry with a smaller batch |
+| `Microsoft Graph refused this … (403 …)` or `Access denied to shared mailbox …` | Missing permission, or a policy block | Report it to the user; `auth action=about` lists what was granted. Don't retry through another tool |
+| `… (404 …)`, for example `(404 ErrorItemNotFound)` | The ID is wrong, or the item was moved or deleted | Search for the item again |
+| `… (429 …)` | Graph throttling, still failing after the automatic retries | Wait as long as the "Next step" says, then retry with a smaller batch |
+| `Microsoft's sign-in service …, so the access token could not be renewed.` | The sign-in service was unreachable, slow or having problems | The user is still signed in, so don't re-authenticate. Wait a minute, then retry |
+| ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
 | `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off | Inform the user; never reach the same people another way (draft send, rule, invitation) |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
@@ -192,7 +194,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 
 ## Tips
 
-- Always check `auth` status before multi-step workflows
+- Always check `auth` status before multi-step workflows. If `device-code-complete` keeps waiting during sign-in, leave it running and see [Troubleshooting](../../troubleshooting.md)
 - Draft first: a `draft` can be reviewed in Outlook before it's sent, while `send-email` sends immediately
 - Use `dryRun: true` to show the user what a change would do before making it: on `send-email`, `draft` create, `create-event`, `manage-event`, `mailbox-settings` set-auto-replies, `manage-rules` create/update, and `folders` and `manage-contact` delete. Every other call refuses `dryRun: true`, so a preview never runs for real
 - `search-people` ranks people across personal contacts, the organisation directory and recent communications, and is read-only; `manage-contact` action=`search` covers only the user's personal contact store

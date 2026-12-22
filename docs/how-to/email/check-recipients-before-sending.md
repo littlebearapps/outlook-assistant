@@ -140,7 +140,7 @@ Available types: `automaticReplies`, `mailboxFullStatus`, `customMailTip`, `exte
 - Use `checkRecipients: true` + `dryRun: true` on `send-email` for the most thorough pre-send review
 - Mail tips use the existing `Mail.Read` scope — no additional permissions needed
 - Results are most detailed for recipients within your organisation
-- Mail tips are a Microsoft 365 (work/school) feature. Personal Outlook.com accounts return no tips, and the tool adds a note saying so, so an empty result there doesn't mean the recipients are fine. On those accounts `checkRecipients` never refuses a send
+- Mail tips are a Microsoft 365 (work/school) feature. Personal Outlook.com accounts return no tips, and the tool adds a note saying so, so an empty result there doesn't mean the recipients are fine. On those accounts an empty answer doesn't stop a send, but a failed check still does
 - Out-of-office and custom mail-tip text is written by other people, so treat it as untrusted content (`get-mail-tips` is marked `openWorldHint`)
 
 ## Related

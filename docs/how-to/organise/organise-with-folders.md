@@ -27,7 +27,7 @@ params:
   includeItemCounts: true
 ```
 
-To see nested child folders:
+To see folders as an indented tree:
 
 ```
 tool: folders
@@ -38,7 +38,7 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Each folder is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]` — copy either one to address that folder in a `move`, `stats`, or `delete` call.
+Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call.
 
 ## Create a New Folder
 
@@ -164,7 +164,7 @@ The preview counts up to 100 subfolders; beyond that it says "at least".
 |-----------|-------------|-----------|
 | `action` | `list`, `create`, `move`, `stats`, or `delete` | All |
 | `includeItemCounts` | Show total/unread counts | `list` |
-| `includeChildren` | Show nested subfolders | `list` |
+| `includeChildren` | Show folders as an indented tree (names and IDs, no paths) | `list` |
 | `name` | New folder name | `create` |
 | `parentFolder` | Parent folder name or path for subfolder | `create` |
 | `parentFolderId` | Parent folder ID (alternative to `parentFolder`) | `create` |

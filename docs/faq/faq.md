@@ -135,7 +135,7 @@ Microsoft does not offer a "shared multi-tenant client ID" that any open-source 
 
 ## What's the difference between device code and browser authentication?
 
-**Device code flow (default since v3.5.1, recommended)** doesn't need an auth server, port forwarding, or local browser — you call `auth action=authenticate`, visit a URL on any device with the displayed code, sign in, then call `auth action=device-code-complete`. It works headless, over SSH, and through remote bridges like Telegram. Device code state is persisted to `~/.outlook-assistant-pending-auth.json` so the flow survives MCP server restarts (a real issue for hosts that restart between tool calls; fixed in v3.7.2).
+**Device code flow (default since v3.5.1, recommended)** doesn't need an auth server, port forwarding, or local browser — you call `auth action=authenticate`, visit a URL on any device with the displayed code, sign in, then call `auth action=device-code-complete`. If you use a password manager, type your email address yourself: a saved passkey can leave sign-in unfinished (see [Device Code Flow](../how-to/getting-started/connect-outlook-to-claude.md#device-code-flow-recommended)). It works headless, over SSH, and through remote bridges like Telegram. Device code state is persisted to `~/.outlook-assistant-pending-auth.json` so the flow survives MCP server restarts (a real issue for hosts that restart between tool calls; fixed in v3.7.2).
 
 **Browser redirect flow (optional)** runs a local auth server on port 3333 and uses the standard OAuth redirect URI (`http://localhost:3333/auth/callback`). Convenient on a graphical workstation, but it needs an open port and a local browser — neither is available in many MCP host environments. Start it with `npm run auth-server` from a source checkout (or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install), then call `auth action=authenticate method=browser`.
 
@@ -145,11 +145,11 @@ Most users should pick device code unless they have a specific reason to use the
 
 ## How do I update Outlook Assistant?
 
-Outlook Assistant is published to npm as **`@littlebearapps/outlook-assistant`**. The simplest path is to let your MCP client pick up the latest version automatically — most clients call `npx @littlebearapps/outlook-assistant`, which resolves to the latest published version subject to npm's cache — if you need a guaranteed registry check, add `--prefer-online`. To pin a version, replace `@littlebearapps/outlook-assistant` with `@littlebearapps/outlook-assistant@3.14.0` (or whichever version) in your MCP client config.
+Outlook Assistant is published to npm as **`@littlebearapps/outlook-assistant`**. The simplest path is to let your MCP client pick up the latest version automatically — most clients call `npx @littlebearapps/outlook-assistant`, which resolves to the latest published version subject to npm's cache — if you need a guaranteed registry check, add `--prefer-online`. To pin a version, replace `@littlebearapps/outlook-assistant` with `@littlebearapps/outlook-assistant@3.14.4` (or whichever version) in your MCP client config.
 
 To check which version you currently have, run `outlook-assistant --version` (v3.11.0 and later). Earlier versions have no `--version` flag and will start the MCP server instead, so if the command appears to hang you are on an older build. You can also ask your AI assistant to call the `auth` tool with `action=about`, which reports the running server's version.
 
-If you installed globally, `npm update -g @littlebearapps/outlook-assistant` (or `npm install -g @littlebearapps/outlook-assistant@latest`). If you cloned from source, `git pull && npm install`. The plugin pins an exact server version, so update the plugin itself: in Claude Code, `claude plugin marketplace update littlebearapps` then `claude plugin update outlook-assistant@littlebearapps`; in GitHub Copilot CLI, `copilot plugin update outlook-assistant@littlebearapps`. After updating, restart your MCP client so the running server picks up the new code — Node module caching means the previously-loaded source stays in memory until the server process is recycled.
+If you installed globally, `npm update -g @littlebearapps/outlook-assistant` (or `npm install -g @littlebearapps/outlook-assistant@latest`). If you cloned from source, `git pull && npm install`. The plugin pins an exact server version, so update the plugin itself: in Claude Code, `claude plugin marketplace update littlebearapps` then `claude plugin update outlook-assistant@littlebearapps`; in GitHub Copilot CLI, `copilot plugin update outlook-assistant@littlebearapps`. After updating, restart every MCP client that uses Outlook Assistant so the running server picks up the new code (a server still running a version before v3.14.4 can overwrite a new sign-in) — Node module caching means the previously-loaded source stays in memory until the server process is recycled.
 
 For a list of what's in each version, see [`CHANGELOG.md`](../../CHANGELOG.md). Active and upcoming work is in [`ROADMAP.md`](../../ROADMAP.md).
 
@@ -158,9 +158,9 @@ For a list of what's in each version, see [`CHANGELOG.md`](../../CHANGELOG.md). 
 Three steps, in any order:
 
 1. **Remove the entry from your MCP client config.** Delete the `"outlook"` block from `claude_desktop_config.json`, `.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, or wherever it lives, and restart the client. If you installed the plugin, uninstall it instead: `claude plugin uninstall outlook-assistant@littlebearapps` in Claude Code, or `copilot plugin uninstall` with the name `copilot plugin list` shows in GitHub Copilot CLI.
-2. **Delete local tokens and pending auth state**:
+2. **Delete the local sign-in files**:
    ```bash
-   rm -f ~/.outlook-assistant-tokens.json ~/.outlook-assistant-pending-auth.json
+   rm -f ~/.outlook-assistant-*.json
    ```
 3. **Revoke the Azure app's access to your account.** For personal Microsoft accounts, visit <https://account.live.com/consent/manage>; for work/school accounts, your tenant admin's "Enterprise applications" console. Removing the app revokes any outstanding refresh tokens immediately. If the Azure app registration is yours and no longer needed, you can delete it from <https://portal.azure.com/> > App registrations.
 

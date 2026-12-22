@@ -50,9 +50,7 @@ params:
   listFolders: true
 ```
 
-This lists the folders you can reach, with their full paths, IDs and item counts. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. `folders action=list` with `sharedMailbox` gives the same tree.
-
-`listFolders` needs `OUTLOOK_SHARED_MAILBOX` to be set.
+This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. `folders action=list` with `sharedMailbox` gives the same tree.
 
 ## Browse a Specific Folder
 

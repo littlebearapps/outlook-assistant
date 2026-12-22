@@ -40,7 +40,7 @@ Scheduled mode automatically activates and deactivates at the specified times. T
 
 A time without a zone, like the ones above, is read in `OUTLOOK_DEFAULT_TIMEZONE`, wherever the server runs, and the result and dry run say so. Add `Z` (UTC) or an offset such as `+11:00` to name an exact instant. Each time needs a date and a time of day: a date alone is refused.
 
-Set `OUTLOOK_DEFAULT_TIMEZONE` to an IANA name such as `Australia/Melbourne`. With a Windows name such as `AUS Eastern Standard Time`, the server can't convert the times: the dry run shows them as you gave them, with the zone's name instead of a UTC instant, and only Microsoft can check that the name is spelled correctly. A value that is neither kind of name (e.g. `Melbourne`) is refused when a time has no zone of its own.
+Set `OUTLOOK_DEFAULT_TIMEZONE` to an IANA name such as `Australia/Melbourne`. With a Windows name such as `AUS Eastern Standard Time`, the server can't convert the times: the dry run shows them as you gave them, with the zone's name instead of a UTC instant, and only Microsoft can check that the name is spelled correctly. In that case give a zone on both times or on neither: one of each is refused, because the server can't compare them. A value that is neither kind of name (e.g. `Melbourne`) is refused when a time has no zone of its own.
 
 A schedule needs both times. The call is refused, and nothing changes, when only one of `startDateTime` and `endDateTime` is given, when the end isn't later than the start, when a time can't be read, or when a schedule comes with `enabled: false`. You can leave `enabled` out when you give a schedule.
 
@@ -142,6 +142,7 @@ This shows whether auto-replies are enabled, the schedule (UTC plus a labelled l
 - Check your current status with `action: "get"` before making changes
 - `mailbox-settings` is marked destructive because automatic replies go to other people, so clients that honour MCP annotations ask before running it, even for `get`
 - If you enable auto-replies without providing a message, the server warns you — it will note if a previously configured message will be reused, or warn that recipients will receive a blank reply
+- With the Outlook Assistant plugin's safety hook at its default confirmation level, you're asked before every `set-auto-replies` call, including one that turns replies off. The reason says how long replies will run, which messages are saved or cleared, or that the server will refuse the call. Dry runs go through without asking. See [Supported Clients and Their Limits](../getting-started/supported-clients.md)
 
 ## Related
 

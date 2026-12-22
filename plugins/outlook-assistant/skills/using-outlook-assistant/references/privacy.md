@@ -27,7 +27,7 @@ The server runs on the user's machine. The weak point is the last two rows: anyt
 
 | File or folder                           | Contents                                 | Written by                                   |
 | ---------------------------------------- | ---------------------------------------- | -------------------------------------------- |
-| `~/.outlook-assistant-tokens.json`       | Access and refresh tokens                | Sign-in and token refresh                    |
+| `~/.outlook-assistant-tokens.json`       | Tokens, and the client ID they belong to | Sign-in and token refresh                    |
 | `~/.outlook-assistant-config.json`       | The Azure client ID, if saved at sign-in | `auth` action=`authenticate` with `clientId` |
 | `~/.outlook-assistant-pending-auth.json` | A device-code sign-in in progress        | `auth` action=`authenticate`                 |
 | An allowed folder (see below)            | Attachment downloads and exports         | `attachments` action=`download`, `export`    |

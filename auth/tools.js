@@ -4,9 +4,11 @@
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
 const tokenManager = require('./token-manager');
+const { CLIENT_ID_CHANGED } = require('./token-storage');
 const {
   CONFIG_FILE_NAME,
   isValidClientId,
+  isSameClientId,
   saveClientId,
   getEnvClientId,
   getClientIdSource,
@@ -100,7 +102,7 @@ function applyClientIdArg(clientId) {
   }
 
   const env = getEnvClientId();
-  if (env && env.value.trim().toLowerCase() !== clientId.trim().toLowerCase()) {
+  if (env && !isSameClientId(env.value, clientId)) {
     return {
       error: {
         content: [
@@ -221,6 +223,15 @@ function describeSendAsMailboxes() {
 }
 const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
 
+/** The session can't be renewed because the client ID was changed (#484). */
+function isClientIdChanged(error) {
+  return isOwnError(error) && error.code === CLIENT_ID_CHANGED;
+}
+
+/** The same while its access token still works, for `status` and `about`. */
+const CLIENT_ID_CHANGED_NOTE =
+  'The Azure Application (client) ID has changed since the last sign-in, so this session ends when its access token expires. To sign in with the new ID, call `auth action=authenticate force=true`; to keep this session, go back to the earlier ID.';
+
 /**
  * Mailbox row for `auth about` when the token or `GET /me` failed (#411).
  * Only a missing token or a 401 means signed out; any other failure (an
@@ -231,6 +242,7 @@ const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
  */
 function describeMailboxFailure(error) {
   if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
+  if (isClientIdChanged(error)) return `${error.message} ${error.nextStep}`;
   const kind = classifyFailure(error);
   if (kind === 'auth') return NOT_SIGNED_IN;
   log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
@@ -310,10 +322,14 @@ async function handleAbout() {
   // tokens themselves are never surfaced). undefined: the store couldn't be
   // read, which is not the same as signed out (#411).
   let granted = null;
+  let clientIdNote = '';
   try {
     const { tokenStorage } = require('./index');
     if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
       granted = grantedScopesOf(await tokenStorage.getTokens());
+      if (tokenStorage.isClientIdChanged()) {
+        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
+      }
     }
   } catch (error) {
     log.debug(`Reading the token store failed: ${redact(error?.message)}`);
@@ -323,6 +339,8 @@ async function handleAbout() {
     identity = await readMailboxIdentity();
   } catch (error) {
     identity = describeMailboxFailure(error);
+    // That row already says so.
+    if (isClientIdChanged(error)) clientIdNote = '';
   }
 
   const lines = [
@@ -332,7 +350,7 @@ async function handleAbout() {
     `| Setting | Value |`,
     `|---------|-------|`,
     `| Mailbox | ${identity} |`,
-    `| Client ID | ${describeClientIdStatus()} |`,
+    `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
     `| Timezone | ${config.DEFAULT_TIMEZONE} |`,
@@ -387,8 +405,8 @@ async function handleAbout() {
 
 /**
  * The answer to `authenticate` without `force` when a session already works,
- * or null when a sign-in is needed: nobody is signed in, or Microsoft Graph
- * rejects the token. Other Graph failures don't mean signed out.
+ * or null when a sign-in is needed: nobody is signed in, the session belongs
+ * to an earlier client ID, or Microsoft Graph rejects the token. Other Graph failures don't mean signed out.
  * @returns {Promise<object|null>}
  */
 async function alreadySignedIn() {
@@ -396,6 +414,7 @@ async function alreadySignedIn() {
   try {
     who = ` as ${await readMailboxIdentity()}`;
   } catch (error) {
+    if (isClientIdChanged(error)) return null;
     // The sign-in service didn't answer: a new sign-in needs it too.
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
@@ -447,8 +466,8 @@ async function handleAuthenticate(args) {
     // is never completed. Once completed, the new one replaces both (#430).
     await dropPendingCode();
   } else if (!savedPrefix) {
-    // Supplying a client ID asks for a sign-in with it. Whether the session
-    // was made with that ID isn't recorded, so don't guess.
+    // Supplying a client ID asks for a sign-in with it, whatever the current
+    // session was issued to.
     const response = await alreadySignedIn();
     if (response) return response;
   }
@@ -735,6 +754,7 @@ async function handleDeviceCodeComplete() {
       granted_scopes: grantedScopes,
       token_type: tokenResponse.token_type,
       auth_method: 'device-code',
+      client_id: clientId,
       sign_in_id: signInId(pending),
     };
     // First: the code has been used, so these are the only tokens it gives.
@@ -860,11 +880,14 @@ async function handleCheckAuthStatus() {
     `[CHECK-AUTH-STATUS] Authenticated, token expires in ~${expiresIn} min`
   );
 
+  const note = tokenStorage.isClientIdChanged()
+    ? `\n\n${CLIENT_ID_CHANGED_NOTE}`
+    : '';
   return {
     content: [
       {
         type: 'text',
-        text: `Authenticated and ready (token expires in ~${expiresIn} minutes)`,
+        text: `Authenticated and ready (token expires in ~${expiresIn} minutes)${note}`,
       },
     ],
   };

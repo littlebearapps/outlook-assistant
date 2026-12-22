@@ -802,6 +802,7 @@ describe('handleAbout — F-1/F-2/F-48', () => {
 
     test('reports which configured .Shared scopes were actually granted', async () => {
       auth.tokenStorage = {
+        isClientIdChanged: () => false,
         getTokens: jest.fn().mockResolvedValue({
           access_token: 'never-shown',
           refresh_token: 'never-shown-either',
@@ -826,6 +827,7 @@ describe('handleAbout — F-1/F-2/F-48', () => {
       config.SHARED_MAILBOX_MODE = 'off';
       config.SHARED_SCOPES = [];
       auth.tokenStorage = {
+        isClientIdChanged: () => false,
         getTokens: jest.fn().mockResolvedValue({ scope: 'User.Read' }),
       };
 
@@ -836,7 +838,10 @@ describe('handleAbout — F-1/F-2/F-48', () => {
     });
 
     test('reports not signed in when no token is stored', async () => {
-      auth.tokenStorage = { getTokens: jest.fn().mockResolvedValue(null) };
+      auth.tokenStorage = {
+        isClientIdChanged: () => false,
+        getTokens: jest.fn().mockResolvedValue(null),
+      };
 
       const text = (await handleAbout()).content[0].text;
 
@@ -853,6 +858,7 @@ describe('handleAbout — F-1/F-2/F-48', () => {
           'Mail.Send.Shared',
         ];
         auth.tokenStorage = {
+          isClientIdChanged: () => false,
           getTokens: jest.fn().mockResolvedValue({
             scope: 'Mail.Read.Shared Mail.ReadWrite.Shared Mail.Send.Shared',
           }),

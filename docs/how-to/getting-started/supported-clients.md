@@ -19,7 +19,7 @@ Test results for each client and model are in the [cross-client verification mat
 | Client | How to install | Skill | Safety hook | Confirmation level | Known limits |
 |--------|----------------|-------|-------------|--------------------|--------------|
 | **Claude Code** | Plugin | Loads | Asks with the reason; adds the untrusted-content note | **Confirmation level** plugin setting | Bypass permissions mode may auto-approve the hook's prompts; `-p` turns a prompt into a denial |
-| **GitHub Copilot CLI** | Plugin | Loads automatically | Asks with the reason; adds the note | `OUTLOOK_CONFIRM_LEVEL` environment variable | A hook that times out lets the call through; `-p` and the cloud agent turn a prompt into a denial |
+| **GitHub Copilot CLI** | Plugin | Loads automatically | Asks with the reason; adds the note | `OUTLOOK_CONFIRM_LEVEL` environment variable | The hook may not run in a folder you haven't trusted; a hook that times out lets the call through; `-p` and the cloud agent turn a prompt into a denial |
 | **VS Code + GitHub Copilot** (Local agent) | Plugin (not checked), or manual `.vscode/mcp.json` | Not checked by hand | Reads the same hook file; not checked by hand | `OUTLOOK_CONFIRM_LEVEL`, only if set in VS Code's environment | A hook that times out lets the call through |
 | **Cursor** | Plugin (v3.14.0 or later), or manual `.cursor/mcp.json` | Loads | Runs, but Cursor's prompt doesn't show the reason; adds the note | `OUTLOOK_CONFIRM_LEVEL` environment variable | An `Mcp(...)` allow rule, or `--force` / Run Everything mode, skips the prompt; desktop app not checked |
 | **Codex CLI, Gemini CLI, Claude Desktop, Windsurf, other MCP clients** | Manual MCP config | Copy the skill folder if the client supports Agent Skills | None | Not applicable | Server-side checks, annotations and instructions only |
@@ -74,11 +74,12 @@ copilot plugin marketplace add littlebearapps/outlook-assistant
 copilot plugin install outlook-assistant@littlebearapps
 ```
 
-Copilot CLI (verified with 1.0.91) loads the plugin's `plugin.json` and `mcp.json`, and runs the hook from `com.github.copilot/hooks/hooks.json`. Tools appear as `outlook-<tool>`, for example `outlook-send-email`.
+Copilot CLI (verified with 1.0.91 and 1.0.129) loads the plugin's `plugin.json` and `mcp.json`, and runs the hook from `com.github.copilot/hooks/hooks.json`. Tools appear as `outlook-<tool>`, for example `outlook-send-email`.
 
 - **The skill** loads automatically.
 - **The hook** asks before the same calls as in Claude Code, with the same reason, and adds the untrusted-content note after tools that return other people's content.
 - **Settings:** Copilot has no plugin settings. Set the confirmation level with `OUTLOOK_CONFIRM_LEVEL` in the shell you start Copilot from, for example `export OUTLOOK_CONFIRM_LEVEL=all-writes`. The plugin's server config sets only the send limit (10), so give your client ID at sign-in (see [Clients That Can't Set Environment Variables](connect-outlook-to-claude.md#clients-that-cant-set-environment-variables)). For read-only mode or the allowlist, use a manual MCP configuration with them in its `env` block.
+- **Trust the folder first:** in Copilot CLI 1.0.129 the hook didn't run in a folder that wasn't trusted, so a send and a delete went ahead without asking and without a warning (tested with `copilot -p --plugin-dir`). Use a trusted folder, or `--trust-folder` with `-p`. The server's own limits, allowlist and read-only mode don't depend on the hook.
 - **Timeouts:** Copilot lets a call through if a hook times out. The hook allows 30 seconds, far longer than it needs.
 - **Headless (`copilot -p`):** a prompt becomes a denial, reported as "Denied by preToolUse hook (unable to ask user …)".
 - **Copilot cloud agent:** treats a prompt as a denial.

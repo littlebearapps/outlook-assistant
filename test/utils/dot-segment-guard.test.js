@@ -22,11 +22,16 @@ const {
   callGraphAPIBatch,
 } = require('../../utils/graph-api');
 const { idSegment } = require('../../utils/graph-path');
+const { graphFailureError } = require('../../utils/graph-failure');
 const handleReadEmail = require('../../email/read');
 const handleMarkAsRead = require('../../email/mark-as-read');
 const handleDraft = require('../../email/draft');
 const handleListEmailsDelta = require('../../email/delta');
+const { TOOLS } = require('../../tools');
 const { handleGetMimeContent } = require('../../email/mime');
+
+const handleManageRules = (args) =>
+  TOOLS.find((tool) => tool.name === 'manage-rules').handler(args);
 
 const originalTestMode = config.USE_TEST_MODE;
 
@@ -160,6 +165,7 @@ describe('callGraphAPI never issues a request for dot-segment paths', () => {
     "https://graph.microsoft.com/v1.0/me/mailFolders('AAMk..x%3D')/messages/delta?$skiptoken=a/../b",
     "https://graph.microsoft.com/v1.0/users/first.last@contoso.com/messages?$filter=subject%20eq%20'../..'",
     'https://graph.microsoft.com/v1.0/me/messages?$skip=10',
+    "https://graph.microsoft.com/v1.0/me/mailFolders('AAMk%2Fx')/messages?$skip=10",
   ])('full continuation link: %s goes out unchanged', async (link) => {
     await callGraphAPI('tok', 'GET', link);
     expect(https.request.mock.calls[0][0]).toBe(link);
@@ -169,7 +175,7 @@ describe('callGraphAPI never issues a request for dot-segment paths', () => {
     const printable = Array.from({ length: 95 }, (_, i) =>
       String.fromCharCode(32 + i)
     )
-      .filter((c) => c !== '/')
+      .filter((c) => !'/\\'.includes(c))
       .join('');
     for (const id of [printable, 'é日本', "o'brien", 'a?b=c#d']) {
       https.request.mockClear();
@@ -191,36 +197,24 @@ describe('callGraphAPI never issues a request for dot-segment paths', () => {
   });
 });
 
-describe('an ID put into a path with idSegment is one segment', () => {
+describe('an ID put into a path with idSegment', () => {
   const requestLine = () => {
     const url = https.request.mock.calls[0][0];
     return url.replace('https://graph.microsoft.com/v1.0/', '');
   };
-  const printable = String.fromCharCode(
-    ...Array.from({ length: 95 }, (_, i) => 32 + i)
-  );
-  const ODD = [
-    'x/y',
-    'x/attachments/y',
-    '/x',
-    'x/',
-    'x//y',
-    '%',
-    '%2F',
-    '%25',
-    '%252F',
-    '%25%2F/%',
-    '%2f',
-    'a%zz/b',
-    '2F',
-    'é/日本',
-    printable,
-  ];
+  const printable = Array.from({ length: 95 }, (_, i) =>
+    String.fromCharCode(32 + i)
+  )
+    .filter((c) => !'/\\'.includes(c))
+    .join('');
 
-  test.each(ODD)('%j is encoded exactly once', async (id) => {
-    await callGraphAPI('tok', 'PATCH', `me/messages/${idSegment(id)}/move`, {});
-    expect(requestLine()).toBe(`me/messages/${encodeURIComponent(id)}/move`);
-  });
+  test.each(['%', '%25', '%41', 'a%zz', '2F', '%2', 'é日本', printable])(
+    '%j is encoded exactly once',
+    async (id) => {
+      await callGraphAPI('tok', 'POST', `me/messages/${idSegment(id)}/move`);
+      expect(requestLine()).toBe(`me/messages/${encodeURIComponent(id)}/move`);
+    }
+  );
 
   test.each(['AAMkAGI2_-THVS+AAA=', 'inbox', '0e1f-22', "o'brien", 'a.b..c'])(
     'the ordinary ID %j is left alone',
@@ -237,32 +231,83 @@ describe('an ID put into a path with idSegment is one segment', () => {
     ).rejects.toThrow(/Invalid resource path/);
     expect(https.request).not.toHaveBeenCalled();
   });
+});
 
-  test.each([
+describe('an ID with a slash or backslash is never sent', () => {
+  const SLASHES = [
     'x/y',
+    'x/attachments/y',
+    '/x',
     'x/',
-    'x%2Fy',
-    'x%252fy',
+    'x//y',
+    '/',
     'x\\y',
+    'x%2Fy',
+    'x%2fy',
     'x%5Cy',
+    'x%252fy',
+    'x%25252Fy',
     'x%%32Fy',
     'x%2%46y',
     'x%%35Cy',
-  ])('nothing is deleted by the ID %j', async (id) => {
-    const refusal = /^Invalid resource path: .*slash or backslash/;
+  ];
+  const METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
+  const refusal = /^Invalid resource path: .*slash or backslash/;
+
+  test.each(SLASHES)('%j', async (id) => {
+    const path = `me/messages/${idSegment(id)}`;
+    for (const method of METHODS) {
+      await expect(callGraphAPI('tok', method, path, {})).rejects.toThrow(
+        refusal
+      );
+      const url = `/me/messages/${encodeURIComponent(id)}?$select=id`;
+      await expect(
+        callGraphAPIBatch('tok', [{ id: '1', method, url }])
+      ).rejects.toThrow(refusal);
+    }
     await expect(
-      callGraphAPI('tok', 'DELETE', `me/events/${idSegment(id)}`)
+      callGraphAPIPaginated('tok', 'GET', `${path}/attachments`)
     ).rejects.toThrow(refusal);
-    await expect(
-      callGraphAPIBatch('tok', [
-        {
-          id: '1',
-          method: 'DELETE',
-          url: `/me/events/${encodeURIComponent(id)}`,
-        },
-      ])
-    ).rejects.toThrow(refusal);
+    await expect(callGraphAPIRaw('tok', id)).rejects.toThrow(refusal);
     expect(https.request).not.toHaveBeenCalled();
+  });
+
+  test('the refusal says what to do, whatever step the tool has', async () => {
+    const error = await callGraphAPI(
+      'tok',
+      'GET',
+      `me/messages/${idSegment('x/y')}`
+    ).catch((e) => e);
+    const result = graphFailureError(error, 'Failed to read', {
+      byStatus: { 400: 'GENERIC' },
+      nextStep: 'GENERIC',
+    });
+    expect(textOf(result)).toMatch(
+      /Failed to read: Invalid resource path: .*\n+Next step: .*in Outlook/s
+    );
+    expect(textOf(result)).not.toContain('GENERIC');
+  });
+});
+
+describe('an inbox rule whose listed ID has a slash', () => {
+  const requests = () =>
+    https.request.mock.calls.map(([url, { method }]) => {
+      return `${method} ${new URL(url).pathname}`;
+    });
+
+  test.each([
+    ['delete', { ruleId: 'AQAA/x=' }],
+    ['delete', { ruleName: 'Filing' }],
+    ['update', { ruleName: 'Filing', isEnabled: false }],
+    ['reorder', { ruleName: 'Filing', sequence: 2 }],
+  ])('%s %j is refused with a way forward', async (action, args) => {
+    mockOk({
+      value: [{ id: 'AQAA/x=', displayName: 'Filing', sequence: 1 }],
+    });
+    const result = await handleManageRules({ action, ...args });
+    expect(requests()).toEqual(['GET /v1.0/me/mailFolders/inbox/messageRules']);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/slash or backslash.*make the change in O/s);
   });
 });
 
@@ -277,10 +322,10 @@ describe('callGraphAPIRaw / callGraphAPIBatch', () => {
     }
   );
 
-  test('raw MIME keeps a slash inside the id', async () => {
-    await callGraphAPIRaw('tok', 'AA/B?c', 'users/a@x.com');
+  test('raw MIME encodes the id and the mailbox once', async () => {
+    await callGraphAPIRaw('tok', 'AA%B?c', 'users/a@x.com');
     expect(https.request.mock.calls[0][0]).toBe(
-      'https://graph.microsoft.com/v1.0/users/a%40x.com/messages/AA%2FB%3Fc/$value'
+      'https://graph.microsoft.com/v1.0/users/a%40x.com/messages/AA%25B%3Fc/$value'
     );
   });
 
@@ -335,14 +380,14 @@ describe('callGraphAPIRaw / callGraphAPIBatch', () => {
       {
         id: '3',
         method: 'PATCH',
-        url: `/me/messages/${encodeURIComponent('A/B%')}`,
+        url: `/me/messages/${encodeURIComponent('A+B%')}`,
         body: {},
       },
     ]);
     expect(body.requests.map((r) => r.url)).toEqual([
       "/me/messages?$filter=subject eq '../..'&$select=id",
       '/me/messages/AAMk%3D?$select=id',
-      '/me/messages/A%2FB%25',
+      '/me/messages/A%2BB%25',
     ]);
   });
 });

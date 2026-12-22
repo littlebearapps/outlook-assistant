@@ -38,10 +38,11 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
 ### Security
 
 - **IDs are checked exactly as they are sent.** An ID given to a tool can no
-  longer point a request at a different Microsoft Graph resource: every ID
-  goes out as one part of the address, and the finished address is compared
-  with the intended one before it is sent. A delete refuses an ID that
-  contains a slash or backslash.
+  longer point a request at a different Microsoft Graph resource: an ID with
+  a slash or backslash in it, plain or encoded, is refused for reads and
+  writes alike, and the finished address is compared with the intended one
+  before it is sent. Folder paths such as `Projects/Archive` still work
+  wherever a folder name is accepted.
 - **HTML conversation exports can't run or load an email's content**
   (#453). Scripts don't run, remote images and trackers aren't loaded, and
   subjects and sender names are escaped. Links are still live, so treat them

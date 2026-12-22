@@ -432,7 +432,8 @@ function failureParts(
   if (refusal) {
     return {
       message: `${what}: ${refusal}`,
-      nextStep: byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
+      nextStep:
+        error.nextStep || byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
     };
   }
 

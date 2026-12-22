@@ -149,12 +149,12 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 
 ### Input and File Hardening
 
-- Every ID is sent as exactly one segment of the request path: a `/` in it is
-  percent-encoded, and `.` or `..` segments (literal or encoded, anywhere in
-  the ID) are refused. The final URL is parsed and compared with the intended
-  path before it is sent, so an ID can't redirect a request to a different
-  Graph resource. A delete refuses an ID with a slash or backslash in it,
-  encoded or not.
+- An ID with a slash or backslash in it, or a `.` or `..` path segment, plain
+  or percent-encoded at any depth, is refused and never sent, for reads and
+  writes alike. (Encoding a slash wouldn't be enough: Microsoft Graph reads
+  `%2F` as a path separator.) The final URL is parsed and compared with the
+  intended path before it is sent, so an ID can't redirect a request to a
+  different Graph resource.
 - Continuation links (`deltaToken`, `nextLink`) must be `https` URLs on
   `graph.microsoft.com`; the access token is never sent anywhere else.
 - Attachment downloads and exports (including conversation exports) write

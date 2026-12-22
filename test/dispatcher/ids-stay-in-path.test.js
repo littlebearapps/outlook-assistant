@@ -105,23 +105,27 @@ const CLIMBS = [
  * Odd values that climb nowhere: each is one ID, so it may only appear as one
  * encoded segment, in the place an ordinary ID has.
  */
-const ONE_SEGMENT = [
-  'x?y=z',
-  'x#y',
-  'a b',
-  '%41',
+const ONE_SEGMENT = ['x?y=z', 'x#y', 'a b', '%41', 'x%25y'];
+
+/**
+ * Slashes and backslashes, plain and in every kind of encoding. Graph reads
+ * an encoded one as the start of another segment, so none may be sent.
+ */
+const SLASHES = [
   'x/y',
   'x/attachments/y',
   '/x',
   'x/',
   'x//y',
+  'x\\y',
   'x%2Fy',
+  'x%2fy',
+  'x%5Cy',
   'x%252Fy',
-  'x%25y',
+  'x%25255cy',
+  'x%%32Fy',
+  'x%2%46y',
 ];
-
-/** Any slash or backslash in a sent path that stands inside a segment. */
-const ENCODED_SLASH = /%(?:25)*(?:2f|5c)/i;
 
 function sampleValue(name, schema) {
   if (schema.enum) return schema.enum[0];
@@ -210,9 +214,13 @@ function textArguments(tool) {
     .filter(Boolean);
 }
 
+/** The answer to the last call. */
+let answer;
+const textOf = (result) => result.content.map((c) => c.text).join('\n');
+
 async function requestsFor(tool, args) {
   sent = [];
-  await call({
+  answer = await call({
     method: 'tools/call',
     params: { name: tool.name, arguments: args },
     id: 1,
@@ -271,6 +279,8 @@ afterEach(() => {
 
 /** Tool/action/argument combinations whose value lands in a request path. */
 const landsInPath = new Set();
+/** Requests a call made for its other arguments before refusing a slash. */
+const sentBeforeRefusal = new Set();
 
 test.each(CASES)(
   '%s cannot leave its path',
@@ -308,13 +318,29 @@ test.each(CASES)(
             const asOrdinary = request.path.split(encoded).join(MARK);
             if (
               !known.has(shape(request, asOrdinary)) ||
-              request.host !== HOST ||
-              // A delete can't be undone, so it never carries a slash that
-              // Graph might read as the start of another segment.
-              (request.method === 'DELETE' && ENCODED_SLASH.test(request.path))
+              request.host !== HOST
             ) {
               strays.push([value, shape(request)]);
             }
+          }
+        }
+        const inPath = ordinary.filter((r) => r.path.includes(MARK));
+        for (const value of SLASHES) {
+          for (const request of await send(value)) {
+            // A name or path of a folder may hold a slash, and looking it up
+            // needs requests; the value itself is in none of them.
+            if (!known.has(shape(request)) || request.host !== HOST) {
+              strays.push([value, shape(request)]);
+            }
+            if (inPath.length > 0) {
+              sentBeforeRefusal.add(`${label}: ${shape(request)}`);
+            }
+          }
+          if (inPath.length > 0 && !/slash|"\/"/.test(textOf(answer))) {
+            strays.push([value, 'no refusal', textOf(answer)]);
+          }
+          if (inPath.length > 0 && !/Next step/.test(textOf(answer))) {
+            strays.push([value, 'no next step', textOf(answer)]);
           }
         }
         expect({ mode, strays }).toEqual({ mode, strays: [] });
@@ -322,6 +348,13 @@ test.each(CASES)(
     }
   }
 );
+
+test('a slash in an ID stops the call before anything is sent for it', () => {
+  expect([...sentBeforeRefusal].sort()).toEqual([
+    // Reads the target folder first: other messages in the list may be fine
+    'folders action=move emailIds: GET /v1.0/me/mailFolders/OTHERVALUE',
+  ]);
+});
 
 test('the sweep covers the arguments that reach a path', () => {
   expect([...landsInPath].sort()).toMatchInlineSnapshot(`

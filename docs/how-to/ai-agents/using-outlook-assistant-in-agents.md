@@ -132,6 +132,7 @@ Common error patterns:
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
+| `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |
 
 ## Common Agent Workflows
 

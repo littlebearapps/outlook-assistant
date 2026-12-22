@@ -102,7 +102,8 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   finds nothing, or for part of an address, up to 2,000 contacts are checked
   one by one (it was 100). The result says if that stopped early or if more
   match than `count`. Sign-in and server errors are no longer shown as
-  "Found: 0".
+  "Found: 0". At the highest `count`, contact searches and lists no longer
+  suggest raising it.
 - **A delta continuation token in use keeps its label** (#439) when many
   other syncs run.
 - **The plugin's safety hook asks when it can't read a call** (#454)
@@ -113,7 +114,8 @@ keep HTML exports, set `USE_TEST_MODE`, or schedule automatic replies.
   logs one line without personal data if it crashes (#457). A client that
   disconnects during a call is no longer logged as a crash.
 - **Batch exports write a repeated ID once** (#458), list files in the order
-  requested and report sizes in bytes.
+  requested and report sizes in bytes. The note about renamed files
+  appears only when a file was renamed.
 - **Startup warnings name settings that do nothing** (#458): a recipient
   allowlist that restricts nothing, and an unusable
   `OUTLOOK_SEARCH_SCAN_LIMIT`.

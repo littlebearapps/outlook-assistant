@@ -36,14 +36,13 @@ function attachmentFailedError(error, args, what) {
 }
 const { log } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
-
-const MAX_FILENAME_LENGTH = 200;
+const { fitFileName } = require('../utils/file-name');
 
 /**
  * Reduce a sender-controlled attachment name to a safe basename.
  * Strips any directory part (either separator), control and reserved
- * characters, and leading dots, then caps the length while keeping the
- * extension. Falls back to "attachment" when nothing usable remains.
+ * characters, and leading dots, then caps the length in bytes (#449) while
+ * keeping the extension. Falls back to "attachment" when nothing usable remains.
  * @param {string} name - Attachment name from Graph metadata
  * @returns {string} - Filename safe to join onto an output directory
  */
@@ -58,10 +57,8 @@ function safeAttachmentFilename(name) {
     .replace(/^\.+/, '');
 
   if (!base) return 'attachment';
-  if (base.length <= MAX_FILENAME_LENGTH) return base;
-
-  const ext = path.extname(base).slice(0, 20);
-  return base.slice(0, MAX_FILENAME_LENGTH - ext.length) + ext;
+  const ext = path.extname(base);
+  return fitFileName(base.slice(0, base.length - ext.length), ext);
 }
 
 /**

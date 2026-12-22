@@ -33,6 +33,7 @@ const {
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
+const { clipText } = require('../utils/file-name');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -1068,15 +1069,13 @@ function splitExtension(name) {
  * Sanitize filename for filesystem
  */
 function sanitizeFilename(name) {
-  return (
-    name
-      // eslint-disable-next-line no-control-regex
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') // Replace illegal chars including control chars
-      .replace(/\s+/g, '_') // Replace spaces
-      .replace(/_+/g, '_') // Collapse multiple underscores
-      .substring(0, 50) // Limit length
-      .replace(/^[._]+|[._]+$/g, '')
-  ); // Remove leading/trailing dots/underscores
+  const cleaned = name
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') // Replace illegal chars including control chars
+    .replace(/\s+/g, '_') // Replace spaces
+    .replace(/_+/g, '_'); // Collapse multiple underscores
+  // Limit length, then remove leading/trailing dots/underscores
+  return clipText(cleaned, { units: 50 }).replace(/^[._]+|[._]+$/g, '');
 }
 
 module.exports = {

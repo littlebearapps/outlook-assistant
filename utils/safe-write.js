@@ -28,6 +28,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { ownError } = require('./graph-failure');
+const { fitFileName } = require('./file-name');
 
 /** Our own write refusals are shown to the caller as they are (#408). */
 const CLEAR_DIR_NEXT_STEP =
@@ -318,6 +319,8 @@ function pathEntryExists(candidate) {
 /**
  * Build `<base>[-N][.ext]` inside `root`, refusing anything that would land
  * outside it. Names are built from sanitised parts, but confine defensively.
+ * Every server-chosen name comes through here, so a long one is shortened
+ * here, with its prefix and suffix counted (#449).
  * @param {string} root - Resolved target directory
  * @param {string} base - Name without extension
  * @param {string} ext - Extension with its leading dot, or ''
@@ -325,7 +328,7 @@ function pathEntryExists(candidate) {
  * @returns {string}
  */
 function candidatePath(root, base, ext, suffix) {
-  const name = suffix === 0 ? `${base}${ext}` : `${base}-${suffix}${ext}`;
+  const name = fitFileName(base, ext, suffix === 0 ? '' : `-${suffix}`);
   const candidate = path.join(root, name);
   if (path.dirname(candidate) !== root) {
     throw ownError('Refusing to write file outside outputDir.', {
@@ -502,7 +505,10 @@ function writeExplicitFile(
 
   const temp = path.join(
     dir,
-    `.${path.basename(filePath)}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    fitFileName(
+      `.${path.basename(filePath)}`,
+      `.${crypto.randomBytes(6).toString('hex')}.tmp`
+    )
   );
   try {
     // The replacement keeps the mode the file had.

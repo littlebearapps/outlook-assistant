@@ -23,6 +23,7 @@ const {
   confineOutputPath,
   OutputPathError,
 } = require('../utils/safe-write');
+const { clipText } = require('../utils/file-name');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
 const {
@@ -64,11 +65,8 @@ function formatDateForFilename(isoDate) {
  */
 function sanitizeForFilename(str, maxLength = 50) {
   if (!str) return 'untitled';
-  return str
-    .replace(/[<>:"/\\|?*]/g, '')
-    .replace(/\s+/g, '-')
-    .substring(0, maxLength)
-    .trim();
+  const cleaned = str.replace(/[<>:"/\\|?*]/g, '').replace(/\s+/g, '-');
+  return clipText(cleaned, { units: maxLength }).trim();
 }
 
 /**

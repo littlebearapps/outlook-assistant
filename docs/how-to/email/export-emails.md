@@ -215,7 +215,7 @@ Two guarantees now hold:
 
 Attachment files are named `<message tag>_<attachment name>` and are never overwritten either.
 
-- **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0).
+- **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0). A long name is shortened to 240 bytes, keeping its extension.
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.
 - **Exported files are private.** New files are created readable and writable only by you (mode `0600`), and folders the export creates are `0700`, whatever your umask. Folders that already existed keep their permissions.
 

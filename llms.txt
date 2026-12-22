@@ -73,7 +73,7 @@ Built by [Little Bear Apps](https://littlebearapps.com).
 - **Calendar (3 tools)**: `list-events` (next 7 days by default, each occurrence of a recurring event listed; `startAfter`, `startBefore`, `subject` filters), `create-event` (`dryRun`; retry-safe `transactionId`), `manage-event` (update, decline, cancel, delete; `dryRun` on all; a whole recurring series needs `scope: "series"`)
 - **Contacts (2 tools)**: `manage-contact` — list, list-folders, search, get, create, update, delete (`list` takes a contact folder ID or `folderName`); `search-people`
 - **Folders (1 tool)**: `folders` — list, create, move, stats, delete; folders addressable by nested path (`Parent/Child`) or ID
-- **Rules (1 tool)**: `manage-rules` — list, create, update, reorder, delete (12 conditions including `hasAttachments`, 9 actions, `except*` exceptions)
+- **Rules (1 tool)**: `manage-rules` — list, create, update, reorder, delete (14 conditions including `hasAttachments`, 9 actions, `except*` exceptions)
 - **Categories (3 tools)**: `manage-category`, `apply-category`, `manage-focused-inbox`
 - **Settings (1 tool)**: `mailbox-settings` — get, set auto-replies (`dryRun`; schedules shown as UTC plus a labelled local time), set working hours
 - **Advanced (2 tools)**: `access-shared-mailbox` (messages, `listFolders`, `folderId`, nested folder paths), `find-meeting-rooms` (Microsoft 365 only; falls back to the beta `findRooms` call without `Place.Read.All`)

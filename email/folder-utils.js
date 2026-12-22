@@ -15,12 +15,6 @@ const {
 const { log } = require('../utils/logger');
 
 /**
- * Cache of folder information to reduce API calls
- * Format: { userId: { folderName: { id, path } } }
- */
-const _folderCache = {};
-
-/**
  * Well-known folder names and their endpoints.
  * Includes Graph API well-known names (sentitems, deleteditems, junkemail),
  * common display names (Sent Items, Deleted Items, Junk Email), and

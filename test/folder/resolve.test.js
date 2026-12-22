@@ -52,6 +52,28 @@ describe('resolveFolder — well-known aliases', () => {
   });
 });
 
+// Every object inherits `constructor`, so a plain lookup took a folder of that
+// name for a system folder and asked Graph for its function's source text.
+describe('resolveFolder — names every object inherits', () => {
+  it.each(['constructor', 'Constructor', '__proto__'])(
+    '%s is looked up as an ordinary folder',
+    async (name) => {
+      callGraphAPI.mockImplementation((_t, _m, path) =>
+        Promise.resolve({
+          value: path.endsWith('/childFolders')
+            ? [folder('child-id', 'Child')]
+            : [folder('own-id', name, { childFolderCount: 1 })],
+        })
+      );
+      expect((await resolveFolder(TOKEN, { name })).id).toBe('own-id');
+      expect(callGraphAPI.mock.calls[0][2]).toBe('me/mailFolders');
+      expect((await resolveFolder(TOKEN, { name: `${name}/Child` })).id).toBe(
+        'child-id'
+      );
+    }
+  );
+});
+
 describe('resolveFolder — explicit ID', () => {
   it('fetches the folder by ID without guessing from a name', async () => {
     callGraphAPI.mockResolvedValueOnce(

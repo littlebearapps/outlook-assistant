@@ -13,12 +13,7 @@ const {
   retryNextStep,
 } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
-
-/**
- * Cache of folder information to reduce API calls
- * Format: { userId: { folderName: { id, path } } }
- */
-const _folderCache = {};
+const { idSegment } = require('../utils/graph-path');
 
 /**
  * Well-known folder names and their endpoints.
@@ -90,7 +85,7 @@ async function resolveFolderPath(
 
   // Check if it's a well-known folder (case-insensitive)
   const lowerFolderName = folderName.toLowerCase();
-  if (WELL_KNOWN_FOLDERS[lowerFolderName]) {
+  if (Object.hasOwn(WELL_KNOWN_FOLDERS, lowerFolderName)) {
     log.debug(`Using well-known folder path for "${folderName}"`);
     return scope(WELL_KNOWN_FOLDERS[lowerFolderName], prefix);
   }
@@ -98,7 +93,7 @@ async function resolveFolderPath(
   // A raw folder ID is used as-is, as conversations/export did before name
   // resolution was added (resolving it as a display name would fail).
   if (looksLikeFolderId(folderName)) {
-    return `${prefix}/mailFolders/${folderName.trim()}/messages`;
+    return `${prefix}/mailFolders/${idSegment(folderName.trim())}/messages`;
   }
 
   try {
@@ -110,7 +105,7 @@ async function resolveFolderPath(
       mailbox,
       params: { path: param },
     });
-    const path = `${prefix}/mailFolders/${resolved.id}/messages`;
+    const path = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages`;
     log.debug(`Resolved folder "${folderName}" to path: ${path}`);
     return path;
   } catch (error) {

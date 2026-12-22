@@ -201,6 +201,35 @@ describe('action=create with checkRecipients (#272)', () => {
       Object.keys(createCall[3]).filter((key) => key.startsWith('_'))
     ).toEqual([]);
   });
+
+  it('reports a recipient Graph could not check and still saves the draft (#432)', async () => {
+    callGraphAPI.mockImplementation((_token, _method, path) =>
+      Promise.resolve(
+        path === 'me/getMailTips'
+          ? {
+              value: [
+                {
+                  emailAddress: { address: 'user@example.com' },
+                  error: { code: 'ErrorMailTipsFailed' },
+                },
+              ],
+            }
+          : mockDraftResponse
+      )
+    );
+
+    const result = await handleDraft({
+      action: 'create',
+      to: 'user@example.com',
+      checkRecipients: true,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('Not checked');
+    expect(result._meta.mailTips.issues).toEqual([
+      { address: 'user@example.com', type: 'notChecked' },
+    ]);
+  });
 });
 
 // ──────────────────────────────────────────────────

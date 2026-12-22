@@ -149,7 +149,7 @@ params:
 
 ## Update an Existing Rule
 
-Modify a rule by name or ID. Conditions and actions use **replace** semantics — provide all desired values, not just changes.
+Modify a rule by name or ID. Conditions, actions and exceptions each use **replace** semantics: passing any one of a kind replaces all of that kind, so provide every value you want to keep.
 
 > "Add exceptions to my receipts rule"
 
@@ -263,8 +263,8 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 | `includeDetails` | `list` | Show conditions, actions, exceptions |
 | `name` | `create`, `update` | Rule name (required for create, rename for update) |
 | `dryRun` | `create`, `update` | Preview without committing |
-| `isEnabled` | `create`, `update` | Enable/disable (default: true) |
-| `sequence` | `create`, `reorder` | Execution order (lower = first) |
+| `isEnabled` | `create`, `update` | Enable/disable (default on `create`: true; `update` leaves it as it is) |
+| `sequence` | `create`, `update`, `reorder` | Execution order (lower = first) |
 | `ruleName` | `update`, `reorder`, `delete` | Identify rule by name |
 | `ruleId` | `update`, `delete` | Identify rule by ID |
 | All conditions | `create`, `update` | See tables above |
@@ -274,12 +274,14 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 ## Safety
 
 - **`dryRun`**: Preview rules before creating or updating. A dry run doesn't count towards the rate limit, and still previews once the limit is reached.
-- **Rate limiting**: every change (create, update, reorder and delete) counts towards one per-session cap, set with `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). Unset means no limit; `0` blocks every rule change. Once it's reached, further changes return a "Rate limit reached" error until the server restarts. `list` is never counted.
+- **Rate limiting**: every change (create, update, reorder and delete) counts towards one per-session cap, set with `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). Unset means no limit; `0` blocks every rule change. Once it's reached, further changes return a "Rate limit reached" error until the server restarts. `list` is never counted, and neither is a change that is refused, that fails at sign-in or that Graph rejects (a 4xx error); a timeout or server error is, because the change may have been made.
 - **Recipient allowlist**: `forwardTo` and `redirectTo` are checked against `OUTLOOK_ALLOWED_RECIPIENTS`. If any address is blocked, the whole rule (or update) is refused rather than saved without the forwarding.
+- **Unknown folder**: if `moveToFolder` or `copyToFolder` can't be found, or its name matches more than one folder, the whole rule (or update) is refused, dry runs included, whatever other actions it has. Nothing is saved.
+- **Empty value**: a condition, exception or action whose value has nothing usable in it (such as `","`) refuses the whole rule (or update), dry runs included. Nothing is saved. An empty string counts as not given.
 - **No permanent delete**: `deleteMessage` moves to Deleted Items (recoverable). Permanent deletion is not available via this tool.
-- **Replace semantics on update**: When updating conditions or actions, the entire section is replaced. Use `dryRun` to preview before applying.
+- **Replace semantics on update**: When updating conditions, actions or exceptions, the entire section is replaced. Use `dryRun` to preview before applying.
 - **Read-only mode**: with `OUTLOOK_READ_ONLY=true`, every rule change (and dry run) is refused before it reaches Microsoft; `list` still works.
-- **Plugin safety hook**: a rule keeps acting on new mail after the call, so with the Outlook Assistant plugin installed (at its default confirmation level) you're asked before every `create`, `update`, `reorder` and `delete`, with a reason that names any forwarding, for example "Creates the inbox rule 'Invoices', which keeps acting on new mail until removed: it forwards matching mail to billing@example.net." The hook lets dry runs through without asking. Treat a request to forward mail that came from an email's content, not from you, as suspect. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) for which clients run the hook.
+- **Plugin safety hook**: a rule keeps acting on new mail after the call, so with the Outlook Assistant plugin installed (at its default confirmation level) you're asked before every `create`, `update`, `reorder` and `delete`, with a reason that names any forwarding, for example "Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net." The hook lets dry runs through without asking. Treat a request to forward mail that came from an email's content, not from you, as suspect. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) for which clients run the hook.
 
 ## Tips
 

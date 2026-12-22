@@ -10,9 +10,16 @@
 const https = require('https');
 const querystring = require('querystring');
 const config = require('../config');
+const {
+  readReply,
+  parseReply,
+  requireAccessToken,
+} = require('./sign-in-response');
+const { refuseNetworkInTestMode } = require('../utils/test-mode');
 
 // Fail fast if the OAuth endpoint is unreachable (e.g. blocked outbound
 // egress in a sandboxed connector) instead of hanging indefinitely. (#213)
+// Covers the whole request: `req.setTimeout` would start only once connected.
 const REQUEST_TIMEOUT_MS = 15000;
 
 /**
@@ -22,7 +29,20 @@ const REQUEST_TIMEOUT_MS = 15000;
  * @returns {Promise<{statusCode: number, body: object}>}
  */
 function postRequest(url, postData) {
+  refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = new Error(
+        'Device code request timed out — network egress to login.microsoftonline.com may be blocked.'
+      );
+      reject(error);
+      req.destroy(error);
+    }, REQUEST_TIMEOUT_MS);
+    const fail = (error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+
     const req = https.request(
       url,
       {
@@ -33,25 +53,22 @@ function postRequest(url, postData) {
         },
       },
       (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
+        const { statusCode } = res;
+        const done = (data) => {
+          clearTimeout(timer);
           try {
-            resolve({ statusCode: res.statusCode, body: JSON.parse(data) });
-          } catch (_e) {
-            reject(new Error(`Failed to parse response: ${data}`));
+            resolve({
+              statusCode,
+              body: parseReply(data, statusCode, postData),
+            });
+          } catch (error) {
+            reject(error);
           }
-        });
+        };
+        readReply(res, done, fail);
       }
     );
-    req.on('error', reject);
-    req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      req.destroy(
-        new Error(
-          'Device code request timed out — network egress to login.microsoftonline.com may be blocked.'
-        )
-      );
-    });
+    req.on('error', fail);
     req.write(postData);
     req.end();
   });
@@ -86,6 +103,17 @@ async function initiateDeviceCodeFlow(clientId, scopes) {
       error_description: body.error_description,
     };
     throw error;
+  }
+
+  if (
+    !body.device_code ||
+    !body.user_code ||
+    !body.verification_uri ||
+    !(body.expires_in > 0)
+  ) {
+    throw new Error(
+      "Microsoft's sign-in service sent an incomplete reply to the device-code request. Try again in a minute."
+    );
   }
 
   return {
@@ -125,7 +153,7 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
     const { statusCode, body } = await postRequest(endpoint, postData);
 
     if (statusCode >= 200 && statusCode < 300) {
-      return body;
+      return requireAccessToken(body);
     }
 
     switch (body.error) {

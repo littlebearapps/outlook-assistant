@@ -3,6 +3,7 @@
  */
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
@@ -55,7 +56,7 @@ async function handleMarkAsRead(args) {
     const accessToken = await ensureAuthenticated();
 
     // Make API call to update email read status
-    const endpoint = `${prefix}/messages/${emailId}`;
+    const endpoint = `${prefix}/messages/${idSegment(emailId)}`;
     const updateData = {
       isRead: isRead,
     };

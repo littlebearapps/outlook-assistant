@@ -116,7 +116,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 - **delete**: whether attendees get a cancellation (only for a meeting you organised that has attendees and isn't already cancelled), or that nobody is emailed
 - **update**: for a meeting you organise, the attendees who would be emailed an update (with the external count); with `attendees`, who would be added (sent an invitation) and who removed (sent a cancellation). If you change only `attendees`, Graph emails just those people, not the rest (unless a removed address is a distribution list, when it emails everyone). Rooms and resources count as recipients too. It says plainly when nobody is emailed: the event has no attendees, you aren't the organiser (only your copy changes), or you changed only your own `categories`, `reminderMinutesBeforeStart` or `showAs`. The PATCH body that would be sent follows
 
-"External" means an address whose domain differs from your own signed-in address. The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise.
+"External" means an address whose domain differs from your own signed-in address. The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise. A cancel or decline preview says when the event is already cancelled. If the event no longer exists, or Microsoft Graph refuses to show it, the preview is an error, like the real call: take a current ID from `list-events`.
 
 ## Update vs Decline vs Cancel vs Delete
 

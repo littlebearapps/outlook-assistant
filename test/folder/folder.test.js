@@ -11,6 +11,8 @@ const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolder, listChildFolders } = require('../../folder/resolve');
 
+const { answerWellKnown } = require('../helpers/well-known-folders');
+
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 // The shared resolver is unit-tested in resolve.test.js; here we mock it so
@@ -707,7 +709,7 @@ describe('handleDeleteFolder', () => {
       wellKnownName: null,
       parentId: 'archive-id',
     });
-    callGraphAPI.mockResolvedValue({});
+    answerWellKnown(callGraphAPI, {});
 
     const result = await handleDeleteFolder({ folderName: 'Archive/Old' });
 
@@ -788,7 +790,7 @@ describe('handleDeleteFolder dryRun', () => {
   });
 
   it('names the folder and counts items and subfolders that would be lost', async () => {
-    callGraphAPI.mockResolvedValue(folder('old-id', 42, 2, 5));
+    answerWellKnown(callGraphAPI, folder('old-id', 42, 2, 5));
     const children = {
       'old-id': [folder('c1', 10, 1), folder('c2', 7)],
       c1: [folder('g1', 3)],
@@ -828,7 +830,7 @@ describe('handleDeleteFolder dryRun', () => {
   });
 
   it('says when the folder is empty', async () => {
-    callGraphAPI.mockResolvedValue(folder('old-id', 0, 0));
+    answerWellKnown(callGraphAPI, folder('old-id', 0, 0));
 
     const result = await handleDeleteFolder({
       folderId: 'old-id',
@@ -842,7 +844,7 @@ describe('handleDeleteFolder dryRun', () => {
   });
 
   it('reports "at least" when the subfolder walk hits its cap', async () => {
-    callGraphAPI.mockResolvedValue(folder('old-id', 1, 150));
+    answerWellKnown(callGraphAPI, folder('old-id', 1, 150));
     listChildFolders.mockImplementation((_token, parentId) =>
       Promise.resolve(
         parentId === 'old-id'
@@ -872,7 +874,7 @@ describe('handleDeleteFolder dryRun', () => {
   });
 
   it('without dryRun still deletes', async () => {
-    callGraphAPI.mockResolvedValue({});
+    answerWellKnown(callGraphAPI, {});
 
     await handleDeleteFolder({ folderName: 'Archive/Old' });
 

@@ -29,17 +29,20 @@ const {
 } = require('../utils/safety');
 const { getSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
+const { stateFileName } = require('../utils/test-mode');
 const {
   classifyFailure,
   failureLabel,
   isLongThrottle,
+  isOwnError,
   throttleWait,
 } = require('../utils/graph-failure');
 
 // Path for persisting device code state across MCP server restarts
 const DEVICE_CODE_STATE_PATH = path.join(
   process.env.HOME || process.env.USERPROFILE,
-  '.outlook-assistant-pending-auth.json'
+  stateFileName('pending-auth')
 );
 
 const SETUP_GUIDE_URL =
@@ -107,7 +110,7 @@ function applyClientIdArg(clientId) {
             text: [
               `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored.`,
               '',
-              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate\` again. Nothing was saved.`,
+              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`. Nothing was saved.`,
             ].join('\n'),
           },
         ],
@@ -245,6 +248,22 @@ function describeMailboxFailure(error) {
 }
 
 /**
+ * The signed-in mailbox, as "Name <address>". Asks Microsoft Graph, so it
+ * also shows that the session works.
+ * @returns {Promise<string>}
+ */
+async function readMailboxIdentity() {
+  const { ensureAuthenticated } = require('./index');
+  const { callGraphAPI } = require('../utils/graph-api');
+  const token = await ensureAuthenticated();
+  const me = await callGraphAPI(token, 'GET', 'me', null, {
+    $select: 'userPrincipalName,mail,displayName',
+  });
+  const upn = me.mail || me.userPrincipalName;
+  return me.displayName ? `${me.displayName} <${upn}>` : upn;
+}
+
+/**
  * Granted-scopes line for `auth about`.
  * @param {string[]|null|undefined} granted - undefined: token store unreadable
  * @returns {string}
@@ -302,14 +321,7 @@ async function handleAbout() {
     granted = undefined;
   }
   try {
-    const { ensureAuthenticated } = require('./index');
-    const { callGraphAPI } = require('../utils/graph-api');
-    const token = await ensureAuthenticated();
-    const me = await callGraphAPI(token, 'GET', 'me', null, {
-      $select: 'userPrincipalName,mail,displayName',
-    });
-    const upn = me.mail || me.userPrincipalName;
-    identity = me.displayName ? `${me.displayName} <${upn}>` : upn;
+    identity = await readMailboxIdentity();
   } catch (error) {
     identity = describeMailboxFailure(error);
   }
@@ -375,6 +387,25 @@ async function handleAbout() {
 }
 
 /**
+ * The answer to `authenticate` without `force` when a session already works,
+ * or null when a sign-in is needed: nobody is signed in, or Microsoft Graph
+ * rejects the token. Other Graph failures don't mean signed out.
+ * @returns {Promise<object|null>}
+ */
+async function alreadySignedIn() {
+  let who = '';
+  try {
+    who = ` as ${await readMailboxIdentity()}`;
+  } catch (error) {
+    // The sign-in service didn't answer: a new sign-in needs it too.
+    if (isOwnError(error)) throw error;
+    if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
+  }
+  const text = `Already signed in${who}, so no new sign-in was started. To switch accounts, use a changed client ID, pick up new permissions or replace a session that isn't working, call \`auth action=authenticate force=true\`.`;
+  return { content: [{ type: 'text', text }] };
+}
+
+/**
  * Authentication tool handler — supports browser redirect and device code flow.
  * @param {object} args - Tool arguments
  * @returns {object} - MCP response
@@ -409,6 +440,19 @@ async function handleAuthenticate(args) {
       return result.error;
     }
     savedPrefix = `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
+  }
+
+  if (args?.force) {
+    // Start over. The old session stays, in the token file and in memory (the
+    // only copy, if it couldn't be saved), so it still works if this sign-in
+    // is never completed. Once completed, the new one replaces both (#430).
+    pendingDeviceCode = null;
+    saveDeviceCodeState(null);
+  } else if (!savedPrefix) {
+    // Supplying a client ID asks for a sign-in with it. Whether the session
+    // was made with that ID isn't recorded, so don't guess.
+    const response = await alreadySignedIn();
+    if (response) return response;
   }
 
   const method = args?.method || config.AUTH_CONFIG.defaultAuthMethod;
@@ -451,15 +495,13 @@ let pendingDeviceCode = null;
 
 /**
  * Save device code state to disk so it survives MCP server restarts.
- * Uses mode 0o600 (owner-only) — same as token file.
+ * Owner-only (0600), like the token file.
  * @param {object|null} state - Device code state or null to delete
  */
 function saveDeviceCodeState(state) {
   try {
     if (state) {
-      fs.writeFileSync(DEVICE_CODE_STATE_PATH, JSON.stringify(state), {
-        mode: 0o600,
-      });
+      writePrivateFile(DEVICE_CODE_STATE_PATH, JSON.stringify(state));
     } else if (fs.existsSync(DEVICE_CODE_STATE_PATH)) {
       fs.unlinkSync(DEVICE_CODE_STATE_PATH);
     }
@@ -613,7 +655,7 @@ function buildDeviceCodeErrorResponse(error) {
     code === 'ETIMEDOUT' ||
     code === 'ECONNREFUSED' ||
     code === 'ECONNRESET' ||
-    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|Failed to parse response/i.test(
+    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|could not be read/i.test(
       msg
     )
   ) {
@@ -634,6 +676,12 @@ function buildDeviceCodeErrorResponse(error) {
     content: [{ type: 'text', text: lines.join('\n') }],
     isError: true,
   };
+}
+
+/** Make the session the tools share read the token file at its next use. */
+function forgetSharedSession() {
+  const { tokenStorage } = require('./index');
+  tokenStorage?.forgetCachedSession();
 }
 
 /**
@@ -657,7 +705,7 @@ async function handleDeviceCodeComplete() {
     pendingDeviceCode = null;
     saveDeviceCodeState(null);
     return toolError(
-      'Device code has expired. Please start a new authentication with action=authenticate.'
+      'Device code has expired. Please start a new authentication with action=authenticate (add force=true to replace a session that still works).'
     );
   }
 
@@ -718,6 +766,8 @@ async function handleDeviceCodeComplete() {
       auth_method: 'device-code',
     };
     await tokenStorage._saveTokensToFile();
+    // The next tool call uses the new session, not the one in memory (#424).
+    forgetSharedSession();
 
     log.debug('[AUTH] Device code flow completed successfully.');
 
@@ -782,7 +832,7 @@ async function handleDeviceCodeComplete() {
         [
           'Authentication failed: consent was not granted (AADSTS65001).',
           '',
-          `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate\` and approve every requested permission.`,
+          `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate force=true\` and approve every requested permission.`,
           'If your organisation will not consent to them, unset OUTLOOK_SHARED_MAILBOX and restart the server to sign in with the standard scopes.',
           'No scopes were changed — your configured capability is unchanged.',
         ].join('\n')
@@ -800,16 +850,9 @@ async function handleDeviceCodeComplete() {
 async function handleCheckAuthStatus() {
   log.debug('[CHECK-AUTH-STATUS] Starting authentication status check');
 
-  // Use TokenStorage for accurate status (includes refresh attempt)
-  const TokenStorage = require('./token-storage');
-  const tokenStorage = new TokenStorage({
-    clientId: config.AUTH_CONFIG.clientId,
-    clientSecret: config.AUTH_CONFIG.clientSecret,
-    tokenStorePath: config.AUTH_CONFIG.tokenStorePath,
-    scopes: config.AUTH_CONFIG.scopes,
-    tokenEndpoint: config.AUTH_CONFIG.tokenEndpoint,
-  });
-
+  // The session every tool uses, refreshed if it has expired. A separate
+  // instance could use up a refresh token this one still needs (#424).
+  const { tokenStorage } = require('./index');
   const accessToken = await tokenStorage.getValidAccessToken();
 
   if (!accessToken) {
@@ -847,7 +890,7 @@ const authTools = [
   {
     name: 'auth',
     description:
-      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). `force: true` re-authenticates over an existing valid session. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
+      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). A session that already works is reported and kept; `force: true` drops any pending code and signs in again. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
     ...toolMetadata('auth', 'Authentication'),
     inputSchema: {
       type: 'object',
@@ -866,7 +909,7 @@ const authTools = [
         force: {
           type: 'boolean',
           description:
-            'Force re-authentication even if already authenticated (action=authenticate only)',
+            'Sign in again even if a session already works, e.g. to switch accounts or pick up new permissions (action=authenticate only). The old session keeps working until the new sign-in is completed.',
         },
         clientId: {
           type: 'string',

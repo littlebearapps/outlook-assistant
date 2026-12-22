@@ -2,6 +2,7 @@
  * Move emails functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -167,7 +168,7 @@ async function moveEmailsToFolder(
         const moved = await callGraphAPI(
           accessToken,
           'POST',
-          `${prefix}/messages/${emailId}/move`,
+          `${prefix}/messages/${idSegment(emailId)}/move`,
           { destinationId: targetFolderId }
         );
 

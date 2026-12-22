@@ -31,12 +31,18 @@ tool: mailbox-settings
 params:
   action: "set-auto-replies"
   enabled: true
-  startDateTime: "2026-03-10T00:00:00Z"
-  endDateTime: "2026-03-15T23:59:59Z"
+  startDateTime: "2026-03-10T00:00:00"
+  endDateTime: "2026-03-15T23:59:59"
   internalReplyMessage: "I'm on leave from 10–15 March. Back Monday 16th."
 ```
 
-Scheduled mode automatically activates and deactivates at the specified times. The result, `get` and the dry run show each scheduled time as the UTC instant followed by a labelled local time in your display timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne), for example `2026-03-10T00:00:00.000Z (10 Mar 2026, 11:00 am GMT+11:00)`.
+Scheduled mode automatically activates and deactivates at the specified times. The result, `get` and the dry run show each scheduled time as the UTC instant followed by a labelled local time in your display timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne), for example `2026-03-09T13:00:00.000Z (10 Mar 2026, 12:00 am GMT+11:00)`.
+
+A time without a zone, like the ones above, is read in `OUTLOOK_DEFAULT_TIMEZONE`, wherever the server runs, and the result and dry run say so. Add `Z` (UTC) or an offset such as `+11:00` to name an exact instant. Each time needs a date and a time of day: a date alone is refused.
+
+Set `OUTLOOK_DEFAULT_TIMEZONE` to an IANA name such as `Australia/Melbourne`. With a Windows name such as `AUS Eastern Standard Time`, the server can't convert the times: the dry run shows them as you gave them, with the zone's name instead of a UTC instant, and only Microsoft can check that the name is spelled correctly. In that case give a zone on both times or on neither: one of each is refused, because the server can't compare them. A value that is neither kind of name (e.g. `Melbourne`) is refused when a time has no zone of its own.
+
+A schedule needs both times. The call is refused, and nothing changes, when only one of `startDateTime` and `endDateTime` is given, when the end isn't later than the start, when a time can't be read, or when a schedule comes with `enabled: false`. You can leave `enabled` out when you give a schedule.
 
 ## Set Separate Messages for Internal and External Senders
 
@@ -47,8 +53,8 @@ tool: mailbox-settings
 params:
   action: "set-auto-replies"
   enabled: true
-  startDateTime: "2026-03-10T00:00:00Z"
-  endDateTime: "2026-03-15T23:59:59Z"
+  startDateTime: "2026-03-10T00:00:00"
+  endDateTime: "2026-03-15T23:59:59"
   internalReplyMessage: "On leave. For urgent issues, contact James (james@company.com)."
   externalReplyMessage: "Thank you for your email. I'm currently out of the office and will respond after 15 March."
   externalAudience: "all"
@@ -66,14 +72,14 @@ If you omit `externalAudience`, the existing setting is preserved. If no externa
 
 ## Preview Before You Switch Them On
 
-Automatic replies go to other people, including senders outside your organisation, until they're switched off. Add `dryRun: true` to see what a call would do without changing anything:
+Automatic replies go to other people, including senders outside your organisation, until the scheduled end or, without one, until they're switched off. Add `dryRun: true` to see what a call would do without changing anything:
 
 ```
 tool: mailbox-settings
 params:
   action: "set-auto-replies"
-  startDateTime: "2026-03-10T00:00:00Z"
-  endDateTime: "2026-03-15T23:59:59Z"
+  startDateTime: "2026-03-10T00:00:00"
+  endDateTime: "2026-03-15T23:59:59"
   internalReplyMessage: "I'm on leave from 10–15 March."
   externalAudience: "all"
   dryRun: true
@@ -85,7 +91,7 @@ The preview starts with `DRY RUN — nothing was changed.` and shows:
 - who gets each reply: internal senders, and the external audience (`none`, `contactsOnly` or `all`)
 - each message's length in characters and its first 100 characters
 
-Anything the call doesn't set keeps its current value, so the preview reads the current setting first and marks those parts "unchanged".
+Anything the call doesn't set keeps its current value, so the preview reads the current setting first and marks those parts "unchanged". When replies are off, it says nobody gets one, then lists any message or audience the call would still save for next time.
 
 ## Disable Auto-Replies
 
@@ -119,8 +125,8 @@ This shows whether auto-replies are enabled, the schedule (UTC plus a labelled l
 |-----------|-------------|---------|
 | `action` | Must be `set-auto-replies` | `"set-auto-replies"` |
 | `enabled` | Turn on (`true`) or off (`false`) | `true` |
-| `startDateTime` | When auto-replies activate (ISO 8601) | `"2026-03-10T00:00:00Z"` |
-| `endDateTime` | When auto-replies stop (ISO 8601) | `"2026-03-15T23:59:59Z"` |
+| `startDateTime` | When auto-replies activate (ISO 8601; needs `endDateTime` too). Without `Z` or an offset, read in `OUTLOOK_DEFAULT_TIMEZONE` | `"2026-03-10T00:00:00"` |
+| `endDateTime` | When auto-replies stop (ISO 8601; needs `startDateTime`, and must be later). Same zone rule | `"2026-03-15T23:59:59"` |
 | `internalReplyMessage` | Message for people in your organisation | `"On leave until Monday."` |
 | `externalReplyMessage` | Message for people outside your organisation | `"Out of office until 15 March."` |
 | `externalAudience` | Who gets the external reply: `none`, `contactsOnly`, `all` | `"all"` |
@@ -136,6 +142,7 @@ This shows whether auto-replies are enabled, the schedule (UTC plus a labelled l
 - Check your current status with `action: "get"` before making changes
 - `mailbox-settings` is marked destructive because automatic replies go to other people, so clients that honour MCP annotations ask before running it, even for `get`
 - If you enable auto-replies without providing a message, the server warns you — it will note if a previously configured message will be reused, or warn that recipients will receive a blank reply
+- With the Outlook Assistant plugin's safety hook at its default confirmation level, you're asked before every `set-auto-replies` call, including one that turns replies off. The reason says how long replies will run, which messages are saved or cleared, or that the server will refuse the call. Dry runs go through without asking. See [Supported Clients and Their Limits](../getting-started/supported-clients.md)
 
 ## Related
 

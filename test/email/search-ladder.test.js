@@ -877,6 +877,12 @@ describe('an empty combined step is not sent again by the single-term step (#364
     );
   });
 
+  test('the step that was skipped is not listed as attempted (#458)', async () => {
+    const { meta } = await run({ from: 'nobody-here' });
+    expect(meta.strategiesAttempted).toContain('combined-search');
+    expect(meta.strategiesAttempted).not.toContain('single-term-from');
+  });
+
   test('a match is still found', async () => {
     const { ids } = await run({ from: 'bob', count: 5 });
     expect(ids).toHaveLength(5);

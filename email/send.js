@@ -6,6 +6,8 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
+  peekRateLimit,
+  writeWithSlot,
   checkRecipientAllowlist,
   formatDryRunPreview,
 } = require('../utils/safety');
@@ -52,8 +54,9 @@ const SEND_REFUSED_NEXT_STEP =
 
 /**
  * Mail-tip issues that stop a send until the caller passes
- * `acknowledgeWarnings: true` (#272). Custom tips and moderation are
- * returned with the result but do not block.
+ * `acknowledgeWarnings: true` (#272), including a recipient Graph couldn't
+ * check (#432). Custom tips and moderation are returned with the result but
+ * do not block.
  */
 const BLOCKING_TIP_LABELS = {
   outOfOffice: 'out of office',
@@ -61,6 +64,7 @@ const BLOCKING_TIP_LABELS = {
   deliveryRestricted: 'delivery restricted',
   external: 'external recipient',
   externalMembers: 'group with external members',
+  notChecked: 'could not be checked',
 };
 
 // Only for a check that came back with tips and no warnings (#376): when no
@@ -181,6 +185,13 @@ async function handleSendEmail(args) {
       saveToSentItems,
     };
 
+    // A blocked or used-up limit refuses a real send before sign-in or any
+    // Graph request, the recipient check included (#433).
+    if (!dryRun) {
+      const limitError = peekRateLimit('send-email');
+      if (limitError) return limitError;
+    }
+
     // Pre-send mail tips check. The tips are kept out of emailObject: only
     // Graph message properties may go in the sendMail payload (#272).
     let mailTips = null;
@@ -196,9 +207,10 @@ async function handleSendEmail(args) {
         (issue) => BLOCKING_TIP_LABELS[issue.type]
       );
 
-      // The caller asked for a check, so a failed check stops the send; a
-      // dry run reports it as an error too.
-      if (tipsResult.isError) {
+      // The caller asked for a check, so a failed check stops the send. A
+      // dry run as a shared mailbox reports it as an error too; one from the
+      // signed-in mailbox keeps its preview and adds the note below (#432).
+      if (tipsResult.isError && (!dryRun || sharedMailbox)) {
         return toolError(
           `Email not sent: the recipient check failed.\n\n${tipsText}`,
           tipsText.includes('Next step:')
@@ -212,10 +224,15 @@ async function handleSendEmail(args) {
       // In dry-run mode, always include mail tips in the preview
       if (dryRun) {
         const preview = formatDryRunPreview(emailObject);
-        const refusalNote =
-          blocking.length > 0 && !acknowledgeWarnings
-            ? `\n\nNote: a real send would be refused until acknowledgeWarnings: true is passed, because of:\n${formatBlockingIssues(blocking)}`
-            : '';
+        // Both causes a real send refuses for (#432). A failed check is
+        // refused whether or not warnings are acknowledged.
+        let refusalNote = '';
+        if (tipsResult.isError) {
+          refusalNote =
+            '\n\nNote: a real send would be refused because the recipient check failed (see above). Retry the check, or call send-email without checkRecipients to send without it.';
+        } else if (blocking.length > 0 && !acknowledgeWarnings) {
+          refusalNote = `\n\nNote: a real send would be refused until acknowledgeWarnings: true is passed, because of:\n${formatBlockingIssues(blocking)}`;
+        }
         return {
           content: [
             {
@@ -245,16 +262,18 @@ async function handleSendEmail(args) {
       return formatDryRunPreview(emailObject);
     }
 
-    // Check rate limit (only for actual sends, not dry runs)
-    const rateLimitError = checkRateLimit('send-email');
-    if (rateLimitError) return rateLimitError;
-
     // Get access token
     const accessToken = await ensureAuthenticated();
 
+    // Take the slot only once signed in, right before the write (#431)
+    const rateLimitError = checkRateLimit('send-email');
+    if (rateLimitError) return rateLimitError;
+
     // Make API call to send email. For a shared mailbox, `users/{mailbox}`
     // saves the sent copy (by default) in that mailbox's Sent Items.
-    await callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject);
+    await writeWithSlot('send-email', () =>
+      callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
+    );
 
     const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nMessage Length: ${body.length} characters`;
 

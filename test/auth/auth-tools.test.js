@@ -1024,6 +1024,10 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
     delete process.env.MS_CLIENT_ID;
     fs.rmSync(CONFIG_PATH, { force: true });
     fs.rmSync(DEVICE_CODE_STATE_PATH, { force: true });
+    // Signed out: with a working session, authenticate starts no sign-in (#430).
+    require('../../auth').ensureAuthenticated.mockRejectedValue(
+      new Error('Authentication required')
+    );
     initiateDeviceCodeFlow.mockResolvedValue({
       deviceCode: 'dc_runtime',
       userCode: 'RUNTIME1',
@@ -1173,6 +1177,8 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
       expect(text).toContain(envName);
       expect(text).toMatch(/takes precedence/);
       expect(text).toMatch(/change or remove/);
+      // The old session may still work, so a plain call would keep it (#430).
+      expect(text).toContain('auth action=authenticate force=true');
       expect(text).not.toContain(OTHER_GUID);
       expect(fs.existsSync(CONFIG_PATH)).toBe(false);
       expect(initiateDeviceCodeFlow).not.toHaveBeenCalled();
@@ -1259,11 +1265,13 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
   });
 
   test('status with no client ID guides the AI client', async () => {
-    TokenStorage.mockImplementation(() => ({
+    const auth = require('../../auth');
+    auth.tokenStorage = {
       getValidAccessToken: jest.fn().mockResolvedValue(null),
-    }));
+    };
 
     const text = (await handleCheckAuthStatus()).content[0].text;
+    delete auth.tokenStorage;
 
     expect(text).toMatch(/^Not authenticated/);
     expect(text).toContain('auth action=authenticate clientId=<id>');

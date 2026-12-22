@@ -2,11 +2,17 @@
  * Delete folder functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders, WELL_KNOWN } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError, isOwnError } = require('../utils/graph-failure');
+const {
+  failureDetails,
+  failureLabel,
+  graphFailureError,
+  isOwnError,
+} = require('../utils/graph-failure');
 
 /** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
 const FOLDER_ID_NEXT_STEP =
@@ -21,6 +27,130 @@ const PREVIEW_FOLDER_LIMIT = 100;
 
 const LOSS_NOTE =
   "It doesn't go to Deleted Items, and Graph doesn't document a way to restore it (Outlook's \"Recover deleted items\" may work for a limited time, but don't rely on it). Move out anything you need first.";
+
+/** Folders delete always refuses: Graph's well-known name → our label. */
+const PROTECTED_FOLDERS = {
+  inbox: 'Inbox',
+  drafts: 'Drafts',
+  sentitems: 'Sent Items',
+  deleteditems: 'Deleted Items',
+  junkemail: 'Junk Email',
+  archive: 'Archive',
+  outbox: 'Outbox',
+};
+/** The folder that holds all the others (Graph's `msgfolderroot`). */
+const ROOT_LABEL = 'the top-level folder that holds all the others';
+
+const PROTECTED_NEXT_STEP =
+  'A system folder can\'t be deleted. To delete a folder of your own with the same name, pass its full path (e.g. "Projects/Archive") as folderName or its ID as folderId; `folders` action=list shows both.';
+
+/** When a well-known folder couldn't be read, so the guard couldn't decide. */
+const PROTECTED_CHECK_NEXT_STEP =
+  "Reading the mailbox's system folders failed: wait a minute, then retry. If it keeps failing, run `auth` with action=about to check the account.";
+
+/** When the folder itself couldn't be read either (403). */
+const PROTECTED_REFUSED_NEXT_STEP =
+  "This account can't read that folder on its own, so it can't be told apart from a system folder. A 403 is a permission or policy decision: report it, and do not retry through another tool or address. `auth` with action=about shows the signed-in account and its scopes.";
+
+/**
+ * A path, query or fragment, plain or percent-encoded (any number of times).
+ * A folder ID never contains one; Graph would read `inbox/messages` as a
+ * collection, not a folder (#442).
+ */
+const NOT_ONE_ID = /[/\\?#]|%(?:25)*(?:2f|5c|3f|23)/i;
+
+/** The refusal for a protected folder, `given` being what the caller passed. */
+function protectedFolderError(given, label) {
+  const which =
+    given.toLowerCase() === label.toLowerCase() ? '' : ` (${label})`;
+  return toolError(
+    `Cannot delete protected folder "${given}"${which}. Protected folders: ${Object.values(PROTECTED_FOLDERS).join(', ')}.`,
+    { nextStep: PROTECTED_NEXT_STEP }
+  );
+}
+
+/**
+ * The protected folder the arguments name outright, or null: a well-known
+ * name or alias in `folderName`, with or without slashes around it (the
+ * resolver drops those, #442), or a Graph well-known name in `folderId`.
+ * Needs no request, so it runs before sign-in.
+ * @returns {{given: string, label: string}|null}
+ */
+function protectedByName({ folderId, folderName }) {
+  const segments = String(folderName || '')
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+  const name = segments.length === 1 ? segments[0].toLowerCase() : '';
+  if (Object.hasOwn(WELL_KNOWN, name)) {
+    return { given: folderName, label: PROTECTED_FOLDERS[WELL_KNOWN[name]] };
+  }
+  const id = String(folderId || '')
+    .trim()
+    .toLowerCase();
+  if (Object.hasOwn(PROTECTED_FOLDERS, id)) {
+    return { given: folderId, label: PROTECTED_FOLDERS[id] };
+  }
+  if (id === 'msgfolderroot') return { given: folderId, label: ROOT_LABEL };
+  return null;
+}
+
+/**
+ * The protected folder that `resolved` is, or null (#442). mailFolder has no
+ * `wellKnownName` in Graph v1.0, so this reads each well-known folder of the
+ * same mailbox and compares IDs, which holds for localised names and on both
+ * personal and work accounts. For each of those reads:
+ * - a 404 means the mailbox has no such folder (an Archive never set up);
+ * - a 403 means this sign-in can't read it (part of a shared mailbox), so it
+ *   isn't the target if the target can be read by its own ID;
+ * - any other failure is thrown, so an unchecked folder is never deleted.
+ * @returns {Promise<string|null>} the protected folder's label
+ */
+async function protectedById(accessToken, resolved, mailbox) {
+  const prefix = buildMailboxPrefix(mailbox);
+  let denied = false;
+  let rootChecked = false;
+
+  const read = async (segment) => {
+    const folder = await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/mailFolders/${idSegment(segment)}`,
+      null,
+      { $select: 'id,parentFolderId' }
+    );
+    if (!folder?.id) throw new Error(`No ID returned for ${segment}`);
+    return folder;
+  };
+  const check = async ([name, label]) => {
+    let folder;
+    try {
+      folder = await read(name);
+    } catch (error) {
+      const { status } = failureDetails(error);
+      if (status === 403) denied = true;
+      if (status === 403 || status === 404) return null;
+      throw error;
+    }
+    if (folder.id === resolved.id) return label;
+    // The Inbox always sits directly under the mailbox's root folder.
+    if (name === 'inbox' && folder.parentFolderId) {
+      rootChecked = true;
+      if (folder.parentFolderId === resolved.id) return ROOT_LABEL;
+    }
+    return null;
+  };
+
+  const labels = await Promise.all(
+    Object.entries(PROTECTED_FOLDERS).map(check)
+  );
+  if (!rootChecked) labels.push(await check(['msgfolderroot', ROOT_LABEL]));
+  const label = labels.find(Boolean) || null;
+
+  // A folder taken from a listing hasn't been read by its own ID yet.
+  if (!label && denied && !resolved.idFromGraph) await read(resolved.id);
+  return label;
+}
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -74,7 +204,7 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
     (await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${resolved.id}`,
+      `${prefix}/mailFolders/${idSegment(resolved.id)}`,
       null,
       { $select: COUNT_SELECT }
     ));
@@ -115,12 +245,9 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
 /**
  * Delete folder handler
  *
- * System folders are guarded by NAME/alias below — `WELL_KNOWN` covers the
- * Graph names, display-name variants ("Sent Items", "Deleted Items") and short
- * aliases ("sent"/"junk"/"spam"). A raw `folderId` that happens to point at a
- * system folder is backstopped by Graph, which rejects deleting distinguished
- * folders (mailFolder exposes no selectable `wellKnownName`, so we can't cheaply
- * re-check protection on a resolved-by-ID folder).
+ * Protected folders are refused twice: by name before sign-in
+ * (`protectedByName`), then by the resolved folder's ID (`protectedById`),
+ * dry runs included.
  *
  * @param {object} args - Tool arguments
  * @param {string} [args.folderId] - Folder ID to delete
@@ -136,12 +263,19 @@ async function handleDeleteFolder(args) {
     return toolError('Either folderId or folderName is required.');
   }
 
-  // Name/alias guard for the common accidental case.
-  if (folderName && WELL_KNOWN[folderName.toLowerCase().trim()]) {
+  if (NOT_ONE_ID.test(String(folderId || ''))) {
     return toolError(
-      `Cannot delete protected folder "${folderName}". Protected folders: Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox.`
+      `"${folderId}" isn't a folder ID: an ID never contains "/", "\\", "?" or "#". Nothing was deleted.`,
+      {
+        nextStep:
+          'Pass a folder path (e.g. "Projects/Archive") as `folderName`, or take the folder\'s ID from `folders` action=list.',
+      }
     );
   }
+
+  // Name/alias guard for the common accidental case.
+  const named = protectedByName(args);
+  if (named) return protectedFolderError(named.given, named.label);
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -166,6 +300,38 @@ async function handleDeleteFolder(args) {
       });
     }
 
+    // Without an ID from Graph there is nothing to compare, or to be sure of.
+    if (!resolved.id || resolved.idFromGraph === false) {
+      return toolError(
+        `Microsoft Graph's answer for ${folderLabel(resolved)} had no folder ID, so nothing was deleted.`,
+        { nextStep: FOLDER_ID_NEXT_STEP }
+      );
+    }
+
+    // The same guard on the folder itself, whatever name or ID led to it.
+    let protectedLabel;
+    try {
+      protectedLabel = await protectedById(
+        accessToken,
+        resolved,
+        sharedMailbox
+      );
+    } catch (checkError) {
+      const what = `Couldn't check whether ${folderLabel(resolved)} is a protected folder, so nothing was deleted`;
+      // Not `accessError`: the mailbox opened, only this read was refused.
+      if (failureDetails(checkError).status === 403) {
+        return toolError(`${what} (${failureLabel(checkError)}).`, {
+          nextStep: PROTECTED_REFUSED_NEXT_STEP,
+        });
+      }
+      return graphFailureError(checkError, what, {
+        nextStep: PROTECTED_CHECK_NEXT_STEP,
+      });
+    }
+    if (protectedLabel) {
+      return protectedFolderError(resolved.path || resolved.id, protectedLabel);
+    }
+
     // dryRun: say what would be lost; delete nothing.
     if (dryRun) {
       return await previewDeleteFolder(accessToken, resolved, sharedMailbox);
@@ -175,7 +341,7 @@ async function handleDeleteFolder(args) {
     await callGraphAPI(
       accessToken,
       'DELETE',
-      `${prefix}/mailFolders/${resolved.id}`
+      `${prefix}/mailFolders/${idSegment(resolved.id)}`
     );
     return {
       content: [

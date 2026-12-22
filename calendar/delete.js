@@ -2,6 +2,7 @@
  * Delete event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -33,7 +34,7 @@ async function handleDeleteEvent(args) {
     if (dryRun) return await previewDeleteEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}`;
+    const endpoint = `me/events/${idSegment(eventId)}`;
 
     // Make API call
     await callGraphAPI(accessToken, 'DELETE', endpoint);

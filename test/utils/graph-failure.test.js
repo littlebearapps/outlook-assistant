@@ -3,7 +3,11 @@
  * Graph call. Status and code, or the Graph client's own fixed refusal text;
  * never a response body.
  */
-const { failureLabel, localRefusal } = require('../../utils/graph-failure');
+const {
+  failureLabel,
+  localRefusal,
+  nothingWritten,
+} = require('../../utils/graph-failure');
 const { assertSafeResourcePath } = jest.requireActual('../../utils/graph-api');
 
 function thrownBy(fn) {
@@ -14,6 +18,37 @@ function thrownBy(fn) {
   }
   throw new Error('expected a throw');
 }
+
+describe('nothingWritten (#431)', () => {
+  const failed = (status, extra) =>
+    Object.assign(new Error(`API call failed with status ${status}: {}`), {
+      status,
+      ...extra,
+    });
+
+  it.each([
+    ['a 400', failed(400)],
+    ['a 429', failed(429)],
+    ['a 401', Object.assign(new Error('UNAUTHORIZED'), { status: 401 })],
+    [
+      'a request refused before it was sent',
+      thrownBy(() => assertSafeResourcePath('me/messages/../send')),
+    ],
+  ])('is true for %s', (_label, error) => {
+    expect(nothingWritten(error)).toBe(true);
+  });
+
+  it.each([
+    ['a 408', failed(408)],
+    ['a 500', failed(500)],
+    ['a 404 on a retry after a 5xx', failed(404, { afterServerError: true })],
+    ['a network failure', new Error('Network error during API call: reset')],
+    ['a 5xx whose body quotes a 4xx', new Error('x status 404: y')],
+    ['nothing at all', undefined],
+  ])('is false for %s', (_label, error) => {
+    expect(nothingWritten(error)).toBe(false);
+  });
+});
 
 describe('failureLabel', () => {
   it('gives status and code, never the body', () => {

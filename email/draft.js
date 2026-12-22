@@ -5,10 +5,13 @@
  * plus creating reply/reply-all/forward drafts from existing messages.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
+  peekRateLimit,
   releaseRateLimit,
+  writeWithSlot,
   checkRecipientAllowlist,
   findBlockedRecipients,
   getRecipientAllowlist,
@@ -25,7 +28,7 @@ const {
 const {
   resolveSendMailbox,
   sharedFrom,
-  validateMailboxPrefix,
+  buildMailboxPrefix,
 } = require('../utils/mailbox');
 
 /**
@@ -203,7 +206,7 @@ async function assertIsDraft(
     message = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${id}`,
+      `${prefix}/messages/${idSegment(id)}`,
       null,
       {
         $select: ['id', 'isDraft', 'subject', ...extraFields].join(','),
@@ -249,15 +252,21 @@ async function isFromMailbox(accessToken, from, sharedMailbox, id) {
   if (from.toLowerCase() === sharedMailbox.toLowerCase()) return true;
   let prefix;
   try {
-    prefix = validateMailboxPrefix(from);
+    prefix = buildMailboxPrefix(from);
   } catch {
     return false;
   }
   if (prefix === 'me') return false;
   try {
-    await callGraphAPI(accessToken, 'GET', `${prefix}/messages/${id}`, null, {
-      $select: 'id',
-    });
+    await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/messages/${idSegment(id)}`,
+      null,
+      {
+        $select: 'id',
+      }
+    );
     return true;
   } catch (error) {
     const { status } = failureDetails(error);
@@ -331,6 +340,13 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     if (allowlistError) return allowlistError;
   }
 
+  // A blocked or used-up limit refuses before sign-in or any Graph request,
+  // the recipient check included (#433); dry runs still preview.
+  if (!dryRun) {
+    const limitError = peekRateLimit('draft');
+    if (limitError) return limitError;
+  }
+
   // Pre-save recipient validation via mail-tips. The tips are returned
   // with the result, never added to the draft payload (#272).
   let tipsResult = null;
@@ -388,17 +404,14 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     };
   }
 
-  // Rate limit check
-  const rateLimitError = checkRateLimit('draft');
-  if (rateLimitError) return rateLimitError;
-
   try {
     const accessToken = await ensureAuthenticated();
-    const draft = await callGraphAPI(
-      accessToken,
-      'POST',
-      `${prefix}/messages`,
-      message
+
+    const rateLimitError = checkRateLimit('draft');
+    if (rateLimitError) return rateLimitError;
+
+    const draft = await writeWithSlot('draft', () =>
+      callGraphAPI(accessToken, 'POST', `${prefix}/messages`, message)
     );
     const response = formatDraftResponse(draft, 'Draft created');
     if (tipsResult) {
@@ -437,6 +450,11 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     if (allowlistError) return allowlistError;
   }
 
+  // A blocked or used-up limit refuses before sign-in or any Graph request
+  // (#433); the slot itself is taken right before the write (#431).
+  const limitError = peekRateLimit('draft');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
@@ -445,11 +463,13 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
-    const draft = await callGraphAPI(
-      accessToken,
-      'PATCH',
-      `${prefix}/messages/${id}`,
-      message
+    const draft = await writeWithSlot('draft', () =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `${prefix}/messages/${idSegment(id)}`,
+        message
+      )
     );
     return formatDraftResponse(draft, 'Draft updated');
   } catch (error) {
@@ -466,6 +486,11 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
   if (!id) {
     return toolError('Draft ID (id) is required for send.');
   }
+
+  // A blocked or used-up limit refuses before sign-in or any Graph request
+  // (#433); the slot itself is taken right before the write (#431).
+  const limitError = peekRateLimit('send-email');
+  if (limitError) return limitError;
 
   // Only a failure of the send POST itself may have sent the draft; a failed
   // lookup or check before it gets the ordinary retry step.
@@ -510,7 +535,13 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     if (rateLimitError) return rateLimitError;
 
     sendAttempted = true;
-    await callGraphAPI(accessToken, 'POST', `${prefix}/messages/${id}/send`);
+    await writeWithSlot('send-email', () =>
+      callGraphAPI(
+        accessToken,
+        'POST',
+        `${prefix}/messages/${idSegment(id)}/send`
+      )
+    );
     const sentItems = sharedMailbox
       ? `the Sent Items of ${sharedMailbox}`
       : 'Sent Items';
@@ -543,7 +574,11 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
   try {
     const accessToken = await ensureAuthenticated();
     await assertIsDraft(accessToken, prefix, id, 'delete');
-    await callGraphAPI(accessToken, 'DELETE', `${prefix}/messages/${id}`);
+    await callGraphAPI(
+      accessToken,
+      'DELETE',
+      `${prefix}/messages/${idSegment(id)}`
+    );
     return {
       content: [
         {
@@ -596,21 +631,27 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
 
   const actionName = endpoint === 'createReplyAll' ? 'reply-all' : 'reply';
 
-  // Taken before the draft is created, and given back only when nothing is
-  // definitely left behind (#299): Graph rejected the create with a 4xx, or
-  // the allowlist refused the reply and its draft was deleted again. A
-  // timeout, 5xx or failed delete may leave a draft, so the slot stays used.
-  const rateLimitError = checkRateLimit('draft');
-  if (rateLimitError) return rateLimitError;
+  // Refuse before sign-in, but take the slot only once signed in (#431)
+  const limitError = peekRateLimit('draft');
+  if (limitError) return limitError;
 
-  let draft;
   try {
     const accessToken = await ensureAuthenticated();
-    draft = await callGraphAPI(
-      accessToken,
-      'POST',
-      `${prefix}/messages/${id}/${endpoint}`,
-      Object.keys(requestBody).length > 0 ? requestBody : null
+
+    // Taken before the draft is created, and given back only when nothing is
+    // definitely left behind (#299): Graph rejected the create with a 4xx, or
+    // the allowlist refused the reply and its draft was deleted again. A
+    // timeout, 5xx or failed delete may leave a draft, so the slot stays used.
+    const rateLimitError = checkRateLimit('draft');
+    if (rateLimitError) return rateLimitError;
+
+    const draft = await writeWithSlot('draft', () =>
+      callGraphAPI(
+        accessToken,
+        'POST',
+        `${prefix}/messages/${idSegment(id)}/${endpoint}`,
+        Object.keys(requestBody).length > 0 ? requestBody : null
+      )
     );
 
     // Graph fills in the recipients from the original message, so they can
@@ -631,14 +672,6 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`
     );
   } catch (error) {
-    // Only Graph's own rejection, read from the start of the error (the
-    // body after it is server text). 408 means it may have gone through.
-    const rejected = /^API call failed with status (4\d\d):/.exec(
-      error.message || ''
-    );
-    if (!draft && rejected && rejected[1] !== '408') {
-      releaseRateLimit('draft');
-    }
     return handleError(`creating ${actionName} draft`, error, {
       sharedMailbox,
     });
@@ -673,7 +706,7 @@ async function refuseBlockedReply(
       message = await callGraphAPI(
         accessToken,
         'GET',
-        `${prefix}/messages/${draft.id}`,
+        `${prefix}/messages/${idSegment(draft.id)}`,
         null,
         { $select: ['id', ...RECIPIENT_FIELDS].join(',') }
       );
@@ -692,7 +725,11 @@ async function refuseBlockedReply(
   }
 
   try {
-    await callGraphAPI(accessToken, 'DELETE', `${prefix}/messages/${draft.id}`);
+    await callGraphAPI(
+      accessToken,
+      'DELETE',
+      `${prefix}/messages/${idSegment(draft.id)}`
+    );
   } catch (error) {
     const stillThere = toolError(
       `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`. Do not send it.`,
@@ -738,8 +775,9 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   const allowlistError = checkRecipientAllowlist(toRecipients);
   if (allowlistError) return allowlistError;
 
-  const rateLimitError = checkRateLimit('draft');
-  if (rateLimitError) return rateLimitError;
+  // Refuse before sign-in, but take the slot only once signed in (#431)
+  const limitError = peekRateLimit('draft');
+  if (limitError) return limitError;
 
   const requestBody = {
     toRecipients,
@@ -764,11 +802,17 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
 
   try {
     const accessToken = await ensureAuthenticated();
-    const draft = await callGraphAPI(
-      accessToken,
-      'POST',
-      `${prefix}/messages/${id}/createForward`,
-      requestBody
+
+    const rateLimitError = checkRateLimit('draft');
+    if (rateLimitError) return rateLimitError;
+
+    const draft = await writeWithSlot('draft', () =>
+      callGraphAPI(
+        accessToken,
+        'POST',
+        `${prefix}/messages/${idSegment(id)}/createForward`,
+        requestBody
+      )
     );
     return formatDraftResponse(draft, 'Forward draft created');
   } catch (error) {

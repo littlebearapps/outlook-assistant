@@ -22,7 +22,7 @@ params:
   action: status
 ```
 
-A healthy response reads "Authenticated and ready" with roughly how many minutes the current access token has left. If the access token has expired but the refresh token is still valid, it's refreshed automatically; if that isn't possible, the tool tells you to re-authenticate.
+A healthy response reads "Authenticated and ready" with roughly how many minutes the current access token has left. If the access token has expired but the refresh token is still valid, it's refreshed automatically. If Microsoft refuses to renew it, the tool says "Not authenticated": sign in again. If Microsoft's sign-in service can't be reached or is having problems, the tool says you're still signed in: wait a minute and retry instead of signing in again.
 
 To see **which account** is connected and **which permissions** were granted, use `action: about` (below).
 
@@ -30,7 +30,7 @@ To see **which account** is connected and **which permissions** were granted, us
 
 ## Re-authenticate After Token Expiry
 
-Tokens auto-refresh in the background (proactive refresh with a 5-minute buffer before expiry). You rarely need to manually re-authenticate. If refresh fails, re-authenticate:
+Tokens auto-refresh in the background (proactive refresh with a 5-minute buffer before expiry). You rarely need to manually re-authenticate. If a tool says "Authentication required" or "Not authenticated", re-authenticate (if it says you're still signed in, wait and retry):
 
 1. Ask your AI assistant:
 
@@ -43,7 +43,7 @@ params:
   force: true
 ```
 
-2. By default, this uses the **device code flow** — you'll get a code to enter at `microsoft.com/devicelogin`. No auth server needed.
+2. By default, this uses the **device code flow** — you'll get a code to enter at `microsoft.com/devicelogin`. No auth server needed. Use a private window and type your email address yourself; if sign-in doesn't finish, see [Common Connection Problems](#common-connection-problems).
 
 3. After signing in, tell your AI assistant to complete the flow:
 
@@ -93,7 +93,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `auth action=status` says "Not authenticated" | No saved tokens, or they can't be refreshed | Run through the [initial setup](connect-outlook-to-claude.md), or re-authenticate with `force: true` |
-| A tool returns "Authentication required." | Signed out, or the token expired and couldn't be refreshed (refresh token revoked or expired; on the browser flow, a changed client secret) | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
+| A tool returns "Authentication required." | Signed out, or Microsoft refused to renew the session (refresh token revoked or expired; on the browser flow, a changed client secret). Or `USE_TEST_MODE=true` is set: test mode has its own sign-in and never reaches your real mailbox, so remove the setting and restart | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
 | Auth succeeds but API calls fail with 403 | Insufficient permissions | Add missing permissions in [Azure Portal](https://portal.azure.com), then re-authenticate with `force: true` to pick up new scopes. `auth action=about` lists what was granted |
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Set it, restart, and re-authenticate with `force: true` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md) (work/school accounts only) |
 | "AADSTS700082" | Refresh token expired (>90 days inactive) | Re-authenticate with `force: true` |
@@ -102,16 +102,16 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Token file exists but auth reports failure | Corrupted token file | Delete `~/.outlook-assistant-tokens.json` and re-authenticate |
 | Auth server says "Microsoft Graph API credentials are not set" (a "Configuration Error" page) | Auth server does not have env vars | Create a `.env` file in the directory you start it from, or export `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` in your shell — see [Connect guide](connect-outlook-to-claude.md#authenticate-for-the-first-time) |
 | Device code "invalid_client" | Public client flows not enabled | Enable "Allow public client flows" in Azure Portal > App registrations > Authentication > Advanced settings |
-| "No pending device code flow" | Called `device-code-complete` before `authenticate`, or server restarted (pre-v3.7.2) | Call `auth` with `action: authenticate` first. In v3.7.2+, device code state persists across server restarts. |
-| "wrongplace" page after device code sign-in | Normal — means sign-in completed but Microsoft doesn't know where to redirect | Close the browser tab. The device code flow completed successfully. Call `device-code-complete` to finish. |
+| "No pending device code flow" | Called `device-code-complete` before `authenticate`, or server restarted (pre-v3.7.2). Also shown when an earlier, cancelled call has already finished the sign-in | Check `action: status` first: you may already be signed in. If not, call `auth` with `action: authenticate`. In v3.7.2+, device code state persists across server restarts. |
+| "wrongplace" page after device code sign-in, or one telling you to close the browser and try again | Usually sign-in completed and Microsoft had nowhere to redirect you. It can also mean a password manager filled in a passkey on the email page and skipped the later steps, so sign-in didn't finish | Close the tab and call `device-code-complete`. If it keeps waiting, leave it running, open `microsoft.com/devicelogin` again, enter the same code (it lasts about 15 minutes) and type your email address yourself |
 | Device code sign-in redirects to localhost | Cached browser session interfering with device code flow | Use a **private/incognito browser window** for `microsoft.com/devicelogin` |
-| `device-code-complete` hangs silently | The tool is polling Microsoft (not a permission prompt) — sign-in may not have completed | Wait 10-15 seconds. If still hanging, press Escape, get a new code, sign in with incognito browser, and try again |
+| `device-code-complete` hangs silently | The tool is polling Microsoft (not a permission prompt) — sign-in may not have completed | Leave it waiting, open `microsoft.com/devicelogin` in a private window and enter the same code again. If you already pressed Escape, the server may still be polling: once you've signed in, call `auth` with `action: status`. If it says you're not signed in, get a new code |
 | `search-emails` returns no results | The search is scoped to one folder (the inbox by default), or a `searchExpression` across all folders for mail that is in Deleted Items or Junk Email | Try `searchAllFolders: true`, or the `subject`, `from`, `to`, `receivedAfter` filters — see [Known Limitations](../../../README.md#known-limitations) |
 
 ## Tips
 
 - Tokens auto-refresh in the background — you rarely need to manually re-authenticate
-- If you switch Microsoft accounts, use `force: true` to authenticate with the new account
+- If you switch Microsoft accounts, use `force: true` to authenticate with the new account. Without it, a session that already works is kept and no sign-in starts. The old account stays signed in until you complete the new sign-in
 - After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a token refresh keeps the scopes you were originally granted and never adds new ones
 - The token file at `~/.outlook-assistant-tokens.json` contains sensitive credentials — don't share or commit it
 
@@ -123,7 +123,7 @@ Rarely. Access tokens expire after about 1 hour, but the MCP server automaticall
 
 - You have not used Outlook Assistant for more than 90 days
 - You changed your Microsoft account password
-- Your client secret expired (check the expiration date in Azure Portal)
+- Your client secret expired (browser flow only): create a new one, update `OUTLOOK_CLIENT_SECRET`, then sign in again
 - An admin revoked your app's consent
 
 ### Can I use Outlook Assistant on multiple computers?

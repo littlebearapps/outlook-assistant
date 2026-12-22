@@ -167,7 +167,7 @@ function buildConditions(args) {
  * Action parameters given with no usable value: an empty category or
  * address list, an invalid `markImportance` (#423 review). Folder actions
  * are not covered here: they need Graph, and create/update refuse a rule
- * left with no action by a folder that didn't resolve.
+ * with a folder that didn't resolve once buildActions has looked (#440).
  * @param {object} args - Tool arguments
  * @returns {{ dropped: string[], warnings: string[] }}
  */
@@ -258,8 +258,8 @@ function folderHint(param) {
 /**
  * Resolve a rule's target folder (ID, well-known alias, nested path such as
  * "Triage/Delete", or bare name) to a folder ID with the shared resolver. (#248)
- * Not-found and ambiguous folders become a warning containing "not found", which
- * create/update treat as fatal when no other action is left; any other failure
+ * Not-found and ambiguous folders become a warning, for which create/update
+ * refuse the whole rule, whatever other actions it has (#440); any other failure
  * (auth, network, Graph outage) is rethrown rather than misreported.
  * @param {string} accessToken - Graph API access token
  * @param {string} folder - Folder ID, alias, path, or name
@@ -324,8 +324,8 @@ async function buildActions(args, accessToken) {
   const actions = {};
   const warnings = [];
   // Folders that didn't resolve, without their next steps, and their
-  // parameters: a create/update left with no action shows these and
-  // ruleFolderNextStep (#416).
+  // parameters: create/update refuse the rule with these and
+  // ruleFolderNextStep (#416, #440).
   const folderErrors = [];
   const failedFolderParams = [];
 

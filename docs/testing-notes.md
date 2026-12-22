@@ -5,7 +5,7 @@
 **Date**: 2026-03-05
 **Server Version**: 3.1.0
 **Tester**: Claude Code (via live MCP calls)
-**Account**: Personal Microsoft account (nathanschram@live.com)
+**Account**: Personal Microsoft account
 **Purpose**: Fresh comprehensive retest of all 20 tools — happy paths, edge cases, and cross-cutting concerns
 
 ### Result: 20/20 tools PASS — 7 bugs, 6 enhancements filed

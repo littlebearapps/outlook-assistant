@@ -82,7 +82,8 @@ Format support varies by `target`:
 
 | Format | Extension | `target=message` (single) | `target=messages` (batch) | `target=conversation` (thread) |
 |--------|-----------|--------|--------|--------|
-| `mime` / `eml` | `.eml` | ✅ | – | ✅ |
+| `eml` | `.eml` | ✅ | ✅ | ✅ |
+| `mime` (alias for `eml`) | `.eml` | ✅ | ✅ | – |
 | `mbox` | `.mbox` | – | – | ✅ |
 | `markdown` | `.md` | ✅ | ✅ | ✅ |
 | `json` | `.json` | ✅ | ✅ | ✅ |
@@ -142,9 +143,9 @@ See [Supported Clients and Their Limits](docs/how-to/getting-started/supported-c
 **Dry-run previews** (`dryRun: true`) — See what a call would do without changing or sending anything: `send-email`, `draft` create, `create-event` (who would be invited, with a count of external addresses), `manage-event` update/decline/cancel/delete (who would be emailed), `mailbox-settings` set-auto-replies (who gets each reply, and when), `manage-rules` create/update, and `folders` delete and `manage-contact` delete (what would be lost). Any other call with `dryRun: true` is refused before it runs, so a preview can never send, delete or change anything for real.
 
 **Send-email protections** — The `send-email` tool includes:
-- **Pre-send mail tips** (`checkRecipients: true`) — check recipients for out-of-office, mailbox full and delivery restrictions. If the tips show any of those, an external recipient or a group with external members, the send is refused with the warnings listed; repeat it with `acknowledgeWarnings: true` once you've seen them. A failed check also stops the send. Mail tips are Microsoft 365 only: personal accounts return none
+- **Pre-send mail tips** (`checkRecipients: true`) — check recipients for out-of-office, mailbox full and delivery restrictions. If the tips show any of those, an external recipient, a group with external members or a recipient that couldn't be checked, the send is refused with the warnings listed; repeat it with `acknowledgeWarnings: true` once you've seen them. A failed check also stops the send. Mail tips are Microsoft 365 only: personal accounts return none
 - **Dry-run mode** (`dryRun: true`) — preview composed emails without sending
-- **Session rate limiting** — configurable via `OUTLOOK_MAX_EMAILS_PER_SESSION` (default: no limit; `0` blocks sending and the other rate-limited tools)
+- **Session rate limiting** — configurable via `OUTLOOK_MAX_EMAILS_PER_SESSION` (default: no limit; `0` blocks sending and the other rate-limited tools). Only a send or change that happened, or may have, counts: a refusal, a sign-in failure or a request Microsoft Graph rejects doesn't, while a timeout or server error does
 - **Recipient allowlist** — restrict recipients to approved addresses/domains via `OUTLOOK_ALLOWED_RECIPIENTS`. It covers `send-email`, `draft` (create, update, forward, reply, reply-all and send), rule forward/redirect (a rule that would forward or redirect to a blocked address is refused whole), `create-event` attendees and `manage-event` update attendees; it doesn't cover `manage-event` cancel/decline messages, the cancellation an organiser's delete sends, or `mailbox-settings` automatic replies. Anything that isn't a single plain email address is refused while it's set
 
 > **Recommended setup**: enable both safety belts in your `.mcp.json` from day one. They're off by default; `auth action=about` reports their state and prints a setup hint when unset. See [`.mcp.json.example`](.mcp.json.example) for a copy-paste template.
@@ -157,9 +158,9 @@ See [Supported Clients and Their Limits](docs/how-to/getting-started/supported-c
 > }
 > ```
 
-**Input and file hardening** — IDs containing `.` or `..` path segments are refused before any request is made, continuation links (`deltaToken`) must point at `graph.microsoft.com`, and attachment downloads and exports write only inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR` (never to dot-prefixed names), using sanitised filenames without overwriting existing files or following symlinks. Paths must be absolute (or start with `~/`). An explicit `export` file path is replaced only when you pass `overwrite: true`, and never if it's a symlink. Files are created readable only by you (`0600`; new folders `0700`).
+**Input and file hardening** — IDs containing a slash, a backslash or a `.` or `..` path segment are refused before any request is made, a `deltaToken` must be a messages delta link on `graph.microsoft.com` (and follows the shared-mailbox opt-in), and attachment downloads and exports write only inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR` (never to dot-prefixed names), using sanitised filenames without overwriting existing files or following symlinks. Paths must be absolute (or start with `~/`). An explicit `export` file path is replaced only when you pass `overwrite: true`, and never if it's a symlink. Files are created readable only by you (`0600`; new folders `0700`).
 
-**Draft protections** — The `draft` tool shares `send-email` safety controls: dry-run preview (`create`), mail-tips validation, rate limiting and the recipient allowlist. The allowlist is checked on create, update and forward; a reply or reply-all draft whose recipients it doesn't allow is deleted again; and `send` re-checks the draft's current to/cc/bcc, so a draft edited in Outlook can't slip past it. The `send` action shares the `send-email` rate limit counter, preventing circumvention via the draft-then-send pathway, so `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` blocks both. A reply or reply-all draft that the allowlist refuses, or that couldn't be created, doesn't use up a `draft` session-limit slot. `update`, `send` and `delete` refuse any ID that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent.
+**Draft protections** — The `draft` tool has a dry-run preview (`create` only), rate limiting and the recipient allowlist. Mail tips are weaker here than on `send-email`: `create` with `checkRecipients: true` returns the tips with the draft but never refuses, and no other action, `send` included, checks them, so run `get-mail-tips` on the recipients before sending a draft. The allowlist is checked on create, update and forward; a reply or reply-all draft whose recipients it doesn't allow is deleted again; and `send` re-checks the draft's current to/cc/bcc, so a draft edited in Outlook can't slip past it. The `send` action shares the `send-email` rate limit counter, preventing circumvention via the draft-then-send pathway, so `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` blocks both. A reply or reply-all draft that the allowlist refuses doesn't use up a `draft` session-limit slot once it has been deleted. `update`, `send` and `delete` refuse any ID that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent.
 
 **Token-optimised architecture** — Tools are consolidated using the STRAP (Single Tool, Resource, Action Pattern) approach. 22 tools instead of 55 reduces per-turn overhead by ~11,000 tokens (~64%), keeping more of the AI's context window available for your actual conversation. Fewer tools also means the AI selects the right tool more accurately — research shows tool selection degrades beyond ~40 tools.
 
@@ -182,7 +183,7 @@ npx @littlebearapps/outlook-assistant
 To check which version you have, or to see the available options:
 
 ```bash
-outlook-assistant --version     # prints e.g. 3.14.3
+outlook-assistant --version     # prints e.g. 3.14.4
 outlook-assistant --help        # usage, options and key environment variables
 ```
 
@@ -330,7 +331,7 @@ Or add manually to `.cursor/mcp.json`:
 ### 4. Authenticate
 
 1. Ask your AI assistant to connect to Outlook — it calls the `auth` tool with `action=authenticate` and returns a short code and the URL `microsoft.com/devicelogin`
-2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, sign in and grant permissions
+2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, sign in and grant permissions. Type your email address yourself: a password manager that uses a passkey there can leave sign-in unfinished ([what to do](docs/how-to/getting-started/verify-your-connection.md#common-connection-problems))
 3. Tell your assistant you're done — it calls `auth` with `action=device-code-complete`
 4. Tokens are saved locally and refresh automatically
 
@@ -436,15 +437,17 @@ USE_TEST_MODE=false
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | OAuth audience: `common`, `consumers` (personal-only Azure apps), `organizations`, or single-tenant GUID. Fixes `AADSTS9002331` for personal-only app registrations. | `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone applied to calendar events when callers don't pass one (e.g. `Europe/London`, `America/New_York`). | `Australia/Melbourne` |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone applied to calendar events, follow-up flags and automatic-reply schedules when callers don't pass one (e.g. `Europe/London`, `America/New_York`). | `Australia/Melbourne` |
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap for each rate-limited tool, counted separately until the server restarts: `send-email` (including `draft action=send`), `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`. Override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`. Unset or empty means no limit; **`0` blocks the tool** (before v3.14.1, `0` meant no limit), and so does any value that isn't a whole number. | no limit |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of domains/addresses for sends, drafts, rule forwards and calendar invitations (`create-event` and `manage-event` update attendees). Not applied to cancellation/decline messages or automatic replies. | unrestricted |
 | `OUTLOOK_SHARED_MAILBOX` | Opt-in shared-mailbox support (work/school only). `read` requests `Mail.Read.Shared`; `true` (or `readwrite`/`1`) also requests `Mail.ReadWrite.Shared`; `send` requests both plus `Mail.Send.Shared`, for sending and drafting as the mailbox. Unset leaves sign-in unchanged. After enabling, restart and run `auth action=authenticate force=true`. | unset (off) |
 | `OUTLOOK_SEND_AS_MAILBOXES` | Comma-separated mailbox addresses that `send-email` and `draft` may act as with `OUTLOOK_SHARED_MAILBOX=send` (compared case-insensitively). Any other mailbox is refused before sign-in or any request, dry runs included. No effect in other modes, and no effect on reading shared mailboxes. Recommended whenever `send` is on. A value with no address in it (e.g. `,`) refuses every shared mailbox. | unset (any mailbox you can send as) |
-| `OUTLOOK_SEARCH_SCAN_LIMIT` | How many recent messages the client-side search fallback scans. Personal accounts match `to` locally within this window, so the default caps how far back a `to` search reaches. Max 5000. | `500` |
+| `OUTLOOK_SEARCH_SCAN_LIMIT` | How many recent messages the client-side search fallback scans. Personal accounts match `to` locally within this window, so the default caps how far back a `to` search reaches. Max 5000; the startup log says so when the value isn't a whole number from 1 to 5000. | `500` |
 | `OUTLOOK_REQUEST_TIMEOUT_MS` | Inactivity timeout for each Graph request attempt, in milliseconds: an attempt that receives no data for this long is abandoned with a timeout error. It isn't an overall deadline, so a slow response that keeps arriving isn't cut off. Throttled (`429`) and busy (`503`/`504`) responses are retried automatically, honouring `Retry-After`. | `60000` |
 | `OUTLOOK_READ_ONLY` | Read-only mode: `true` (or `1`/`yes`/`on`) refuses every tool call or action that isn't a read, including dry runs, exports and attachment downloads, before it runs. Signing in still works. An unrecognised value also turns it on, with a warning. Restart the server after changing it. | off |
 | `OUTLOOK_DEBUG` | Detailed stderr logs: `true` (or `1`/`yes`/`on`) adds search strategies, subjects, folder names and Graph error bodies, with email addresses and long IDs redacted. Off, each tool call logs one line (tool, action, outcome, duration) and never its arguments. Tokens, device codes and secrets are never logged. See [Server Logs and Debug Logging](docs/troubleshooting.md#server-logs-and-debug-logging). | off |
+| `OUTLOOK_IMMUTABLE_IDS` | `true` asks Microsoft Graph for message IDs that stay the same when an email moves folder. | off |
+| `OUTLOOK_AUTH_METHOD` | Sign-in method when a call doesn't give one: `device-code` or `browser`. | `device-code` |
 | `OUTLOOK_EXPORT_DIR` | Extra folder that `export` and `attachments` downloads may write into. Without it, files can only go to the system temp directory, `~/Downloads` or `~/Documents`; other paths are refused. Absolute path (a leading `~` is expanded). | unset |
 
 `OUTLOOK_CONFIRM_LEVEL` (`outward`, `all-writes` or `off`; default `outward`) isn't a server setting: the plugin's safety hook reads it, in clients with no plugin settings (GitHub Copilot, VS Code, Cursor). Set it in the environment the client starts from, not in the server's `env` block. In Claude Code, use the plugin's **Confirmation level** setting instead. See [Supported Clients and Their Limits](docs/how-to/getting-started/supported-clients.md).
@@ -476,7 +479,7 @@ If installed from source, use `node` instead of `npx`:
 No auth server needed. Works everywhere, including remote/headless environments.
 
 1. Ask your AI assistant to authenticate (calls `auth` tool with `action=authenticate`)
-2. Visit the URL shown (`microsoft.com/devicelogin`) on **any** browser, **any** device
+2. Visit the URL shown (`microsoft.com/devicelogin`) in a private/incognito window, on **any** device
 3. Enter the code, sign in with your Microsoft account, and grant permissions
 4. Tell your AI assistant to complete authentication (calls `auth` with `action=device-code-complete`)
 5. Tokens are saved to `~/.outlook-assistant-tokens.json` and **refresh automatically**
@@ -587,7 +590,7 @@ Fixed in v3.7.2. Earlier versions sent `client_secret` in token refresh requests
 
 ### "Authentication required."
 
-You're signed out, or the saved token expired and couldn't be refreshed. The error says what to do next: sign in with the `auth` tool with `action=authenticate` (add `force=true` to replace an existing session), then retry the call. `auth action=status` shows the current state.
+You're signed out, or Microsoft refused to renew the saved session. The error says what to do next: sign in with the `auth` tool with `action=authenticate` (add `force=true` to replace an existing session), then retry the call. `auth action=status` shows the current state.
 
 ## Development
 
@@ -605,6 +608,8 @@ Run with mock data (no real API calls):
 ```bash
 USE_TEST_MODE=true npm start
 ```
+
+Every request is answered from mock data, and nothing is sent over the network, even if you're signed in on this computer. Test mode keeps its own sign-in files (`~/.outlook-assistant-test-*.json`) and never reads or writes your real ones. Call `auth action=authenticate` first: it signs in to the mock mailbox at once, with no code to enter.
 
 ### Extending the Server
 
@@ -636,7 +641,7 @@ Full documentation: [docs/](docs/README.md)
 
 - **Personal account search**: Free-text `query` goes to Microsoft's `$search` API on its own (since v3.14.2; Graph rejects `$search` combined with `$orderby` or `$filter`), so it matches subject, body and sender on personal Outlook.com accounts too. A date or boolean window is applied to its results, newest first, reading at most 250 (a partial result says so); with `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched against subject, preview and sender. If nothing passes, `query` falls back to a subject match with the filters applied server-side. Since v3.14.2 a raw `searchExpression` (formerly `kqlQuery`) that uses `AND`/`OR`/`NOT`, grouping, `received>=…`, `hasattachment:` or several words is sent to Graph as one quoted string, the form Graph reads as KQL, so it works there (#333; unquoted, Graph rejected it or returned recent mail unfiltered). An expression made only of `from:`/`to:`/`subject:` terms is unchanged: it is sent as written, and where Graph rejects it (personal accounts do) or finds nothing it is run as OData filters (`raw-kql-translated`, v3.10.0), which match substrings and apply `receivedAfter`/`receivedBefore` and the boolean filters. Anything else that finds nothing ends with an explicit no-results, never a silent broader search. `$search` matches whole words or their beginnings and, across all folders, leaves out Deleted Items and Junk Email. A raw `searchExpression` takes no `receivedAfter`/`receivedBefore`; the response lists them in `droppedFilters` and shows how to put a date in the expression itself. Structured filters (`from`, `subject`, `to`, `receivedAfter`) remain the most direct route. Cross-folder search (`searchAllFolders: true`) returns a superset of inbox-only results.
 - **`to` search depth on personal accounts**: the server-side recipient filter is rejected, so `to` is matched locally over the 500 most recent messages (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large archive that excludes older mail — pair `to` with `receivedAfter`/`receivedBefore`. Since v3.11.1 the response says so whenever the scan was truncated, whether or not it matched.
-- **Focused Inbox**: Only available on work/school Microsoft 365 accounts.
+- **Focused Inbox**: Overrides are meant for work/school Microsoft 365 accounts. On a personal Outlook.com account an override may be saved without changing where mail lands.
 - **Shared mailboxes**: Require a work/school account and are **opt-in**: set `OUTLOOK_SHARED_MAILBOX=read` (read), `=true` (read and organise) or `=send` (also send and draft as the shared mailbox), restart the server, then re-authenticate with `auth action=authenticate force=true`. Until then, `sharedMailbox` calls and `access-shared-mailbox` are refused with setup guidance before any request is made. `auth action=about` shows whether the shared scopes were actually granted. Reading needs `Mail.Read.Shared`; organising (move/categorise/flag/mark-read/create folders via `sharedMailbox`) needs `Mail.ReadWrite.Shared` — add it in Azure and re-authenticate (until then, shared-scoped writes fail with 403; they never fall back to your own mailbox). Custom subfolders are supported — pass `folder` as a display name or nested path (e.g. `Inbox/Vendors/Acme`), a raw `folderId`, or use `listFolders: true` (or `folders action=list, sharedMailbox: …`) to discover them. **Sending and drafting as a shared mailbox** needs `OUTLOOK_SHARED_MAILBOX=send`, which adds `Mail.Send.Shared`: `send-email` and every `draft` action (including reply/reply-all/forward) then accept `sharedMailbox`, send from the shared address and keep drafts in that mailbox, and sent mail is saved to its Sent Items by default (`send-email` can skip that with `saveToSentItems: false`, unless an Exchange admin setting keeps a copy anyway). Your account needs Full Access plus "Send As" or "Send on Behalf" on the mailbox in Exchange. In `read` or `true` mode a call that passes `sharedMailbox` is refused before any request; it never falls back to your own mailbox, and only calls that leave `sharedMailbox` out act on your own mailbox. To limit which mailboxes can be sent as, set **`OUTLOOK_SEND_AS_MAILBOXES`** to a comma-separated list of addresses (recommended whenever `send` is on): a call as any other mailbox is refused before any request, dry runs included. Unset, any mailbox the account holds "Send As" or "Send on Behalf" on can be used.
 - **Meeting room search**: Work/school accounts only. The full room list (building, floor, capacity) needs `Place.Read.All` with admin consent, which the server doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)); without it, `find-meeting-rooms` falls back to the beta `findRooms` call (names and addresses, first 100 rooms) and says so.
 - **Export default path**: Exports and attachment downloads save to the system temp directory by default (a batch `export` with `target=messages` needs an `outputDir`). Use `outputDir` (or `savePath`) with an absolute path (or one starting with `~/`) inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`; relative paths and other folders are refused. An existing `savePath` file is replaced only with `overwrite: true`.

@@ -86,8 +86,7 @@ function runSession(extraEnv) {
         });
       if (done) {
         clearTimeout(timer);
-        // Give stderr a moment to flush the call line, then stop the child
-        // (index.js deliberately survives SIGTERM).
+        // Give stderr a moment to flush the call line, then stop the child.
         setTimeout(() => {
           child.kill('SIGKILL');
         }, 200);

@@ -93,7 +93,7 @@ params:
   outputVerbosity: "minimal"
 ```
 
-This returns only subject, sender, and date — significantly reducing token usage for large result sets.
+This returns only the ID, subject and sender — significantly reducing token usage for large result sets.
 
 | Level | Tokens per email (approx.) | Use when |
 |-------|---------------------------|----------|
@@ -113,10 +113,12 @@ Common error patterns:
 
 | Error | Cause | Recovery |
 |-------|-------|----------|
-| `Authentication required.` | Not signed in, or the token expired and couldn't be refreshed | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
-| `API call failed with status 403` | Missing permission | Check required Graph API permissions; `auth action=about` lists what was granted |
-| `API call failed with status 404` | Invalid ID | Re-search for the item |
-| `API call failed with status 429` | Graph throttling, still failing after the automatic retries | Wait a minute, then retry with a smaller batch |
+| `Authentication required.` | Not signed in, or Microsoft refused to renew the session | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
+| `Microsoft Graph refused this … (403 …)` or `Access denied to shared mailbox …` | Missing permission, or a policy block | Report it to the user; `auth action=about` lists what was granted. Don't retry through another tool |
+| `… (404 …)`, for example `(404 ErrorItemNotFound)` | The ID is wrong, or the item was moved or deleted | Search for the item again |
+| `… (429 …)` | Graph throttling, still failing after the automatic retries | Wait as long as the "Next step" says, then retry with a smaller batch |
+| `Microsoft's sign-in service …, so the access token could not be renewed.` | The sign-in service was unreachable, slow or having problems | The user is still signed in, so don't re-authenticate. Wait a minute, then retry |
+| ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
 | `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off | Inform the user; never reach the same people another way (draft send, rule, invitation) |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
@@ -125,13 +127,14 @@ Common error patterns:
 | `Draft not sent: …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
 | `dryRun is not supported for …; nothing was changed.` | `dryRun: true` on a call that can't preview | Nothing ran. Confirm the change with the user, then call without `dryRun` |
 | `File already exists: …` or `Refusing to write to …` (`export`, `attachments`) | The file exists and `overwrite` wasn't passed, or the path is relative or outside the allowed folders (temp, `~/Downloads`, `~/Documents`, `OUTLOOK_EXPORT_DIR`) | Nothing was written. Pick a new name or allowed folder; pass `overwrite: true` only if the user asked to replace that file |
-| `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
+| `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
 | `Outlook Assistant is in read-only mode (OUTLOOK_READ_ONLY)` | The server is in read-only mode | Inform the user; don't retry or try another tool |
 | `Invalid startAfter` / `Invalid startBefore` (`list-events`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
 | `` `receivedAfter` is not a valid date `` (`search-emails`, `export` `searchQuery`) | Not an ISO 8601 date or date-time, or a day that doesn't exist (`2026-02-30`) | Resend as `2026-02-28`, `2026-02-28T09:30:00Z` or `2026-02-28T09:30:00+10:00`; nothing reached Graph |
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
+| `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |
 
 ## Common Agent Workflows
 
@@ -191,7 +194,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 
 ## Tips
 
-- Always check `auth` status before multi-step workflows
+- Always check `auth` status before multi-step workflows. If `device-code-complete` keeps waiting during sign-in, leave it running and see [Troubleshooting](../../troubleshooting.md)
 - Draft first: a `draft` can be reviewed in Outlook before it's sent, while `send-email` sends immediately
 - Use `dryRun: true` to show the user what a change would do before making it: on `send-email`, `draft` create, `create-event`, `manage-event`, `mailbox-settings` set-auto-replies, `manage-rules` create/update, and `folders` and `manage-contact` delete. Every other call refuses `dryRun: true`, so a preview never runs for real
 - `search-people` ranks people across personal contacts, the organisation directory and recent communications, and is read-only; `manage-contact` action=`search` covers only the user's personal contact store

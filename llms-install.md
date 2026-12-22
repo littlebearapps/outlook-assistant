@@ -80,7 +80,7 @@ Add these to the same `env` block if needed:
 | Variable | Purpose |
 |----------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | `consumers` for Azure apps registered as personal-accounts-only (fixes `AADSTS9002331`); `organizations` or a tenant GUID for work-only apps. Default `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for calendar times (default `Australia/Melbourne`) |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for calendar times, and for reading follow-up flag and automatic-reply times given without a zone (default `Australia/Melbourne`) |
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event` (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks the tool |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of recipient domains/addresses for sends, drafts, rule forwards and event attendees |
 | `OUTLOOK_READ_ONLY` | `true` refuses every tool call that would change something (sending, drafts, moves, deletes, rules, settings, file writes), dry runs included; reads and sign-in still work |
@@ -127,7 +127,8 @@ After authentication, test with:
 | "Invalid client secret" (AADSTS7000215) | Use the secret **Value**, not the Secret ID. Also check it hasn't expired. v3.11.0+ appends an explanation to Microsoft's raw error |
 | Auth URL doesn't work | Browser flow only: start the auth server first. With the default device code flow, use `microsoft.com/devicelogin` |
 | Device code "invalid_client" | Enable "Allow public client flows" in Azure → Authentication → Advanced settings |
+| `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a password manager used a passkey on the email page. Leave the call waiting, open `microsoft.com/devicelogin` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address by hand. If the call was cancelled, check `action=status` first |
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX`, restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
-| "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether a token is saved |
+| "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether you're signed in |
 | Search returns no results (personal account) | Use `from`, `subject`, `to` filters instead of `query` |

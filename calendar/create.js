@@ -6,7 +6,11 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
 const { buildAttendees, checkAttendeeAllowlist } = require('./attendees');
-const { checkRateLimit } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  writeWithSlot,
+} = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 
@@ -68,11 +72,15 @@ async function handleCreateEvent(args) {
     if (dryRun) return await previewCreateEvent(bodyContent);
 
     // Counts real creates only; unlimited unless a limit is configured.
-    const rateLimitError = checkRateLimit('create-event');
-    if (rateLimitError) return rateLimitError;
+    // Refuse before sign-in, but take the slot only once signed in (#431).
+    const limitError = peekRateLimit('create-event');
+    if (limitError) return limitError;
 
     // Get access token
     const accessToken = await ensureAuthenticated();
+
+    const rateLimitError = checkRateLimit('create-event');
+    if (rateLimitError) return rateLimitError;
 
     // Build API endpoint
     const endpoint = `me/events`;
@@ -80,10 +88,12 @@ async function handleCreateEvent(args) {
     // A fresh transactionId per call (#280): Graph treats POSTs that share
     // one as the same event, so a 429 retry in utils/graph-api.js (which
     // re-sends this exact body) can't book the meeting twice.
-    const response = await callGraphAPI(accessToken, 'POST', endpoint, {
-      ...bodyContent,
-      transactionId: randomUUID(),
-    });
+    const response = await writeWithSlot('create-event', () =>
+      callGraphAPI(accessToken, 'POST', endpoint, {
+        ...bodyContent,
+        transactionId: randomUUID(),
+      })
+    );
 
     const output = [`Event '${subject}' has been successfully created.`];
     if (response.id) {

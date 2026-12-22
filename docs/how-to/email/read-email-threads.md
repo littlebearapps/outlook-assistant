@@ -26,7 +26,7 @@ The response includes the subject, sender, recipients, date, and body content.
 
 | Level | What you get |
 |-------|-------------|
-| `minimal` | Subject, sender, date — no body |
+| `minimal` | Subject, sender, recipients, date and a short body preview |
 | `standard` | Subject, sender, date, body up to 2,000 characters (default) |
 | `full` | Everything — IDs, all recipients, body up to 40,000 characters |
 
@@ -51,7 +51,7 @@ params:
   groupByConversation: true
 ```
 
-This returns one entry per conversation thread, showing the most recent message in each.
+This groups the 200 most recent messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. Add `outputVerbosity: "full"` for a preview of the latest message.
 
 ## Read an Entire Thread
 

@@ -27,7 +27,7 @@ params:
   includeItemCounts: true
 ```
 
-To see nested child folders:
+To see folders as an indented tree:
 
 ```
 tool: folders
@@ -38,7 +38,7 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Each folder is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]` — copy either one to address that folder in a `move`, `stats`, or `delete` call.
+Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call.
 
 ## Create a New Folder
 
@@ -136,7 +136,7 @@ params:
   folderId: "AAMkAGR..."
 ```
 
-`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted.
+`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted, however you address them: by name in any language, by path or by ID, dry runs included. A folder of your own that shares one of those names (e.g. `Projects/Archive`) can be: pass its full path or its ID. If the server can't check the folder against the mailbox's system folders, it deletes nothing and says so. In a shared mailbox you can still delete a folder you have access to when its system folders aren't shared with you. `folderId` takes an ID only: a path there (e.g. `inbox/messages`) is refused.
 
 Deleting a folder doesn't put it in **Deleted Items**, and Microsoft Graph doesn't document whether a deleted folder can be restored. On some accounts it may be restorable for a limited time with **Recover deleted items** in Outlook, but don't rely on it: move anything you might need out of the folder before deleting it.
 
@@ -164,7 +164,7 @@ The preview counts up to 100 subfolders; beyond that it says "at least".
 |-----------|-------------|-----------|
 | `action` | `list`, `create`, `move`, `stats`, or `delete` | All |
 | `includeItemCounts` | Show total/unread counts | `list` |
-| `includeChildren` | Show nested subfolders | `list` |
+| `includeChildren` | Show folders as an indented tree (names and IDs, no paths) | `list` |
 | `name` | New folder name | `create` |
 | `parentFolder` | Parent folder name or path for subfolder | `create` |
 | `parentFolderId` | Parent folder ID (alternative to `parentFolder`) | `create` |

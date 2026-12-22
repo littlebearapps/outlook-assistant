@@ -2,10 +2,12 @@
  * Update rule functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
   peekRateLimit,
+  writeWithSlot,
   formatRuleDryRunPreview,
 } = require('../utils/safety');
 const { getInboxRules } = require('./list');
@@ -127,20 +129,21 @@ async function handleUpdateRule(args) {
       folderErrors,
       failedFolderParams,
     } = await buildActions(args, accessToken);
+    // Any folder that didn't resolve refuses the whole update, dry runs
+    // included: actions are replaced whole, so the rule would lose the ones
+    // it has (#440). Decided by the folders that failed, never by warning
+    // text: a 400 reads "isn't a valid folder ID", not "not found" (P5
+    // review).
+    if (folderErrors.length > 0) {
+      return toolError(folderErrors.join('\n'), {
+        nextStep: ruleFolderNextStep(failedFolderParams),
+      });
+    }
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
       allWarnings.push(ACTIONS_REPLACED);
     }
     allWarnings.push(...actWarnings);
-
-    // Check for fatal folder-not-found
-    // Decided by the folders that failed, never by warning text: a 400
-    // reads "isn't a valid folder ID", not "not found" (P5 review).
-    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
-      return toolError(folderErrors.join('\n'), {
-        nextStep: ruleFolderNextStep(failedFolderParams),
-      });
-    }
 
     // Build exceptions if any except* param was provided
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
@@ -182,11 +185,13 @@ async function handleUpdateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Execute PATCH; Graph returns the updated rule
-    const updated = await callGraphAPI(
-      accessToken,
-      'PATCH',
-      `me/mailFolders/inbox/messageRules/${resolvedId}`,
-      patch
+    const updated = await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `me/mailFolders/inbox/messageRules/${idSegment(resolvedId)}`,
+        patch
+      )
     );
 
     // Report what Exchange stored, read back from the rule list, never the

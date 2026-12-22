@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
@@ -21,6 +22,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { buildFromFilter, receivedFirstClauses } = require('./search');
 const { safeAttachmentFilename } = require('./attachments');
+const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const {
   writeClaimedFile,
   ensureOutputDir,
@@ -73,6 +75,10 @@ async function handleExportEmail(args) {
   // delegated mailbox, else /me.
   const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
 
+  // A format this target can't write is refused before anything else (#447).
+  const refusal = formatRefusal('message', format);
+  if (refusal) return refusal;
+
   if (!emailId) {
     return toolError('Email ID is required.');
   }
@@ -121,7 +127,7 @@ async function handleExportEmail(args) {
     const email = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}`,
+      `${prefix}/messages/${idSegment(emailId)}`,
       null,
       { $select: selectFields }
     );
@@ -135,7 +141,7 @@ async function handleExportEmail(args) {
     // behaviour was to overwrite silently.
     const timestamp = filenameTimestamp(email.receivedDateTime);
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
-    const extension = getExtension(format);
+    const extension = FORMAT_EXTENSIONS[format];
     const defaultBase = `${timestamp}_${safeSubject}`;
 
     // Paths claimed while writing this message (main file + attachments).
@@ -155,22 +161,12 @@ async function handleExportEmail(args) {
         includeHeaders: true,
         includeAllHeaders: true,
       });
-    } else if (format === EXPORT_FORMATS.JSON) {
-      // JSON export - full email object
-      content = JSON.stringify(email, null, 2);
     } else if (format === EXPORT_FORMATS.CSV) {
       // CSV export - email metadata
       content = formatEmailsAsCSV(email);
-    } else if (format === 'mbox' || format === 'html') {
-      // F-26: clarify that mbox/html are conversation-only formats so
-      // callers don't infer the format itself is unsupported.
-      return toolError(
-        `Format '${format}' is only supported for target=conversation. For target=message use one of: ${Object.values(EXPORT_FORMATS).join(', ')}.`
-      );
     } else {
-      return toolError(
-        `Unknown format: ${format}. Supported for target=message: ${Object.values(EXPORT_FORMATS).join(', ')}.`
-      );
+      // JSON export - full email object
+      content = JSON.stringify(email, null, 2);
     }
 
     // Save main file. Auto-create the directory so callers don't have to
@@ -216,13 +212,14 @@ async function handleExportEmail(args) {
     }
 
     // Build response
+    const sizeBytes = Buffer.byteLength(content, 'utf8');
     let resultText = `## Export Complete\n\n`;
     resultText += `| Property | Value |\n`;
     resultText += `|----------|-------|\n`;
     resultText += `| File | \`${finalPath}\` |\n`;
     if (replaced) resultText += `| Replaced | yes (existing file) |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
-    resultText += `| Size | ${content.length.toLocaleString()} bytes |\n`;
+    resultText += `| Size | ${sizeBytes.toLocaleString()} bytes |\n`;
     resultText += `| Subject | ${email.subject} |\n`;
     resultText += `| From | ${email.from?.emailAddress?.name || email.from?.emailAddress?.address} |\n`;
     resultText += `| Date | ${new Date(email.receivedDateTime).toLocaleString('en-AU')} |\n`;
@@ -246,7 +243,7 @@ async function handleExportEmail(args) {
         filePath: finalPath,
         replaced,
         format: format,
-        sizeBytes: content.length,
+        sizeBytes,
         attachmentsSaved: attachmentsSaved.length,
         ...(attachmentOutcome.error && {
           attachmentsError: attachmentOutcome.error,
@@ -295,7 +292,9 @@ function outputPathError(error) {
  * @returns {object} - MCP response with batch export status
  */
 async function handleBatchExportEmails(args) {
-  const emailIds = args.emailIds || [];
+  // A repeated ID is exported, and counted, once (#458).
+  const emailIds = [...new Set(args.emailIds || [])];
+  const repeated = (args.emailIds || []).length - emailIds.length;
   // F-28: accept `query` as a top-level string alias for
   // `searchQuery: { subject }`. Lets callers use the same `query`
   // word they already know from search-emails.
@@ -316,6 +315,11 @@ async function handleBatchExportEmails(args) {
   // shared/delegated mailbox when supplied.
   const mailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(mailbox);
+
+  // Refused before the directory is created: this target used to write any
+  // other format as JSON into `.md` files (#447).
+  const refusal = formatRefusal('messages', format);
+  if (refusal) return refusal;
 
   if (!args.outputDir) {
     return toolError('Output directory is required.');
@@ -363,6 +367,7 @@ async function handleBatchExportEmails(args) {
     // Limit batch size (per plan: max 100), and say so in the result (#279)
     const maxBatch = 100;
     const limitNote = batchLimitNote(idsToExport.length, emailIds, searchQuery);
+    const batchNotes = limitNote + repeatedNote(repeated);
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
@@ -379,7 +384,7 @@ async function handleBatchExportEmails(args) {
           const email = await callGraphAPI(
             accessToken,
             'GET',
-            `${prefix}/messages/${emailId}`,
+            `${prefix}/messages/${idSegment(emailId)}`,
             null,
             { $select: selectFields }
           );
@@ -423,7 +428,7 @@ async function handleBatchExportEmails(args) {
       resultText += `| Output File | \`${csvPath}\` |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-      resultText += limitNote;
+      resultText += batchNotes;
 
       if (failed.length > 0) {
         resultText += `\n### Failed Exports\n\n`;
@@ -489,7 +494,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += limitNote;
+    resultText += batchNotes;
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -499,11 +504,9 @@ async function handleBatchExportEmails(args) {
       emailId: r.emailId,
       filePath: r.filePath,
     }));
-    const disambiguated = manifest.filter((entry) =>
-      /_\d+\.[^.]+$/.test(entry.filePath)
-    );
-    if (disambiguated.length > 0) {
-      resultText += `\n> ${disambiguated.length} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
+    const renamed = successful.filter((r) => r.renamed).length;
+    if (renamed > 0) {
+      resultText += `\n> ${renamed} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
     }
 
     const attachmentsSaved = successful.reduce(
@@ -684,6 +687,14 @@ function batchLimitNote(found, emailIds, searchQuery) {
   return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}export in date ranges with \`searchQuery.receivedAfter\`/\`receivedBefore\`.\n`;
 }
 
+/** Says that IDs given more than once were counted once, or ''. */
+function repeatedNote(repeated) {
+  if (repeated === 0) return '';
+  const were =
+    repeated === 1 ? 'ID in `emailIds` was' : 'IDs in `emailIds` were';
+  return `\n> ${repeated} repeated ${were} counted once.\n`;
+}
+
 /**
  * Search emails for batch export
  * @param {string} accessToken
@@ -740,7 +751,8 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 }
 
 /**
- * Export emails with concurrency limit
+ * Export emails with concurrency limit. Results are in the order of
+ * `emailIds`, whichever finishes first.
  */
 async function exportWithConcurrency(
   accessToken,
@@ -760,10 +772,10 @@ async function exportWithConcurrency(
   while (index < emailIds.length || inProgress.size > 0) {
     // Start new exports up to concurrency limit
     while (index < emailIds.length && inProgress.size < maxConcurrent) {
-      const emailId = emailIds[index];
+      const position = index;
       const promise = exportSingleForBatch(
         accessToken,
-        emailId,
+        emailIds[position],
         format,
         outputDir,
         includeAttachments,
@@ -771,7 +783,7 @@ async function exportWithConcurrency(
         claimedPaths
       ).then((result) => {
         inProgress.delete(promise);
-        results.push(result);
+        results[position] = result;
         return result;
       });
       inProgress.add(promise);
@@ -804,14 +816,14 @@ async function exportSingleForBatch(
     const email = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}`,
+      `${prefix}/messages/${idSegment(emailId)}`,
       null,
       { $select: selectFields }
     );
 
     const timestamp = filenameTimestamp(email.receivedDateTime);
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
-    const extension = getExtension(format);
+    const extension = FORMAT_EXTENSIONS[format];
 
     let content;
     if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
@@ -824,9 +836,10 @@ async function exportSingleForBatch(
       content = JSON.stringify(email, null, 2);
     }
 
+    const base = `${timestamp}_${safeSubject}`;
     const filePath = writeClaimedFile(
       outputDir,
-      `${timestamp}_${safeSubject}`,
+      base,
       extension,
       claimedPaths,
       content,
@@ -849,7 +862,9 @@ async function exportSingleForBatch(
       success: true,
       emailId: emailId,
       filePath: filePath,
-      sizeBytes: content.length,
+      // The writer adds a suffix when the name it was asked for is taken.
+      renamed: path.basename(filePath) !== `${base}.${extension}`,
+      sizeBytes: Buffer.byteLength(content, 'utf8'),
       attachments: attachmentOutcome.saved.length,
       attachmentsSkipped: attachmentOutcome.skipped,
       ...(attachmentOutcome.error && {
@@ -900,7 +915,7 @@ async function saveAttachments(
     response = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/messages/${emailId}/attachments`
+      `${prefix}/messages/${idSegment(emailId)}/attachments`
     );
   } catch (error) {
     // A Graph failure: status and code only in the result, the detail in
@@ -1062,24 +1077,6 @@ function sanitizeFilename(name) {
       .substring(0, 50) // Limit length
       .replace(/^[._]+|[._]+$/g, '')
   ); // Remove leading/trailing dots/underscores
-}
-
-/**
- * Get file extension for format
- */
-function getExtension(format) {
-  switch (format) {
-    case EXPORT_FORMATS.MIME:
-    case EXPORT_FORMATS.EML:
-      return 'eml';
-    case EXPORT_FORMATS.JSON:
-      return 'json';
-    case EXPORT_FORMATS.CSV:
-      return 'csv';
-    case EXPORT_FORMATS.MARKDOWN:
-    default:
-      return 'md';
-  }
 }
 
 module.exports = {

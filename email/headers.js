@@ -5,6 +5,7 @@
  * and threading reconstruction.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
@@ -201,7 +202,7 @@ async function handleGetEmailHeaders(args) {
       'sentDateTime',
     ].join(',');
 
-    const endpoint = `${prefix}/messages/${emailId}`;
+    const endpoint = `${prefix}/messages/${idSegment(emailId)}`;
     const queryParams = {
       $select: selectFields,
     };

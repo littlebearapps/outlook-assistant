@@ -2,6 +2,7 @@
  * Cancel event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -32,7 +33,7 @@ async function handleCancelEvent(args) {
     if (dryRun) return await previewCancelEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}/cancel`;
+    const endpoint = `me/events/${idSegment(eventId)}/cancel`;
 
     // Only send a comment the caller gave; no placeholder text.
     const body = {};

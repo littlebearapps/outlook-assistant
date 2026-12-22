@@ -80,7 +80,7 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 
 | Parameter | What it does | Used with |
 |-----------|-------------|-----------|
-| `action` | `list`, `search`, `get`, `create`, `update`, `delete` | All |
+| `action` | `list`, `list-folders`, `search`, `get`, `create`, `update`, `delete` | All |
 | `id` | Contact ID | `get`, `update`, `delete` |
 | `displayName` | Full name | `create`, `update` |
 | `firstName`, `lastName` | Given name and surname (combined into `displayName` when that's left out) | `create`, `update` |
@@ -91,9 +91,10 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `jobTitle` | Job title | `create`, `update` |
 | `notes` | Personal notes | `create`, `update` |
 | `query` | Search text | `search` |
-| `count` | Number of results (default 50 for `list`, 25 for `search`) | `list`, `search` |
+| `count` | Number of results (default 50, up to 100, for `list`; default 25, up to 50, for `search`) | `list`, `search` |
 | `skip` | Paging offset; use the value the previous page suggests | `list` |
-| `folder` | Contact folder ID | `list` |
+| `folder` | Contact folder ID from `list-folders` (default: the Contacts folder) | `list` |
+| `folderName` | Contact folder name, matched exactly in any letter case; use this or `folder`, not both | `list` |
 | `outputVerbosity` | `minimal`, `standard` (default) or `full` | `list`, `search` |
 | `dryRun` | Preview which contact would be deleted, without deleting it | `delete` |
 

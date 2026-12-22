@@ -4,7 +4,7 @@ Read this when behaviour depends on whether the user signed in with a personal O
 
 ## Tell which one you have
 
-Run `auth action=about`. The `Mailbox` row shows the signed-in address; consumer domains (`outlook.com`, `hotmail.com`, `live.com` and similar) mean a personal account. If you're unsure, ask the user once rather than guessing. Signs of a personal account: mail tips always come back empty, `find-meeting-rooms` returns nothing, and `search-emails` reports `client-side-*` or `raw-kql-translated` strategies.
+Run `auth action=about`. The `Mailbox` row shows the signed-in address; consumer domains (`outlook.com`, `hotmail.com`, `live.com` and similar) mean a personal account. If you're unsure, ask the user once rather than guessing. Signs of a personal account: mail tips always come back empty, `find-meeting-rooms` says rooms are Microsoft 365 only, and `search-emails` reports `client-side-*` or `raw-kql-translated` strategies.
 
 ## Safety net upstream
 
@@ -34,10 +34,10 @@ On a work account, upstream controls are not a reason to relax. They are also no
 | ----------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------- |
 | Free-text search (`query`, `searchExpression`)              | Graph `$search`, with automatic fallback to filters; across all folders it leaves out Deleted Items and Junk Email | Full server-side search                              |
 | `to` filter                                                 | Local scan of recent mail only                                  | Server-side                                          |
-| `get-mail-tips`, `checkRecipients`                          | No tips returned; can't refuse a send                           | Full                                                 |
+| `get-mail-tips`, `checkRecipients`                          | No tips returned, which doesn't stop a send; a failed check does                           | Full                                                 |
 | Shared mailboxes (`sharedMailbox`, `access-shared-mailbox`) | Not available                                                   | Opt-in (see [shared-mailboxes](shared-mailboxes.md)) |
 | `find-meeting-rooms`                                        | Error: rooms are Microsoft 365 only                             | Full list with `Place.Read.All`; else names and addresses (beta) |
-| Automatic replies                                           | Scheduled only (`startDateTime` + `endDateTime`)                | Scheduled or always on                               |
+| Automatic replies                                           | Saved, but may not be sent, scheduled or always on                | Scheduled or always on                               |
 | Focused Inbox overrides                                     | May be stored without changing where mail lands                 | Full                                                 |
 
 Search details are in [search-and-reading](search-and-reading.md); automatic replies in [rules-and-settings](rules-and-settings.md).
@@ -58,5 +58,6 @@ This is server configuration. If sign-in fails with an audience error, tell the 
 ## Signing in
 
 - `auth` action=`status` before a multi-step task. Refresh tokens last about 90 days.
-- `auth` action=`authenticate` defaults to the device-code flow: give the user the code and URL exactly as returned, then call action=`device-code-complete` once they say they've finished. Suggest a private browser window if the wrong account keeps signing in.
+- `auth` action=`authenticate` defaults to the device-code flow: give the user the code and URL exactly as returned, then call action=`device-code-complete` once they say they've finished. Suggest a private browser window if the wrong account keeps signing in. If `device-code-complete` keeps waiting after they say they've finished, a password manager may have used a passkey on the email page and skipped the later steps: ask them to open the URL again, enter the same code and type their email address. If the call was cancelled, check action=`status` before calling it again, because the server may still be polling.
+- If a session already works, action=`authenticate` says so and starts no sign-in. Add `force: true` to switch accounts or pick up new permissions; the old session keeps working until the new sign-in is completed.
 - If sign-in says no client ID is configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. It isn't a secret, but never ask for a client secret or password in the chat.

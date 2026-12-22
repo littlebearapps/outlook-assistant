@@ -5,6 +5,7 @@
  */
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
@@ -102,7 +103,7 @@ async function handleReadEmail(args) {
     const selectFields = getEmailFields(fieldPreset);
 
     // Make API call to get email details
-    const endpoint = `${prefix}/messages/${emailId}`;
+    const endpoint = `${prefix}/messages/${idSegment(emailId)}`;
     const queryParams = {
       $select: selectFields,
     };

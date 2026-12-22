@@ -153,13 +153,6 @@ describe('through the tools', () => {
   });
 
   test('auth action=status is an error with a next step, not "Not authenticated"', async () => {
-    // status builds its own TokenStorage; give it the error a real one throws.
-    const error = await newStorage()
-      .getValidAccessToken()
-      .catch((e) => e);
-    jest
-      .spyOn(TokenStorage.prototype, 'getValidAccessToken')
-      .mockRejectedValue(error);
     const result = await call('auth', { action: 'status' });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(NEXT_STEP);

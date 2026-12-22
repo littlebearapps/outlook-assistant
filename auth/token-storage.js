@@ -58,8 +58,11 @@ function resolveRefreshScopes(tokens, configScopes) {
     : [...scopes, 'offline_access'];
 }
 
-/** A timeout is not an expired session: signing in again wouldn't help (#428). */
-const TOKEN_TIMEOUT_NEXT_STEP =
+/**
+ * No usable answer is not an expired session: signing in again wouldn't help
+ * (#428).
+ */
+const STILL_SIGNED_IN_NEXT_STEP =
   'You are still signed in, so do not re-authenticate: wait a minute, then retry this call. If it keeps failing, check that this machine can reach login.microsoftonline.com (network, proxy or firewall).';
 
 /**
@@ -91,7 +94,7 @@ function postTokenRequest(url, postData, timeoutMs) {
     const timer = setTimeout(() => {
       const error = ownError(
         "Microsoft's sign-in service did not answer in time, so the access token could not be renewed.",
-        { nextStep: TOKEN_TIMEOUT_NEXT_STEP }
+        { nextStep: STILL_SIGNED_IN_NEXT_STEP }
       );
       error.code = 'ETIMEDOUT';
       reject(error);
@@ -123,6 +126,33 @@ function postTokenRequest(url, postData, timeoutMs) {
     req.write(postData);
     req.end();
   });
+}
+
+/** The sign-in service couldn't be reached for a refresh. */
+function unreachableError(cause) {
+  const code = typeof cause.code === 'string' ? cause.code : undefined;
+  const error = ownError(
+    `Microsoft's sign-in service couldn't be reached${code ? ` (${code})` : ''}, so the access token could not be renewed.`,
+    { nextStep: STILL_SIGNED_IN_NEXT_STEP, cause }
+  );
+  error.code = code;
+  return error;
+}
+
+/** Statuses that say "try again later", not "sign in again". */
+const isServiceProblem = (statusCode) =>
+  statusCode >= 500 || statusCode === 429 || statusCode === 408;
+
+/** It answered a refresh, but neither renewed nor rejected the session. */
+function serviceProblemError(statusCode) {
+  return ownError(
+    `Microsoft's sign-in service is having problems (${statusCode >= 400 ? `status ${statusCode}` : 'its reply was incomplete'}), so the access token could not be renewed.`,
+    {
+      nextStep: STILL_SIGNED_IN_NEXT_STEP,
+      // Not a 401 or 403: elsewhere those mean Graph refused the token.
+      status: isServiceProblem(statusCode) ? statusCode : undefined,
+    }
+  );
 }
 
 class TokenStorage {
@@ -559,8 +589,18 @@ class TokenStorage {
       this.config.tokenEndpoint,
       postData,
       this.config.tokenRequestTimeoutMs
-    );
-    const responseBody = parseReply(data, statusCode, postData);
+    ).catch((error) => {
+      throw isOwnError(error) ? error : unreachableError(error);
+    });
+    if (isServiceProblem(statusCode)) throw serviceProblemError(statusCode);
+    let responseBody;
+    try {
+      responseBody = parseReply(data, statusCode, postData);
+      if (statusCode < 300) requireAccessToken(responseBody);
+    } catch (error) {
+      log.debug('Unusable refresh reply:', error.message);
+      throw serviceProblemError(statusCode);
+    }
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
       const error = new Error(
@@ -572,7 +612,6 @@ class TokenStorage {
       error.oauthError = responseBody.error;
       throw error;
     }
-    requireAccessToken(responseBody);
     return {
       ...session,
       access_token: responseBody.access_token,

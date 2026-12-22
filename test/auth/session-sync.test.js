@@ -365,7 +365,9 @@ describe('when the token file cannot be read', () => {
     unreadable();
     storage.tokens.expires_at = Date.now() - 1000;
     answer = () => ({ status: 503, body: {} });
-    expect(await storage.getValidAccessToken()).toBeNull();
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
     answer = rotated;
     expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
   });
@@ -381,7 +383,9 @@ describe('a reply without an access token', () => {
     writeFile(expired('A'));
     const storage = newProcess();
     answer = () => ({ status: 200, body });
-    expect(await storage.getValidAccessToken()).toBeNull();
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
     expect(readFile().refresh_token).toBe('refresh-A');
     answer = rotated;
     expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
@@ -482,7 +486,9 @@ describe('when the refreshed session cannot be saved', () => {
       status: 503,
       body: { error: 'temporarily_unavailable' },
     });
-    expect(await storage.getValidAccessToken()).toBeNull();
+    await expect(storage.getValidAccessToken()).rejects.toThrow(
+      /is having problems/
+    );
     answer = rotated;
     expect(await storage.getValidAccessToken()).toBe(
       'refresh-A>refresh>access'
@@ -617,7 +623,7 @@ test('a refresh response that cannot be parsed is never quoted', async () => {
   jest.spyOn(JSON, 'stringify').mockReturnValueOnce('x{"SECRET');
   answer = () => ({ status: 200, body: {} });
   const error = await storage.refreshAccessToken().catch((e) => e);
-  expect(error.message).toMatch(/could not be read/);
+  expect(error.message).toMatch(/its reply was incomplete/);
   expect(util.inspect(error)).not.toContain('SECRET');
 });
 

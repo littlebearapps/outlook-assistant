@@ -170,7 +170,8 @@ test('a local file write is caught by the recorder', async () => {
     },
     id: 1,
   });
-  expect(writes).toEqual(
-    expect.arrayContaining([expect.stringMatching(/^fs\.writeFileSync /)])
-  );
+  // The stub creates no file, so the writer stops at this first step.
+  expect(writes).toEqual([
+    expect.stringMatching(/^fs\.openSync .*never-written\.json$/),
+  ]);
 });

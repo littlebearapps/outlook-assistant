@@ -1559,9 +1559,9 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
       expect(result.isError).toBeUndefined();
       expect(ids).toEqual(['d2999', 'd2998', 'd2997', 'd2996', 'd2995']);
       expect(meta.incomplete).toBe(true);
-      expect(meta.candidatesScanned).toBe(50);
+      expect(meta.candidatesScanned).toBe(51);
       expect(text).toContain(
-        `> **Partial coverage**: A request to Microsoft Graph failed (${label}) after 50 messages had been scanned locally, so these results may be incomplete. Run the search again.`
+        `> **Partial coverage**: A request to Microsoft Graph failed (${label}) after 51 messages had been scanned locally, so these results may be incomplete. Run the search again.`
       );
       expect(text).not.toContain('no request to Microsoft Graph succeeded');
       expect(text).not.toContain('All folders were');
@@ -1579,7 +1579,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(meta.incomplete).toBe(true);
     expect(text).toBe(
-      `${LEAD_500} No emails found in the part of "all folders" that was checked (filters: to).\n\n**Suggestions:**\n- \`to\` was matched locally after the server-side filter came back empty — 100 recent messages examined before a failed request stopped the scan\n- Run the search again`
+      `${LEAD_500} No emails found in the part of "all folders" that was checked (filters: to).\n\n**Suggestions:**\n- \`to\` was matched locally after the server-side filter came back empty — 102 recent messages examined before a failed request stopped the scan\n- Run the search again`
     );
   });
 
@@ -1592,7 +1592,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(ids).toEqual(['d160', 'd159', 'd158', 'd157', 'd156']);
     expect(meta.incomplete).toBe(true);
-    expect(text).toContain('after 50 messages had been scanned locally');
+    expect(text).toContain('after 51 messages had been scanned locally');
   });
 
   test('a long 429 on a later page: the results say how long to wait', async () => {
@@ -1603,7 +1603,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
 
     expect(result.isError).toBeUndefined();
     expect(text).toContain(
-      '> **Partial coverage**: A request to Microsoft Graph failed (429 TooManyRequests) after 50 messages had been scanned locally, so these results may be incomplete. Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
+      '> **Partial coverage**: A request to Microsoft Graph failed (429 TooManyRequests) after 51 messages had been scanned locally, so these results may be incomplete. Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
     );
     expect(text).not.toContain('Run the search again.');
   });
@@ -1619,7 +1619,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
       /^Search incomplete: a request to Microsoft Graph failed \(429 TooManyRequests\)/
     );
     expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
-      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      '- `to` was matched locally after the server-side filter came back empty — 51 recent messages examined before a failed request stopped the scan',
       '- Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again',
     ]);
   });
@@ -1688,7 +1688,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result._meta.returned).toBe(5);
     expect(meta.incomplete).toBe(true);
     expect(text).toContain(
-      `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest) after 50 messages had been scanned locally, so these results may be incomplete. ${REFUSED_PAGE}.`
+      `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest) after 51 messages had been scanned locally, so these results may be incomplete. ${REFUSED_PAGE}.`
     );
     expect(text).not.toContain('Run the search again');
   });
@@ -1702,7 +1702,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(text).toMatch(/^Search incomplete: .*\(400 BadRequest\)/);
     expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
-      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      '- `to` was matched locally after the server-side filter came back empty — 51 recent messages examined before a failed request stopped the scan',
       `- ${REFUSED_PAGE}`,
     ]);
   });
@@ -2694,7 +2694,7 @@ describe('a windowed scan that a failure or Graph stopped: no date-only re-read 
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 40), hasMore: true };
       }
       return out;
@@ -2738,7 +2738,7 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
     callGraphAPIPaginated.mockImplementation(async (...a) => {
       const p = a[3] || {};
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) >= 50) {
         return { value: out.value.slice(0, keep), hasMore: true };
       }
       return out;
@@ -2798,18 +2798,18 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
 
 // #413 tenth pass, O2: S1r skipped the date-only read after any stopped
 // windowed scan. With `count` above the rows the scan read (100 against one
-// 50-row page), that read was the only one of rows 51..count, so mail there
+// 51-row page), that read was the only one of rows 52..count, so mail there
 // was lost. It now runs unless the scan already read `count` rows; the
 // failure note stays, with no advice to raise `count`.
 describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', () => {
-  // 300 messages, one a day; the recipient only on days 200–249, which are
-  // rows 51–100 newest first.
+  // 300 messages, one a day; the recipient only on days 200–248, which are
+  // rows 52–100 newest first (the scan reads 51 to a page, #436).
   const BOX300 = Array.from({ length: 300 }, (_, i) =>
     msg({
       id: `d${i}`,
       date: day(i),
       subject: `Note ${i}`,
-      to: i >= 200 && i <= 249 ? 'target@empresio.com' : 'me@live.com',
+      to: i >= 200 && i <= 248 ? 'target@empresio.com' : 'me@live.com',
     })
   );
   const isDateOnly = (p) =>
@@ -2827,7 +2827,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
   const NOTE_500 =
     '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.';
 
-  test('count 100, a 500 on the scan’s second page: rows 51–100 are still read', async () => {
+  test('count 100, a 500 on the scan’s second page: rows 52–100 are still read', async () => {
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       failScanPage2(graphError(500, 'InternalServerError')),
@@ -2836,9 +2836,9 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
 
     expect(result.isError).toBeUndefined();
     expect(calls.filter(isDateOnly)).toHaveLength(2); // the scan, the re-read
-    expect(ids).toHaveLength(50);
-    expect(ids[0]).toBe('d249');
-    expect(ids[49]).toBe('d200');
+    expect(ids).toHaveLength(49);
+    expect(ids[0]).toBe('d248');
+    expect(ids[48]).toBe('d200');
     expect(text).toContain(NOTE_500);
     expect(text).not.toMatch(/raise `count`/i);
   });
@@ -2866,7 +2866,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 20), hasMore: true };
       }
       return out;
@@ -2880,13 +2880,13 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     const text = result.content[0].text;
 
     expect(result.isError).toBeUndefined();
-    // The scan's 50-row read, then the date-only read of 30.
-    expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([50, 30]);
+    // The scan's 51-row read, then the date-only read of 30.
+    expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([51, 30]);
     expect(text).toContain('where Graph stopped returning pages');
     expect(text).not.toMatch(/raise `count`/i);
   });
 
-  test('control: count 50, the scan read 50 rows, so nothing is re-read', async () => {
+  test('control: count 50, the scan read 51 rows, so nothing is re-read', async () => {
     const { calls } = await run(
       { to: 'nobody-at-all', receivedAfter: day(0), count: 50 },
       failScanPage2(graphError(500, 'InternalServerError')),
@@ -2927,8 +2927,8 @@ describe('a failed scan page with too few matches: the date/boolean step still r
   const NOTE_500 =
     '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)';
 
-  test('count 100: the step finds rows 51–100, merged with page 1’s matches', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+  test('count 100: the step finds rows 52–100, merged with page 1’s matches', async () => {
+    const targets = [...range(295, 299), ...range(200, 248)];
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       scanPage2(),
@@ -2936,7 +2936,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     );
 
     expect(result.isError).toBeUndefined();
-    expect(ids).toEqual(desc(targets)); // 55, no duplicates, newest first
+    expect(ids).toEqual(desc(targets)); // 54, no duplicates, newest first
     expect(text).toContain(NOTE_500);
     expect(result._meta.searchMetadata.incomplete).toBe(true);
     expect(calls).toHaveLength(3); // lambda, scan, date-only step
@@ -2986,7 +2986,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       scanPage2({ fail: (n) => (n >= 2 ? err500() : null) }),
-      box([...range(295, 299), ...range(200, 249)])
+      box([...range(295, 299), ...range(200, 248)])
     );
 
     expect(result.isError).toBeUndefined();
@@ -2999,7 +2999,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     const { result, text, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       { fail: () => err500() },
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBe(true);
@@ -3016,7 +3016,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 20), hasMore: true };
       }
       return out;
@@ -3039,7 +3039,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
   });
 
   test('a refused window (the scan read recent mail): the date-only read runs, merged', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+    const targets = [...range(295, 299), ...range(200, 248)];
     const refused = graphError(400, 'InefficientFilter');
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
@@ -3126,17 +3126,17 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
     const { result, text, ids, calls } = await run(
       ARGS,
       firstScanPage2(),
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBeUndefined();
     expect(scanCalls(calls)).toHaveLength(2);
-    expect(ids).toEqual(desc(range(200, 249)));
+    expect(ids).toEqual(desc(range(200, 248)));
     expect(text).toContain('Partial coverage');
   });
 
   test('matches kept from the `to` scan are merged once, newest first', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+    const targets = [...range(295, 299), ...range(200, 248)];
     const { result, ids } = await run(ARGS, firstScanPage2(), box(targets));
 
     expect(result.isError).toBeUndefined();
@@ -3155,7 +3155,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
           return null;
         },
       }),
-      box([...range(295, 299), ...range(200, 249)])
+      box([...range(295, 299), ...range(200, 248)])
     );
 
     expect(result.isError).toBeUndefined();
@@ -3168,7 +3168,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
     const { result, text, calls } = await run(
       ARGS,
       { fail: () => err500() },
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBe(true);
@@ -3180,7 +3180,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
   });
 
   test('control: a `to` scan that read everything is not read again', async () => {
-    const { calls } = await run(ARGS, {}, box(range(200, 249)));
+    const { calls } = await run(ARGS, {}, box(range(200, 248)));
 
     expect(scanCalls(calls)).toHaveLength(1);
   });

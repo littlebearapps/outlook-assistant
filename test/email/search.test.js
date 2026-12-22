@@ -919,7 +919,7 @@ describe('handleSearchEmails — cross-folder search (#169 V37-F-2)', () => {
     // of CLIENT_SCAN_LIMIT (default 500), NOT the requested count (10) * 5.
     const scanCall = callGraphAPIPaginated.mock.calls[2];
     expect(scanCall[2]).toBe('me/messages'); // cross-folder endpoint
-    expect(scanCall[4]).toBe(500); // maxCount arg = CLIENT_SCAN_LIMIT
+    expect(scanCall[4]).toBe(501); // CLIENT_SCAN_LIMIT, plus one (#436)
     // Scan coverage is surfaced so clients can detect truncation.
     expect(result._meta.searchMetadata.scanLimit).toBe(500);
     expect(result._meta.searchMetadata.truncated).toBe(false);
@@ -2274,8 +2274,8 @@ describe('handleSearchEmails — bounded scan disclosure with results', () => {
         { emailAddress: { name: 'Third Party', address: 'third@example.com' } },
       ],
     });
-    // Fill the scan budget so `truncated` is true, with one match in it.
-    const filler = Array.from({ length: 499 }, (_, i) =>
+    // One message past the scan budget, so `truncated` is true (#436).
+    const filler = Array.from({ length: 500 }, (_, i) =>
       mockEmail({
         id: `filler-${i}`,
         toRecipients: [
@@ -2952,6 +2952,37 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     expect(result.content[0].text).not.toContain('to read further');
   });
 
+  test('a read that ends exactly at the cap, with nothing after it, is not "beyond paging" (#436)', async () => {
+    let n = 0;
+    callGraphAPIPaginated.mockImplementation((_t, _m, path, params) => {
+      if (!params.$search && !String(path).startsWith('https:')) {
+        return Promise.resolve({ value: [] });
+      }
+      n += 1;
+      const value = Array.from({ length: 50 }, (_, i) =>
+        mockEmail({ id: `c${n}-${i}`, subject: 'invoice', isRead: true })
+      );
+      return Promise.resolve(
+        n < 5
+          ? { value, hasMore: true, '@odata.nextLink': NEXT(n * 50) }
+          : { value, hasMore: false }
+      );
+    });
+
+    const result = await handleSearchEmails({
+      query: 'invoice',
+      unreadOnly: true,
+      count: 20,
+    });
+
+    expect(n).toBe(5);
+    expect(result._meta.returned).toBe(0);
+    const meta = result._meta.searchMetadata;
+    expect(meta.searchWindowUnreached).toBeUndefined();
+    expect(meta.narrowedCandidates).toBeUndefined();
+    expect(result.content[0].text).not.toContain('beyond what `$search`');
+  });
+
   test('a ladder step that narrows a page with more beyond it keeps hasMore', async () => {
     callGraphAPIPaginated
       // combined (structured, with `to`) rejected, as on personal accounts
@@ -3476,7 +3507,7 @@ describe('handleSearchEmails — to with a dotless domain label (#332)', () => {
   });
 
   test('no match after a scan that hit its limit: says a match may still exist', async () => {
-    const page = Array.from({ length: 500 }, (_, i) =>
+    const page = Array.from({ length: 501 }, (_, i) =>
       mockEmail({ id: `p${i}`, subject: `Mail ${i}` })
     );
     callGraphAPIPaginated.mockImplementation((_t, _m, _e, params) =>
@@ -4772,11 +4803,12 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   const isLambda = (p) => (p.$filter || '').includes('toRecipients/any(');
   const isScan = (p) =>
     p.$orderby && !/contains\(|from\//.test(p.$filter || '');
-  // A scan that reads its limit and matches nothing, so the subject step
+  // A scan that stops at its limit (one message past it exists, #436) and
+  // matches nothing, so the subject step
   // still runs (an empty scan would be an empty mailbox).
   const scanMiss = () =>
     Promise.resolve({
-      value: Array.from({ length: 500 }, (_, i) =>
+      value: Array.from({ length: 501 }, (_, i) =>
         row(`news-${i}`, at(2026, 6, 1), 'me@example.com', 'Newsletter')
       ),
     });
@@ -4842,7 +4874,7 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   });
 
   test('a scan that hit its limit is merged with the subject step, which reaches further back', async () => {
-    const scanned = Array.from({ length: 500 }, (_, i) =>
+    const scanned = Array.from({ length: 501 }, (_, i) =>
       i === 0
         ? row('scan-hit', at(2026, 6, 1), 'a@empresio.example')
         : row(`other-${i}`, at(2026, 5, 1), 'me@example.com', 'Newsletter')
@@ -4873,7 +4905,7 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
   });
 
   test('a scan that hit its limit still answers when the later step finds nothing', async () => {
-    const scanned = Array.from({ length: 500 }, (_, i) =>
+    const scanned = Array.from({ length: 501 }, (_, i) =>
       i === 0
         ? row('scan-hit', at(2026, 6, 1), 'a@empresio.example')
         : row(`other-${i}`, at(2026, 5, 1), 'me@example.com', 'Newsletter')

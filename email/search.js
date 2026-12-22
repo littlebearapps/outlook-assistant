@@ -2125,7 +2125,7 @@ function newestFirstUnique(messages) {
  */
 function unreadBeyond(collected) {
   if (collected.crossed) return false;
-  return Boolean(collected.more || collected.scanned >= NARROW_SCAN_LIMIT);
+  return Boolean(collected.more);
 }
 
 /** Whether Graph had rows beyond the page it returned. */
@@ -2365,6 +2365,11 @@ async function narrowStructuredPage(response, ctx) {
  * count (see CLIENT_SCAN_LIMIT). Returns scan metadata so callers can surface
  * whether coverage was truncated. (#169 V37-F-2)
  *
+ * One message more than the limit is asked for, and dropped: only that message
+ * proves older mail went unchecked. Neither a full budget nor a nextLink does
+ * (#436): Graph links on from any full page, even the last (#486). The page
+ * size is raised just enough (51, not 50) to need no extra request.
+ *
  * @param {string} accessToken - Access token
  * @param {string} endpoint - API endpoint
  * @param {number} scanLimit - Max messages to scan
@@ -2377,8 +2382,9 @@ async function fetchRecentCandidates(
   filterTerms = {}
 ) {
   const searchFields = getEmailFields('search');
+  const readTo = scanLimit + 1;
   const params = {
-    $top: Math.min(50, scanLimit),
+    $top: Math.ceil(readTo / Math.ceil(scanLimit / 50)),
     $select: searchFields,
     $orderby: 'receivedDateTime desc',
   };
@@ -2406,7 +2412,7 @@ async function fetchRecentCandidates(
         'GET',
         endpoint,
         windowed,
-        scanLimit
+        readTo
       );
       windowRead = true;
     } catch (error) {
@@ -2418,19 +2424,20 @@ async function fetchRecentCandidates(
     }
   }
   response =
-    response ||
-    (await graphPage(accessToken, 'GET', endpoint, params, scanLimit));
-  const messages = response.value || [];
+    response || (await graphPage(accessToken, 'GET', endpoint, params, readTo));
+  const read = response.value || [];
+  const truncated = read.length > scanLimit;
+  const messages = read.slice(0, scanLimit);
   return {
     messages,
     candidatesScanned: messages.length,
-    // Filled the scan budget → older unscanned messages may also match.
-    truncated: messages.length >= scanLimit,
+    // A message past the scan budget exists → older ones may also match.
+    truncated,
     // A later page failed: the pages before it were read (#413 R1).
     stoppedBy: response._pageFailure || null,
     // Graph had more but the read stopped short of the budget (a repeated
     // nextLink): the scan did not reach the end either.
-    cutShort: messages.length < scanLimit && hadMore(response),
+    cutShort: !truncated && hadMore(response),
     // The date window went to Graph, so every row read is inside it.
     windowRead,
   };

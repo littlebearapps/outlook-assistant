@@ -8,7 +8,10 @@
  * - `$orderby=receivedDateTime asc|desc` sorts (refused for asc with `noAsc`);
  * - an unsorted filtered request comes back oldest first, or newest first with
  *   `unsortedNewest` (what the name-or-address `from` filter did live, #377);
- * - date windows are evaluated, and results page by `@odata.nextLink`.
+ * - date windows are evaluated, and results page by `@odata.nextLink`;
+ * - a page that is exactly full carries a nextLink even when nothing is left,
+ *   and that next page is empty (every message, folder and contact listing
+ *   did this live, #486).
  *
  * `opts.fail(n, params, endpoint)` may return an Error to throw for request `n`.
  * `opts.failPage(n, params, endpoint)` may return `{page: k, error}` to fail
@@ -79,11 +82,13 @@ function makeGraph(mailbox, opts = {}) {
     const take = Math.max(top, Math.ceil(max / top) * top);
     const got = rows.slice(0, take);
     const rest = rows.slice(take);
+    // Graph links on from any full last page, whether or not rows are left.
+    const linked = got.length === take;
     const out = {
       value: project(max > 0 ? got.slice(0, max) : got, select),
-      hasMore: got.length > max || rest.length > 0,
+      hasMore: got.length > max || linked,
     };
-    if (rest.length > 0 && got.length <= max) {
+    if (linked && got.length <= max) {
       const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;
       pages.set(link, { rows: rest, top, select });
       out['@odata.nextLink'] = link;

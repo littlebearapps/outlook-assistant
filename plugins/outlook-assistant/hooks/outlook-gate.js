@@ -415,11 +415,8 @@ function describe(tool, action, input) {
       return `Moves ${named('inbox rule', input, ['ruleName'])} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
     case 'manage-rules:delete':
       return `Deletes ${named('inbox rule', input, RULE_ID)}. It can't be restored.`;
-    case 'mailbox-settings:set-auto-replies': {
-      if (falsy(input.enabled)) return 'Turns off automatic replies.';
-      const audience = input.externalAudience ?? 'the current external setting';
-      return `Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: ${clean(audience)}).`;
-    }
+    case 'mailbox-settings:set-auto-replies':
+      return describeAutoReplies(input);
     case 'folders:delete':
       return `Deletes ${named('folder', input, FOLDER_ID)}${mailbox(tool, input)} with every email and subfolder in it. Deleted folders may not be recoverable.`;
     case 'folders:move':
@@ -523,6 +520,27 @@ function describeRule(action, input) {
   return `${subject}, which keeps acting on new mail until removed${what}.`;
 }
 
+/**
+ * What set-auto-replies does and for how long, decided as the server decides
+ * it (settings/index.js): `enabled: false` wins, then a window needs both
+ * times, and a call with neither only edits the messages or audience.
+ */
+function describeAutoReplies(input) {
+  if (falsy(input.enabled)) return 'Turns off automatic replies.';
+  const { startDateTime: start, endDateTime: end } = input;
+  const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
+  if (start && end) {
+    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.`;
+  }
+  if (input.enabled == null) {
+    return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.`;
+  }
+  let ignored = '';
+  if (start) ignored = ' The start time is ignored without an end time.';
+  if (end) ignored = ' The end time is ignored without a start time.';
+  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.${ignored}`;
+}
+
 function confirmLevel(env) {
   const level = String(
     env.CLAUDE_PLUGIN_OPTION_CONFIRM_LEVEL ?? env.OUTLOOK_CONFIRM_LEVEL ?? ''
@@ -556,6 +574,29 @@ function ask(reason, client = 'claude') {
 }
 
 /**
+ * The call's arguments as an object, or null if they can't be read, which
+ * asks (#454): treating them as empty would check the tool's default action,
+ * often a read, instead of the action the call runs. A JSON string is parsed
+ * once (Cursor sends one). A missing, null or empty tool_input means no
+ * arguments, as it does to the server (utils/schema-coerce.js), and is how a
+ * client may report a plain read such as `folders` list.
+ * @param {*} toolInput
+ * @returns {object|null}
+ */
+function readInput(toolInput) {
+  let input = toolInput === '' ? null : toolInput;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return null;
+    }
+  }
+  if (input == null) return {};
+  return typeof input === 'object' && !Array.isArray(input) ? input : null;
+}
+
+/**
  * The hook's output for one PreToolUse call, or null to stay silent.
  * @param {object} payload - hook input (tool_name, tool_input)
  * @param {object} [env]
@@ -565,12 +606,15 @@ function ask(reason, client = 'claude') {
 function preToolUse(payload, env = process.env, client = 'claude') {
   const tool = outlookTool(payload?.tool_name, client);
   if (!tool) return null;
-  const input =
-    payload.tool_input && typeof payload.tool_input === 'object'
-      ? payload.tool_input
-      : {};
   const level = confirmLevel(env);
   if (level === 'off') return null;
+  const input = readInput(payload.tool_input);
+  if (!input) {
+    return ask(
+      `the arguments of this ${clean(tool)} call can't be read, so it can't be checked. Review it before allowing.`,
+      client
+    );
+  }
 
   const riskMap = loadRiskMap();
   const riskClass = classify(riskMap, tool, input);
@@ -660,12 +704,11 @@ function handleCursor(payload, event, env) {
     return note ? { additional_context: UNTRUSTED_NOTE } : {};
   }
   if (!/outlook/i.test(String(payload.mcp_server_name ?? ''))) return {};
-  const input =
-    typeof payload.tool_input === 'string'
-      ? JSON.parse(payload.tool_input || '{}')
-      : payload.tool_input;
   const output = preToolUse(
-    { tool_name: `outlook-${payload.tool_name}`, tool_input: input },
+    {
+      tool_name: `outlook-${payload.tool_name}`,
+      tool_input: payload.tool_input,
+    },
     env,
     'copilot'
   );

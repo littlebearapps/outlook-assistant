@@ -6,6 +6,7 @@ const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
   peekRateLimit,
+  writeWithSlot,
   formatRuleDryRunPreview,
 } = require('../utils/safety');
 const { getInboxRules } = require('./list');
@@ -159,11 +160,13 @@ async function handleCreateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Create the rule
-    const response = await callGraphAPI(
-      accessToken,
-      'POST',
-      'me/mailFolders/inbox/messageRules',
-      rule
+    const response = await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'POST',
+        'me/mailFolders/inbox/messageRules',
+        rule
+      )
     );
 
     if (response && response.id) {

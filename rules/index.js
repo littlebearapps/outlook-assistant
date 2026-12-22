@@ -6,7 +6,11 @@ const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit, peekRateLimit } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  writeWithSlot,
+} = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -89,10 +93,12 @@ async function handleDeleteRule(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    await callGraphAPI(
-      accessToken,
-      'DELETE',
-      `me/mailFolders/inbox/messageRules/${resolvedId}`
+    await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'DELETE',
+        `me/mailFolders/inbox/messageRules/${resolvedId}`
+      )
     );
 
     return {
@@ -151,11 +157,13 @@ async function handleEditRuleSequence(args) {
     if (rateLimitError) return rateLimitError;
 
     // Graph returns the updated rule
-    const patched = await callGraphAPI(
-      accessToken,
-      'PATCH',
-      `me/mailFolders/inbox/messageRules/${rule.id}`,
-      { sequence }
+    const patched = await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `me/mailFolders/inbox/messageRules/${rule.id}`,
+        { sequence }
+      )
     );
 
     // Exchange may renumber other rules to make room, and deleting a rule

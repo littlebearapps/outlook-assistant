@@ -297,6 +297,21 @@ function mayHaveHappened(status, error) {
   return !error?.path;
 }
 
+/**
+ * Whether a failed write provably changed nothing (#431): a request the client
+ * refused to send, or a 4xx. Not a 408, nor a 4xx on a retry after a 5xx: an
+ * earlier attempt may have gone through. Anything unrecognised counts as
+ * maybe written.
+ * @param {unknown} error - The failure of the write
+ * @returns {boolean}
+ */
+function nothingWritten(error) {
+  if (error?.afterServerError) return false;
+  if (localRefusal(error)) return true;
+  const { status } = failureDetails(error);
+  return status >= 400 && status < 500 && status !== 408;
+}
+
 /** A short reason for a failure, or '' when there is nothing safe to show. */
 function shortLabel(error) {
   const { status, code } = failureDetails(error);
@@ -511,6 +526,7 @@ module.exports = {
   classifyFailure,
   failureLabel,
   localRefusal,
+  nothingWritten,
   forbiddenError,
   accessError,
   graphFailureError,

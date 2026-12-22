@@ -6,6 +6,7 @@ const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
   peekRateLimit,
+  writeWithSlot,
   formatRuleDryRunPreview,
 } = require('../utils/safety');
 const { getInboxRules } = require('./list');
@@ -182,11 +183,13 @@ async function handleUpdateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Execute PATCH; Graph returns the updated rule
-    const updated = await callGraphAPI(
-      accessToken,
-      'PATCH',
-      `me/mailFolders/inbox/messageRules/${resolvedId}`,
-      patch
+    const updated = await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `me/mailFolders/inbox/messageRules/${resolvedId}`,
+        patch
+      )
     );
 
     // Report what Exchange stored, read back from the rule list, never the

@@ -21,6 +21,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { buildFromFilter, receivedFirstClauses } = require('./search');
 const { safeAttachmentFilename } = require('./attachments');
+const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const {
   writeClaimedFile,
   ensureOutputDir,
@@ -72,6 +73,10 @@ async function handleExportEmail(args) {
   // Message IDs are mailbox-scoped: route to /users/{mailbox} for a shared/
   // delegated mailbox, else /me.
   const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+
+  // A format this target can't write is refused before anything else (#447).
+  const refusal = formatRefusal('message', format);
+  if (refusal) return refusal;
 
   if (!emailId) {
     return toolError('Email ID is required.');
@@ -135,7 +140,7 @@ async function handleExportEmail(args) {
     // behaviour was to overwrite silently.
     const timestamp = filenameTimestamp(email.receivedDateTime);
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
-    const extension = getExtension(format);
+    const extension = FORMAT_EXTENSIONS[format];
     const defaultBase = `${timestamp}_${safeSubject}`;
 
     // Paths claimed while writing this message (main file + attachments).
@@ -155,22 +160,12 @@ async function handleExportEmail(args) {
         includeHeaders: true,
         includeAllHeaders: true,
       });
-    } else if (format === EXPORT_FORMATS.JSON) {
-      // JSON export - full email object
-      content = JSON.stringify(email, null, 2);
     } else if (format === EXPORT_FORMATS.CSV) {
       // CSV export - email metadata
       content = formatEmailsAsCSV(email);
-    } else if (format === 'mbox' || format === 'html') {
-      // F-26: clarify that mbox/html are conversation-only formats so
-      // callers don't infer the format itself is unsupported.
-      return toolError(
-        `Format '${format}' is only supported for target=conversation. For target=message use one of: ${Object.values(EXPORT_FORMATS).join(', ')}.`
-      );
     } else {
-      return toolError(
-        `Unknown format: ${format}. Supported for target=message: ${Object.values(EXPORT_FORMATS).join(', ')}.`
-      );
+      // JSON export - full email object
+      content = JSON.stringify(email, null, 2);
     }
 
     // Save main file. Auto-create the directory so callers don't have to
@@ -316,6 +311,11 @@ async function handleBatchExportEmails(args) {
   // shared/delegated mailbox when supplied.
   const mailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(mailbox);
+
+  // Refused before the directory is created: this target used to write any
+  // other format as JSON into `.md` files (#447).
+  const refusal = formatRefusal('messages', format);
+  if (refusal) return refusal;
 
   if (!args.outputDir) {
     return toolError('Output directory is required.');
@@ -811,7 +811,7 @@ async function exportSingleForBatch(
 
     const timestamp = filenameTimestamp(email.receivedDateTime);
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
-    const extension = getExtension(format);
+    const extension = FORMAT_EXTENSIONS[format];
 
     let content;
     if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
@@ -1062,24 +1062,6 @@ function sanitizeFilename(name) {
       .substring(0, 50) // Limit length
       .replace(/^[._]+|[._]+$/g, '')
   ); // Remove leading/trailing dots/underscores
-}
-
-/**
- * Get file extension for format
- */
-function getExtension(format) {
-  switch (format) {
-    case EXPORT_FORMATS.MIME:
-    case EXPORT_FORMATS.EML:
-      return 'eml';
-    case EXPORT_FORMATS.JSON:
-      return 'json';
-    case EXPORT_FORMATS.CSV:
-      return 'csv';
-    case EXPORT_FORMATS.MARKDOWN:
-    default:
-      return 'md';
-  }
 }
 
 module.exports = {

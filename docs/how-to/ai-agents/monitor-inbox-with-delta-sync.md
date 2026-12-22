@@ -33,7 +33,7 @@ The response includes:
 
 If the folder holds more messages than one page, the response returns a **continuation token** instead (`_meta.tokenType: "continuation"`, `hasMoreChanges: true`). Pass it back as `deltaToken`, with the same `maxResults`, and keep paging until a page returns a **delta token** (`_meta.tokenType: "delta"`). Only that final delta token is worth saving.
 
-Every page of an initial sync is labelled **Initial** (`_meta.syncType: "initial"`), and every page of an incremental sync **Incremental**. The server remembers which sync each continuation token it issued belongs to; a continuation token it doesn't know, for example one from before a server restart, is labelled "Continuation (initial or incremental unknown)" (`syncType: "unknown"`) rather than guessed.
+Every page of an initial sync is labelled **Initial** (`_meta.syncType: "initial"`), and every page of an incremental sync **Incremental**. The server remembers which sync the 200 continuation tokens issued or used most recently belong to; one it doesn't know, from before a server restart or pushed out by 200 newer ones, still works but is labelled "Continuation (initial or incremental unknown)" (`syncType: "unknown"`) rather than guessed.
 
 ```
 tool: search-emails
@@ -108,7 +108,7 @@ Detect emails from specific senders or matching patterns:
 
 - Delta sync works per-folder (defaults to inbox). Specify `folder` to monitor other folders.
 - To monitor a shared mailbox, add `sharedMailbox` (needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting) and keep passing it with the same `deltaToken` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
-- Pass `deltaToken` back exactly as you received it. Tokens that point anywhere other than `https://graph.microsoft.com` are refused, so the access token is never sent elsewhere.
+- Pass `deltaToken` back exactly as you received it. Only a messages delta link on `https://graph.microsoft.com/v1.0/` is accepted: a link to another site or to anything else in Microsoft Graph is refused before sign-in, and so is a link to a shared mailbox while `OUTLOOK_SHARED_MAILBOX` is off.
 - Store tokens persistently between agent sessions — they remain valid for extended periods.
 - Use `outputVerbosity: "minimal"` for efficient polling: one line per changed message (`ID | subject | sender`) plus the IDs of removed ones.
 - A message that was updated (read, flagged, moved) comes back with only the properties that changed, so it shows as `ID | changed: isRead` with no subject or sender. Read it by ID if you need them.

@@ -156,7 +156,17 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 | `csv` | Spreadsheet import, bulk metadata analysis | `.csv` |
 | `target: "mime"` | Raw email content, forensics | returned in the response, no file (`format: "mime"` is an alias for `eml`) |
 
-Not every target takes every format. `mbox` and `html` are for `conversation` exports only, and a single-message export refuses them. For a batch (`messages`), use `mime` (or `eml`), `markdown`, `json` or `csv`.
+Not every target takes every format:
+
+| Target | Formats |
+|--------|---------|
+| `message` | `mime` (or `eml`), `markdown`, `json`, `csv` |
+| `messages` (batch, by IDs or search) | `mime` (or `eml`), `markdown`, `json`, `csv` |
+| `conversation` | `eml`, `mbox`, `markdown`, `json`, `html`, `csv` |
+
+An `html` export is safe to open in a browser: scripts in a message never run, and remote images, fonts and styles are not loaded, so opening the file contacts nobody. Each formatted message sits in its own frame, sized from its text; scroll it, or drag its bottom corner if your browser shows a handle, to see more. Remote pictures and inline attachments show their description only. Links are still live: a plain click opens nothing in the page but can contact the link's site, and Ctrl-click, Cmd-click or middle-click opens it in a new tab, so treat them like links in any email. Open the message in Outlook to see it exactly as sent.
+
+Without a `format`, these targets write `markdown`. Any other pair is refused before anything is fetched or written, and the error lists the formats that target can write. `target: "mime"` ignores `format`: it returns raw MIME and writes no file.
 
 ## Parameter Reference
 

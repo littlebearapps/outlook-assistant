@@ -841,7 +841,8 @@ describe('handleListEmailsDelta', () => {
           receivedDateTime: '2024-01-14T09:00:00Z',
         },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=abc',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
 
     const result = await handleListEmailsDelta({});
@@ -851,7 +852,7 @@ describe('handleListEmailsDelta', () => {
     expect(result._meta.syncType).toBe('initial');
     expect(result._meta.itemCount).toBe(2);
     expect(result._meta.deltaToken).toBe(
-      'https://graph.microsoft.com/delta?token=abc'
+      'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc'
     );
   });
 
@@ -861,11 +862,13 @@ describe('handleListEmailsDelta', () => {
         { id: 'msg-3', subject: 'Updated', receivedDateTime: '2024-01-16' },
         { id: 'msg-4', '@removed': { reason: 'deleted' } },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=def',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=def',
     });
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'https://graph.microsoft.com/delta?token=abc',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
 
     expect(result._meta.syncType).toBe('incremental');
@@ -879,11 +882,13 @@ describe('handleListEmailsDelta', () => {
         { id: 'msg-3', subject: 'New', receivedDateTime: '2024-01-16' },
         { id: 'msg-4', '@removed': { reason: 'deleted' } },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=def',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=def',
     });
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'https://graph.microsoft.com/delta?token=abc',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
     const text = result.content[0].text;
 
@@ -933,7 +938,8 @@ describe('handleListEmailsDelta', () => {
     );
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'expired-token',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=expired',
     });
 
     expect(result.isError).toBe(true);
@@ -954,7 +960,10 @@ describe('handleListEmailsDelta', () => {
       )
     );
 
-    const result = await handleListEmailsDelta({ deltaToken: 'some-token' });
+    const result = await handleListEmailsDelta({
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=some',
+    });
 
     expect(result.content[0].text).not.toContain('Delta Token Expired');
     expect(result.content[0].text).toMatch(
@@ -1268,6 +1277,30 @@ describe('handleListEmailsDelta sync phase across pages (#262)', () => {
     const next = await handleListEmailsDelta({ deltaToken: skip(4) });
     expect(next._meta.syncType).toBe('incremental');
     expect(next._meta.changesSummary.updated).toBe(1);
+  });
+
+  // The phase memory holds 200 tokens; using one keeps it (#439).
+  it('forgets the continuation tokens unused for longest, not the oldest', async () => {
+    const issue = async (n) => {
+      pages.push(page(n, { '@odata.nextLink': skip(n) }));
+      const started = await handleListEmailsDelta({ maxResults: 1 });
+      expect(started._meta.syncType).toBe('initial');
+    };
+    const phaseOf = async (n) => {
+      pages.push(page(n, { '@odata.deltaLink': delta }));
+      const result = await handleListEmailsDelta({ deltaToken: skip(n) });
+      return result._meta.syncType;
+    };
+
+    await issue(1000);
+    await issue(1001);
+    for (let n = 1002; n < 1200; n++) await issue(n); // 200 held
+    expect(await phaseOf(1000)).toBe('initial'); // used: now the newest
+    await issue(1200); // one too many: 1001 goes
+
+    expect(await phaseOf(1000)).toBe('initial');
+    expect(await phaseOf(1001)).toBe('unknown');
+    expect(await phaseOf(1002)).toBe('initial');
   });
 
   it('says so when a continuation token was not issued by this server', async () => {

@@ -30,9 +30,9 @@ function formatScheduleTime(dtz) {
   }
 }
 
-/** Given at all: an empty string is a value that can't be read, not absent. */
+/** Given at all: clients fill unused parameters with null or a blank string. */
 function isGiven(value) {
-  return value !== undefined && value !== null;
+  return value !== undefined && value !== null && String(value).trim() !== '';
 }
 
 function refuse(message, nextStep) {

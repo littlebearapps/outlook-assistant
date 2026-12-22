@@ -70,9 +70,14 @@ const REFUSED = [
     'Invalid endDateTime',
   ],
   [
-    'an empty end',
+    'a start with an empty end',
     { enabled: true, startDateTime: START, endDateTime: '' },
-    'Invalid endDateTime',
+    '`startDateTime` was given without `endDateTime`',
+  ],
+  [
+    'an end with a blank start and enabled: false',
+    { enabled: false, startDateTime: ' ', endDateTime: END },
+    '`enabled: false` switches automatic replies off',
   ],
   [
     'a schedule with enabled: false',
@@ -125,14 +130,24 @@ test.each([
   });
 });
 
-test('null times count as not given', async () => {
-  await handleSetAutomaticReplies({
-    enabled: true,
-    startDateTime: null,
-    endDateTime: null,
+describe.each([
+  ['null', null],
+  ['empty', ''],
+  ['blank', '  '],
+])('%s times count as not given', (_name, value) => {
+  const none = { startDateTime: value, endDateTime: value };
+
+  test('enabled: true switches replies on with no end', async () => {
+    await handleSetAutomaticReplies({ enabled: true, ...none });
+    expect(patches()[0][3].automaticRepliesSetting).toEqual({
+      status: 'alwaysEnabled',
+    });
   });
-  expect(patches()[0][3].automaticRepliesSetting).toEqual({
-    status: 'alwaysEnabled',
+
+  test('enabled: false still switches replies off', async () => {
+    const result = await handleSetAutomaticReplies({ enabled: false, ...none });
+    expect(result.isError).toBeUndefined();
+    expect(patches()[0][3].automaticRepliesSetting.status).toBe('disabled');
   });
 });
 

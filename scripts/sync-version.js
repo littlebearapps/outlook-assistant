@@ -11,6 +11,7 @@
  *     Copilot, VS Code, Cursor): version and the pinned npx launcher
  *   - plugins/outlook-assistant/.cursor-plugin/plugin.json (Cursor): version
  *   - the plugin skill's SKILL.md: frontmatter `metadata.version`
+ *   - plugins/outlook-assistant-guard/plugin.yaml (Hermes Agent guard): version
  *
  * Plugin directories reject unpinned launchers, so the npx argument must
  * always name an exact version.
@@ -40,6 +41,9 @@ const SKILL_MD = `${PLUGIN}/skills/using-outlook-assistant/SKILL.md`;
 /** Its version is a line of the YAML frontmatter; the body doesn't count. */
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?=\r?\n)/;
 const SKILL_VERSION = /^( {2}version: )(['"])([^'"]*)\2$/gm;
+/** The Hermes Agent guard plugin (#310), a folder of its own. */
+const GUARD_YAML = 'plugins/outlook-assistant-guard/plugin.yaml';
+const GUARD_VERSION = /^(version: )(['"])([^'"]*)\2$/gm;
 
 const isLauncher = (arg) => arg === pkg.name || arg.startsWith(`${pkg.name}@`);
 
@@ -77,6 +81,13 @@ function heldPluginVersions() {
     );
   }
   held[SKILL_MD] = lines[0][3];
+  const guardLines = [...read(GUARD_YAML).matchAll(GUARD_VERSION)];
+  if (guardLines.length !== 1) {
+    throw new Error(
+      `${GUARD_YAML} needs exactly one quoted version line, found ${guardLines.length}; it should read \`version: '<plugin version>'\``
+    );
+  }
+  held[GUARD_YAML] = guardLines[0][3];
   return held;
 }
 
@@ -122,6 +133,11 @@ const textUpdates = {
         SKILL_VERSION,
         (_match, key, quote) => `${key}${quote}${forPlugin}${quote}`
       )
+    ),
+  [GUARD_YAML]: (text) =>
+    text.replace(
+      GUARD_VERSION,
+      (_match, key, quote) => `${key}${quote}${forPlugin}${quote}`
     ),
 };
 

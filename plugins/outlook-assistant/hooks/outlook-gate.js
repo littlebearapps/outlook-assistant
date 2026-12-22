@@ -3,8 +3,9 @@
  * Outlook Assistant safety hook (#283), for Claude Code (hooks/hooks.json),
  * GitHub Copilot CLI and VS Code (com.github.copilot/hooks/hooks.json, with
  * `copilot` as the second argument) and Cursor (hooks/hooks-cursor.json via
- * .cursor-plugin/plugin.json, with `cursor`): the second argument picks how
- * tool names are read and how the answer is written.
+ * .cursor-plugin/plugin.json, with `cursor`) and Hermes Agent (run by the
+ * native outlook-assistant-guard plugin, with `hermes`): the second argument
+ * picks how tool names are read and how the answer is written.
  *
  * PreToolUse: classifies each Outlook Assistant tool call with risk-map.json
  * (generated from the server's utils/risk-classes.js) and asks the user before
@@ -31,6 +32,7 @@
  *
  * No dependencies, so the plugin runs it with plain `node`.
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const { domainToASCII } = require('url');
 const path = require('path');
@@ -43,6 +45,7 @@ const path = require('path');
 const TOOL_PREFIXES = {
   claude: 'mcp__plugin_outlook-assistant_outlook__',
   copilot: 'outlook-',
+  hermes: 'mcp__outlook__',
 };
 
 const CONFIRM_LEVELS = {
@@ -96,11 +99,12 @@ function loadRiskMap() {
  * The Outlook Assistant tool a client tool name refers to, or null if the
  * call belongs to some other tool or server.
  * @param {string} toolName
- * @param {string} [client] - `claude` (default) or `copilot`
+ * @param {string} [client] - `claude` (default), `copilot` or `hermes`
  * @returns {string|null}
  */
 function outlookTool(toolName, client = 'claude') {
   if (typeof toolName !== 'string') return null;
+  if (client === 'hermes') return hermesTool(toolName);
   if (client !== 'copilot') {
     const prefix = TOOL_PREFIXES.claude;
     return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : null;
@@ -119,6 +123,24 @@ function outlookTool(toolName, client = 'claude') {
   if (!/outlook/i.test(toolName)) return null;
   const known = Object.keys(riskMap)
     .filter((tool) => new RegExp(`[-_./:]${tool}$`).test(toolName))
+    .sort((a, b) => b.length - a.length);
+  return known[0] ?? toolName;
+}
+
+/**
+ * Hermes Agent names MCP tools `mcp__<server>__<tool>`, with every character
+ * outside [A-Za-z0-9_] turned into `_` (verified with Hermes v0.21.5), so
+ * `send-email` arrives as `mcp__outlook__send_email`. The server part is
+ * whatever the user's config or the plugin's mcp.json calls it, so, as in
+ * Copilot mode, any name mentioning Outlook is ours: a known tool at the end
+ * of it is classified, and anything else is unknown, which asks.
+ * @param {string} toolName
+ * @returns {string|null}
+ */
+function hermesTool(toolName) {
+  if (!/outlook/i.test(toolName)) return null;
+  const known = Object.keys(loadRiskMap())
+    .filter((tool) => toolName.endsWith(`__${tool.replace(/-/g, '_')}`))
     .sort((a, b) => b.length - a.length);
   return known[0] ?? toolName;
 }
@@ -1084,18 +1106,100 @@ function handleCursor(payload, event, env) {
 }
 
 /**
+ * JSON with object keys sorted at every level, so the same call always
+ * gives the same text whatever order its arguments arrived in.
+ * @param {*} value
+ * @returns {string}
+ */
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Hermes's `approve`, built from the Claude-style output: Hermes sends the
+ * call to its human approval gate (a prompt in the terminal, an /approve card
+ * in the messaging gateway) and blocks it when nobody can answer (cron, -q).
+ * `rule_key` is what "always" remembers. Without one Hermes keys on the tool
+ * name, so a single "always" would approve every later call of that tool.
+ * The reason can't be the key either: it clips long recipient lists and
+ * leaves out the body. So the key is a hash of the whole call (tool name and
+ * every argument), and "always" re-approves only an identical call.
+ * @param {object} output - from ask()
+ * @param {string} tool - for a readable key
+ * @param {string} call - what the key stands for; a random value makes it
+ *   unique, so "always" never matches again
+ */
+function hermesApprove(output, tool, call) {
+  const message = output.hookSpecificOutput.permissionDecisionReason;
+  const digest = crypto
+    .createHash('sha256')
+    .update(call)
+    .digest('hex')
+    .slice(0, 16);
+  const name = String(tool)
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .slice(0, 64);
+  return { action: 'approve', message, rule_key: `outlook:${name}:${digest}` };
+}
+
+/**
+ * Handle one Hermes call. The guard plugin passes `{tool_name, tool_input}`
+ * and takes `{}` as no opinion. Silence is a failure there, so a node that
+ * exits without running this can't pass for one. After a call it appends
+ * `note` to the result the model sees (Hermes discards post_tool_call answers).
+ * @param {object} payload
+ * @param {string} event - `PreToolUse` or `PostToolUse`
+ * @param {object} env
+ * @returns {object}
+ */
+function handleHermes(payload, event, env) {
+  if (event === 'PostToolUse') {
+    return postToolUse(payload, 'hermes') ? { note: UNTRUSTED_NOTE } : {};
+  }
+  const output = preToolUse(payload, env, 'hermes');
+  if (!output) return {};
+  return hermesApprove(
+    output,
+    outlookTool(payload.tool_name, 'hermes'),
+    canonicalJson([payload.tool_name, payload.tool_input ?? {}])
+  );
+}
+
+/**
  * Handle one hook call. Never throws: on any error a PreToolUse call gets
  * `ask` and a PostToolUse call gets the untrusted-content note.
  * @param {string} raw - stdin
  * @param {string} [eventArg] - event name from the command line
  * @param {object} [env]
- * @param {string} [client] - `claude` (default), `copilot` or `cursor`,
- *   from the command line
+ * @param {string} [client] - `claude` (default), `copilot`, `cursor` or
+ *   `hermes`, from the command line
  * @returns {object|null}
  */
 function handle(raw, eventArg, env = process.env, client = 'claude') {
   let payload;
   let event = eventArg;
+  if (client === 'hermes') {
+    try {
+      payload = JSON.parse(raw);
+      return handleHermes(payload, payload.hook_event_name ?? eventArg, env);
+    } catch (err) {
+      if (eventArg === 'PostToolUse') return { note: UNTRUSTED_NOTE };
+      return hermesApprove(
+        ask(
+          `the safety hook couldn't check this call (${clean(err.message)}). Review it before allowing.`
+        ),
+        'unchecked',
+        crypto.randomUUID()
+      );
+    }
+  }
   if (client === 'cursor') {
     try {
       payload = JSON.parse(raw);

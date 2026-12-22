@@ -6,7 +6,9 @@
  * unpinned npx launcher, so every manifest must name an exact version: the one
  * in package.json, or the last stable one while package.json is at a prerelease
  * (#456). `npm version` keeps them in step via scripts/sync-version.js, and this
- * suite catches a hand edit that drifts.
+ * suite catches a hand edit that drifts. The Hermes Agent guard
+ * (`plugins/outlook-assistant-guard/`) is a separate plugin with its own
+ * `plugin.yaml`.
  */
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -29,6 +31,16 @@ const cursorPlugin = require(
   path.join(PLUGIN, '.cursor-plugin', 'plugin.json')
 );
 
+const guardYaml = fs.readFileSync(
+  path.join(ROOT, 'plugins', 'outlook-assistant-guard', 'plugin.yaml'),
+  'utf8'
+);
+/** A top-level `key: value` line of the guard's plugin.yaml, quotes removed. */
+const guardField = (key) =>
+  new RegExp(`^${key}: (.*)$`, 'm')
+    .exec(guardYaml)?.[1]
+    .replace(/^(['"])(.*)\1$/, '$2');
+
 // At a prerelease the --check test below proves the value is stable, older
 // than package.json's and the same in every file.
 const PLUGIN_VERSION = isPrerelease(pkg.version)
@@ -50,6 +62,19 @@ describe('plugin manifests', () => {
     expect(claudePlugin.version).toBe(PLUGIN_VERSION);
     expect(agentPlugin.version).toBe(PLUGIN_VERSION);
     expect(cursorPlugin.version).toBe(PLUGIN_VERSION);
+    expect(guardField('version')).toBe(PLUGIN_VERSION);
+  });
+
+  test('the Hermes guard is a native plugin named for the catalog, with a SemVer floor', () => {
+    expect(guardField('name')).toBe('outlook-assistant-guard');
+    // Hermes's catalog rule 14: a SemVer floor, never a CalVer date.
+    expect(guardField('requires_hermes')).toMatch(/^>=\d+\.\d+\.\d+$/);
+    // A plugin.json beside plugin.yaml would be ignored (plugin.yaml wins).
+    expect(
+      fs.existsSync(
+        path.join(ROOT, 'plugins', 'outlook-assistant-guard', 'plugin.json')
+      )
+    ).toBe(false);
   });
 
   test('every npx launcher is pinned to that exact version', () => {
@@ -106,6 +131,8 @@ describe('scripts/sync-version.js', () => {
     'mcp.json',
     'skills/using-outlook-assistant/SKILL.md',
   ];
+  /** The Hermes guard, a plugin folder of its own (path as edit() takes it). */
+  const GUARD = '../outlook-assistant-guard/plugin.yaml';
   let dir;
 
   beforeEach(() => {
@@ -116,7 +143,7 @@ describe('scripts/sync-version.js', () => {
       '.prettierrc',
       'scripts/sync-version.js',
       'scripts/release-check.js',
-      ...FILES.map((f) => `plugins/outlook-assistant/${f}`),
+      ...[...FILES, GUARD].map((f) => `plugins/outlook-assistant/${f}`),
     ]) {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
@@ -166,10 +193,11 @@ describe('scripts/sync-version.js', () => {
       JSON.parse(readPlugin('plugin.json')).version,
       JSON.parse(readPlugin('.cursor-plugin/plugin.json')).version,
       /^ {2}version: '(.+)'$/m.exec(readPlugin(FILES[4]))[1],
+      /^version: '(.+)'$/m.exec(readPlugin(GUARD))[1],
       ...pins.map((pin) => pin.slice(pkg.name.length + 1)),
     ];
   };
-  const all = (version) => Array(6).fill(version);
+  const all = (version) => Array(7).fill(version);
 
   test('stable → rc.1 → rc.2 → stable: the plugin skips the prereleases', async () => {
     await bump('8.0.0');
@@ -196,6 +224,7 @@ describe('scripts/sync-version.js', () => {
     ['mcp.json', '@8.0.0', '@latest'],
     ['mcp.json', '@8.0.0', ''],
     ['skills/using-outlook-assistant/SKILL.md', "'8.0.0'", "'8.1.0'"],
+    [GUARD, "'8.0.0'", "'8.1.0'"],
   ])(
     '--check at a prerelease fails when %s drifts (%s → %s)',
     async (file, from, to) => {
@@ -204,7 +233,7 @@ describe('scripts/sync-version.js', () => {
       edit(file, from, to);
       await expect(sync('--check')).rejects.toMatchObject({
         code: 1,
-        stderr: expect.stringContaining(file),
+        stderr: expect.stringContaining(file.replace('../', '')),
       });
     },
     30000
@@ -238,6 +267,35 @@ describe('scripts/sync-version.js', () => {
         await expect(sync(...args)).rejects.toMatchObject({
           code: 1,
           stderr: expect.stringMatching(/SKILL\.md.*metadata\.version/),
+        });
+      }
+    },
+    30000
+  );
+
+  test.each([
+    ['is missing', "version: '8.1.0'\n", ''],
+    ['is not quoted', "version: '8.1.0'", 'version: 8.1.0'],
+    [
+      'is there twice',
+      "version: '8.1.0'\n",
+      "version: '8.1.0'\nversion: '8.0.0'\n",
+    ],
+  ])(
+    'fails, with or without --check, when the Hermes guard version %s',
+    async (_name, from, to) => {
+      await bump('8.1.0');
+      const file = path.join(
+        dir,
+        'plugins/outlook-assistant-guard/plugin.yaml'
+      );
+      const before = fs.readFileSync(file, 'utf8');
+      expect(before).toContain(from);
+      fs.writeFileSync(file, before.replace(from, to));
+      for (const args of [['--check'], []]) {
+        await expect(sync(...args)).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringMatching(/outlook-assistant-guard.*version/),
         });
       }
     },

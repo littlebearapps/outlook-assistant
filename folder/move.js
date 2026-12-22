@@ -2,11 +2,19 @@
  * Move emails functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError, nextStepText } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  isOwnError,
+  failureReason,
+  batchNextSteps,
+  batchFailureError,
+} = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
 
 /**
  * Move emails handler
@@ -54,26 +62,57 @@ async function handleMoveEmails(args) {
       sourceFolder
     );
 
+    // The target folder didn't resolve: nothing was moved (#416).
+    if (!result.results) {
+      return toolError(result.message, { nextStep: result.nextStep });
+    }
+    const { successful, failed } = result.results;
+    const failureOptions = { sharedMailbox, refused: 'move' };
+    // Every email failed: an error with the failures' next step (#420).
+    if (successful.length === 0 && failed.length > 0) {
+      return {
+        ...batchFailureError(
+          ids.length === 1
+            ? "Couldn't move the email"
+            : `Couldn't move any of the ${ids.length} emails`,
+          failed.map((f) => ({ label: `Email ${f.position}`, error: f.cause })),
+          failureOptions
+        ),
+        _meta: {
+          moved: [],
+          failed: failed.map(({ cause: _c, position: _p, ...f }) => f),
+        },
+      };
+    }
+    const step =
+      failed.length > 0
+        ? nextStepText(
+            batchNextSteps(
+              failed.map((f) => f.cause),
+              failureOptions
+            )
+          )
+        : '';
+
     return {
       content: [
         {
           type: 'text',
-          text: result.message,
+          text: step ? `${result.message}\n\n${step}` : result.message,
         },
       ],
       _meta: {
         // Graph assigns a NEW message ID on move (unless immutable IDs are
         // enabled) — surface the mapping so callers can keep addressing them.
-        moved: result.results?.successful || [],
-        failed: result.results?.failed || [],
+        moved: successful,
+        failed: failed.map(({ cause: _c, position: _p, ...f }) => f),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error moving emails: ${error.message}`);
+    return graphFailureError(error, 'Error moving emails', {
+      sharedMailbox,
+      refused: 'move',
+    });
   }
 }
 
@@ -97,9 +136,19 @@ async function moveEmailsToFolder(
     // explicit IDs — nested folders are now addressable). (#216)
     let target;
     try {
-      target = await resolveFolder(accessToken, targetSpec);
+      // Its steps name this action's parameters (#416, live F5).
+      target = await resolveFolder(accessToken, {
+        ...targetSpec,
+        params: { path: 'targetFolder', id: 'targetFolderId' },
+      });
     } catch (resolveError) {
-      return { success: false, message: resolveError.message };
+      // A Graph failure goes to the handler, reported by status (#408).
+      if (!isOwnError(resolveError)) throw resolveError;
+      return {
+        success: false,
+        message: resolveError.message,
+        nextStep: resolveError.nextStep,
+      };
     }
     const targetFolderId = target.id;
     const targetLabel = target.path;
@@ -111,7 +160,7 @@ async function moveEmailsToFolder(
     };
 
     // Process each email one by one to handle errors independently
-    for (const emailId of emailIds) {
+    for (const [index, emailId] of emailIds.entries()) {
       try {
         // Move the email. The response carries the moved message, whose id
         // changes unless immutable IDs are enabled — keep it, the old id is
@@ -119,7 +168,7 @@ async function moveEmailsToFolder(
         const moved = await callGraphAPI(
           accessToken,
           'POST',
-          `${prefix}/messages/${emailId}/move`,
+          `${prefix}/messages/${idSegment(emailId)}/move`,
           { destinationId: targetFolderId }
         );
 
@@ -128,10 +177,14 @@ async function moveEmailsToFolder(
           newId: moved?.id || emailId,
         });
       } catch (error) {
-        log.debug(`Error moving email ${emailId}: ${error.message}`);
+        log.debug(`Error moving email ${emailId}: ${redact(error?.message)}`);
+        // Status and code only, never the Graph body (#408).
         results.failed.push({
           id: emailId,
-          error: error.message,
+          // Its place in `emailIds`, for the "Email N" lines (P6).
+          position: index + 1,
+          error: failureReason(error),
+          cause: error,
         });
       }
     }
@@ -159,7 +212,7 @@ async function moveEmailsToFolder(
       const maxErrors = Math.min(results.failed.length, 3);
       for (let i = 0; i < maxErrors; i++) {
         const failure = results.failed[i];
-        message += `\n- Email ${i + 1}: ${failure.error}`;
+        message += `\n- Email ${failure.position}: ${failure.error}`;
       }
 
       // If there are more errors, just mention the count

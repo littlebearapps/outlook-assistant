@@ -4,64 +4,161 @@
  * Provides incremental sync using Microsoft Graph delta queries.
  * Returns only changes since last sync, with deltaToken for next call.
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const config = require('../config');
+const { assertSafeResourcePath, callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { formatEmailList, VERBOSITY } = require('../utils/response-formatter');
+const {
+  formatEmailList,
+  formatEmailMinimal,
+  VERBOSITY,
+} = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  assertSharedMailboxEnabled,
+  buildMailboxPrefix,
+  validateMailboxPrefix,
+} = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { failureDetails, graphFailureError } = require('../utils/graph-failure');
+
+/** A mailbox named by object ID, as in Graph's own `users('<guid>@<tenant>')`. */
+const MAILBOX_ID = /^[A-Za-z0-9_-]+(@[A-Za-z0-9-]+)?$/;
+/** A folder ID or well-known name, decoded. */
+const FOLDER_ID = /^[A-Za-z0-9_+=-]+$/;
+const DELTA_FUNCTION = /^(microsoft\.graph\.)?delta(\(\))?$/i;
 
 /**
- * Extract the mailbox segment (`me` or `users/{address}`) from a delta/
- * continuation token URL. Returns null when the token carries no mailbox
- * segment we can recognise (e.g. an opaque or relative value) — those are
- * passed through untouched for backward compatibility.
- * @param {string} token - Delta or continuation token (a full Graph URL)
- * @returns {string|null} - Mailbox prefix found in the token path, or null
+ * The path segments a delta token asks Graph for, below `/v1.0/`, decoded
+ * once. A full link is read by the same URL parser that sends it. A relative
+ * path isn't decoded, because the Graph client encodes it.
+ * @param {string} token
+ * @returns {string[]|null} - null when it isn't a Graph v1.0 URL, or its path
+ *   has dot segments, which Graph never writes and the Graph client refuses
  */
-function mailboxFromToken(token) {
-  let pathname = token;
+function tokenSegments(token) {
+  if (!/^https?:\/\//.test(token)) return token.split('/');
   try {
-    pathname = new URL(token).pathname;
+    const base = new URL(config.GRAPH_API_ENDPOINT);
+    const url = new URL(token);
+    if (
+      url.origin !== base.origin ||
+      url.username ||
+      url.password ||
+      !url.pathname.startsWith(base.pathname)
+    ) {
+      return null;
+    }
+    assertSafeResourcePath(
+      token.slice(token.indexOf('//') + 2).split(/[?#]/)[0]
+    );
+    // Decoded after splitting, so an encoded slash stays inside its segment.
+    return url.pathname
+      .slice(base.pathname.length)
+      .split('/')
+      .map(decodeURIComponent);
   } catch {
-    // Not an absolute URL — match against the raw value.
-  }
-  const match = pathname.match(/(?:^|\/)(me|users\/[^/]+)(?:\/|$)/i);
-  if (!match) {
-    return null;
-  }
-  // Token URLs carry the percent-encoded form; local prefixes are raw.
-  // Decode so the two compare on equal footing.
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
+    return null; // not a URL, a dot segment or a broken percent-escape
   }
 }
 
 /**
- * Decide whether a delta token's mailbox clearly differs from the target.
- * Only identifiers of the same kind are compared: `me` against `me`, or an
- * address against an address. Graph may hand back continuation links that
- * name the mailbox by object ID (`users/<guid>`), which can't be matched to an
- * address locally, so those are let through rather than wrongly rejected.
- * @param {string} tokenMailbox - Mailbox segment from the token (`me` or `users/...`)
- * @param {string} prefix - Mailbox prefix for this call (`me` or `users/...`)
- * @returns {boolean} - True when the two identifiably name different mailboxes
+ * Take `name/<key>` or `name('<key>')`, the two forms Graph returns, off the
+ * front of `segments`.
+ * @param {string[]} segments - Changed in place
+ * @param {string} name - Lower case
+ * @returns {string|undefined} - The key, or undefined when `name` isn't next
  */
-function mailboxesConflict(tokenMailbox, prefix) {
-  const token = tokenMailbox.toLowerCase();
-  const target = prefix.toLowerCase();
-  if (token === target) return false;
-  const isAddress = (p) => p.startsWith('users/') && p.includes('@');
-  if (token === 'me' || target === 'me') {
-    // `me` versus a named mailbox is a mismatch, unless the named one is an
-    // opaque object ID that could be the signed-in user.
-    const other = token === 'me' ? target : token;
-    return isAddress(other);
+function takeKey(segments, name) {
+  const head = segments[0] || '';
+  if (head.toLowerCase() === name) return segments.splice(0, 2)[1];
+  if (!head.toLowerCase().startsWith(`${name}('`) || !head.endsWith("')")) {
+    return undefined;
   }
-  return isAddress(token) && isAddress(target);
+  segments.shift();
+  // OData writes an apostrophe inside a quoted key as two.
+  return head.slice(name.length + 2, -2).replace(/''/g, "'");
+}
+
+/**
+ * The mailbox a delta token reads, or null when the token isn't a messages
+ * delta link: `me` or `users/<x>`, an optional `mailFolders/<id>`, then
+ * `messages/delta`, all under Graph v1.0 (#438). Everything else would make
+ * `deltaToken` a way to GET any Graph resource.
+ * @param {string} token
+ * @returns {{address?: string, id?: string}|null} - `{}` for the signed-in user
+ */
+function deltaTokenMailbox(token) {
+  const segments = tokenSegments(token);
+  if (!segments) return null;
+
+  const mailbox = {};
+  if (segments[0].toLowerCase() === 'me') {
+    segments.shift();
+  } else {
+    const user = takeKey(segments, 'users');
+    // The raw token is sent, so a padded or blank user, which the validator
+    // would trim to an address or to `me`, is refused.
+    if (!user || user !== user.trim() || user.toLowerCase() === 'me') {
+      return null;
+    }
+    if (MAILBOX_ID.test(user)) {
+      mailbox.id = user;
+    } else {
+      try {
+        validateMailboxPrefix(user);
+      } catch {
+        return null;
+      }
+      mailbox.address = user;
+    }
+  }
+
+  const folder = takeKey(segments, 'mailfolders');
+  if (folder !== undefined && !FOLDER_ID.test(folder)) return null;
+
+  const isMessagesDelta =
+    segments.length === 2 &&
+    segments[0].toLowerCase() === 'messages' &&
+    DELTA_FUNCTION.test(segments[1]);
+  return isMessagesDelta ? mailbox : null;
+}
+
+/**
+ * Check a caller's delta token before sign-in: it must be a messages delta
+ * link, another mailbox needs the shared-mailbox opt-in (#338), and a mailbox
+ * that clearly isn't this call's is refused rather than synced by mistake.
+ *
+ * Graph may name a shared mailbox by object ID in the links it returns. That
+ * can't be matched to an address here, so with the opt-in on it goes through;
+ * with it off no sync of ours can have produced one.
+ * @param {string} token
+ * @param {string} prefix - Mailbox prefix for this call (`me` or `users/...`)
+ * @returns {object|null} - MCP error response, or null when the token is fine
+ * @throws {Error} The opt-in refusal (`ownError`), as for `sharedMailbox`
+ */
+function deltaTokenRefusal(token, prefix) {
+  const mailbox = deltaTokenMailbox(token);
+  if (!mailbox) {
+    return toolError(
+      'The `deltaToken` is not a messages delta link from Microsoft Graph, so it was not used.',
+      {
+        nextStep:
+          'Pass the whole token exactly as a previous `deltaMode` call returned it (a URL starting `https://graph.microsoft.com/v1.0/`), or leave `deltaToken` out to start a new sync.',
+      }
+    );
+  }
+  if (mailbox.id) {
+    assertSharedMailboxEnabled();
+    return null;
+  }
+  const tokenPrefix = buildMailboxPrefix(mailbox.address);
+  if (tokenPrefix.toLowerCase() === prefix.toLowerCase()) return null;
+  return toolError(
+    `Delta token mailbox mismatch: the token belongs to \`${tokenPrefix}\` but this call targets \`${prefix}\`.\n\n` +
+      'A delta token is bound to the mailbox and folder it was issued for. Use the token from that same mailbox/folder, or omit `deltaToken` to start a fresh initial sync here.'
+  );
 }
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -86,8 +183,9 @@ function clampPageSize(value) {
 /**
  * Sync phase of each continuation token this server issued (#262). A
  * `$skiptoken` page belongs to whichever sync produced it, initial or
- * incremental, and its URL doesn't say which, so remember it. Bounded; a
- * continuation token not in here (e.g. after a restart) has phase 'unknown'.
+ * incremental, and its URL doesn't say which, so remember it. Holds the 200
+ * tokens issued or used most recently; any other continuation token (after a
+ * restart, or once 200 newer ones have pushed it out) has phase 'unknown'.
  */
 const CONTINUATION_PHASES = new Map();
 const MAX_TRACKED_CONTINUATIONS = 200;
@@ -103,19 +201,74 @@ function rememberPhase(token, phase) {
 /**
  * 'initial' (no token, or a continuation of an initial sync), 'incremental'
  * (a delta token, or a continuation of one) or 'unknown' (a continuation
- * token this server didn't issue).
+ * token this server doesn't remember).
  * @param {string} [deltaToken]
  * @returns {'initial'|'incremental'|'unknown'}
  */
 function syncPhase(deltaToken) {
   if (!deltaToken) return 'initial';
   if (CONTINUATION_PHASES.has(deltaToken)) {
-    return CONTINUATION_PHASES.get(deltaToken);
+    const phase = CONTINUATION_PHASES.get(deltaToken);
+    rememberPhase(deltaToken, phase); // in use, so evicted last (#439)
+    return phase;
   }
-  // A continuation token this server didn't issue (e.g. from before a
-  // restart) can't be placed; any other token is a delta token.
+  // A continuation token this server doesn't remember (from before a
+  // restart, or pushed out by newer ones) can't be placed; any other token
+  // is a delta token.
   if (/[?&](\$|%24)skiptoken=/i.test(deltaToken)) return 'unknown';
   return 'incremental';
+}
+
+/**
+ * Graph sends an incremental update with only the properties that changed
+ * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread), so
+ * subject and sender may be missing. Absent is not empty: don't print
+ * "(no subject)" or "unknown" for them.
+ * @param {object} email - Delta item
+ * @returns {boolean} - True when neither subject nor sender came back
+ */
+function isPartialItem(email) {
+  return !('subject' in email) && !('from' in email);
+}
+
+const BOOKKEEPING_FIELDS = new Set(['id', 'parentFolderId', 'changeKey']);
+
+/**
+ * Names of the properties a partial delta item carries, minus bookkeeping.
+ * @param {object} email - Delta item
+ * @returns {string} - e.g. "isRead", or a fallback when nothing is named
+ */
+function changedFields(email) {
+  const fields = Object.keys(email).filter(
+    (k) => !k.startsWith('@') && !BOOKKEEPING_FIELDS.has(k)
+  );
+  return fields.length > 0 ? fields.join(', ') : 'properties not returned';
+}
+
+// Graph reports a message moved to another folder the same way as a deleted
+// one (`@removed`), so the label can't say which (#376).
+const REMOVED_LABEL = 'Removed from this folder (moved or deleted)';
+
+// After the first sync Graph doesn't say whether an item is new or changed,
+// so both count as `updated` (#376).
+const UPDATED_NOTE =
+  'New and changed messages both count as Created/Updated (`_meta.changesSummary.updated`): Graph does not say which.';
+
+const PARTIAL_NOTE =
+  'Graph returns only the changed properties of an updated message, so items marked `changed:` have no subject or sender here; read one by ID for the rest.';
+
+/**
+ * One minimal line per changed item: the search-emails minimal format, or
+ * the ID and changed fields for a partial update.
+ * @param {object} email - Delta item
+ * @param {number} index - 1-based position
+ * @returns {string}
+ */
+function formatDeltaMinimal(email, index) {
+  if (isPartialItem(email)) {
+    return `${index}. ${email.id} | changed: ${changedFields(email)}`;
+  }
+  return formatEmailMinimal(email, index);
 }
 
 const PHASE_LABEL = {
@@ -143,6 +296,10 @@ async function handleListEmailsDelta(args) {
   // the signed-in account. Accepts a custom/localized folder name or path.
   const sharedMailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(sharedMailbox);
+  if (deltaToken) {
+    const refusal = deltaTokenRefusal(deltaToken, prefix);
+    if (refusal) return refusal;
+  }
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -153,16 +310,8 @@ async function handleListEmailsDelta(args) {
 
     if (deltaToken) {
       // Continue from previous sync - use deltaLink directly. The token is
-      // authoritative: it already encodes the mailbox and folder, so the
-      // `folder`/`sharedMailbox` args are ignored. Reject a token from a
-      // different mailbox rather than silently syncing the wrong one.
-      const tokenMailbox = mailboxFromToken(deltaToken);
-      if (tokenMailbox && mailboxesConflict(tokenMailbox, prefix)) {
-        return toolError(
-          `Delta token mailbox mismatch: the token belongs to \`${tokenMailbox}\` but this call targets \`${prefix}\`.\n\n` +
-            'A delta token is bound to the mailbox and folder it was issued for. Use the token from that same mailbox/folder, or omit `deltaToken` to start a fresh initial sync here.'
-        );
-      }
+      // authoritative: it already encodes the mailbox (checked above) and
+      // folder, so the `folder` arg is ignored.
       endpoint = deltaToken;
     } else {
       // Initial sync - start fresh. Resolve the folder (well-known name,
@@ -175,10 +324,10 @@ async function handleListEmailsDelta(args) {
       const resolved = await resolveFolder(
         accessToken,
         looksLikeFolderId(folder)
-          ? { id: folder, mailbox: sharedMailbox }
-          : { name: folder, mailbox: sharedMailbox }
+          ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
+          : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
-      endpoint = `${prefix}/mailFolders/${resolved.id}/messages/delta`;
+      endpoint = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.
       queryParams = { $select: getEmailFields('delta') };
     }
@@ -249,6 +398,28 @@ async function handleListEmailsDelta(args) {
       resultText += `| Items | ${processedEmails.length} |\n`;
       resultText += `| Type | ${PHASE_LABEL[phase]} |\n`;
       resultText += `| More | ${hasMoreChanges ? 'Yes' : 'No'} |\n`;
+      // List what changed (#322): without IDs the caller can't read, move or
+      // flag anything. One line per item, as search-emails prints at minimal.
+      const changed = processedEmails.filter((e) => !e.removed);
+      const removed = processedEmails.filter((e) => e.removed);
+      if (changed.length > 0) {
+        resultText += `\n**${isInitialSync ? 'Synced' : 'Created/Updated'} (${changed.length})**:\n`;
+        resultText += changed
+          .map((e, i) => formatDeltaMinimal(e, i + 1))
+          .join('\n');
+        resultText += '\n';
+        if (changed.some(isPartialItem)) {
+          resultText += `\n${PARTIAL_NOTE}\n`;
+        }
+      }
+      if (removed.length > 0) {
+        resultText += `\n**${REMOVED_LABEL}** (${removed.length}): `;
+        resultText += removed.map((e) => `\`${e.id}\``).join(', ');
+        resultText += '\n';
+      }
+      if (processedEmails.length === 0) {
+        resultText += '\nNo changes on this page.\n';
+      }
       if (newDeltaToken) {
         const label = tokenIsContinuation
           ? 'Continuation Token (more pages — call again to keep paging)'
@@ -264,14 +435,19 @@ async function handleListEmailsDelta(args) {
       resultText += `|-------------|-------|\n`;
       if (!isInitialSync) {
         resultText += `| Created/Updated | ${changesSummary.updated} |\n`;
-        resultText += `| Deleted | ${changesSummary.deleted} |\n`;
+        resultText += `| Removed (moved or deleted) | ${changesSummary.deleted} |\n`;
       } else {
         resultText += `| Synced | ${changesSummary.created} |\n`;
       }
       resultText += `| Total | ${processedEmails.length} |\n`;
+      if (!isInitialSync && changesSummary.updated > 0) {
+        resultText += `\n${UPDATED_NOTE}\n`;
+      }
 
       // Emails list (non-deleted only)
-      const activeEmails = processedEmails.filter((e) => !e.removed);
+      const activeEmails = processedEmails.filter(
+        (e) => !e.removed && !isPartialItem(e)
+      );
       if (activeEmails.length > 0) {
         resultText += `\n### Emails\n\n`;
         // formatEmailList takes (emails, folder, verbosity): the verbosity
@@ -283,10 +459,22 @@ async function handleListEmailsDelta(args) {
         );
       }
 
-      // Deleted items
+      // Updates that came back with only their changed properties (#322)
+      const partialEmails = processedEmails.filter(
+        (e) => !e.removed && isPartialItem(e)
+      );
+      if (partialEmails.length > 0) {
+        resultText += `\n### Changed Items (${partialEmails.length})\n\n`;
+        for (const item of partialEmails) {
+          resultText += `- ID: \`${item.id}\` (changed: ${changedFields(item)})\n`;
+        }
+        resultText += `\n${PARTIAL_NOTE}\n`;
+      }
+
+      // Removed items (moved out of the folder or deleted)
       const deletedEmails = processedEmails.filter((e) => e.removed);
       if (deletedEmails.length > 0) {
-        resultText += `\n### Deleted Items (${deletedEmails.length})\n\n`;
+        resultText += `\n### ${REMOVED_LABEL}: ${deletedEmails.length}\n\n`;
         for (const del of deletedEmails.slice(0, 10)) {
           resultText += `- ID: \`${del.id}\`\n`;
         }
@@ -335,21 +523,22 @@ async function handleListEmailsDelta(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    // Handle expired delta token
-    if (
-      error.message.includes('410') ||
-      error.message.includes('resyncRequired')
-    ) {
+    // Expired delta token, by the Graph status or code, never by text that
+    // happens to contain "410" (#341, #408). The body is never shown.
+    const { status, code } = failureDetails(error);
+    if (status === 410 || /^(resyncRequired|SyncStateNotFound)$/i.test(code)) {
       return toolError(
-        `## Delta Token Expired\n\nThe provided delta token has expired. Please start a new initial sync by calling without a deltaToken.\n\n**Error:** ${error.message}`
+        `## Delta Token Expired\n\nThe provided delta token has expired (${status || code}).`,
+        {
+          nextStep: 'Start a new initial sync by calling without a deltaToken.',
+        }
       );
     }
 
-    return toolError(`Delta sync failed: ${error.message}`);
+    return graphFailureError(error, 'Delta sync failed', {
+      sharedMailbox,
+      refused: 'sync',
+    });
   }
 }
 

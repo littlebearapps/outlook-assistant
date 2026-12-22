@@ -19,7 +19,7 @@ Step-by-step guide with screenshots: [Connect Outlook to Claude](https://github.
 - **Claude Code:** `claude plugin marketplace add littlebearapps/outlook-assistant`, then `claude plugin install outlook-assistant@littlebearapps`.
 - **GitHub Copilot CLI:** `copilot plugin marketplace add littlebearapps/outlook-assistant`, then `copilot plugin install outlook-assistant@littlebearapps`.
 - **Cursor** (v3.14.0 or later): Cursor loads this folder as a Cursor plugin (`.cursor-plugin/plugin.json`). In Cursor CLI, pass the folder with `--plugin-dir`.
-- **Hermes Agent** (0.21.5 or later; v3.15.0 or later of this plugin): `hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant --enable`, then install the guard too. See [Hermes Agent](#hermes-agent) below.
+- **Hermes Agent** (0.21.5 or later; v3.14.5 or later of this plugin): `hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant --enable`, then install the guard too. See [Hermes Agent](#hermes-agent) below.
 
 What the skill and hook can do differs by client. See [Supported clients and their limits](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/supported-clients.md).
 
@@ -28,7 +28,7 @@ What the skill and hook can do differs by client. See [Supported clients and the
 Ask your assistant to "connect to Outlook".
 
 - If you haven't given it your client ID yet, it will ask for it and save it to `~/.outlook-assistant-config.json`.
-- It then shows a short code. Enter that code at `microsoft.com/devicelogin`, sign in, and approve the permissions.
+- It then shows a short code. Enter that code at `microsoft.com/devicelogin` in a private window, sign in, and approve the permissions. Type your email address yourself: a password manager that uses a passkey there can stop sign-in early. If sign-in doesn't finish, see [Common connection problems](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#common-connection-problems).
 
 In Claude Code you can also enter the client ID when you enable the plugin.
 
@@ -39,12 +39,12 @@ In Claude Code you can also enter the client ID when you enable the plugin.
 **It can act on your behalf.** It can send email and meeting invitations, send or delete drafts, decline, cancel or delete meetings, set automatic replies, create or change inbox rules, delete folders, contacts and categories, and replace a local file with an export when asked to. These tools are marked destructive, so clients that honour MCP safety annotations, such as Claude Code, ask before running them unless you've set the client to auto-approve them. The plugin's skill and hook (below) add more checks. The built-in safety controls are:
 
 - `dryRun` previews for sending, drafts, rules, new events, every meeting action (update, decline, cancel, delete), automatic replies, and folder and contact deletes. Other calls refuse `dryRun`, so a preview never runs for real.
-- Pre-send recipient checks (out-of-office, full mailbox, external recipients); when the check is on, a send to a flagged recipient is refused until the warnings are acknowledged.
+- Pre-send recipient checks (out-of-office, full mailbox, external recipients); when the check is on, a send to a flagged recipient, or one that couldn't be checked, is refused until the warnings are acknowledged.
 - A per-session limit on sends, drafts, rule changes and new events (10 each by default in this plugin; `0` blocks them, empty means no limit).
 - An optional recipient allowlist for sends, drafts (including replies), rule forwards and meeting attendees.
 - An optional read-only mode that refuses every change before it runs.
 - MCP safety annotations on every tool.
-- Sending from shared mailboxes is never supported.
+- Sending and drafting as a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=send`, under the same checks.
 
 ## Skill and safety hook
 
@@ -64,7 +64,7 @@ The plugin adds two safety layers on top of the server's own checks.
 - **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
-- **Errors:** if the hook can't classify a call, it asks you rather than letting it through.
+- **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
 - **How often it asks:** set this with the **Confirmation level** setting:
   - `outward` (default) asks before sends, invitations, cancellations, every delete, rules and automatic replies;
   - `all-writes` also asks before flags, moves, drafts and other changes you can undo;

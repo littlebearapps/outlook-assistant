@@ -175,13 +175,21 @@ describe('handleGetMailboxSettings', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Settings fetch failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetMailboxSettings({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting mailbox settings: Settings fetch failed'
+    expect(result.content[0].text).toMatch(
+      /^Error getting mailbox settings \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -240,13 +248,21 @@ describe('handleGetAutomaticReplies', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetAutomaticReplies({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting automatic replies: API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error getting automatic replies \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -343,7 +359,9 @@ describe('handleSetAutomaticReplies', () => {
     });
 
     expect(result.content[0].text).not.toContain('Warning');
-    expect(result.content[0].text).not.toContain('Note');
+    expect(result.content[0].text).not.toContain(
+      'previously configured message'
+    );
   });
 
   it('should clear schedule timestamps when disabling (F-6)', async () => {
@@ -379,7 +397,7 @@ describe('handleSetAutomaticReplies', () => {
     expect(result.content[0].text).toMatch(/Requested status `alwaysEnabled`/);
     expect(result.content[0].text).toMatch(/Graph applied `disabled`/);
     expect(result.content[0].text).toMatch(
-      /Personal Outlook\.com accounts only support `scheduled` mode/
+      /Some personal Outlook\.com accounts turn `enabled: true` alone off/
     );
   });
 
@@ -427,13 +445,21 @@ describe('handleSetAutomaticReplies', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('PATCH failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSetAutomaticReplies({ enabled: true });
 
-    expect(result.content[0].text).toBe(
-      'Error setting automatic replies: PATCH failed'
+    expect(result.content[0].text).toMatch(
+      /^Error setting automatic replies \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -464,13 +490,21 @@ describe('handleGetWorkingHours', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('API Error'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetWorkingHours({});
 
-    expect(result.content[0].text).toBe(
-      'Error getting working hours: API Error'
+    expect(result.content[0].text).toMatch(
+      /^Error getting working hours \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -574,13 +608,21 @@ describe('handleSetWorkingHours', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Update failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSetWorkingHours({ startTime: '09:00' });
 
-    expect(result.content[0].text).toBe(
-      'Error setting working hours: Update failed'
+    expect(result.content[0].text).toMatch(
+      /^Error setting working hours \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -647,9 +689,7 @@ describe('set-auto-replies dryRun', () => {
     expect(text).toContain(
       'External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) — no reply message is set (unchanged)'
     );
-    expect(text).toMatch(
-      /Personal Outlook\.com accounts only support scheduled/
-    );
+    expect(text).toMatch(/Outlook\.com may not send them/);
   });
 
   it('says nobody outside gets a reply when externalAudience is none', async () => {
@@ -665,6 +705,19 @@ describe('set-auto-replies dryRun', () => {
     );
   });
 
+  it('names a new external message that nobody gets while replies are on', async () => {
+    const result = await handleSetAutomaticReplies({
+      enabled: true,
+      externalReplyMessage: 'Away',
+      externalAudience: 'none',
+      dryRun: true,
+    });
+
+    expect(result.content[0].text).toContain(
+      'External senders: nobody (externalAudience=none).\nExternal reply message, saved but not sent while externalAudience=none: 4 characters: "Away"'
+    );
+  });
+
   it('previews switching replies off', async () => {
     callGraphAPI.mockResolvedValue({ ...CURRENT, status: 'alwaysEnabled' });
 
@@ -677,6 +730,73 @@ describe('set-auto-replies dryRun', () => {
     expect(result.content[0].text).toContain(
       'Status: off (disabled). Nobody gets an automatic reply.'
     );
+  });
+
+  // The call saves these even though replies go off, so the preview lists
+  // them; nothing the call leaves alone is listed.
+  const ALSO_SAVED = 'Also saved, for when replies are next on:';
+  const INTERNAL = 'Internal senders (your organisation):';
+  it.each([
+    [
+      'a new internal message',
+      { internalReplyMessage: 'Away' },
+      [`${INTERNAL} get a 4-character reply: "Away"`],
+    ],
+    [
+      'a cleared internal message',
+      { internalReplyMessage: '' },
+      [`${INTERNAL} — no reply message is set`],
+    ],
+    [
+      'a new external message',
+      { externalReplyMessage: 'x'.repeat(150) },
+      [
+        `External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) get a 150-character reply: "${'x'.repeat(100)}…"`,
+      ],
+    ],
+    [
+      'a new audience',
+      { externalAudience: 'all' },
+      [
+        'External senders: all external senders (externalAudience=all) — no reply message is set (unchanged)',
+      ],
+    ],
+    [
+      'a new external message nobody gets',
+      { externalReplyMessage: 'Away', externalAudience: 'none' },
+      [
+        'External senders: nobody (externalAudience=none).',
+        'External reply message, saved but not sent while externalAudience=none: 4 characters: "Away"',
+      ],
+    ],
+    [
+      'a cleared external message nobody gets',
+      { externalReplyMessage: '', externalAudience: 'none' },
+      [
+        'External senders: nobody (externalAudience=none).',
+        'External reply message, saved but not sent while externalAudience=none: empty',
+      ],
+    ],
+    ['nothing else', {}, null],
+  ])('previews switching replies off with %s', async (_label, args, lines) => {
+    // With and without `enabled`: replies are off already, and stay off.
+    for (const [enabled, tag] of [
+      [false, ''],
+      [undefined, ' (unchanged)'],
+    ]) {
+      if (enabled === undefined && !lines) continue;
+      const result = await handleSetAutomaticReplies({
+        enabled,
+        ...args,
+        dryRun: true,
+      });
+      const [, ...shown] = result.content[0].text.split('\n').filter(Boolean);
+      expect(shown).toEqual([
+        `Status: off (disabled)${tag}. Nobody gets an automatic reply.`,
+        ...(lines ? [ALSO_SAVED, ...lines] : []),
+      ]);
+    }
+    expect(writeCalls()).toEqual([]);
   });
 
   it('still validates externalAudience on a dry run', async () => {
@@ -760,5 +880,127 @@ describe('scheduled auto-reply times (#304)', () => {
     expect(result.content[0].text).toContain(
       '**Scheduled Start**: 2026-10-05T12:45:00.0000000 (AUS Eastern Standard Time)'
     );
+  });
+});
+
+describe('personal-account delivery note and schedule display (#305)', () => {
+  const SCHEDULE = {
+    scheduledStartDateTime: {
+      dateTime: '2026-11-02T01:00:00.0000000',
+      timeZone: 'UTC',
+    },
+    scheduledEndDateTime: {
+      dateTime: '2026-11-03T01:00:00.0000000',
+      timeZone: 'UTC',
+    },
+  };
+  const NOTE = /Outlook\.com may not send them/;
+
+  it('shows no schedule for alwaysEnabled (Graph keeps stale defaults)', async () => {
+    callGraphAPI.mockResolvedValueOnce({}).mockResolvedValueOnce({
+      status: 'alwaysEnabled',
+      internalReplyMessage: 'Away',
+      ...SCHEDULE,
+    });
+    const result = await handleSetAutomaticReplies({
+      enabled: true,
+      internalReplyMessage: 'Away',
+    });
+    expect(result.content[0].text).toContain('Always Enabled');
+    expect(result.content[0].text).not.toContain('Scheduled Start');
+  });
+
+  it.each([
+    ['alwaysEnabled', { enabled: true, internalReplyMessage: 'Away' }],
+    [
+      'scheduled',
+      {
+        startDateTime: '2026-11-02T01:00:00Z',
+        endDateTime: '2026-11-03T01:00:00Z',
+        internalReplyMessage: 'Away',
+      },
+    ],
+  ])(
+    'a real %s change carries the personal-account delivery note',
+    async (status, args) => {
+      callGraphAPI.mockResolvedValueOnce({}).mockResolvedValueOnce({
+        status,
+        internalReplyMessage: 'Away',
+        ...SCHEDULE,
+      });
+      const result = await handleSetAutomaticReplies(args);
+      expect(result.content[0].text).toMatch(NOTE);
+      expect(result.content[0].text).toMatch(/Outlook on the web/);
+    }
+  );
+
+  it('turning replies off carries no note', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ status: 'disabled' });
+    const result = await handleSetAutomaticReplies({ enabled: false });
+    expect(result.content[0].text).not.toMatch(NOTE);
+  });
+
+  it('the dry run carries the note, and no longer says enabled alone is unsupported', async () => {
+    callGraphAPI.mockResolvedValueOnce({ status: 'disabled' });
+    const result = await handleSetAutomaticReplies({
+      enabled: true,
+      internalReplyMessage: 'Away',
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).toMatch(NOTE);
+    expect(text).not.toMatch(/only support scheduled/);
+  });
+});
+
+describe('_meta carries no @odata keys (#376)', () => {
+  const ctx = {
+    '@odata.context':
+      "https://graph.microsoft.com/v1.0/$metadata#users('me%40example.com')/mailboxSettings",
+  };
+  const hasOData = (value) => JSON.stringify(value).includes('@odata');
+
+  it('get', async () => {
+    callGraphAPI.mockResolvedValue({
+      ...ctx,
+      timeZone: 'UTC',
+      automaticRepliesSetting: { ...ctx, status: 'disabled' },
+    });
+    const result = await handleGetMailboxSettings({});
+    expect(result._meta.settings.timeZone).toBe('UTC');
+    expect(hasOData(result._meta)).toBe(false);
+  });
+
+  it('get-auto-replies and get-working-hours', async () => {
+    callGraphAPI.mockResolvedValue({ ...ctx, status: 'disabled' });
+    expect(hasOData((await handleGetAutomaticReplies())._meta)).toBe(false);
+    callGraphAPI.mockResolvedValue({
+      ...ctx,
+      startTime: '09:00:00.0000000',
+      endTime: '17:00:00.0000000',
+      daysOfWeek: ['monday'],
+      timeZone: { name: 'UTC' },
+    });
+    expect(hasOData((await handleGetWorkingHours())._meta)).toBe(false);
+  });
+
+  it('set-auto-replies', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ ...ctx, status: 'disabled' });
+    const result = await handleSetAutomaticReplies({ enabled: false });
+    expect(result._meta.settings.status).toBe('disabled');
+    expect(hasOData(result._meta)).toBe(false);
+  });
+
+  it('set-auto-replies dry run', async () => {
+    callGraphAPI.mockResolvedValueOnce({ ...ctx, status: 'disabled' });
+    const result = await handleSetAutomaticReplies({
+      enabled: false,
+      dryRun: true,
+    });
+    expect(hasOData(result._meta)).toBe(false);
   });
 });

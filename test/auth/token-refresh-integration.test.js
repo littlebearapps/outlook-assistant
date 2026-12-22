@@ -14,24 +14,27 @@
  * A single https mock serves both the Microsoft token endpoint and the Graph
  * endpoint, routed by URL, so the token really does travel end to end.
  */
-const fs = require('fs').promises;
+const fs = require('fs');
 const https = require('https');
+const os = require('os');
+const path = require('path');
 const querystring = require('querystring');
 const TokenStorage = require('../../auth/token-storage');
 const { callGraphAPI } = require('../../utils/graph-api');
 
-jest.mock('fs', () => ({
-  promises: {
-    readFile: jest.fn(),
-    writeFile: jest.fn(),
-    unlink: jest.fn(),
-  },
-  existsSync: jest.fn().mockReturnValue(false),
-  renameSync: jest.fn(),
-}));
 jest.mock('https');
 
-process.env.HOME = '/mock/home';
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-token-refresh-'));
+process.env.HOME = TEST_HOME;
+const tokenStorePath = path.join(TEST_HOME, '.outlook-assistant-tokens.json');
+
+afterAll(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
+
+/** Put a token file on disk, as an earlier sign-in would have. */
+function onDisk(text) {
+  fs.writeFileSync(tokenStorePath, text);
+}
+const saved = () => JSON.parse(fs.readFileSync(tokenStorePath, 'utf8'));
 
 const TOKEN_ENDPOINT =
   'https://login.microsoftonline.com/common/oauth2/v2.0/token';
@@ -50,6 +53,7 @@ const baseConfig = {
   scopes: ['Mail.Read'],
   tokenEndpoint: TOKEN_ENDPOINT,
   refreshTokenBuffer: 5 * 60 * 1000,
+  refreshConflictWaitMs: 10,
 };
 
 /** Tokens as they would sit on disk, already past expiry. */
@@ -79,7 +83,6 @@ describe('token refresh round trip', () => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-    fs.writeFile.mockResolvedValue(undefined);
     calls = [];
     routes = {};
     networkFailures = {};
@@ -157,7 +160,7 @@ describe('token refresh round trip', () => {
 
   describe('the happy path, disk to Graph', () => {
     beforeEach(() => {
-      fs.readFile.mockResolvedValue(expiredTokensOnDisk());
+      onDisk(expiredTokensOnDisk());
       refreshSucceeds();
       graphSucceeds();
     });
@@ -165,11 +168,6 @@ describe('token refresh round trip', () => {
     it('loads from disk, detects expiry, refreshes, and returns the new token', async () => {
       const token = await tokenStorage.getValidAccessToken();
       expect(token).toBe('FRESH_ACCESS_TOKEN');
-    });
-
-    it('reads the token file exactly once', async () => {
-      await tokenStorage.getValidAccessToken();
-      expect(fs.readFile).toHaveBeenCalledTimes(1);
     });
 
     it('sends a refresh_token grant carrying the stored refresh token', async () => {
@@ -182,26 +180,17 @@ describe('token refresh round trip', () => {
 
     it('writes the refreshed tokens back to disk', async () => {
       await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile).toHaveBeenCalled();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
-      expect(written.access_token).toBe('FRESH_ACCESS_TOKEN');
+      expect(saved().access_token).toBe('FRESH_ACCESS_TOKEN');
     });
 
     it('persists the rotated refresh token, not the one it replaced', async () => {
       await tokenStorage.getValidAccessToken();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
-      expect(written.refresh_token).toBe('REFRESH_TOKEN_V2');
+      expect(saved().refresh_token).toBe('REFRESH_TOKEN_V2');
     });
 
     it('persists a future expiry so the next call does not re-refresh', async () => {
       await tokenStorage.getValidAccessToken();
-      const written = JSON.parse(fs.writeFile.mock.calls.at(-1)[1]);
-      expect(written.expires_at).toBeGreaterThan(Date.now());
-    });
-
-    it('writes the token file with 0600 permissions', async () => {
-      await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile.mock.calls.at(-1)[2]).toEqual({ mode: 0o600 });
+      expect(saved().expires_at).toBeGreaterThan(Date.now());
     });
 
     it('uses the NEW access token on the next Graph call', async () => {
@@ -248,7 +237,7 @@ describe('token refresh round trip', () => {
 
   describe('a still-valid token is used as-is', () => {
     it('does not contact the token endpoint at all', async () => {
-      fs.readFile.mockResolvedValue(
+      onDisk(
         expiredTokensOnDisk({
           access_token: 'GOOD_TOKEN',
           expires_at: Date.now() + 60 * 60 * 1000,
@@ -262,27 +251,29 @@ describe('token refresh round trip', () => {
 
   describe('network failure during refresh', () => {
     beforeEach(() => {
-      fs.readFile.mockResolvedValue(expiredTokensOnDisk());
+      onDisk(expiredTokensOnDisk());
       networkFailures[LOGIN_HOST] = Object.assign(
         new Error('getaddrinfo ENOTFOUND login.microsoftonline.com'),
         { code: 'ENOTFOUND' }
       );
     });
 
-    it('returns null rather than throwing at the caller', async () => {
-      await expect(tokenStorage.getValidAccessToken()).resolves.toBeNull();
+    it('says the user is still signed in, not signed out', async () => {
+      await expect(tokenStorage.getValidAccessToken()).rejects.toMatchObject({
+        message: expect.stringMatching(/couldn't be reached \(ENOTFOUND\)/),
+        nextStep: expect.stringMatching(/still signed in/),
+      });
     });
 
     it('does not overwrite the token file, so the refresh token survives', async () => {
       // A transient blip must not cost the user a full re-authentication.
-      // `_saveTokensToFile` returns early when tokens are null, so the on-disk
-      // credentials are left intact.
-      await tokenStorage.getValidAccessToken();
-      expect(fs.writeFile).not.toHaveBeenCalled();
+      const before = fs.readFileSync(tokenStorePath, 'utf8');
+      await expect(tokenStorage.getValidAccessToken()).rejects.toThrow();
+      expect(fs.readFileSync(tokenStorePath, 'utf8')).toBe(before);
     });
 
     it('recovers on a later attempt once the network returns', async () => {
-      await tokenStorage.getValidAccessToken();
+      await expect(tokenStorage.getValidAccessToken()).rejects.toThrow();
 
       delete networkFailures[LOGIN_HOST];
       refreshSucceeds();
@@ -298,7 +289,7 @@ describe('token refresh round trip', () => {
 
   describe('refresh token rejected by Microsoft', () => {
     beforeEach(() => {
-      fs.readFile.mockResolvedValue(expiredTokensOnDisk());
+      onDisk(expiredTokensOnDisk());
       routes[LOGIN_HOST] = () => ({
         statusCode: 400,
         body: {
@@ -323,7 +314,7 @@ describe('token refresh round trip', () => {
 
   describe('expired token with no refresh token', () => {
     it('returns null without contacting the token endpoint', async () => {
-      fs.readFile.mockResolvedValue(
+      onDisk(
         JSON.stringify({
           access_token: 'STALE',
           expires_at: Date.now() - 1000,

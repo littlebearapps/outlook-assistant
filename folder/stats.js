@@ -5,11 +5,18 @@
  * Supports outputVerbosity for token-efficient responses.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const config = require('../config');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError, isOwnError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
+const FOLDER_ID_NEXT_STEP =
+  'Use `folders` action=list to find the folder (its full path or ID), then retry.';
+const FOLDER_ID_STEPS = { 400: FOLDER_ID_NEXT_STEP, 404: FOLDER_ID_NEXT_STEP };
 const { log } = require('../utils/logger');
 
 const { VERBOSITY, DEFAULT_LIMITS } = config;
@@ -36,9 +43,14 @@ async function handleGetFolderStats(args) {
         name: folderName,
         id: folderIdArg,
         mailbox: sharedMailbox,
+        params: { path: 'folder', id: 'folderId' },
       });
     } catch (resolveError) {
-      return toolError(resolveError.message);
+      // A Graph failure is reported by status below (#408).
+      if (!isOwnError(resolveError)) throw resolveError;
+      return toolError(resolveError.message, {
+        nextStep: resolveError.nextStep,
+      });
     }
     const folderId = resolved.id;
 
@@ -46,7 +58,7 @@ async function handleGetFolderStats(args) {
     const folder = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}`,
+      `${prefix}/mailFolders/${idSegment(folderId)}`,
       null,
       {
         // Note: sizeInBytes is NOT available on mailFolder resource type
@@ -74,11 +86,11 @@ async function handleGetFolderStats(args) {
       _meta: formatted.meta,
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error getting folder stats: ${error.message}`);
+    return graphFailureError(error, 'Error getting folder stats', {
+      sharedMailbox,
+      refused: 'folder read',
+      byStatus: FOLDER_ID_STEPS,
+    });
   }
 }
 
@@ -96,7 +108,7 @@ async function getEmailDateRange(accessToken, folderId, mailbox = null) {
     const newestResponse = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}/messages`,
+      `${prefix}/mailFolders/${idSegment(folderId)}/messages`,
       null,
       {
         $select: 'receivedDateTime',
@@ -109,7 +121,7 @@ async function getEmailDateRange(accessToken, folderId, mailbox = null) {
     const oldestResponse = await callGraphAPI(
       accessToken,
       'GET',
-      `${prefix}/mailFolders/${folderId}/messages`,
+      `${prefix}/mailFolders/${idSegment(folderId)}/messages`,
       null,
       {
         $select: 'receivedDateTime',

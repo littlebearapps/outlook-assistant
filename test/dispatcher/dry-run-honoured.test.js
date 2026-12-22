@@ -29,6 +29,7 @@ const {
 const { DRY_RUN_LABEL } = require('../../utils/safety');
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
+const { wellKnownFolder } = require('../helpers/well-known-folders');
 
 const call = createRequestHandler(TOOLS);
 
@@ -102,6 +103,7 @@ const ARGS = {
   'manage-rules reorder': { ruleName: 'Rule', sequence: 5 },
   'manage-rules delete': { ruleId: 'r1' },
   'manage-contact list': {},
+  'manage-contact list-folders': {},
   'manage-contact search': { query: 'Ann' },
   'manage-contact get': { id: 'c1' },
   'manage-contact create': { displayName: 'Ann', email: 'ann@example.com' },
@@ -147,12 +149,16 @@ function respond(method, path) {
   const p = String(path);
   if (recordGraph(method, path)) return { ...MESSAGE, id: 'new' };
   if (/getMailTips$/.test(p)) return { value: [] };
+  // Draft send compares the draft's From with the signed-in account (#476)
+  if (p === 'me') return { id: 'u1', mail: 'me@example.com' };
   if (/messageRules\/r1/.test(p)) return RULE;
   if (/messageRules/.test(p)) return { value: [RULE] };
   if (/events\//.test(p)) return EVENT;
   if (/contacts\//.test(p)) {
     return { id: 'c1', displayName: 'Ann', emailAddresses: [] };
   }
+  const system = wellKnownFolder(method, p);
+  if (system) return system;
   if (/mailFolders\/f1$/.test(p)) {
     return {
       id: 'f1',

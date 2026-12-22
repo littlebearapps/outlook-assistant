@@ -3,8 +3,14 @@
  */
 const { ensureAuthenticated } = require('../auth');
 const { listChildFolders } = require('./resolve');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const {
+  graphFailureError,
+  failureReason,
+  batchNextSteps,
+} = require('../utils/graph-failure');
+const { nextStepText } = require('../utils/tool-error');
+const { log, redact } = require('../utils/logger');
+const { countOf } = require('../utils/response-formatter');
 
 /**
  * List folders handler
@@ -22,7 +28,7 @@ async function handleListFolders(args) {
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders
-    const { folders, warnings } = await getAllFoldersHierarchy(
+    const { folders, warnings, failures } = await getAllFoldersHierarchy(
       accessToken,
       includeItemCounts,
       sharedMailbox
@@ -33,6 +39,15 @@ async function handleListFolders(args) {
     // instead of presenting a partial tree as complete.
     if (warnings.length > 0) {
       heading += `\n\n**Partial listing — ${warnings.length} branch(es) incomplete:**\n${warnings.map((w) => `- ${w}`).join('\n')}`;
+      // Branches Graph failed to list: one next step by their status
+      // (#408, #420), the long-429 wait included (#419).
+      const step = nextStepText(
+        batchNextSteps(failures, {
+          sharedMailbox,
+          refused: 'folder listing',
+        })
+      );
+      if (step) heading += `\n\n${step}`;
     }
 
     const body = includeChildren
@@ -53,11 +68,10 @@ async function handleListFolders(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing folders: ${error.message}`);
+    return graphFailureError(error, 'Error listing folders', {
+      sharedMailbox,
+      refused: 'folder listing',
+    });
   }
 }
 
@@ -66,7 +80,7 @@ async function handleListFolders(args) {
  * @param {string} accessToken - Access token
  * @param {boolean} includeItemCounts - Include item counts in response
  * @param {string|null} [sharedMailbox] - Shared mailbox email, or null for the signed-in account
- * @returns {Promise<{folders: Array, warnings: Array<string>}>} - Folders plus any reasons the tree is incomplete
+ * @returns {Promise<{folders: Array, warnings: Array<string>, failures: Array<unknown>}>} - Folders plus any reasons the tree is incomplete, and the failed branches' errors
  */
 async function getAllFoldersHierarchy(
   accessToken,
@@ -88,6 +102,8 @@ async function getAllFoldersHierarchy(
   );
   const all = [];
   const warnings = [];
+  // The errors of the branches that couldn't be listed.
+  const failures = [];
   const visited = new Set();
   const queue = top.map((folder) => ({
     folder,
@@ -122,11 +138,13 @@ async function getAllFoldersHierarchy(
         );
       } catch (error) {
         log.debug(
-          `Error getting child folders for "${folder.displayName}": ${error.message}`
+          `Error getting child folders for "${folder.displayName}": ${redact(error?.message)}`
         );
+        // Status and code only, never the Graph body (#408).
         warnings.push(
-          `Could not list subfolders of "${path}" [id: ${folder.id}]: ${error.message}`
+          `Could not list subfolders of "${path}" [id: ${folder.id}]: ${failureReason(error)}`
         );
+        failures.push(error);
         continue;
       }
       for (const child of children) {
@@ -140,7 +158,7 @@ async function getAllFoldersHierarchy(
       }
     }
   }
-  return { folders: all, warnings };
+  return { folders: all, warnings, failures };
 }
 
 /**
@@ -208,7 +226,7 @@ function formatFolderList(folders, includeItemCounts) {
     return folderInfo;
   });
 
-  return `Found ${folders.length} folders:\n\n${folderLines.join('\n')}`;
+  return `Found ${countOf(folders.length, 'folder')}:\n\n${folderLines.join('\n')}`;
 }
 
 /**

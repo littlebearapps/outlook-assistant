@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
@@ -15,8 +16,26 @@ const {
   confineOutputPath,
   OutputPathError,
 } = require('../utils/safe-write');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an attachment: the message or attachment ID is stale. */
+const ATTACHMENT_ID_NEXT_STEP =
+  'Take current IDs from `search-emails` (message) and `attachments` action=list (attachment), then retry. If the message belongs to a shared mailbox, pass the same `sharedMailbox`.';
+
+/**
+ * Any failure by status and code only (#408); a file-write failure by its
+ * errno code, without the local path.
+ */
+function attachmentFailedError(error, args, what) {
+  return graphFailureError(error, what, {
+    sharedMailbox: args.sharedMailbox || args.email || null,
+    refused: 'attachment request',
+    byStatus: { 400: ATTACHMENT_ID_NEXT_STEP, 404: ATTACHMENT_ID_NEXT_STEP },
+  });
+}
 const { log } = require('../utils/logger');
+const { countOf } = require('../utils/response-formatter');
 
 const MAX_FILENAME_LENGTH = 200;
 
@@ -65,7 +84,7 @@ async function handleListAttachments(args) {
     const accessToken = await ensureAuthenticated();
 
     // Call Graph API to get attachments
-    const endpoint = `${prefix}/messages/${messageId}/attachments`;
+    const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments`;
     const params = {
       $select: 'id,name,contentType,size,isInline',
     };
@@ -103,19 +122,12 @@ async function handleListAttachments(args) {
       content: [
         {
           type: 'text',
-          text: `Found ${response.value.length} attachment(s):\n\n${attachmentList}`,
+          text: `Found ${countOf(response.value.length, 'attachment')}:\n\n${attachmentList}`,
         },
       ],
     };
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing attachments: ${error.message}`);
+    return attachmentFailedError(error, args, 'Error listing attachments');
   }
 }
 
@@ -156,7 +168,7 @@ async function handleDownloadAttachment(args) {
     const accessToken = await ensureAuthenticated();
 
     // First, get attachment metadata to get the filename and content
-    const metadataEndpoint = `${prefix}/messages/${messageId}/attachments/${attachmentId}`;
+    const metadataEndpoint = `${prefix}/messages/${idSegment(messageId)}/attachments/${idSegment(attachmentId)}`;
     log.debug(`Fetching attachment metadata: ${attachmentId}`);
 
     const metadata = await callGraphAPI(
@@ -230,14 +242,10 @@ async function handleDownloadAttachment(args) {
       return toolError(`Unknown attachment type: ${metadata['@odata.type']}`);
     }
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return toolError(error.message, { nextStep: error.nextStep });
     }
-
-    return toolError(`Error downloading attachment: ${error.message}`);
+    return attachmentFailedError(error, args, 'Error downloading attachment');
   }
 }
 
@@ -259,7 +267,7 @@ async function handleGetAttachmentContent(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const endpoint = `${prefix}/messages/${messageId}/attachments/${attachmentId}`;
+    const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments/${idSegment(attachmentId)}`;
     log.debug(`Fetching attachment content: ${attachmentId}`);
 
     const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {});
@@ -318,14 +326,11 @@ async function handleGetAttachmentContent(args) {
       ],
     };
   } catch (error) {
-    if (
-      error.message === 'Authentication required' ||
-      error.message === 'UNAUTHORIZED'
-    ) {
-      return authRequiredError();
-    }
-
-    return toolError(`Error getting attachment content: ${error.message}`);
+    return attachmentFailedError(
+      error,
+      args,
+      'Error getting attachment content'
+    );
   }
 }
 

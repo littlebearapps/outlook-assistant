@@ -1,5 +1,5 @@
 name: outlook-assistant-guard
-version: '3.14.1'
+version: '3.14.4'
 description: "Approval gate for the outlook-assistant plugin in Hermes Agent: asks you before Outlook calls that email or notify other people, delete something, or set up forwarding, rules or automatic replies, with a plain-English reason. Adds a data-not-instructions note after tools that return other people's content, and puts Outlook Assistant's hard rules in the system prompt. Fails closed."
 author: 'Little Bear Apps (https://littlebearapps.com)'
 license: MIT

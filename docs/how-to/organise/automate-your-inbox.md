@@ -134,7 +134,7 @@ params:
   classifyAs: "other"
 ```
 
-> **Note**: Focused Inbox is only available on work/school Microsoft 365 accounts.
+> **Note**: Focused Inbox overrides are meant for work/school Microsoft 365 accounts. On a personal Outlook.com account an override may be saved without changing where mail lands.
 
 ## Step 5: Apply Categories to Existing Emails
 
@@ -162,7 +162,7 @@ params:
 
 Here's a complete example — setting up inbox automation for a new role:
 
-1. **Create 4 folders**: Projects, Finance, Notifications, Archive
+1. **Create 3 folders**: Projects, Finance, Notifications
 2. **Create 3 rules**: route GitHub → Notifications, invoices → Finance, CI alerts → Notifications (all marked as read)
 3. **Create 3 categories**: Urgent (red), Waiting (yellow), Reference (blue)
 4. **Set 2 Focused Inbox overrides**: boss → Focused, newsletters → Other

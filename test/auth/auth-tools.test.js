@@ -647,6 +647,10 @@ describe('handleAbout — F-1/F-2/F-48', () => {
     jest.clearAllMocks();
     process.env = { ...originalEnv };
     delete process.env.OUTLOOK_MAX_EMAILS_PER_SESSION;
+    delete process.env.OUTLOOK_MAX_SEND_EMAIL_PER_SESSION;
+    delete process.env.OUTLOOK_MAX_DRAFT_PER_SESSION;
+    delete process.env.OUTLOOK_MAX_CREATE_EVENT_PER_SESSION;
+    delete process.env.OUTLOOK_MAX_MANAGE_RULES_PER_SESSION;
     delete process.env.OUTLOOK_ALLOWED_RECIPIENTS;
   });
 
@@ -676,6 +680,48 @@ describe('handleAbout — F-1/F-2/F-48', () => {
     expect(result.content[0].text).toMatch(/Safety Belts Not Configured/);
     expect(result.content[0].text).toMatch(/OUTLOOK_MAX_EMAILS_PER_SESSION/);
     expect(result.content[0].text).toMatch(/OUTLOOK_ALLOWED_RECIPIENTS/);
+  });
+
+  test.each(['10', '0'])(
+    'warns only about the missing allowlist when a rate limit is set to %s (#373)',
+    async (limit) => {
+      process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = limit;
+      callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(/No recipient allowlist is set/);
+      expect(text).not.toMatch(/No rate limit or recipient allowlist is set/);
+      expect(text).not.toMatch(/No rate limit is set/);
+      expect(text).toMatch(/OUTLOOK_ALLOWED_RECIPIENTS=your-domain.com/);
+      expect(text).not.toMatch(/OUTLOOK_MAX_EMAILS_PER_SESSION=10\s+#/);
+    }
+  );
+
+  test('treats a comma-only allowlist as unconfigured (#373)', async () => {
+    process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = '10';
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = ' , ';
+    callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+
+    const text = (await handleAbout()).content[0].text;
+
+    expect(text).toMatch(
+      /\| Recipient Allowlist \| None \(all recipients allowed\) \|/
+    );
+    expect(text).toMatch(/No recipient allowlist is set/);
+    expect(text).not.toMatch(/No rate limit is set/);
+  });
+
+  test('warns only about the missing rate limit when an allowlist is set (#373)', async () => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'example.com';
+    callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+
+    const text = (await handleAbout()).content[0].text;
+
+    expect(text).toMatch(/No rate limit is set/);
+    expect(text).not.toMatch(/No rate limit or recipient allowlist is set/);
+    expect(text).toMatch(/OUTLOOK_MAX_EMAILS_PER_SESSION=10\s+#/);
+    expect(text).not.toMatch(/OUTLOOK_ALLOWED_RECIPIENTS=your-domain.com/);
   });
 
   test('shows a session limit of 0 as BLOCKED, not unlimited (#302)', async () => {
@@ -796,6 +842,150 @@ describe('handleAbout — F-1/F-2/F-48', () => {
 
       expect(text).toMatch(/\*\*Granted scopes\*\*: not signed in/);
     });
+
+    describe('send mode and OUTLOOK_SEND_AS_MAILBOXES (#422)', () => {
+      const saved = process.env.OUTLOOK_SEND_AS_MAILBOXES;
+      beforeEach(() => {
+        config.SHARED_MAILBOX_MODE = 'send';
+        config.SHARED_SCOPES = [
+          'Mail.Read.Shared',
+          'Mail.ReadWrite.Shared',
+          'Mail.Send.Shared',
+        ];
+        auth.tokenStorage = {
+          getTokens: jest.fn().mockResolvedValue({
+            scope: 'Mail.Read.Shared Mail.ReadWrite.Shared Mail.Send.Shared',
+          }),
+        };
+      });
+      afterEach(() => {
+        if (saved === undefined) delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+        else process.env.OUTLOOK_SEND_AS_MAILBOXES = saved;
+      });
+
+      test('reports send mode with Mail.Send.Shared granted', async () => {
+        delete process.env.OUTLOOK_SEND_AS_MAILBOXES;
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(
+          /Shared mailboxes \| Enabled \(send\): .*Mail\.Send\.Shared granted/
+        );
+        expect(text).toMatch(
+          /Send-as mailboxes \| Not set: .*recommended: set OUTLOOK_SEND_AS_MAILBOXES/
+        );
+      });
+
+      test('a set list is counted, never listed', async () => {
+        process.env.OUTLOOK_SEND_AS_MAILBOXES =
+          'team@contoso.com, Support@contoso.com,,';
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(/Send-as mailboxes \| 2 listed/);
+        expect(text).not.toMatch(/team@contoso\.com|support@contoso\.com/i);
+      });
+
+      test('outside send mode the list is not in use', async () => {
+        config.SHARED_MAILBOX_MODE = 'readwrite';
+        process.env.OUTLOOK_SEND_AS_MAILBOXES = 'team@contoso.com';
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(/Send-as mailboxes \| 1 listed, not in use/);
+      });
+    });
+  });
+
+  // #411: a failed GET /me is not a sign-out. Only a 401 (or no token at
+  // all) says to authenticate; anything else names the failure.
+  describe('Mailbox row when GET /me fails (#411)', () => {
+    const graphFailure = (status, code) =>
+      Object.assign(
+        new Error(
+          `API call failed with status ${status}: {"error":{"code":"${code}","message":"response body text"}}`
+        ),
+        { status, graphCode: code }
+      );
+
+    test('a 500 says the mailbox could not be read, not "Not authenticated"', async () => {
+      callGraphAPI.mockRejectedValue(graphFailure(500, 'InternalServerError'));
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(500 InternalServerError\)/
+      );
+      expect(text).toMatch(/\| Mailbox \| [^|]*retry/i);
+      expect(text).not.toMatch(/Not authenticated/);
+      expect(text).not.toContain('response body text');
+    });
+
+    test('a 429 asking for more than 60 s says how long to wait (#419, N3)', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(graphFailure(429, 'TooManyRequests'), {
+          retryAfter: 120,
+        })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toContain(
+        "| Mailbox | Couldn't read the mailbox (429 TooManyRequests). Still signed in, so don't re-authenticate: Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then retry."
+      );
+      expect(text).not.toContain('in a minute');
+    });
+
+    test('a 403 names the status and code too', async () => {
+      callGraphAPI.mockRejectedValue(graphFailure(403, 'ErrorAccessDenied'));
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(403 ErrorAccessDenied\)/
+      );
+      expect(text).toMatch(/permission or policy decision/);
+      expect(text).not.toMatch(/Not authenticated/);
+    });
+
+    test('a network failure with no status says so without claiming sign-out', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('Network error during API call'), {
+          code: 'ECONNRESET',
+        })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Couldn't read the mailbox \(ECONNRESET\)/
+      );
+      expect(text).not.toMatch(/Not authenticated/);
+    });
+
+    test('a 401 keeps the sign-in advice', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+      );
+
+      const text = (await handleAbout()).content[0].text;
+
+      expect(text).toMatch(
+        /\| Mailbox \| Not authenticated \(run `auth action=authenticate`\)/
+      );
+    });
+
+    test('an unreadable token store makes the scope rows unknown, not signed out', async () => {
+      const auth = require('../../auth');
+      auth.tokenStorage = {
+        getTokens: jest.fn().mockRejectedValue(new Error('EACCES')),
+      };
+      callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+
+      try {
+        const text = (await handleAbout()).content[0].text;
+
+        expect(text).not.toMatch(/not signed in/i);
+        expect(text).toMatch(/\*\*Granted scopes\*\*: unknown/);
+        expect(text).toMatch(/Shared mailboxes \| Enabled[^|]*unknown/);
+      } finally {
+        delete auth.tokenStorage;
+      }
+    });
   });
 
   test('degrades gracefully when not authenticated', async () => {
@@ -834,6 +1024,10 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
     delete process.env.MS_CLIENT_ID;
     fs.rmSync(CONFIG_PATH, { force: true });
     fs.rmSync(DEVICE_CODE_STATE_PATH, { force: true });
+    // Signed out: with a working session, authenticate starts no sign-in (#430).
+    require('../../auth').ensureAuthenticated.mockRejectedValue(
+      new Error('Authentication required')
+    );
     initiateDeviceCodeFlow.mockResolvedValue({
       deviceCode: 'dc_runtime',
       userCode: 'RUNTIME1',
@@ -983,6 +1177,8 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
       expect(text).toContain(envName);
       expect(text).toMatch(/takes precedence/);
       expect(text).toMatch(/change or remove/);
+      // The old session may still work, so a plain call would keep it (#430).
+      expect(text).toContain('auth action=authenticate force=true');
       expect(text).not.toContain(OTHER_GUID);
       expect(fs.existsSync(CONFIG_PATH)).toBe(false);
       expect(initiateDeviceCodeFlow).not.toHaveBeenCalled();
@@ -1069,11 +1265,13 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
   });
 
   test('status with no client ID guides the AI client', async () => {
-    TokenStorage.mockImplementation(() => ({
+    const auth = require('../../auth');
+    auth.tokenStorage = {
       getValidAccessToken: jest.fn().mockResolvedValue(null),
-    }));
+    };
 
     const text = (await handleCheckAuthStatus()).content[0].text;
+    delete auth.tokenStorage;
 
     expect(text).toMatch(/^Not authenticated/);
     expect(text).toContain('auth action=authenticate clientId=<id>');

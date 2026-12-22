@@ -14,18 +14,23 @@ outlook-auth-server.js # OAuth server for the browser flow (port 3333)
 
 auth/                 # 1 tool: auth (action: status|authenticate|device-code-complete|about)
   ├── token-manager.js    # Legacy token cache (deprecated)
+  ├── token-file.js       # The shared token file: change stamp, save lock, refresh-never-overwrites-a-newer-session check
   ├── token-storage.js    # Token storage with auto-refresh (granted scopes + offline_access)
   ├── device-code.js      # Device code flow (headless/remote auth), .Shared scope fallback detection
   ├── auth-errors.js      # AADSTS error → remediation hint table
+  ├── sign-in-response.js # Token endpoint replies: read, parse, mask echoed secrets, require an access token
   ├── client-config.js    # Runtime client ID saved to ~/.outlook-assistant-config.json; env → saved resolution
   └── tools.js            # Tool definitions
 
 email/                # 8 tools: search-emails, read-email, send-email, draft, update-email, attachments, export, get-mail-tips
   ├── draft.js            # Draft create/update/send/delete/reply/forward; recipient allowlist on each (send re-checks the draft's current to/cc/bcc)
+  ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
   ├── folder-utils.js     # Folder name → ID resolution (delegates to folder/resolve.js)
   ├── attachments.js      # List, download, view attachments
   ├── export.js           # Message, batch, conversation and MIME export (writes confined to allowed folders; savePath replaced only with overwrite)
+  ├── export-formats.js   # Which formats each export target can write, their extensions, and the refusal for any other
+  ├── conversation-html.js # The html conversation export: escaped fields, each HTML body in a sandboxed frame, CSP that fetches nothing
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
@@ -41,14 +46,18 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── rule-builder.js     # Shared condition/action/exception builders
   ├── create.js           # Rule creation with all Graph API conditions/actions
   ├── update.js           # Rule modification (rename, conditions, actions, exceptions)
+  ├── sequence.js         # Reads a rule's stored sequence back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
-contacts/             # 2 tools: manage-contact (full CRUD), search-people
+contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
+  └── schedule.js         # Automatic-reply schedule: validation, default zone, display
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
 utils/
-  ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment and Graph-host guards, throttling retries, timeout, concurrency gate
+  ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
+  ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, timeout, concurrency gate
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
   ├── schema-coerce.js    # MCP-boundary param coercion and validation
   ├── odata-helpers.js    # OData filter building and escaping
@@ -56,24 +65,32 @@ utils/
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
   ├── read-only.js        # OUTLOOK_READ_ONLY gate: refuses any call not classed read (auth sign-in exempt)
   ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
+  ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
+  ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
+  ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
+  ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
+  ├── private-file.js     # Owner-only (0600) atomic writes for the token and pending sign-in files
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
   ├── field-presets.js    # Field selections for token efficiency
   ├── response-formatter.js # Verbosity levels (minimal/standard/full)
+  ├── test-mode.js        # Test-mode switch: separate sign-in files, network refusal, mock session
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
 
 scripts/
-  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check)
+  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
   ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json and the skill's risk table (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
+  ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)
+  ├── docker-smoke.js     # CI smoke test for the Docker image: initialize + tools/list over stdio, checks name, version and tool count (no deps)
   └── e2e-stdio.js        # Fresh stdio server: initialize + one tools/call
 ```
 
 ## Plugin Layout
 
-The marketplace plugin ships the server pinned to an exact npm version, plus an agent skill and a safety hook. Each client reads its own manifest; all of them share `mcp.json`, `skills/` and `hooks/outlook-gate.js`. Hermes Agent (v3.15.0) loads the Agent Plugins files but no hook file, so a second, native plugin, `outlook-assistant-guard`, runs the same gate there: a `plugin.yaml` beside `plugin.json` would hide `mcp.json` and the skill, and native plugins can't start MCP servers.
+The marketplace plugin ships the server pinned to an exact npm version, plus an agent skill and a safety hook. Each client reads its own manifest; all of them share `mcp.json`, `skills/` and `hooks/outlook-gate.js`. Hermes Agent (v3.14.5) loads the Agent Plugins files but no hook file, so a second, native plugin, `outlook-assistant-guard`, runs the same gate there: a `plugin.yaml` beside `plugin.json` would hide `mcp.json` and the skill, and native plugins can't start MCP servers.
 
 ```
 .claude-plugin/marketplace.json   # Self-hosted Claude Code marketplace (repo root)
@@ -93,7 +110,7 @@ plugins/outlook-assistant/
       ├── SKILL.md                # Hard rules first; generated risk table and metadata.version
       └── references/             # One file per surface (sending, calendar, rules and settings, search, ...)
 
-plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.15.0), installed beside the one above
+plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), installed beside the one above
   ├── plugin.yaml                 # name, version (synced), requires_hermes, provides_hooks, confirm_level setting
   ├── __init__.py                 # register(): pre_tool_call, transform_tool_result, system-prompt section; raises if a file is missing
   ├── gate.py                     # Runs hooks/outlook-gate.js with `hermes`; any failure asks ("couldn't check")
@@ -130,7 +147,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 | list-attachments, download-attachment, get-attachment-content | `attachments` | `action` param |
 | export-email, batch-export-emails, export-conversation, get-mime-content | `export` | `target` param |
 | decline-event, cancel-event, delete-event | `manage-event` | `action` param |
-| list/search/get/create/update/delete-contact | `manage-contact` | `action` param |
+| list/search/get/create/update/delete-contact | `manage-contact` | `action` param (`list`, `list-folders`, `search`, `get`, `create`, `update`, `delete`; `list-folders` new in v3.14.3, #250) |
 | list/create/update/delete-category | `manage-category` | `action` param |
 | get/set-focused-inbox-overrides | `manage-focused-inbox` | `action` param |
 | get-mailbox-settings, get/set-automatic-replies, get/set-working-hours | `mailbox-settings` | `action` param |
@@ -141,6 +158,9 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 ## History
 
+- **v3.14.4**: `auth/token-file.js` and `utils/private-file.js` (shared token file, save lock, owner-only writes); `utils/test-mode.js`; `writeWithSlot` (`utils/safety.js`) gives a session slot back when nothing was written; `settings/schedule.js`; `email/export-formats.js` and `email/conversation-html.js`; `utils/lifecycle.js` (signals, crash line); `utils/graph-api.js` checks the finished URL; the release workflows finish only the missing steps on a re-run.
+- **v3.14.3**: `graphFailureError` (`utils/graph-failure.js`) turns every caught Graph failure into a tool error by status and code with a next step, never the response body, and `ownError` marks messages that are our own text (`test/dispatcher/no-graph-body.test.js` checks every tool and action); `utils/date-filter.js` validates received dates for search, conversations and export; `rules/sequence.js` reads the stored sequence back after a rule write; `contacts/folders.js` backs `manage-contact` `list-folders` and `folderName`; `stripODataKeys` (`utils/odata-helpers.js`) and `countOf` (`utils/response-formatter.js`) are shared helpers; `peekRateLimit` (`utils/safety.js`) checks a session limit without taking a slot; CI tests on Node 24.
+- **v3.14.2**: `email/search.js` sends `$search` alone for `query` and narrows the results locally, reading up to 250 rows (`narrowSearchPage`, `collectNarrowed`; with `from`/`to`/`subject` those go as the `$filter` and `narrowStructuredPage` matches `query` locally); `email/export.js` builds the search export as one `$filter`; `advanced/index.js` pages `places` and calls beta `findRooms` explicitly; the Dockerfile copies every runtime entry in `package.json` `files` (`test/package-files.test.js`); `scripts/release-check.js` holds the release workflows' version decisions; `email/search.js` sorts `subject`, `from` and boolean-only searches by leading the `$filter` with `receivedDateTime` (`receivedFirstClauses`, shared with the export search) and sends a `searchExpression` as one quoted string (`quoteSearchExpression` in `utils/odata-helpers.js`); CI builds the Docker image and runs `scripts/docker-smoke.js` against it.
 - **v3.14.1**: session limits resolved in `utils/safety.js` (`resolveSessionLimit`: unset = no limit, `0` or a non-whole number blocks; `describeSessionLimits` and `blockedTools` feed `auth action=about`, the startup log and the server `instructions`); `calendar/preview.js` `describeUpdateRecipients` for `manage-event` update dry runs; `email/delta.js` tracks continuation-token phases; rule predicates use Graph's `hasAttachments`.
 - **v3.14.0**: `utils/risk-classes.js` drives every tool's annotations and top-level `title`; the tool list moves to `tools.js` and server construction to `server.js`; protocol errors are real JSON-RPC errors; handler errors go through `utils/tool-error.js`. Then server `instructions` (`utils/server-instructions.js`), the `OUTLOOK_READ_ONLY` gate (`utils/read-only.js`), the stderr logger (`utils/logger.js`) and calendar `dryRun` previews (`calendar/preview.js`), with `dryRun` refused on calls that can't preview. The recipient allowlist extends to draft reply/reply-all/send and calendar attendees and accepts only single plain addresses; exports and downloads are confined to allowed folders, and `export` replaces an existing file only with `overwrite: true`. The plugin gains the `using-outlook-assistant` skill, the `outlook-gate.js` hook for Claude Code, Copilot and Cursor (with `risk-map.json` generated by `scripts/sync-risk-map.js`) and a `.cursor-plugin` manifest; `scripts/skill-evals.js` runs prompt-injection evals.
 - **v3.13.0**: `plugins/outlook-assistant/` plugin bundle (Claude Code manifest + Agent Plugins 1.0 `plugin.json`/`mcp.json`), kept in version step by `scripts/sync-version.js`; `auth/client-config.js` resolves the client ID (env → saved `~/.outlook-assistant-config.json`) lazily for config, token storage and the auth tool.

@@ -141,9 +141,12 @@ describe('handleListContacts', () => {
 
     const result = await handleListContacts({});
 
-    expect(result.content[0].text).toBe(
-      'Error listing contacts: Graph API Error'
-    );
+    // Status and code only (none here); the error text goes to the debug
+    // log (#250), and the next step is the shared retry step (#412)
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^Error listing contacts\./);
+    expect(result.content[0].text).toMatch(/Next step: .*retry/);
+    expect(result.content[0].text).not.toContain('Graph API Error');
   });
 });
 
@@ -174,13 +177,21 @@ describe('handleSearchContacts', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Search failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSearchContacts({ query: 'test' });
 
-    expect(result.content[0].text).toBe(
-      'Error searching contacts: Search failed'
+    expect(result.content[0].text).toMatch(
+      /^Error searching contacts \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -210,11 +221,21 @@ describe('handleGetContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Not found'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleGetContact({ id: 'bad-id' });
 
-    expect(result.content[0].text).toBe('Error getting contact: Not found');
+    expect(result.content[0].text).toMatch(
+      /^Error getting contact \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -299,13 +320,21 @@ describe('handleCreateContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Create failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleCreateContact({ displayName: 'Test' });
 
-    expect(result.content[0].text).toBe(
-      'Error creating contact: Create failed'
+    expect(result.content[0].text).toMatch(
+      /^Error creating contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -348,16 +377,86 @@ describe('handleUpdateContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Update failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateContact({
       id: 'contact-1',
       displayName: 'Test',
     });
 
-    expect(result.content[0].text).toBe(
-      'Error updating contact: Update failed'
+    expect(result.content[0].text).toMatch(
+      /^Error updating contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
+  });
+
+  describe('every offered field is applied (#366)', () => {
+    const patchBody = () => callGraphAPI.mock.calls[0][3];
+
+    beforeEach(() => callGraphAPI.mockResolvedValue(mockContact));
+
+    it('applies firstName and lastName', async () => {
+      await handleUpdateContact({
+        id: 'contact-1',
+        firstName: 'Jane',
+        lastName: 'Doe',
+      });
+      expect(patchBody()).toEqual({ givenName: 'Jane', surname: 'Doe' });
+    });
+
+    it('lets firstName/lastName win over a split displayName', async () => {
+      await handleUpdateContact({
+        id: 'contact-1',
+        displayName: 'J. R. Doe',
+        firstName: 'Jane',
+      });
+      expect(patchBody()).toEqual({
+        displayName: 'J. R. Doe',
+        givenName: 'Jane',
+        surname: 'R. Doe',
+      });
+    });
+
+    it('applies emails, first entry first, together with email', async () => {
+      await handleUpdateContact({
+        id: 'contact-1',
+        email: 'a@example.invalid',
+        emails: ['b@example.invalid', 'c@example.invalid'],
+      });
+      expect(patchBody().emailAddresses.map((e) => e.address)).toEqual([
+        'a@example.invalid',
+        'b@example.invalid',
+        'c@example.invalid',
+      ]);
+    });
+
+    it('clears the addresses with an empty emails list', async () => {
+      await handleUpdateContact({ id: 'contact-1', emails: [] });
+      expect(patchBody()).toEqual({ emailAddresses: [] });
+    });
+
+    it('refuses an update with nothing to change, without a request', async () => {
+      const result = await handleUpdateContact({ id: 'contact-1' });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/Nothing to update/);
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    });
+
+    it('names the changed fields in _meta', async () => {
+      const result = await handleUpdateContact({
+        id: 'contact-1',
+        jobTitle: 't',
+        emails: ['a@example.invalid'],
+      });
+      expect(result._meta.updatedFields).toEqual(['emails', 'jobTitle']);
+    });
   });
 });
 
@@ -387,13 +486,21 @@ describe('handleDeleteContact', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Delete failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleDeleteContact({ id: 'contact-1' });
 
-    expect(result.content[0].text).toBe(
-      'Error deleting contact: Delete failed'
+    expect(result.content[0].text).toMatch(
+      /^Error deleting contact \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -441,13 +548,21 @@ describe('handleSearchPeople', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('People search failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleSearchPeople({ query: 'test' });
 
-    expect(result.content[0].text).toBe(
-      'Error searching people: People search failed'
+    expect(result.content[0].text).toMatch(
+      /^Error searching people \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   describe('$search phrase escaping (#251)', () => {

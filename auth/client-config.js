@@ -14,8 +14,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { stateFileName } = require('../utils/test-mode');
 
-const CONFIG_FILE_NAME = '.outlook-assistant-config.json';
+const CONFIG_FILE_NAME = stateFileName('config', false);
 
 // Azure Application (client) IDs are GUIDs.
 const CLIENT_ID_RE =
@@ -28,7 +29,7 @@ const CLIENT_ID_RE =
  */
 function getConfigPath() {
   const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-  return path.join(homeDir, CONFIG_FILE_NAME);
+  return path.join(homeDir, stateFileName('config'));
 }
 
 /**

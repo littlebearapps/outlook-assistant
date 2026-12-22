@@ -16,6 +16,7 @@ const {
 const { VERBOSITY, DEFAULT_LIMITS } = require('./utils/response-formatter');
 const { resolveClientId } = require('./auth/client-config');
 const { redact } = require('./utils/logger');
+const { isTestMode, stateFileName } = require('./utils/test-mode');
 
 // Ensure we have a home directory path — never fall back to /tmp (world-readable)
 const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
@@ -71,17 +72,22 @@ if (
 // nobody's consent prompt or token changes unless they enable it:
 //   OUTLOOK_SHARED_MAILBOX=read                 → Mail.Read.Shared
 //   OUTLOOK_SHARED_MAILBOX=true|readwrite|1     → Mail.Read.Shared + Mail.ReadWrite.Shared
-// Sending/drafts from a shared mailbox are out of scope (Mail.Send.Shared is
-// never requested). When enabled, the device-code flow falls back to
+//   OUTLOOK_SHARED_MAILBOX=send                 → both of those + Mail.Send.Shared
+// Only `send` lets send-email and draft act as a shared mailbox; no other
+// mode requests Mail.Send.Shared. When enabled, the device-code flow falls back to
 // BASE_SCOPES only on errors proving the account can't use `.Shared` scopes
 // (see auth/device-code.js isScopeConsentError); consent-required errors
 // (AADSTS65001) surface remediation instead of downgrading.
-const ALL_SHARED_SCOPES = ['Mail.Read.Shared', 'Mail.ReadWrite.Shared'];
+const ALL_SHARED_SCOPES = [
+  'Mail.Read.Shared',
+  'Mail.ReadWrite.Shared',
+  'Mail.Send.Shared',
+];
 
 /**
  * Parse OUTLOOK_SHARED_MAILBOX into a mode.
  * @param {string|undefined} raw
- * @returns {'off'|'read'|'readwrite'}
+ * @returns {'off'|'read'|'readwrite'|'send'}
  */
 function parseSharedMailboxMode(raw) {
   const value = String(raw || '')
@@ -89,11 +95,12 @@ function parseSharedMailboxMode(raw) {
     .toLowerCase();
   if (value === 'read') return 'read';
   if (['true', 'readwrite', '1'].includes(value)) return 'readwrite';
+  if (value === 'send') return 'send';
   if (value && !['false', '0', 'off', 'no'].includes(value)) {
     console.warn(
       // redact(): people sometimes put the shared mailbox's address here.
       `[outlook-assistant] OUTLOOK_SHARED_MAILBOX="${redact(raw)}" is not a recognised value. ` +
-        'Expected read, true/readwrite/1, or unset. Shared-mailbox support stays off.'
+        'Expected read, true/readwrite/1, send, or unset. Shared-mailbox support stays off.'
     );
   }
   return 'off';
@@ -105,7 +112,8 @@ const SHARED_MAILBOX_MODE = parseSharedMailboxMode(
 const SHARED_SCOPES_BY_MODE = {
   off: [],
   read: ['Mail.Read.Shared'],
-  readwrite: [...ALL_SHARED_SCOPES],
+  readwrite: ['Mail.Read.Shared', 'Mail.ReadWrite.Shared'],
+  send: [...ALL_SHARED_SCOPES],
 };
 const SHARED_SCOPES = SHARED_SCOPES_BY_MODE[SHARED_MAILBOX_MODE];
 
@@ -175,8 +183,8 @@ module.exports = {
   SERVER_NAME: 'outlook-assistant',
   SERVER_VERSION: require('./package.json').version,
 
-  // Test mode setting
-  USE_TEST_MODE: process.env.USE_TEST_MODE === 'true',
+  // Test mode: mock data only, with its own sign-in files (utils/test-mode.js)
+  USE_TEST_MODE: isTestMode(),
 
   // Read-only mode (OUTLOOK_READ_ONLY, #271): every tool call that isn't
   // classified `read` in utils/risk-classes.js is refused before it runs.
@@ -188,7 +196,7 @@ module.exports = {
   // `.Shared` scopes requested at sign-in for the configured mode ([] = off)
   SHARED_SCOPES,
   ALL_SHARED_SCOPES,
-  // 'off' | 'read' | 'readwrite' — from OUTLOOK_SHARED_MAILBOX (opt-in)
+  // 'off' | 'read' | 'readwrite' | 'send' — from OUTLOOK_SHARED_MAILBOX (opt-in)
   SHARED_MAILBOX_MODE,
   parseSharedMailboxMode,
 
@@ -200,14 +208,15 @@ module.exports = {
     get clientId() {
       return resolveClientId();
     },
-    clientSecret: process.env.OUTLOOK_CLIENT_SECRET || '',
+    clientSecret:
+      process.env.OUTLOOK_CLIENT_SECRET || process.env.MS_CLIENT_SECRET || '',
     redirectUri: 'http://localhost:3333/auth/callback',
     // Base scopes, plus the `.Shared` scopes only when OUTLOOK_SHARED_MAILBOX
     // opts in. With the flag on, device-code auth falls back to
     // fallbackScopes (base only) when the account rejects `.Shared`.
     scopes: [...BASE_SCOPES, ...SHARED_SCOPES],
     fallbackScopes: BASE_SCOPES,
-    tokenStorePath: path.join(homeDir, '.outlook-assistant-tokens.json'),
+    tokenStorePath: path.join(homeDir, stateFileName('tokens')),
     authServerUrl: 'http://localhost:3333',
     audience: AUTH_AUDIENCE,
     deviceCodeEndpoint: `https://login.microsoftonline.com/${AUTH_AUDIENCE}/oauth2/v2.0/devicecode`,

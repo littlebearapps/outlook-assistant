@@ -8,7 +8,7 @@ tags: [outlook-assistant, advanced, how-to]
 
 Read and organise shared mailboxes like team inboxes, support queues, or service accounts that your Microsoft 365 account has access to.
 
-> **Scope:** shared-mailbox support covers reading and organising (search, read, export, attachments, flags/categories, moves, delta, conversations, folder management). **Sending, drafts, replies, and forwards from a shared mailbox are not supported** — `send-email` and `draft` always act on the signed-in user's own mailbox.
+> **Scope:** shared-mailbox support covers reading and organising (search, read, export, attachments, flags/categories, moves, delta, conversations, folder management), and, as a separate opt-in, [sending and drafting as the shared mailbox](#send-and-draft-as-a-shared-mailbox).
 
 ## Turn On Shared-Mailbox Support
 
@@ -17,6 +17,7 @@ Shared-mailbox support is **opt-in** and works with **work/school (Microsoft 365
 1. Add the setting to the MCP server's environment (for example the `env` block of your `.mcp.json`):
    - `OUTLOOK_SHARED_MAILBOX=read` — read, search, and export shared mailboxes (`Mail.Read.Shared`)
    - `OUTLOOK_SHARED_MAILBOX=true` — also organise them: move, flag, categorise, mark read, and manage folders (adds `Mail.ReadWrite.Shared`). `readwrite` and `1` mean the same.
+   - `OUTLOOK_SHARED_MAILBOX=send` — also send and draft as them (adds `Mail.Send.Shared`), see [Send and Draft as a Shared Mailbox](#send-and-draft-as-a-shared-mailbox)
 2. Restart the server.
 3. Re-authenticate so your token carries the new scopes: `auth action=authenticate force=true`. Existing tokens never gain them on their own, because a token refresh only asks for the scopes you were granted at sign-in.
 4. Check `auth action=about` — the **Shared mailboxes** row shows whether each shared scope was actually granted.
@@ -25,7 +26,7 @@ Use the device-code flow (the default) to sign in. The browser flow (`npm run au
 
 If your organisation blocks user consent, an administrator has to grant consent for the shared scopes. If they won't, unset `OUTLOOK_SHARED_MAILBOX` and you'll sign in with the standard scopes again.
 
-While the setting is off, `access-shared-mailbox` behaves as it always has (a well-known folder name or folder ID, using whatever access your existing token has). Every other tool's `sharedMailbox` parameter is refused with these setup steps.
+While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made. Before v3.14.2, `access-shared-mailbox` still sent a read for a well-known folder name or folder ID with your existing sign-in; it no longer does.
 
 ## Read from a Shared Mailbox
 
@@ -50,9 +51,7 @@ params:
   listFolders: true
 ```
 
-This lists the folders you can reach, with their full paths, IDs and item counts. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. `folders action=list` with `sharedMailbox` gives the same tree.
-
-`listFolders` needs `OUTLOOK_SHARED_MAILBOX` to be set.
+This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. `folders action=list` with `sharedMailbox` gives the same tree.
 
 ## Browse a Specific Folder
 
@@ -74,7 +73,7 @@ params:
   folderId: "AAMkAGI2..."
 ```
 
-Custom names and nested paths need `OUTLOOK_SHARED_MAILBOX`; with it off, `folder` must be a well-known name (`inbox`, `sentitems`, `archive`...) or you pass `folderId`.
+Names and nested paths are looked up in the shared mailbox's own folder tree; a `folderId` is used as given.
 
 ## Control the Number of Results
 
@@ -112,10 +111,10 @@ Leaving it out makes the tool look the ID up in your own mailbox, which fails wi
 
 ## Organise a Shared Mailbox
 
-With `OUTLOOK_SHARED_MAILBOX=true`, these accept `sharedMailbox` too:
+With `OUTLOOK_SHARED_MAILBOX=true` or `send`, these accept `sharedMailbox` too:
 
 - `update-email`: mark read or unread, flag, unflag, complete
-- `apply-category`: set, add or remove categories. The category names must already exist in the shared mailbox's master list, because `manage-category` only manages your own.
+- `apply-category`: set, add or remove categories. Any name is applied; the result notes names missing from the shared mailbox's master list (Outlook shows them without a colour), and `manage-category` can't add them there because it only manages your own.
 - `folders`: all five actions (`list`, `create`, `move`, `stats`, `delete`). Protected folders such as Inbox can't be deleted, just as in your own mailbox.
 
 ```
@@ -129,12 +128,45 @@ params:
 
 A shared-mailbox write always stays in the shared mailbox. If the token lacks `Mail.ReadWrite.Shared` it fails (usually 403); it never falls back to your own mailbox.
 
+## Send and Draft as a Shared Mailbox
+
+With `OUTLOOK_SHARED_MAILBOX=send`, `send-email` and every `draft` action accept `sharedMailbox` (these two tools take no `email` alias). `send` is the only mode that requests `Mail.Send.Shared`; `read` and `true` refuse these calls before any request, dry runs included, and never fall back to your own mailbox. A `sharedMailbox` that is blank or `me` is refused too.
+
+Set `OUTLOOK_SEND_AS_MAILBOXES` to the mailboxes that may be sent as (comma-separated, case-insensitive). With it set, a call as any other mailbox is refused before sign-in or any request, on every `draft` action and on dry runs; the refusal doesn't list the allowed mailboxes. Addresses are compared as written (case aside), so list the address you pass as `sharedMailbox`: an alias of a listed mailbox is refused. A blank value counts as unset, so any mailbox is allowed; one with only separators (e.g. `,`) refuses every shared mailbox. It has no effect on reading. We recommend setting it whenever `send` is on: without it, any mailbox your account holds "Send As" or "Send on Behalf" on can be used. `auth action=about` shows whether a list is set and how many mailboxes it holds.
+
+> "Reply to the supplier from the team address"
+
+```
+tool: draft
+params:
+  action: "reply"
+  sharedMailbox: "support@company.com"
+  id: "AAMkAGI2..."
+  comment: "Thanks, we'll check and get back to you."
+```
+
+- `send-email` sends from the shared address and saves the sent copy in the shared mailbox's Sent Items. `saveToSentItems: false` skips that, unless an Exchange admin setting keeps a copy anyway.
+- `draft` create, update, send and delete work in the shared mailbox's Drafts; a sent draft goes to the shared mailbox's Sent Items (`draft` has no `saveToSentItems` option). Reply, reply-all and forward take a message ID from the shared mailbox, so pass the same `sharedMailbox` you found it with, and again on the follow-up `update`/`send`.
+- `draft action=send` refuses a shared draft whose From isn't the mailbox the call names (for example after the From was changed in Outlook). `draft action=update` with `sharedMailbox` sets the From back to it. A Sender that is neither that mailbox nor you is refused too; you as the Sender is normal with "Send on Behalf". The result's **From** line names both when they differ.
+- The recipient allowlist, session limits, `dryRun` and `checkRecipients` apply as for your own mailbox, with one difference: if the recipient check itself fails, `draft` create saves nothing. A `dryRun` preview shows the shared address as `From`.
+
+Your account also needs permissions on the mailbox in Exchange (Exchange admin center → the shared mailbox → Delegation): **Full Access**, which Microsoft requires for sending through the shared mailbox (drafts live there too), plus one of these two:
+
+| Permission | What recipients see |
+|------------|---------------------|
+| **Send As** | The shared address as the sender |
+| **Send on Behalf** | "You on behalf of" the shared address |
+
+Without these permissions, Graph answers 403 (often `ErrorSendAsDenied`) and nothing is sent; the tool says so and names all three permissions. `auth action=about` shows whether `Mail.Send.Shared` was granted.
+
+Tested live on a Microsoft 365 tenant with Full Access plus **Send As**. **Send on Behalf** follows Microsoft's documentation but hasn't been tested live, and neither has either permission without Full Access.
+
 ## Required Permissions
 
-Your Azure app registration needs the `Mail.Read.Shared` permission to **read** a shared mailbox, and `Mail.ReadWrite.Shared` to **organise** it (move messages between folders, apply categories, flag, mark read, create/delete folders). `Mail.Send.Shared` is deliberately **not** requested, because sending from a shared mailbox isn't supported:
+Your Azure app registration needs the `Mail.Read.Shared` permission to **read** a shared mailbox, and `Mail.ReadWrite.Shared` to **organise** it (move messages between folders, apply categories, flag, mark read, create/delete folders). `Mail.Send.Shared` is needed only to **send and draft as** it, and requested only with `OUTLOOK_SHARED_MAILBOX=send`:
 
 1. Go to [Azure Portal → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) → your Outlook Assistant app
-2. Under **API permissions**, add the Microsoft Graph delegated permissions: `Mail.Read.Shared` (read) and `Mail.ReadWrite.Shared` (write)
+2. Under **API permissions**, add the Microsoft Graph delegated permissions: `Mail.Read.Shared` (read), `Mail.ReadWrite.Shared` (write) and, for sending, `Mail.Send.Shared`
 3. Grant admin consent if required by your organisation
 4. Set `OUTLOOK_SHARED_MAILBOX` (see [Turn On Shared-Mailbox Support](#turn-on-shared-mailbox-support)) and **re-authenticate** (`auth action=authenticate force=true`) so the token carries the new scopes — existing tokens won't have them
 
@@ -161,16 +193,21 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 |---------|-------|-----|
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Follow [Turn On Shared-Mailbox Support](#turn-on-shared-mailbox-support) |
 | "Access denied" or 403 error | Missing `Mail.Read.Shared` (read) / `Mail.ReadWrite.Shared` (write) permission, or no delegate access | Add the permission in Azure Portal, check `auth action=about`, then re-authenticate with `force=true` |
-| "Shared mailbox … not found, or you can't access it" | Incorrect email address, no access granted, or (on a work account) the shared-mailbox scopes aren't enabled: while `OUTLOOK_SHARED_MAILBOX` is off, the message adds how to turn them on | Verify the address; if the message says the scopes aren't enabled, set `OUTLOOK_SHARED_MAILBOX=read`, restart and run `auth action=authenticate force=true`; otherwise check access with your Exchange admin |
+| "Shared mailbox … not found, or you can't access it" | Incorrect email address, or no access granted | Verify the address, then check access with your Exchange admin |
 | `Invalid mailbox "…"` | The address isn't a plain printable-ASCII email address | Retype it without spaces, look-alike characters, `#`, `%` or `/` |
 | Empty results | Mailbox is empty or folder doesn't exist | Try `folder: "inbox"`, or `listFolders: true` to see what's there |
 | `404 ErrorInvalidMailboxItemId` or "folder not found" on a read, move, categorise or flag | `sharedMailbox` was omitted, so the call addressed your own mailbox where the shared ID doesn't exist | Pass the same `sharedMailbox` on every call that uses an ID from the shared mailbox |
-| 403 access denied on a move/categorise/flag with `sharedMailbox` set | Token lacks `Mail.ReadWrite.Shared` (for example `OUTLOOK_SHARED_MAILBOX=read`) or delegate access is missing — the request stays shared-mailbox-scoped and fails; it does not fall back to your own mailbox | Set `OUTLOOK_SHARED_MAILBOX=true`, add the scope in Azure, grant delegate access, and re-authenticate |
+| 403 access denied on a move/categorise/flag with `sharedMailbox` set | Token lacks `Mail.ReadWrite.Shared` (for example `OUTLOOK_SHARED_MAILBOX=read`) or delegate access is missing — the request stays shared-mailbox-scoped and fails; it does not fall back to your own mailbox | Set `OUTLOOK_SHARED_MAILBOX=true` (or `send`, which also allows sending), add the scope in Azure, grant delegate access, and re-authenticate |
+| "Sending and drafting as a shared mailbox is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't `send` | Set it to `send`, restart, and re-authenticate with `force=true` |
+| "… is not allowed: it is not on the OUTLOOK_SEND_AS_MAILBOXES list" | `OUTLOOK_SEND_AS_MAILBOXES` is set and doesn't include that mailbox | Add the address to the list and restart the server, if that mailbox should be used |
+| `Draft not sent: it is from …, not …` | The draft's From was changed, or the draft belongs to another sender | Check the draft in Outlook; `draft action=update` with the same `sharedMailbox` sets the From back |
+| `Draft not sent: its From is …, which is not an address of the signed-in account` | `sharedMailbox` was left out and the draft in your own Drafts is from another address | Create the draft with `sharedMailbox`, or send it from Outlook |
+| 403 or `ErrorSendAsDenied` when sending, drafting or checking recipients as a shared mailbox | No Full Access to the mailbox, no "Send As" or "Send on Behalf" on it, or no `Mail.Send.Shared` in the token | Check `auth action=about`; ask an Exchange admin for Full Access plus one of the two send permissions |
 
 ## Tips
 
 - `access-shared-mailbox` itself is read-only, so MCP clients that support annotations can auto-approve it
-- You can't *send, draft, reply, reply-all, or forward* from a shared mailbox through Outlook Assistant — those tools always act on your own mailbox. Use the Outlook UI for send-as or send-on-behalf.
+- Without `sharedMailbox`, `send-email` and `draft` act on your own mailbox, even with `OUTLOOK_SHARED_MAILBOX=send`
 - Use `outputVerbosity: "minimal"` for quick checks on high-volume shared inboxes
 - Mailbox settings, inbox rules and Focused Inbox always apply to your own mailbox
 

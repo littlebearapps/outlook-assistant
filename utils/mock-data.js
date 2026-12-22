@@ -78,6 +78,10 @@ function summary({ body: _body, ...message }) {
   };
 }
 
+/** A read of one well-known mail folder, e.g. me/mailFolders/inbox. */
+const WELL_KNOWN_FOLDER_PATH =
+  /\/mailFolders\/(?:inbox|drafts|sentitems|deleteditems|junkemail|archive|outbox)$/;
+
 /**
  * Simulates Microsoft Graph API responses for testing
  * @param {string} method - HTTP method
@@ -90,6 +94,15 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
   log.debug(`Simulating response for: ${method} ${path}`);
 
   if (method === 'GET') {
+    if (path === 'me') {
+      // The signed-in user: a personal account, by its 16-digit hex ID
+      return {
+        id: '0123456789abcdef',
+        displayName: 'Test User',
+        mail: 'user@example.com',
+        userPrincipalName: 'user@example.com',
+      };
+    }
     if (path.includes('messages') && !path.includes('sendMail')) {
       // Simulate a successful email list/search response
       if (path.includes('/messages/')) {
@@ -219,6 +232,10 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
           ],
         };
       }
+    } else if (WELL_KNOWN_FOLDER_PATH.test(path)) {
+      // One well-known folder, e.g. me/mailFolders/inbox
+      const id = path.split('/').pop();
+      return { id, displayName: id, parentFolderId: 'msgfolderroot' };
     } else if (path.includes('mailFolders')) {
       // Simulate a mail folders response
       return {
@@ -233,6 +250,9 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
   } else if (method === 'POST' && path.includes('sendMail')) {
     // Simulate a successful email send
     return {};
+  } else if (method === 'POST' && path.includes('getMailTips')) {
+    // Simulate a personal account, which returns no tips
+    return { value: [] };
   }
 
   // If we get here, we don't have a simulation for this endpoint

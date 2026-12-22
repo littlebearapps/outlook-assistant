@@ -52,7 +52,6 @@ let done = false;
 function finish(code) {
   if (done) return;
   done = true;
-  // index.js keeps itself alive through SIGTERM on purpose.
   child.kill('SIGKILL');
   process.exit(code);
 }

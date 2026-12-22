@@ -25,13 +25,24 @@ const {
   describeSessionLimits,
   resolveSessionLimit,
   RATE_LIMITED_TOOLS,
+  getRecipientAllowlist,
 } = require('../utils/safety');
-const { log } = require('../utils/logger');
+const { getSendAsMailboxes } = require('../utils/mailbox');
+const { log, redact } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
+const { stateFileName } = require('../utils/test-mode');
+const {
+  classifyFailure,
+  failureLabel,
+  isLongThrottle,
+  isOwnError,
+  throttleWait,
+} = require('../utils/graph-failure');
 
 // Path for persisting device code state across MCP server restarts
 const DEVICE_CODE_STATE_PATH = path.join(
   process.env.HOME || process.env.USERPROFILE,
-  '.outlook-assistant-pending-auth.json'
+  stateFileName('pending-auth')
 );
 
 const SETUP_GUIDE_URL =
@@ -99,7 +110,7 @@ function applyClientIdArg(clientId) {
             text: [
               `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored.`,
               '',
-              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate\` again. Nothing was saved.`,
+              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`. Nothing was saved.`,
             ].join('\n'),
           },
         ],
@@ -167,18 +178,22 @@ function grantedScopesOf(tokens) {
 
 /**
  * Human-readable shared-mailbox status for `auth about`.
- * @param {string[]|null} granted - Granted scopes, or null when signed out
+ * @param {string[]|null|undefined} granted - Granted scopes, null when
+ *   signed out, undefined when the token store couldn't be read
  * @returns {string}
  */
 function describeSharedMailboxStatus(granted) {
   if (config.SHARED_MAILBOX_MODE === 'off' || !config.SHARED_SCOPES.length) {
-    return 'Disabled (opt-in, work/school only: set `OUTLOOK_SHARED_MAILBOX=read` or `=true`, restart, then `auth action=authenticate force=true`)';
+    return 'Disabled (opt-in, work/school only: set `OUTLOOK_SHARED_MAILBOX=read`, `=true` or `=send`, restart, then `auth action=authenticate force=true`)';
   }
   const lowerGranted = (granted || []).map((s) => s.toLowerCase());
   const parts = config.SHARED_SCOPES.map(
     (scope) =>
       `${scope} ${lowerGranted.includes(scope.toLowerCase()) ? 'granted' : 'not granted'}`
   );
+  if (granted === undefined) {
+    return `Enabled (${config.SHARED_MAILBOX_MODE}): grants unknown (the stored token couldn't be read)`;
+  }
   let status = `Enabled (${config.SHARED_MAILBOX_MODE}): ${parts.join(', ')}`;
   if (!granted) {
     status += ' (not signed in)';
@@ -187,6 +202,80 @@ function describeSharedMailboxStatus(granted) {
       ' (re-authenticate with `auth action=authenticate force=true`; personal accounts cannot be granted these)';
   }
   return status;
+}
+
+/**
+ * OUTLOOK_SEND_AS_MAILBOXES status for `auth about`: whether a list is set
+ * and how long it is, never the addresses themselves.
+ * @returns {string}
+ */
+function describeSendAsMailboxes() {
+  const list = getSendAsMailboxes();
+  if (config.SHARED_MAILBOX_MODE !== 'send') {
+    return list
+      ? `${list.length} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)`
+      : 'Not in use (only with OUTLOOK_SHARED_MAILBOX=send)';
+  }
+  return list
+    ? `${list.length} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those`
+    : 'Not set: send-email and draft may act as any mailbox you hold Send As or Send on Behalf on (recommended: set OUTLOOK_SEND_AS_MAILBOXES)';
+}
+const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
+
+/**
+ * Mailbox row for `auth about` when the token or `GET /me` failed (#411).
+ * Only a missing token or a 401 means signed out; any other failure (an
+ * outage, throttling, a 403) names its status and code, never the response
+ * body, so a Graph outage doesn't send the caller to sign in again.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function describeMailboxFailure(error) {
+  if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
+  const kind = classifyFailure(error);
+  if (kind === 'auth') return NOT_SIGNED_IN;
+  log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
+  const lead = `Couldn't read the mailbox (${failureLabel(error)}).`;
+  if (kind === 'forbidden') {
+    return `${lead} Microsoft Graph refused the request: a permission or policy decision, not a sign-out.`;
+  }
+  // Throttled for longer than the client waits: the wait Graph asked for
+  // (#419, N3).
+  const retry = isLongThrottle(error)
+    ? `Microsoft Graph asked to wait ${throttleWait(error.retryAfter)}, so wait at least that long, then retry.`
+    : 'retry in a minute.';
+  return `${lead} Still signed in, so don't re-authenticate: ${retry}`;
+}
+
+/**
+ * The signed-in mailbox, as "Name <address>". Asks Microsoft Graph, so it
+ * also shows that the session works.
+ * @returns {Promise<string>}
+ */
+async function readMailboxIdentity() {
+  const { ensureAuthenticated } = require('./index');
+  const { callGraphAPI } = require('../utils/graph-api');
+  const token = await ensureAuthenticated();
+  const me = await callGraphAPI(token, 'GET', 'me', null, {
+    $select: 'userPrincipalName,mail,displayName',
+  });
+  const upn = me.mail || me.userPrincipalName;
+  return me.displayName ? `${me.displayName} <${upn}>` : upn;
+}
+
+/**
+ * Granted-scopes line for `auth about`.
+ * @param {string[]|null|undefined} granted - undefined: token store unreadable
+ * @returns {string}
+ */
+function describeGrantedScopes(granted) {
+  if (granted === undefined) {
+    return "unknown (the stored token couldn't be read)";
+  }
+  if (!granted) return 'not signed in';
+  return (
+    granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded'
+  );
 }
 
 /**
@@ -203,40 +292,38 @@ async function handleAbout() {
   const rateLimitConfigured = Object.keys(RATE_LIMITED_TOOLS).some(
     (tool) => resolveSessionLimit(tool).limit !== null
   );
-  const allowlistConfigured = Boolean(process.env.OUTLOOK_ALLOWED_RECIPIENTS);
+  // Match the normalization used by recipient enforcement: separators and
+  // whitespace alone do not create an effective allowlist.
+  const allowlistConfigured = Boolean(getRecipientAllowlist());
   const rateLimit = rateLimitConfigured
     ? sessionLimits.join('; ')
     : 'Unlimited (no limit set; 0 would block)';
-  const allowlist =
-    process.env.OUTLOOK_ALLOWED_RECIPIENTS || 'None (all recipients allowed)';
+  const allowlist = allowlistConfigured
+    ? process.env.OUTLOOK_ALLOWED_RECIPIENTS
+    : 'None (all recipients allowed)';
 
   // F-2: surface the authenticated user's email so callers and AI
   // agents can confirm which mailbox is connected. Uses a single
   // GET /me round-trip when a valid token is available; degrades
   // gracefully when not authenticated.
-  let identity = 'Not authenticated (run `auth action=authenticate`)';
+  let identity;
   // Granted scopes come from the stored token file (scope names only — the
-  // tokens themselves are never surfaced).
+  // tokens themselves are never surfaced). undefined: the store couldn't be
+  // read, which is not the same as signed out (#411).
   let granted = null;
   try {
     const { tokenStorage } = require('./index');
     if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
       granted = grantedScopesOf(await tokenStorage.getTokens());
     }
-  } catch (_e) {
-    // Leave granted as unknown
+  } catch (error) {
+    log.debug(`Reading the token store failed: ${redact(error?.message)}`);
+    granted = undefined;
   }
   try {
-    const { ensureAuthenticated } = require('./index');
-    const { callGraphAPI } = require('../utils/graph-api');
-    const token = await ensureAuthenticated();
-    const me = await callGraphAPI(token, 'GET', 'me', null, {
-      $select: 'userPrincipalName,mail,displayName',
-    });
-    const upn = me.mail || me.userPrincipalName;
-    identity = me.displayName ? `${me.displayName} <${upn}>` : upn;
-  } catch (_e) {
-    // Leave default identity message in place
+    identity = await readMailboxIdentity();
+  } catch (error) {
+    identity = describeMailboxFailure(error);
   }
 
   const lines = [
@@ -256,19 +343,24 @@ async function handleAbout() {
     `| Read-only mode | ${config.READ_ONLY ? 'On (OUTLOOK_READ_ONLY): only read tools and actions run' : 'Off (set OUTLOOK_READ_ONLY=true and restart to refuse every change)'} |`,
     `| Scopes | ${scopes.length} configured |`,
     `| Shared mailboxes | ${describeSharedMailboxStatus(granted)} |`,
+    `| Send-as mailboxes | ${describeSendAsMailboxes()} |`,
     ``,
     `**Configured scopes**: ${scopes.join(', ')}`,
-    `**Granted scopes**: ${granted ? granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded' : 'not signed in'}`,
+    `**Granted scopes**: ${describeGrantedScopes(granted)}`,
   ];
 
   // F-1 / F-48: warn when no safety belts are wired up. AI-assisted
   // sending is significantly safer with a session rate limit and a
   // recipient allowlist; both are off by default.
   if (!rateLimitConfigured || !allowlistConfigured) {
+    const missingSafeguards = [
+      ...(!rateLimitConfigured ? ['rate limit'] : []),
+      ...(!allowlistConfigured ? ['recipient allowlist'] : []),
+    ];
     lines.push('');
     lines.push('## ⚠ Safety Belts Not Configured\n');
     lines.push(
-      'No rate limit or recipient allowlist is set. For safer AI-assisted sending, add to your `.mcp.json` env block:'
+      `No ${missingSafeguards.join(' or ')} is set. For safer AI-assisted sending, add to your \`.mcp.json\` env block:`
     );
     lines.push('```');
     if (!rateLimitConfigured) {
@@ -292,6 +384,25 @@ async function handleAbout() {
       },
     ],
   };
+}
+
+/**
+ * The answer to `authenticate` without `force` when a session already works,
+ * or null when a sign-in is needed: nobody is signed in, or Microsoft Graph
+ * rejects the token. Other Graph failures don't mean signed out.
+ * @returns {Promise<object|null>}
+ */
+async function alreadySignedIn() {
+  let who = '';
+  try {
+    who = ` as ${await readMailboxIdentity()}`;
+  } catch (error) {
+    // The sign-in service didn't answer: a new sign-in needs it too.
+    if (isOwnError(error)) throw error;
+    if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
+  }
+  const text = `Already signed in${who}, so no new sign-in was started. To switch accounts, use a changed client ID, pick up new permissions or replace a session that isn't working, call \`auth action=authenticate force=true\`.`;
+  return { content: [{ type: 'text', text }] };
 }
 
 /**
@@ -329,6 +440,19 @@ async function handleAuthenticate(args) {
       return result.error;
     }
     savedPrefix = `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
+  }
+
+  if (args?.force) {
+    // Start over. The old session stays, in the token file and in memory (the
+    // only copy, if it couldn't be saved), so it still works if this sign-in
+    // is never completed. Once completed, the new one replaces both (#430).
+    pendingDeviceCode = null;
+    saveDeviceCodeState(null);
+  } else if (!savedPrefix) {
+    // Supplying a client ID asks for a sign-in with it. Whether the session
+    // was made with that ID isn't recorded, so don't guess.
+    const response = await alreadySignedIn();
+    if (response) return response;
   }
 
   const method = args?.method || config.AUTH_CONFIG.defaultAuthMethod;
@@ -371,15 +495,13 @@ let pendingDeviceCode = null;
 
 /**
  * Save device code state to disk so it survives MCP server restarts.
- * Uses mode 0o600 (owner-only) — same as token file.
+ * Owner-only (0600), like the token file.
  * @param {object|null} state - Device code state or null to delete
  */
 function saveDeviceCodeState(state) {
   try {
     if (state) {
-      fs.writeFileSync(DEVICE_CODE_STATE_PATH, JSON.stringify(state), {
-        mode: 0o600,
-      });
+      writePrivateFile(DEVICE_CODE_STATE_PATH, JSON.stringify(state));
     } else if (fs.existsSync(DEVICE_CODE_STATE_PATH)) {
       fs.unlinkSync(DEVICE_CODE_STATE_PATH);
     }
@@ -533,7 +655,7 @@ function buildDeviceCodeErrorResponse(error) {
     code === 'ETIMEDOUT' ||
     code === 'ECONNREFUSED' ||
     code === 'ECONNRESET' ||
-    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|Failed to parse response/i.test(
+    /timed out|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|network|could not be read/i.test(
       msg
     )
   ) {
@@ -554,6 +676,12 @@ function buildDeviceCodeErrorResponse(error) {
     content: [{ type: 'text', text: lines.join('\n') }],
     isError: true,
   };
+}
+
+/** Make the session the tools share read the token file at its next use. */
+function forgetSharedSession() {
+  const { tokenStorage } = require('./index');
+  tokenStorage?.forgetCachedSession();
 }
 
 /**
@@ -577,7 +705,7 @@ async function handleDeviceCodeComplete() {
     pendingDeviceCode = null;
     saveDeviceCodeState(null);
     return toolError(
-      'Device code has expired. Please start a new authentication with action=authenticate.'
+      'Device code has expired. Please start a new authentication with action=authenticate (add force=true to replace a session that still works).'
     );
   }
 
@@ -638,6 +766,8 @@ async function handleDeviceCodeComplete() {
       auth_method: 'device-code',
     };
     await tokenStorage._saveTokensToFile();
+    // The next tool call uses the new session, not the one in memory (#424).
+    forgetSharedSession();
 
     log.debug('[AUTH] Device code flow completed successfully.');
 
@@ -702,7 +832,7 @@ async function handleDeviceCodeComplete() {
         [
           'Authentication failed: consent was not granted (AADSTS65001).',
           '',
-          `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate\` and approve every requested permission.`,
+          `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate force=true\` and approve every requested permission.`,
           'If your organisation will not consent to them, unset OUTLOOK_SHARED_MAILBOX and restart the server to sign in with the standard scopes.',
           'No scopes were changed — your configured capability is unchanged.',
         ].join('\n')
@@ -720,16 +850,9 @@ async function handleDeviceCodeComplete() {
 async function handleCheckAuthStatus() {
   log.debug('[CHECK-AUTH-STATUS] Starting authentication status check');
 
-  // Use TokenStorage for accurate status (includes refresh attempt)
-  const TokenStorage = require('./token-storage');
-  const tokenStorage = new TokenStorage({
-    clientId: config.AUTH_CONFIG.clientId,
-    clientSecret: config.AUTH_CONFIG.clientSecret,
-    tokenStorePath: config.AUTH_CONFIG.tokenStorePath,
-    scopes: config.AUTH_CONFIG.scopes,
-    tokenEndpoint: config.AUTH_CONFIG.tokenEndpoint,
-  });
-
+  // The session every tool uses, refreshed if it has expired. A separate
+  // instance could use up a refresh token this one still needs (#424).
+  const { tokenStorage } = require('./index');
   const accessToken = await tokenStorage.getValidAccessToken();
 
   if (!accessToken) {
@@ -767,7 +890,7 @@ const authTools = [
   {
     name: 'auth',
     description:
-      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). `force: true` re-authenticates over an existing valid session. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
+      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). A session that already works is reported and kept; `force: true` drops any pending code and signs in again. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
     ...toolMetadata('auth', 'Authentication'),
     inputSchema: {
       type: 'object',
@@ -786,7 +909,7 @@ const authTools = [
         force: {
           type: 'boolean',
           description:
-            'Force re-authentication even if already authenticated (action=authenticate only)',
+            'Sign in again even if a session already works, e.g. to switch accounts or pick up new permissions (action=authenticate only). The old session keeps working until the new sign-in is completed.',
         },
         clientId: {
           type: 'string',

@@ -5,10 +5,30 @@ const { handleListRules, getInboxRules } = require('./list');
 const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { checkRateLimit } = require('../utils/safety');
+const {
+  checkRateLimit,
+  peekRateLimit,
+  writeWithSlot,
+} = require('../utils/safety');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 404 on a rule: it was deleted or renamed since it was looked up. */
+const RULE_GONE_NEXT_STEP =
+  'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
+const {
+  pickStoredSequence,
+  describeSequence,
+  readBackRules,
+  renumberNote,
+  describeUnlistedSequence,
+} = require('./sequence');
+const { findRule } = require('./lookup');
+const { classifyFailure } = require('../utils/graph-failure');
+const { log } = require('../utils/logger');
 
 /**
  * Delete rule handler
@@ -22,47 +42,67 @@ async function handleDeleteRule(args) {
     return toolError('Either ruleName or ruleId is required.');
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
 
-    let resolvedId = ruleId;
-    let displayName = ruleId;
-
-    // Resolve name to ID if needed
-    if (!resolvedId && ruleName) {
-      const rules = await getInboxRules(accessToken);
-      const rule = rules.find((r) => r.displayName === ruleName);
-      if (!rule) {
-        return toolError(`Rule with name "${ruleName}" not found.`);
+    // Find the rule by ID or name, so the reply names it (#376) and an
+    // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
+    // the list, so if listing fails (not for sign-in or access) the delete
+    // goes ahead by ID, as it did before.
+    let rules = null;
+    try {
+      rules = await getInboxRules(accessToken);
+    } catch (listError) {
+      if (
+        !ruleId ||
+        listError.message === 'Authentication required' ||
+        classifyFailure(listError) !== 'failure'
+      ) {
+        throw listError;
       }
-      resolvedId = rule.id;
-      displayName = ruleName;
+      log.debug('Listing rules failed; deleting by ID without the name');
     }
+    let rule = { id: ruleId };
+    if (rules) {
+      const found = findRule(rules, { ruleId, ruleName });
+      if (found.error) return found.error;
+      rule = found.rule;
+    }
+    const resolvedId = rule.id;
+    const deletedLabel = rule.displayName
+      ? `rule "${rule.displayName}"`
+      : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
     // use up a slot (#279)
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    await callGraphAPI(
-      accessToken,
-      'DELETE',
-      `me/mailFolders/inbox/messageRules/${resolvedId}`
+    await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'DELETE',
+        `me/mailFolders/inbox/messageRules/${idSegment(resolvedId)}`
+      )
     );
 
     return {
       content: [
         {
           type: 'text',
-          text: `Successfully deleted rule "${displayName}".`,
+          text: `Successfully deleted ${deletedLabel}.`,
         },
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error deleting rule: ${error.message}`);
+    return graphFailureError(error, 'Error deleting rule', {
+      refused: 'rule deletion',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 
@@ -72,12 +112,10 @@ async function handleDeleteRule(args) {
  * @returns {object} - MCP response
  */
 async function handleEditRuleSequence(args) {
-  const { ruleName, sequence } = args;
+  const { ruleName, ruleId, sequence } = args;
 
-  if (!ruleName) {
-    return toolError(
-      'Rule name is required. Please specify the exact name of an existing rule.'
-    );
+  if (!ruleName && !ruleId) {
+    return toolError('Either ruleName or ruleId is required.');
   }
 
   if (!sequence || isNaN(sequence) || sequence < 1) {
@@ -86,61 +124,68 @@ async function handleEditRuleSequence(args) {
     );
   }
 
+  // A blocked or used-up limit refuses before any Graph read (#376).
+  const limitError = peekRateLimit('manage-rules');
+  if (limitError) return limitError;
+
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
 
-    const rule = rules.find((r) => r.displayName === ruleName);
-    if (!rule) {
-      return toolError(`Rule with name "${ruleName}" not found.`);
-    }
+    const { rule, error: lookupError } = findRule(rules, { ruleId, ruleName });
+    if (lookupError) return lookupError;
 
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
-    await callGraphAPI(
-      accessToken,
-      'PATCH',
-      `me/mailFolders/inbox/messageRules/${rule.id}`,
-      { sequence }
+    // Graph returns the updated rule
+    const patched = await writeWithSlot('manage-rules', () =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        `me/mailFolders/inbox/messageRules/${idSegment(rule.id)}`,
+        { sequence }
+      )
     );
 
     // Exchange may renumber other rules to make room, and deleting a rule
     // later doesn't shift them back (#307), so show the resulting order.
+    // The listing is read after the PATCH, so its number for this rule is
+    // the one to report; the PATCH response is the fallback (#372).
+    const after = await readBackRules(accessToken);
     let order = '';
-    try {
-      const after = await getInboxRules(accessToken);
-      const before = new Map(rules.map((r) => [r.id, r.sequence]));
+    if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${r.displayName}`);
-      const moved = after.filter(
-        (r) => r.id !== rule.id && before.get(r.id) !== r.sequence
-      );
-      const movedNote =
-        moved.length > 0
-          ? `\n\nRenumbered by Exchange: ${moved.map((r) => `"${r.displayName}" ${before.get(r.id)} → ${r.sequence}`).join('; ')}. Tell the user; deleting a rule later doesn't shift them back.`
-          : '\n\nNo other rule was renumbered.';
-      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}${movedNote}`;
-    } catch (_error) {
-      // The reorder succeeded; the order listing is a courtesy.
+      order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}\n\n${renumberNote(rules, after, rule.id)}`;
     }
+
+    // Report what Exchange stored, never the number we asked for (#372).
+    // The reorder succeeded either way; a failed listing says so plainly in
+    // one note rather than dropping the renumbering check (#323, #410).
+    const stored = pickStoredSequence(after, rule.id, patched);
+    const { number, note } = after
+      ? describeSequence(stored, sequence)
+      : describeUnlistedSequence(stored, sequence);
+    const summary = number
+      ? `Successfully updated the sequence of rule "${rule.displayName}" to ${number}.${note}`
+      : `Updated the sequence of rule "${rule.displayName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [
         {
           type: 'text',
-          text: `Successfully updated the sequence of rule "${ruleName}" to ${sequence}.${order}`,
+          text: `${summary}${order}`,
         },
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error updating rule sequence: ${error.message}`);
+    return graphFailureError(error, 'Error updating rule sequence', {
+      refused: 'rule update',
+      byStatus: { 404: RULE_GONE_NEXT_STEP },
+    });
   }
 }
 
@@ -149,7 +194,7 @@ const rulesTools = [
   {
     name: 'manage-rules',
     description:
-      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (12, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, delete) and optional `except*` exceptions. action=`update` patches fields by `ruleId` or `ruleName`. action=`reorder` changes priority via `sequence` (lower runs first). action=`delete` removes a rule. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
+      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (12, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, delete) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
     ...toolMetadata('manage-rules', 'Inbox Rules'),
     inputSchema: {
       type: 'object',
@@ -340,11 +385,13 @@ const rulesTools = [
         // === Update + Reorder + Delete params ===
         ruleName: {
           type: 'string',
-          description: 'Name of existing rule (action=update/reorder/delete)',
+          description:
+            'Exact name of existing rule (action=update/reorder/delete). Refused if several rules share it; the refusal lists their IDs.',
         },
         ruleId: {
           type: 'string',
-          description: 'ID of existing rule (action=update/delete)',
+          description:
+            'ID of existing rule (action=update/reorder/delete). Takes precedence over `ruleName`.',
         },
       },
       additionalProperties: false,

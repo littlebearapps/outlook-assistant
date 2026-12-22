@@ -16,7 +16,15 @@ const {
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
+const { isSentItemsEndpoint } = require('./search');
+
+/** The documented maximum of `count`. */
+const MAX_COUNT = 50;
 
 /**
  * Maps verbosity level to field preset
@@ -26,7 +34,7 @@ const { toolError, authRequiredError } = require('../utils/tool-error');
 function getFieldPresetForVerbosity(verbosity) {
   switch (verbosity) {
     case VERBOSITY.MINIMAL:
-      return 'list'; // id, subject, from, receivedDateTime, isRead
+      return 'list'; // id, subject, from, receivedDateTime, isRead, hasAttachments
     case VERBOSITY.FULL:
       return 'search'; // Includes toRecipients, bodyPreview, hasAttachments, importance
     case VERBOSITY.STANDARD:
@@ -107,11 +115,19 @@ async function handleListEmails(args) {
     };
 
     // Format results using response-formatter (returns Markdown)
+    // No advice to raise `count` once it is at its maximum, nor to name a
+    // folder: the listing is already of one. (#368) In Sent Items the
+    // advice names `to`, not `from` (#117).
     const formattedOutput = formatEmailList(
       response.value,
       folder,
       verbosity,
-      meta
+      meta,
+      {
+        countAtMax: requestedCount >= MAX_COUNT,
+        sentItems: isSentItemsEndpoint(endpoint),
+        inUse: { folder: true },
+      }
     );
 
     return {
@@ -124,11 +140,15 @@ async function handleListEmails(args) {
       _meta: meta,
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing emails: ${error.message}`);
+    // A 401 or 403 from Graph, on the listing or while resolving the folder,
+    // gets the same error and next step as in a search (#341); anything else
+    // by status and code only (#408).
+    // A 404/400 on a folder given as an ID names `folder` (P4).
+    return graphFailureError(error, 'Error listing emails', {
+      sharedMailbox,
+      refused: 'listing',
+      ...folderIdOptions(looksLikeFolderId(folder), 'folder'),
+    });
   }
 }
 

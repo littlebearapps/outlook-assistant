@@ -4,10 +4,29 @@
  * Manages Outlook master categories and Focused Inbox overrides.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
+const { stripODataKeys } = require('../utils/odata-helpers');
+const {
+  failureDetails,
+  failureReason,
+  batchNextSteps,
+  batchFailureError,
+  graphFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+
+/** A 400 or 404 on a category: it was renamed or deleted (#408). */
+const CATEGORY_NEXT_STEP =
+  'Use manage-category with action=list to see current categories, then retry.';
+const CATEGORY_STEPS = { 400: CATEGORY_NEXT_STEP, 404: CATEGORY_NEXT_STEP };
+const MESSAGE_ID_STEPS = {
+  400: FRESH_MESSAGE_ID_NEXT_STEP,
+  404: FRESH_MESSAGE_ID_NEXT_STEP,
+};
 
 // Category color presets (Outlook uses these names)
 const CATEGORY_COLORS = [
@@ -138,10 +157,9 @@ async function handleListCategories(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error listing categories: ${error.message}`);
+    return graphFailureError(error, 'Error listing categories', {
+      refused: 'category listing',
+    });
   }
 }
 
@@ -195,15 +213,18 @@ async function handleCreateCategory(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (
+      failureDetails(error).status === 409 ||
+      String(error?.message).includes('already exists')
+    ) {
+      return toolError(`A category named "${displayName}" already exists.`, {
+        nextStep: CATEGORY_NEXT_STEP,
+      });
     }
 
-    if (error.message.includes('already exists')) {
-      return toolError(`A category named "${displayName}" already exists.`);
-    }
-
-    return toolError(`Error creating category: ${error.message}`);
+    return graphFailureError(error, 'Error creating category', {
+      refused: 'category creation',
+    });
   }
 }
 
@@ -242,7 +263,7 @@ async function handleUpdateCategory(args) {
     await callGraphAPI(
       accessToken,
       'PATCH',
-      `me/outlook/masterCategories/${id}`,
+      `me/outlook/masterCategories/${idSegment(id)}`,
       updateData
     );
 
@@ -254,7 +275,7 @@ async function handleUpdateCategory(args) {
     const fresh = await callGraphAPI(
       accessToken,
       'GET',
-      `me/outlook/masterCategories/${id}`
+      `me/outlook/masterCategories/${idSegment(id)}`
     );
 
     const warnings = [];
@@ -280,10 +301,10 @@ async function handleUpdateCategory(args) {
       _meta: { category: formatCategory(fresh) },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error updating category: ${error.message}`);
+    return graphFailureError(error, 'Error updating category', {
+      refused: 'category update',
+      byStatus: CATEGORY_STEPS,
+    });
   }
 }
 
@@ -306,7 +327,7 @@ async function handleDeleteCategory(args) {
     await callGraphAPI(
       accessToken,
       'DELETE',
-      `me/outlook/masterCategories/${id}`
+      `me/outlook/masterCategories/${idSegment(id)}`
     );
 
     return {
@@ -318,18 +339,46 @@ async function handleDeleteCategory(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    // By the Graph status, never by text in the message (#341, #408).
+    if (failureDetails(error).status === 404) {
+      return toolError('Category not found.', {
+        nextStep: CATEGORY_NEXT_STEP,
+      });
     }
 
-    if (error.message.includes('not found') || error.message.includes('404')) {
-      return toolError(
-        `Category not found. Use manage-category with action=list to see available categories.`
-      );
-    }
-
-    return toolError(`Error deleting category: ${error.message}`);
+    return graphFailureError(error, 'Error deleting category', {
+      refused: 'category deletion',
+    });
   }
+}
+
+/**
+ * Which applied names aren't master categories (#376). Outlook still stores
+ * them on the message but shows them without a colour. One GET of the
+ * mailbox's master list; if it can't be read, nothing is reported.
+ * @param {string} accessToken
+ * @param {string} prefix - `me` or `users/{mailbox}`
+ * @param {string[]} names - Category names that were applied
+ * @returns {Promise<string[]>}
+ */
+async function findNonMasterCategories(accessToken, prefix, names) {
+  if (names.length === 0) return [];
+  let master;
+  try {
+    const response = await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/outlook/masterCategories`
+    );
+    master = response?.value;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(master)) return [];
+  const known = new Set(
+    master.map((c) => String(c.displayName || '').toLowerCase())
+  );
+  return [...new Set(names)].filter((n) => !known.has(n.toLowerCase()));
 }
 
 /**
@@ -369,6 +418,7 @@ async function handleApplyCategory(args) {
 
     const results = [];
     const errors = [];
+    const failures = [];
 
     for (const id of ids) {
       try {
@@ -379,7 +429,7 @@ async function handleApplyCategory(args) {
           const current = await callGraphAPI(
             accessToken,
             'GET',
-            `${prefix}/messages/${id}`,
+            `${prefix}/messages/${idSegment(id)}`,
             null,
             { $select: 'categories' }
           );
@@ -395,15 +445,54 @@ async function handleApplyCategory(args) {
           }
         }
 
-        await callGraphAPI(accessToken, 'PATCH', `${prefix}/messages/${id}`, {
-          categories: newCategories,
-        });
+        await callGraphAPI(
+          accessToken,
+          'PATCH',
+          `${prefix}/messages/${idSegment(id)}`,
+          {
+            categories: newCategories,
+          }
+        );
 
         results.push({ id, success: true, categories: newCategories });
       } catch (err) {
-        errors.push({ id, error: err.message });
+        // Status and code only, never the Graph body (#408).
+        errors.push({ id, error: failureReason(err) });
+        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
       }
     }
+
+    // Every message failed: an error with the failures' next step (#420).
+    const failureOptions = {
+      refused: 'category update',
+      sharedMailbox: mailbox,
+      byStatus: MESSAGE_ID_STEPS,
+    };
+    if (results.length === 0 && failures.length > 0) {
+      const verb = applyAction === 'remove' ? 'remove' : 'apply';
+      const where = applyAction === 'remove' ? 'from' : 'to';
+      const object =
+        ids.length === 1 ? 'the message' : `any of the ${ids.length} messages`;
+      return {
+        ...batchFailureError(
+          `Couldn't ${verb} categories ${where} ${object}`,
+          failures,
+          failureOptions
+        ),
+        _meta: {
+          successful: 0,
+          failed: errors.length,
+          action: applyAction,
+          results,
+          errors,
+        },
+      };
+    }
+
+    const notInMasterList =
+      results.length > 0 && applyAction !== 'remove'
+        ? await findNonMasterCategories(accessToken, prefix, categories)
+        : [];
 
     const output = [];
 
@@ -421,11 +510,36 @@ async function handleApplyCategory(args) {
       }
     }
 
+    if (notInMasterList.length > 0) {
+      const names = notInMasterList.map((n) => `"${n}"`).join(', ');
+      const one = notInMasterList.length === 1;
+      const verb = one ? "isn't" : "aren't";
+      const it = one ? 'it' : 'them';
+      // manage-category edits only the signed-in user's list, so the create
+      // advice would be wrong for a shared mailbox (#376 review).
+      const list = mailbox
+        ? `the master category list of ${mailbox}`
+        : 'the master category list';
+      const advice = mailbox
+        ? ''
+        : ` To give ${it} a colour, create ${it} with \`manage-category\` action=create.`;
+      output.push(
+        `\n**Note**: ${names} ${verb} in ${list}, so Outlook shows ${it} without a colour.${advice}`
+      );
+    }
+
     if (errors.length > 0) {
       output.push(`\n${errors.length} error(s):`);
       errors.forEach((e) => {
         output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
       });
+      const step = nextStepText(
+        batchNextSteps(
+          failures.map((f) => f.error),
+          failureOptions
+        )
+      );
+      if (step) output.push(`\n${step}`);
     }
 
     return {
@@ -441,13 +555,15 @@ async function handleApplyCategory(args) {
         action: applyAction,
         results,
         errors,
+        ...(notInMasterList.length > 0 && { notInMasterList }),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error applying categories: ${error.message}`);
+    return graphFailureError(error, 'Error applying categories', {
+      refused: 'category update',
+      sharedMailbox: mailbox,
+      byStatus: MESSAGE_ID_STEPS,
+    });
   }
 }
 
@@ -528,14 +644,13 @@ async function handleGetFocusedInboxOverrides(args) {
         count: overrides.length,
         focused: focused.length,
         other: other.length,
-        overrides: overrides,
+        overrides: stripODataKeys(overrides),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting Focused Inbox overrides: ${error.message}`);
+    return graphFailureError(error, 'Error getting Focused Inbox overrides', {
+      refused: 'Focused Inbox read',
+    });
   }
 }
 
@@ -581,7 +696,7 @@ async function handleSetFocusedInboxOverride(args) {
       await callGraphAPI(
         accessToken,
         'DELETE',
-        `me/inferenceClassification/overrides/${existing.id}`
+        `me/inferenceClassification/overrides/${idSegment(existing.id)}`
       );
 
       return {
@@ -609,7 +724,7 @@ async function handleSetFocusedInboxOverride(args) {
       response = await callGraphAPI(
         accessToken,
         'PATCH',
-        `me/inferenceClassification/overrides/${existing.id}`,
+        `me/inferenceClassification/overrides/${idSegment(existing.id)}`,
         overrideData
       );
     } else {
@@ -635,14 +750,13 @@ async function handleSetFocusedInboxOverride(args) {
       ],
       _meta: {
         action: existing ? 'updated' : 'created',
-        override: response,
+        override: stripODataKeys(response),
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error setting Focused Inbox override: ${error.message}`);
+    return graphFailureError(error, 'Error setting Focused Inbox override', {
+      refused: 'Focused Inbox update',
+    });
   }
 }
 
@@ -724,7 +838,7 @@ const categoriesTools = [
   {
     name: 'apply-category',
     description:
-      "Tag or untag email messages with master categories (those created via `manage-category`). action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: one request per message). `categories` are matched by display name — names must already exist in the target mailbox's master list. For your own mailbox, create them via `manage-category` first; for a shared mailbox, the names must already exist there (`manage-category` only manages the signed-in account's master list). Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
+      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: one request per message). Any name is applied; the result notes names missing from the target mailbox's master category list, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
     ...toolMetadata('apply-category', 'Apply Categories'),
     inputSchema: {
       type: 'object',

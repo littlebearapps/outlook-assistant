@@ -9,7 +9,8 @@ const {
   buildODataFilter,
 } = require('../utils/odata-helpers');
 const { parseIsoInstant } = require('../utils/datetime');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+const { countOf } = require('../utils/response-formatter');
 
 const MAX_SUBJECT_LENGTH = 255;
 
@@ -307,16 +308,14 @@ async function handleListEvents(args) {
       content: [
         {
           type: 'text',
-          text: `Found ${response.value.length} events:\n\n${eventList}`,
+          text: `Found ${countOf(response.value.length, 'event')}:\n\n${eventList}`,
         },
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error listing events: ${error.message}`);
+    return graphFailureError(error, 'Error listing events', {
+      refused: 'event listing',
+    });
   }
 }
 

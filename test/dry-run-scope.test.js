@@ -15,6 +15,7 @@ const { contactsTools } = require('../contacts');
 const { settingsTools } = require('../settings');
 const graph = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
+const { wellKnownFolder } = require('./helpers/well-known-folders');
 
 const TOOLS = [...folderTools, ...contactsTools, ...settingsTools];
 
@@ -33,6 +34,7 @@ const ARGS = {
   'folders stats': { folderId: 'f1' },
   'folders delete': { folderId: 'f1' },
   'manage-contact list': {},
+  'manage-contact list-folders': {},
   'manage-contact search': { query: 'Ann' },
   'manage-contact get': { id: 'c1' },
   'manage-contact create': { displayName: 'Ann', email: 'ann@example.com' },
@@ -78,6 +80,8 @@ function respond(method, path) {
   if (/contacts\//.test(p)) {
     return { id: 'c1', displayName: 'Ann', emailAddresses: [] };
   }
+  const system = wellKnownFolder(method, p);
+  if (system) return system;
   if (/mailFolders\/f1$/.test(p)) {
     return {
       id: 'f1',

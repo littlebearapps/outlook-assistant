@@ -2,8 +2,15 @@
  * Decline event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
+const EVENT_ID_NEXT_STEP =
+  'Take a current event ID from list-events, then retry.';
+const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { previewDeclineEvent } = require('./preview');
 
 /**
@@ -27,7 +34,7 @@ async function handleDeclineEvent(args) {
     if (dryRun) return await previewDeclineEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}/decline`;
+    const endpoint = `me/events/${idSegment(eventId)}/decline`;
 
     // Only send what the caller gave: no placeholder comment, and Graph's
     // own default (notify the organiser) unless sendResponse is set.
@@ -51,11 +58,10 @@ async function handleDeclineEvent(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error declining event: ${error.message}`);
+    return graphFailureError(error, 'Error declining event', {
+      refused: 'decline',
+      byStatus: EVENT_ID_STEPS,
+    });
   }
 }
 

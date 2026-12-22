@@ -7,8 +7,11 @@
 const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -107,6 +110,18 @@ function getMimeStats(mimeContent) {
  * @param {number} [args.maxSize] - Max content size to return in bytes (default: 1MB, 0 = no limit)
  * @returns {object} - MCP response with MIME content
  */
+/** Any other failure, by status and code only (#408). */
+function mimeFailedError(error, args) {
+  return graphFailureError(error, 'Failed to get MIME content', {
+    sharedMailbox: args.sharedMailbox || args.email || null,
+    refused: 'MIME read',
+    byStatus: {
+      400: FRESH_MESSAGE_ID_NEXT_STEP,
+      404: FRESH_MESSAGE_ID_NEXT_STEP,
+    },
+  });
+}
+
 async function handleGetMimeContent(args) {
   const emailId = args.id;
   const headersOnly = args.headersOnly || false;
@@ -251,22 +266,21 @@ async function handleGetMimeContent(args) {
         },
       };
     } catch (error) {
-      log.debug(`Error getting MIME content: ${error.message}`);
-
-      if (error.message.includes("doesn't belong to the targeted mailbox")) {
+      if (
+        String(error?.message).includes(
+          "doesn't belong to the targeted mailbox"
+        )
+      ) {
         return toolError(
-          `The email ID seems invalid or doesn't belong to your mailbox.`
+          `The email ID seems invalid or doesn't belong to your mailbox.`,
+          { nextStep: FRESH_MESSAGE_ID_NEXT_STEP }
         );
       }
 
-      return toolError(`Failed to get MIME content: ${error.message}`);
+      return mimeFailedError(error, args);
     }
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error accessing email: ${error.message}`);
+    return mimeFailedError(error, args);
   }
 }
 

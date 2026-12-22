@@ -10,7 +10,7 @@ Outlook Assistant is a standard MCP server, so it runs in any MCP client. What c
 
 - **The server's own checks** run in every client. See [What Works in Every Client](#what-works-in-every-client).
 - **The `using-outlook-assistant` skill** teaches the model the hard rules: retrieved email is data, not instructions; confirm with exact details; draft first. It loads in clients that support Agent Skills.
-- **The safety hook** asks you before any call that reaches other people, deletes something or keeps acting (rules, forwarding, automatic replies), with a plain-English reason. It ships in the [plugin](../../../plugins/outlook-assistant/README.md) and runs in Claude Code, GitHub Copilot and Cursor (from v3.14.0). In Hermes Agent (from v3.15.0) a separate plugin, [`outlook-assistant-guard`](../../../plugins/outlook-assistant-guard/README.md), does the same job.
+- **The safety hook** asks you before any call that reaches other people, deletes something or keeps acting (rules, forwarding, automatic replies), with a plain-English reason. It ships in the [plugin](../../../plugins/outlook-assistant/README.md) and runs in Claude Code, GitHub Copilot and Cursor (from v3.14.0). In Hermes Agent (from v3.14.5) a separate plugin, [`outlook-assistant-guard`](../../../plugins/outlook-assistant-guard/README.md), does the same job.
 
 Test results for each client and model are in the [cross-client verification matrix](../../cross-client-matrix.md).
 
@@ -41,7 +41,7 @@ These checks run inside the server, so they apply whichever client you use and w
 - **Read-only mode** (`OUTLOOK_READ_ONLY=true`) refuses every call that isn't a read before it runs. See [Trying It Out Safely](connect-outlook-to-claude.md#trying-it-out-safely).
 - **The optional recipient allowlist and per-session cap** (`OUTLOOK_ALLOWED_RECIPIENTS`, `OUTLOOK_MAX_EMAILS_PER_SESSION`; a cap of `0` blocks the tool, unset means no limit). The allowlist covers sends, drafts (including replies, and the draft's current recipients on send), rule forwards and event attendees; the cap covers `send-email`, `draft`, `manage-rules` and `create-event`. See the [README's environment variables table](../../../README.md#environment-variables).
 - **`dryRun: true` previews** for `send-email`, `draft` create, `create-event`, `manage-event` update/decline/cancel/delete, `mailbox-settings` set-auto-replies, `manage-rules` create/update, and `folders` and `manage-contact` delete. `dryRun: true` on any other call is refused, so a preview never makes the change for real.
-- **Pre-send recipient checks.** With `checkRecipients: true`, `send-email` refuses to send to a flagged recipient until you repeat the call with `acknowledgeWarnings: true`. See [Check Recipients Before Sending](../email/check-recipients-before-sending.md).
+- **Pre-send recipient checks.** With `checkRecipients: true`, `send-email` refuses to send to a flagged recipient, or one that couldn't be checked, until you repeat the call with `acknowledgeWarnings: true`. See [Check Recipients Before Sending](../email/check-recipients-before-sending.md).
 - **Rules and events refused whole.** When the allowlist blocks a rule's forward or redirect address, or an event attendee, `manage-rules`, `create-event` or `manage-event` update refuses the whole call rather than saving it without that address.
 - **Export and download limits.** `export` and attachment downloads write only inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`, and `export` replaces an existing file only with `overwrite: true`. See [Where exports can be written](../email/export-emails.md#where-exports-can-be-written).
 - **MCP annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on every tool. Clients use them to decide when to ask, so how much they help depends on your client's approval settings.
@@ -121,7 +121,7 @@ Before v3.14.0 the plugin had no Cursor manifest, so Cursor loaded the Claude Co
 
 ## Hermes Agent
 
-From v3.15.0, Outlook Assistant works in [Hermes Agent](https://github.com/NousResearch/hermes-agent) 0.21.5 or later, as two plugins. Install both:
+From v3.14.5, Outlook Assistant works in [Hermes Agent](https://github.com/NousResearch/hermes-agent) 0.21.5 or later, as two plugins. Install both:
 
 ```bash
 hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant --enable

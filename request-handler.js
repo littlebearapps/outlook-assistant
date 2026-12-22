@@ -23,6 +23,11 @@ const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
 const { toolError } = require('./utils/tool-error');
+const {
+  isGraphFailure,
+  isOwnError,
+  failureLabel,
+} = require('./utils/graph-failure');
 const { log, withCallContext, formatNoteValue } = require('./utils/logger');
 
 /**
@@ -102,15 +107,18 @@ function labelDryRun(result) {
  * non-read call.
  * @param {object} tool
  * @param {object} args
+ * @param {AbortSignal} [signal] - Aborted when the client cancels the call
  */
-async function runTool(tool, args) {
+async function runTool(tool, args, signal) {
   if (config.READ_ONLY) {
     const refusal = readOnlyRefusal(tool.name, args);
     if (refusal) return refusal;
   }
   const refusal = dryRunRefusal(tool.name, args);
   if (refusal) return refusal;
-  const result = await tool.handler(args);
+  // A cancelled call still runs to its end; create-event reads the signal to
+  // know that nobody saw its result (#483).
+  const result = await tool.handler(args, { signal });
   return args.dryRun === true ? labelDryRun(result) : result;
 }
 
@@ -148,8 +156,9 @@ function logToolCall({ tool, action, outcome, startedAt, notes }) {
  * line per call (see logToolCall).
  * @param {Array<object>} TOOLS
  * @param {object} [params]
+ * @param {AbortSignal} [signal]
  */
-function callTool(TOOLS, params) {
+function callTool(TOOLS, params, signal) {
   const { name, arguments: args = {} } = params || {};
   const tool = TOOLS.find((t) => t.name === name);
   const startedAt = Date.now();
@@ -169,7 +178,7 @@ function callTool(TOOLS, params) {
       `tools/call ${name} args: ${Object.keys(args || {}).join(', ') || '(none)'}`
     );
 
-    const { result, error } = await runToolCall(tool, name, args);
+    const { result, error } = await runToolCall(tool, name, args, signal);
     if (error) {
       // Class name only (e.g. TypeError): the message can carry user data.
       const errorClass = /^[A-Za-z]{1,40}$/.test(error?.name)
@@ -188,7 +197,7 @@ function callTool(TOOLS, params) {
  * Coerce and validate the arguments, then run the handler.
  * @returns {Promise<{result: object, error?: Error}>}
  */
-async function runToolCall(tool, name, args) {
+async function runToolCall(tool, name, args, signal) {
   try {
     // Coerce + validate args against the tool's inputSchema before
     // dispatching. Catches array-as-string, boolean-as-string, unknown
@@ -203,31 +212,43 @@ async function runToolCall(tool, name, args) {
           ),
         };
       }
-      return { result: await runTool(tool, coerced.args) };
+      return { result: await runTool(tool, coerced.args, signal) };
     }
-    return { result: await runTool(tool, args) };
+    return { result: await runTool(tool, args, signal) };
   } catch (error) {
     log.debug('Error in tools/call:', error);
-    return {
-      result: toolErrorResult(`Error processing tool call: ${error.message}`),
-      error,
-    };
+    // Our own refusal (`ownError`, e.g. the #338 shared-mailbox opt-in or an
+    // invalid mailbox) is an answer, not a crash: show it with its next step,
+    // the same from every tool, and log it as an error result.
+    if (isOwnError(error)) {
+      return {
+        result: toolError(error.message, { nextStep: error.nextStep }),
+      };
+    }
+    // A Graph failure that escaped its handler: status and code only, never
+    // the response body (#408). Other thrown messages are our own text.
+    const text = isGraphFailure(error)
+      ? `Error processing tool call (${failureLabel(error)}).`
+      : `Error processing tool call: ${error.message}`;
+    return { result: toolErrorResult(text), error };
   }
 }
 
 /**
  * Build the MCP fallbackRequestHandler for a given tool set.
  * @param {Array<{name: string, title?: string, description?: string, inputSchema?: object, annotations?: object, handler?: Function}>} TOOLS
- * @returns {(request: object) => Promise<object>}
+ * @returns {(request: object, extra?: {signal?: AbortSignal}) => Promise<object>}
  */
 function createRequestHandler(TOOLS) {
-  return async (request) => {
+  return async (request, extra) => {
     const { method, params, id } = request;
     log.debug(`REQUEST: ${method} [${id}]`);
 
     try {
       if (method === 'tools/list') return listTools(TOOLS);
-      if (method === 'tools/call') return await callTool(TOOLS, params);
+      if (method === 'tools/call') {
+        return await callTool(TOOLS, params, extra?.signal);
+      }
     } catch (error) {
       if (error instanceof McpError) throw error;
       log.info(`Error in fallbackRequestHandler: ${error.name || 'Error'}`);

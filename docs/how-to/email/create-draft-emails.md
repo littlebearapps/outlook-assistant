@@ -70,9 +70,11 @@ params:
   id: "draft-id-from-create"
 ```
 
-The draft is sent and moved to Sent Items. **Note**: The draft ID becomes invalid after sending — the message gets a new ID in Sent Items.
+The draft is sent and moved to Sent Items. **Note**: The draft ID becomes invalid after sending — the message gets a new ID in Sent Items. The result's **From** line says who it went out as.
 
 The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
+
+A draft goes out as whoever its From says, which can be changed in Outlook. `send` therefore refuses a draft in your own mailbox whose From or Sender isn't an address of your account (aliases count as yours), names that address, and leaves the draft in Drafts. Set the From back to yours in Outlook, or send it from there. To send as a shared mailbox, create the draft with `sharedMailbox` instead. On personal Outlook.com accounts nothing is refused, because those can only send from their own addresses: the **From** line just shows which one was used.
 
 ## Delete a Draft
 
@@ -146,18 +148,21 @@ params:
 
 ## Safety Controls
 
-The `draft` tool inherits the same safety controls as `send-email`:
+The `draft` tool has these safety controls. The mail-tips check is weaker than on `send-email`: see the note below the table.
 
 | Control | Applies to | Config |
 |---------|-----------|--------|
 | Dry-run preview | `create` (other actions refuse `dryRun: true` and change nothing) | `dryRun: true` |
-| Mail-tips check | `create` | `checkRecipients: true` |
+| Mail tips (warnings are shown, never refuse) | `create` | `checkRecipients: true` |
 | Recipient allowlist | `create`, `update`, `forward`, `reply`, `reply-all`, `send` | `OUTLOOK_ALLOWED_RECIPIENTS` env |
 | Rate limiting | `create`, `update`, `reply`, `reply-all`, `forward` | `OUTLOOK_MAX_DRAFT_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks, unset = no limit |
 | Send rate limiting | `send` | Shared with `send-email`: `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks every send, unset = no limit |
 | Drafts-only guard | `update`, `send`, `delete` | Always on (non-drafts are refused) |
+| Sender check | `send` | Always on (a draft from someone else is refused and named) |
 
-With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the recipients Graph fills in from the original message; if any isn't allowed, the new draft is deleted and the call is refused. Since v3.14.1 a refused reply doesn't count towards the rate limit once its draft has been deleted, and neither does one Graph rejects outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because a draft may have been left behind. Dry runs don't count towards the rate limit.
+`create` with `checkRecipients: true` returns the mail tips with the saved draft and never refuses because of them, since nothing is sent. If the check itself fails, a draft in your own mailbox is still saved, but one as a shared mailbox isn't. `send` doesn't check mail tips at all, so it won't stop for an out-of-office reply, a full mailbox or an external recipient the way `send-email` does with `checkRecipients: true`. Run [`get-mail-tips`](check-recipients-before-sending.md) on the draft's recipients before you send it.
+
+With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the recipients Graph fills in from the original message; if any isn't allowed, the new draft is deleted and the call is refused. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
 
 ## Tips
 
@@ -165,6 +170,7 @@ With an allowlist set, `send` checks the draft's to, cc and bcc as they are at s
 - The draft-then-send workflow gives you a real draft in Outlook that you can also edit in the Outlook app
 - Reply/forward drafts preserve threading — the sent message appears in the correct conversation
 - No new Azure permissions needed — drafts use the same `Mail.ReadWrite` and `Mail.Send` scopes
+- To draft and send as a shared mailbox, pass `sharedMailbox` on every call (needs `OUTLOOK_SHARED_MAILBOX=send`, see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md#send-and-draft-as-a-shared-mailbox))
 
 ## Related
 

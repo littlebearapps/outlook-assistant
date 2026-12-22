@@ -8,7 +8,7 @@ Read this when you are listing, creating, changing, declining, cancelling or del
 | -------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `create-event` with `attendees`  | Every attendee gets an invitation on save                                                           | Subject, time and zone, every attendee, external count |
 | `create-event` without attendees | Nobody                                                                                              | Subject and time                                       |
-| `manage-event` action=`update`   | As organiser, attendees are sent the change                                                         | The fields that change, and who sees them              |
+| `manage-event` action=`update`   | As organiser, attendees are sent the change; anyone removed (people or rooms) gets a cancellation | The fields that change, and who sees them              |
 | `manage-event` action=`decline`  | The organiser, unless `sendResponse: false`                                                         | Whether to tell the organiser, and the `comment`       |
 | `manage-event` action=`cancel`   | Every attendee gets a cancellation (organiser only)                                                 | The attendee list and the `comment`                    |
 | `manage-event` action=`delete`   | As organiser of a meeting with attendees, they get a cancellation with no message; otherwise nobody | That it can't be undone, and who is emailed            |
@@ -20,7 +20,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 - `create-event` with `dryRun: true` creates nothing and sends nothing. It shows who would be invited and how many are external.
 - `manage-event` with `dryRun: true` changes and sends nothing for any action. Every action's preview says who would be emailed, with an external count. For `update` it also lists who an `attendees` change adds (invited) or removes (sent a cancellation); an `attendees`-only change emails just those people. It counts rooms and resources as recipients, says when nobody is emailed (no attendees, not the organiser, or only the user's own reminder, categories or show-as), and shows the PATCH body.
 - "External" means an address whose domain differs from the signed-in user's.
-- Previews also warn when Graph would refuse, such as cancelling a meeting you didn't organise.
+- Previews also warn when Graph would refuse, such as cancelling a meeting you didn't organise, and cancel and decline previews say when the event is already cancelled. If a preview says the event wasn't found or can't be read, follow its next step (usually a current ID from `list-events`) and don't make the real call with the old ID.
 
 ## Allowlist and caps
 
@@ -67,8 +67,10 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 ## Meeting rooms
 
-`find-meeting-rooms` is work/school only and needs room-lookup permission granted by an admin; personal accounts get an empty list. Add a room to `attendees` as `{email, type: "resource"}`. See [accounts-personal-vs-m365](accounts-personal-vs-m365.md).
+`find-meeting-rooms` is work/school only; on a personal account it returns an error saying so. Without an admin-granted `Place.Read.All` it lists names and addresses only (beta `findRooms`, first 100 rooms) and says so; `building`, `floor` and `capacity` aren't applied then. Add a room to `attendees` as `{email, type: "resource"}`. See [accounts-personal-vs-m365](accounts-personal-vs-m365.md).
 
 ## Execute once
 
-`create-event` and the `manage-event` actions are not safe to replay. After an ambiguous failure, check with `list-events` (a `subject` filter and a tight window) before trying again.
+`create-event` and the `manage-event` actions are not safe to replay. After an ambiguous failure (a timeout, a dropped connection or a server error), the change may have gone through: check with `list-events` (a `subject` filter and a tight window) before trying again.
+
+If a `create-event` isn't there after such a failure, repeat it with exactly the same details within five minutes: Graph then recognises a repeat and returns one event. A result that calls itself a repeat means one event, not two; tell the user so. Changing any detail first makes it a new event.

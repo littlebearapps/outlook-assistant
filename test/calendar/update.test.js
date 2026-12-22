@@ -261,11 +261,19 @@ describe('handleUpdateEvent', () => {
       dryRun: true,
     });
 
-    // Reads only: the attendee types, then the event for the recipients
-    // line (#303). Never a PATCH.
+    // A single full event read supplies both attendee types and the preview.
+    // Never a PATCH.
     expect(
       callGraphAPI.mock.calls.every(([, method]) => method === 'GET')
     ).toBe(true);
+    const eventReads = callGraphAPI.mock.calls.filter(
+      ([, method, path]) => method === 'GET' && path === 'me/events/evt_1'
+    );
+    expect(eventReads).toHaveLength(1);
+    expect(eventReads[0][4]).toEqual({
+      $select: 'subject,start,end,isOrganizer,isCancelled,organizer,attendees',
+    });
+    expect(eventReads[0][5]).toEqual({ Prefer: 'outlook.timezone="UTC"' });
     expect(result.content[0].text).toMatch(/^DRY RUN — nothing was changed\./);
     expect(result.content[0].text).toMatch(/"type": "optional"/);
     expect(result.content[0].text).toMatch(/"type": "resource"/);
@@ -289,8 +297,11 @@ describe('handleUpdateEvent', () => {
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][1]).toBe('GET');
-    expect(result.content[0].text).toMatch(/^Error updating event: /);
-    expect(result.content[0].text).toMatch(/status 404/);
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(404 NotFound\)\./
+    );
+    expect(result.content[0].text).toContain('list-events');
+    expect(result.content[0].text).not.toContain('not found');
   });
 
   test('updates body as HTML content', async () => {
@@ -350,15 +361,23 @@ describe('handleUpdateEvent', () => {
 
   test('surfaces Graph API errors to the caller', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockRejectedValue(new Error('Graph API exploded'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
       subject: 'New',
     });
-    expect(result.content[0].text).toBe(
-      'Error updating event: Graph API exploded'
+    expect(result.content[0].text).toMatch(
+      /^Error updating event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 
   test('reports which fields were changed in the success output', async () => {
@@ -592,6 +611,34 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
     });
   });
 
+  test('untyped attendees reuse the one event read without changing notification counts', async () => {
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: ['colleague@corp.com', 'guest@gmail.com', 'new@corp.com'],
+      dryRun: true,
+    });
+
+    const eventReads = callGraphAPI.mock.calls.filter(
+      ([, method, path]) => method === 'GET' && path === 'me/events/evt_1'
+    );
+    expect(eventReads).toHaveLength(1);
+    expect(
+      callGraphAPI.mock.calls.filter(([, , path]) => path === 'me')
+    ).toHaveLength(1);
+    expect(
+      callGraphAPI.mock.calls.every(([, method]) => method === 'GET')
+    ).toBe(true);
+    expect(result._meta.patch.attendees).toEqual([
+      { emailAddress: { address: 'colleague@corp.com' }, type: 'required' },
+      { emailAddress: { address: 'guest@gmail.com' }, type: 'required' },
+      { emailAddress: { address: 'new@corp.com' }, type: 'required' },
+    ]);
+    expect(result._meta).toMatchObject({ notified: 1, external: 0 });
+    expect(result.content[0].text).toMatch(
+      /Added \(sent an invitation\): new@corp\.com/
+    );
+  });
+
   test('names the attendees an organiser update emails, with the external count', async () => {
     const result = await handleUpdateEvent({
       eventId: 'evt_1',
@@ -657,12 +704,33 @@ describe('handleUpdateEvent dryRun recipients (#303)', () => {
       /no attendees, so nobody is emailed/
     );
   });
+
+  test('adding only yourself says only you are an attendee (#376)', async () => {
+    callGraphAPI.mockImplementation((_t, method, path) =>
+      path === 'me'
+        ? Promise.resolve({ mail: 'me@corp.com' })
+        : Promise.resolve({ ...EVENT, attendees: [] })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: ['ME@corp.com'],
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).toContain(
+      'Only you are an attendee, so nobody else is emailed.'
+    );
+    expect(text).not.toMatch(/no attendees/);
+    expect(result._meta.notified).toBe(0);
+  });
 });
 
 test('update dryRun stays a preview when the event cannot be read (#303)', async () => {
   callGraphAPI.mockReset();
   ensureAuthenticated.mockResolvedValue('token');
-  callGraphAPI.mockRejectedValue(new Error('404'));
+  callGraphAPI.mockRejectedValue(
+    Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  );
   const result = await handleUpdateEvent({
     eventId: 'evt_1',
     subject: 'x',
@@ -671,6 +739,78 @@ test('update dryRun stays a preview when the event cannot be read (#303)', async
   expect(result.content[0].text).toMatch(/^DRY RUN — nothing was changed\./);
   expect(result.content[0].text).toMatch(/Couldn't read the event/);
 });
+
+test.each([{ subject: 'x' }, { attendees: ['a@corp.com'] }])(
+  'update dryRun reports an ID the client refuses (%j)',
+  async (changes) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('Invalid resource path: an ID must not …'), {
+        nextStep: 'Pass the ID exactly as listed.',
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'a/b',
+      ...changes,
+      dryRun: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/Invalid resource path/);
+    expect(result.content[0].text).not.toMatch(/Would PATCH/i);
+  }
+);
+
+test.each([
+  [401, { graphCode: 'InvalidAuthenticationToken' }, /Authentication required/],
+  [403, { graphCode: 'ErrorAccessDenied' }, /403 ErrorAccessDenied/],
+  [404, { graphCode: 'ErrorItemNotFound' }, /list-events/],
+  // A retry after a 5xx got the real answer.
+  [404, { graphCode: 'ErrorItemNotFound', afterServerError: true }, /404/],
+])(
+  'update dryRun reports an event Graph refuses to read (%i %j)',
+  async (status, details, expected) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}`), {
+        status,
+        ...details,
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_gone',
+      subject: 'x',
+      dryRun: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(expected);
+    expect(result.content[0].text).not.toMatch(/Would PATCH/i);
+    expect(
+      callGraphAPI.mock.calls.every(([, method]) => method === 'GET')
+    ).toBe(true);
+  }
+);
+
+test.each([503, 408, 429])(
+  'update dryRun stays a cautious preview after a passing failure (%i)',
+  async (status) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error(`API call failed with status ${status}`), {
+        status,
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      subject: 'x',
+      dryRun: true,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toMatch(/Couldn't read the event/);
+  }
+);
 
 // CodeRabbit review on #308: attendee-only updates email only who changed;
 // a room-only meeting still notifies its room.
@@ -705,7 +845,9 @@ describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {
       dryRun: true,
     });
     const text = result.content[0].text;
-    expect(text).toMatch(/Only the people added or removed are emailed/);
+    expect(text).toMatch(
+      /Only the people and rooms added or removed are emailed/
+    );
     expect(text).toMatch(/Added \(sent an invitation\): new@corp\.com/);
     expect(text).toMatch(/Removed \(sent a cancellation\): gone@gmail\.com/);
     expect(text).not.toMatch(/keep@corp\.com \(/);
@@ -739,5 +881,213 @@ describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {
     expect(text).toMatch(/rooms or resources are sent the update/);
     expect(text).toMatch(/room1@corp\.com/);
     expect(result._meta.notified).toBe(1);
+  });
+});
+
+// #323: removed attendees get a cancellation and rooms are emailed too, so
+// both count towards `notified`/`external`.
+describe('handleUpdateEvent dryRun counts removed attendees and rooms (#323)', () => {
+  const base = {
+    subject: 'Planning',
+    start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
+    isOrganizer: true,
+    organizer: { emailAddress: { address: 'me@corp.com' } },
+  };
+  const mockEvent = (attendees) =>
+    callGraphAPI.mockImplementation((_t, method, path) => {
+      if (method !== 'GET') throw new Error(`unexpected ${method}`);
+      return path === 'me'
+        ? Promise.resolve({ mail: 'me@corp.com' })
+        : Promise.resolve({ ...base, attendees });
+    });
+  const person = (address) => ({ emailAddress: { address }, type: 'required' });
+  const room = (address) => ({ emailAddress: { address }, type: 'resource' });
+
+  beforeEach(() => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+  });
+
+  test('a mixed-field update counts the removed attendee it cancels', async () => {
+    mockEvent([person('keep@corp.com'), person('gone@gmail.com')]);
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      subject: 'Renamed',
+      attendees: ['keep@corp.com', 'new@corp.com'],
+      dryRun: true,
+    });
+    expect(result.content[0].text).toMatch(
+      /Removed \(sent a cancellation\): gone@gmail\.com/
+    );
+    // keep + new get the update, gone gets a cancellation.
+    expect(result._meta).toMatchObject({ notified: 3, external: 1 });
+  });
+
+  test('a mixed-field update counts a removed room', async () => {
+    mockEvent([person('keep@corp.com'), room('room1@corp.com')]);
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      subject: 'Renamed',
+      attendees: ['keep@corp.com'],
+      dryRun: true,
+    });
+    expect(result.content[0].text).toMatch(
+      /Rooms or resources removed \(sent a cancellation\): room1@corp\.com/
+    );
+    expect(result._meta).toMatchObject({ notified: 2, external: 0 });
+  });
+
+  test('an attendee-only change that adds a room emails that room', async () => {
+    mockEvent([person('keep@corp.com'), room('room1@corp.com')]);
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: [
+        'keep@corp.com',
+        'room1@corp.com',
+        { email: 'room2@corp.com', type: 'resource' },
+      ],
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).not.toMatch(/nobody is emailed/);
+    expect(text).toMatch(
+      /Rooms or resources added \(sent an invitation\): room2@corp\.com/
+    );
+    expect(result._meta).toMatchObject({ notified: 1, external: 0 });
+  });
+
+  test('an attendee-only change that drops a room emails that room', async () => {
+    mockEvent([person('keep@corp.com'), room('room1@corp.com')]);
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      attendees: ['keep@corp.com'],
+      dryRun: true,
+    });
+    const text = result.content[0].text;
+    expect(text).not.toMatch(/nobody is emailed/);
+    expect(text).toMatch(
+      /Rooms or resources removed \(sent a cancellation\): room1@corp\.com/
+    );
+    expect(result._meta).toMatchObject({ notified: 1, external: 0 });
+  });
+});
+
+// Live-test follow-up to #323: the headline said "2 attendees (2 external)"
+// while `_meta` said notified 3 / external 3, so a client that reads only the
+// text saw a smaller number. Both now come from one helper.
+describe('preview headline and _meta agree (#323)', () => {
+  const base = {
+    subject: 'Planning',
+    start: { dateTime: '2026-10-06T00:00:00.0000000', timeZone: 'UTC' },
+    isOrganizer: true,
+    organizer: { emailAddress: { address: 'me@corp.com' } },
+  };
+  const mockEvent = (attendees) =>
+    callGraphAPI.mockImplementation((_t, method, path) => {
+      if (method !== 'GET') throw new Error(`unexpected ${method}`);
+      return path === 'me'
+        ? Promise.resolve({ mail: 'me@corp.com' })
+        : Promise.resolve({ ...base, attendees });
+    });
+  const person = (address) => ({ emailAddress: { address }, type: 'required' });
+  const room = (address) => ({ emailAddress: { address }, type: 'resource' });
+
+  /** The count and external count the first line of the preview states. */
+  function headline(result) {
+    const first = result.content[0].text
+      .split('\n')
+      .find((line) => /emails/.test(line));
+    const match =
+      /emails (?:an update to |invitations to |a cancellation to )?(\d+) (?:recipients?|attendees?) \((\d+) external/.exec(
+        first || ''
+      );
+    return match
+      ? { notified: Number(match[1]), external: Number(match[2]) }
+      : null;
+  }
+
+  beforeEach(() => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+  });
+
+  test.each([
+    [
+      'one person replaced by another',
+      [person('a@gmail.com'), person('b@gmail.com')],
+      { subject: 'x', attendees: ['a@gmail.com', 'fake.person@example.com'] },
+      { notified: 3, external: 3 },
+    ],
+    [
+      'two people replaced and a room added',
+      [person('a@gmail.com'), person('b@gmail.com')],
+      {
+        subject: 'x',
+        attendees: [
+          'c@gmail.com',
+          'd@gmail.com',
+          { email: 'room1@corp.com', type: 'resource' },
+        ],
+      },
+      { notified: 5, external: 4 },
+    ],
+    [
+      'nobody added or removed',
+      [person('a@corp.com'), person('b@gmail.com')],
+      { subject: 'x' },
+      { notified: 2, external: 1 },
+    ],
+    [
+      'a room dropped',
+      [person('a@corp.com'), room('room1@corp.com')],
+      { subject: 'x', attendees: ['a@corp.com'] },
+      { notified: 2, external: 0 },
+    ],
+    [
+      'attendees only: one added, one removed',
+      [person('a@corp.com'), person('b@gmail.com')],
+      { attendees: ['a@corp.com', 'c@gmail.com'] },
+      { notified: 2, external: 2 },
+    ],
+    [
+      'every attendee removed',
+      [person('a@corp.com'), person('b@gmail.com')],
+      { subject: 'x', attendees: [] },
+      { notified: 2, external: 1 },
+    ],
+    [
+      'only rooms left',
+      [room('room1@corp.com')],
+      { subject: 'x' },
+      { notified: 1, external: 0 },
+    ],
+  ])('%s', async (_name, attendees, change, expected) => {
+    mockEvent(attendees);
+
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      ...change,
+      dryRun: true,
+    });
+
+    expect(result._meta).toMatchObject(expected);
+    expect(headline(result)).toEqual(expected);
+  });
+
+  test('the headline says what the total is made of', async () => {
+    mockEvent([person('a@gmail.com'), person('b@gmail.com')]);
+
+    const result = await handleUpdateEvent({
+      eventId: 'evt_1',
+      subject: 'x',
+      attendees: ['a@gmail.com', 'fake.person@example.com'],
+      dryRun: true,
+    });
+
+    expect(result.content[0].text).toContain(
+      'emails 3 recipients (3 external): 2 attendees, 1 removed (sent a cancellation)'
+    );
   });
 });

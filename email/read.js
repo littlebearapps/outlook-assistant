@@ -5,6 +5,7 @@
  */
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
@@ -13,8 +14,43 @@ const {
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { toolError, authRequiredError } = require('../utils/tool-error');
-const { log } = require('../utils/logger');
+const { toolError } = require('../utils/tool-error');
+const {
+  failureDetails,
+  failureLabel,
+  accessError,
+  graphFailureError,
+  RETRY_NEXT_STEP,
+  FRESH_MESSAGE_ID_NEXT_STEP: FRESH_ID_NEXT_STEP,
+} = require('../utils/graph-failure');
+const { log, redact } = require('../utils/logger');
+
+function messageNotFoundError() {
+  return toolError(
+    'That message was not found; it may have been moved or deleted.',
+    { nextStep: FRESH_ID_NEXT_STEP }
+  );
+}
+
+function invalidMessageIdError() {
+  return toolError('That message ID is invalid.', {
+    nextStep: FRESH_ID_NEXT_STEP,
+  });
+}
+
+/**
+ * Any other failure, by HTTP status and Graph code only (#408): see
+ * `graphFailureError`. A 400 or the client's own refusal (a bad ID, sent
+ * nowhere) points at a fresh ID; everything else at a retry.
+ * @param {unknown} error - The failure
+ * @returns {object} The tool error
+ */
+function readFailedError(error) {
+  return graphFailureError(error, 'Failed to read email', {
+    nextStep: RETRY_NEXT_STEP,
+    byStatus: { 400: FRESH_ID_NEXT_STEP },
+  });
+}
 
 /**
  * Get field preset based on verbosity and options
@@ -67,7 +103,7 @@ async function handleReadEmail(args) {
     const selectFields = getEmailFields(fieldPreset);
 
     // Make API call to get email details
-    const endpoint = `${prefix}/messages/${emailId}`;
+    const endpoint = `${prefix}/messages/${idSegment(emailId)}`;
     const queryParams = {
       $select: selectFields,
     };
@@ -82,7 +118,7 @@ async function handleReadEmail(args) {
       );
 
       if (!email) {
-        return toolError(`Email with ID ${emailId} not found.`);
+        return messageNotFoundError();
       }
 
       // Format using shared formatter (returns Markdown)
@@ -108,23 +144,32 @@ async function handleReadEmail(args) {
         },
       };
     } catch (error) {
-      log.debug(`Error reading email: ${error.message}`);
+      const { status, code, message } = failureDetails(error);
+      log.debug(
+        `Error reading email (${failureLabel(error)}): ${redact(message || error)}`
+      );
+
+      const denied = accessError(error, sharedMailbox, 'read');
+      if (denied) return denied;
 
       // Improved error handling with more specific messages
-      if (error.message.includes("doesn't belong to the targeted mailbox")) {
+      if (message.includes("doesn't belong to the targeted mailbox")) {
         return toolError(
-          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`
+          `The email ID seems invalid or doesn't belong to your mailbox. Please try with a different email ID.`,
+          { nextStep: FRESH_ID_NEXT_STEP }
         );
+      } else if (status === 400 && code === 'ErrorInvalidIdMalformed') {
+        return invalidMessageIdError();
+      } else if (status === 404) {
+        // The status comes from the Graph client's error, never from other
+        // text in the message (#341).
+        return messageNotFoundError();
       } else {
-        return toolError(`Failed to read email: ${error.message}`);
+        return readFailedError(error);
       }
     }
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error accessing email: ${error.message}`);
+    return readFailedError(error);
   }
 }
 

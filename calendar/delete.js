@@ -2,8 +2,15 @@
  * Delete event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
+const EVENT_ID_NEXT_STEP =
+  'Take a current event ID from list-events, then retry.';
+const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { previewDeleteEvent } = require('./preview');
 
 /**
@@ -27,7 +34,7 @@ async function handleDeleteEvent(args) {
     if (dryRun) return await previewDeleteEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}`;
+    const endpoint = `me/events/${idSegment(eventId)}`;
 
     // Make API call
     await callGraphAPI(accessToken, 'DELETE', endpoint);
@@ -41,11 +48,10 @@ async function handleDeleteEvent(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error deleting event: ${error.message}`);
+    return graphFailureError(error, 'Error deleting event', {
+      refused: 'event deletion',
+      byStatus: EVENT_ID_STEPS,
+    });
   }
 }
 

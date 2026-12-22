@@ -111,7 +111,9 @@ function zonedParts(ms, timeZone) {
 }
 
 /**
- * Convert a wall-clock date-time in an IANA zone to an instant.
+ * Convert a wall-clock date-time in an IANA zone to an instant. A time the
+ * clocks skip (the start of daylight saving) moves forward by the length of
+ * the gap: 02:30 becomes 03:30.
  * @returns {number} epoch milliseconds, or NaN for a bad value or zone
  */
 function zonedWallTimeToUtcMs(wall, timeZone) {
@@ -127,7 +129,10 @@ function zonedWallTimeToUtcMs(wall, timeZone) {
   // Re-check the offset at the candidate instant, in case a DST change falls
   // between the naive guess and the real instant.
   const second = offsetAt(guess - first);
-  return guess - (second === first ? first : second);
+  const ms = guess - second;
+  // In a skipped hour neither offset holds at the instant it gives, and the
+  // two are the ones either side of the gap: the smaller moves it forward.
+  return offsetAt(ms) === second ? ms : guess - Math.min(first, second);
 }
 
 /**

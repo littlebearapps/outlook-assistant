@@ -2,8 +2,15 @@
  * Cancel event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const { graphFailureError } = require('../utils/graph-failure');
+
+/** A 400 or 404 on an event: the ID is stale or malformed (#408). */
+const EVENT_ID_NEXT_STEP =
+  'Take a current event ID from list-events, then retry.';
+const EVENT_ID_STEPS = { 400: EVENT_ID_NEXT_STEP, 404: EVENT_ID_NEXT_STEP };
 const { previewCancelEvent } = require('./preview');
 
 /**
@@ -26,7 +33,7 @@ async function handleCancelEvent(args) {
     if (dryRun) return await previewCancelEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}/cancel`;
+    const endpoint = `me/events/${idSegment(eventId)}/cancel`;
 
     // Only send a comment the caller gave; no placeholder text.
     const body = {};
@@ -46,11 +53,10 @@ async function handleCancelEvent(args) {
       ],
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-
-    return toolError(`Error cancelling event: ${error.message}`);
+    return graphFailureError(error, 'Error cancelling event', {
+      refused: 'cancellation',
+      byStatus: EVENT_ID_STEPS,
+    });
   }
 }
 

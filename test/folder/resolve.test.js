@@ -5,6 +5,7 @@ const { resolveFolder, listChildFolders } = require('../../folder/resolve');
 const { callGraphAPI } = require('../../utils/graph-api');
 
 jest.mock('../../utils/graph-api');
+jest.mock('../../auth');
 
 const TOKEN = 'test_token';
 
@@ -49,6 +50,28 @@ describe('resolveFolder — well-known aliases', () => {
     await resolveFolder(TOKEN, { name: 'Sent' });
     expect(callGraphAPI.mock.calls[0][2]).toBe('me/mailFolders/sentitems');
   });
+});
+
+// Every object inherits `constructor`, so a plain lookup took a folder of that
+// name for a system folder and asked Graph for its function's source text.
+describe('resolveFolder — names every object inherits', () => {
+  it.each(['constructor', 'Constructor', '__proto__'])(
+    '%s is looked up as an ordinary folder',
+    async (name) => {
+      callGraphAPI.mockImplementation((_t, _m, path) =>
+        Promise.resolve({
+          value: path.endsWith('/childFolders')
+            ? [folder('child-id', 'Child')]
+            : [folder('own-id', name, { childFolderCount: 1 })],
+        })
+      );
+      expect((await resolveFolder(TOKEN, { name })).id).toBe('own-id');
+      expect(callGraphAPI.mock.calls[0][2]).toBe('me/mailFolders');
+      expect((await resolveFolder(TOKEN, { name: `${name}/Child` })).id).toBe(
+        'child-id'
+      );
+    }
+  );
 });
 
 describe('resolveFolder — explicit ID', () => {
@@ -295,5 +318,141 @@ describe('resolveFolder — depth/ambiguity safety', () => {
     await expect(resolveFolder(TOKEN, { name: 'Ghost' })).rejects.toThrow(
       /resolution limit|too large/
     );
+  });
+});
+
+// #416 (live F5): a parent folder that didn't resolve got the generic step
+// ("… or a folderId"), which named neither `parentFolder` nor
+// `parentFolderId`, and `folderId` is no create parameter. Callers pass their
+// parameter names, and the step names them.
+describe('resolveFolder — next steps name the caller parameters (#416)', () => {
+  const CREATE = { path: 'parentFolder', id: 'parentFolderId' };
+  const stepOf = async (spec) => {
+    try {
+      await resolveFolder(TOKEN, spec);
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  it('a missing parent names parentFolder and parentFolderId', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: [folder('p1', 'Projects')] });
+
+    const error = await stepOf({ name: 'Ghost', params: CREATE });
+
+    expect(error.message).toBe('Folder "Ghost" not found.');
+    expect(error.nextStep).toBe(
+      'Use `folders` action=list to see folders (with IDs and full paths), then retry with its full path in `parentFolder` (e.g. "Parent/Child") or its ID in `parentFolderId`.'
+    );
+  });
+
+  it('a missing nested segment gets the same step', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({
+        value: [folder('triage', 'Triage', { childFolderCount: 1 })],
+      })
+      .mockResolvedValueOnce({ value: [] });
+
+    const error = await stepOf({ name: 'Triage/Missing', params: CREATE });
+
+    expect(error.nextStep).toContain('`parentFolder`');
+    expect(error.nextStep).toContain('`parentFolderId`');
+  });
+
+  it('an ambiguous parent keeps its candidate list and names the parameters', async () => {
+    callGraphAPI.mockResolvedValueOnce({
+      value: [folder('r1', 'Reports'), folder('r2', 'Reports')],
+    });
+
+    const error = await stepOf({ name: 'Reports', params: CREATE });
+
+    expect(error.message).toMatch(
+      /ambiguous — 2 folders match:\n {2}- Reports/
+    );
+    expect(error.message).toContain('r1');
+    expect(error.nextStep).toBe(
+      'Disambiguate with one of the folder paths above in `parentFolder` or its ID in `parentFolderId`.'
+    );
+  });
+
+  it('an invalid path names the parameters too', async () => {
+    const error = await stepOf({ name: 'A//B', params: CREATE });
+
+    expect(error.nextStep).toBe(
+      'Retry with its full path in `parentFolder` (e.g. "Parent/Child") or its ID in `parentFolderId`; `folders` action=list shows both.'
+    );
+  });
+
+  it('a parameter that takes a path or an ID (rules) is named once', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: [] });
+
+    const error = await stepOf({
+      name: 'Ghost',
+      params: { path: 'moveToFolder' },
+    });
+
+    expect(error.nextStep).toContain(
+      'its full path (e.g. "Parent/Child") or its ID in `moveToFolder`.'
+    );
+  });
+
+  it('without parameter names, no step mentions a `folderId` parameter', async () => {
+    callGraphAPI.mockResolvedValueOnce({ value: [] });
+
+    const error = await stepOf({ name: 'Ghost' });
+
+    expect(error.nextStep).toContain('or its ID.');
+    expect(error.nextStep).not.toMatch(/folderId/);
+  });
+
+  it('a Graph failure is passed on untouched', async () => {
+    const failure = Object.assign(
+      new Error('API call failed with status 503: x'),
+      {
+        status: 503,
+      }
+    );
+    callGraphAPI.mockRejectedValueOnce(failure);
+
+    const error = await stepOf({ name: 'Ghost', params: CREATE });
+
+    expect(error).toBe(failure);
+    expect(error.nextStep).toBeUndefined();
+  });
+});
+
+describe('folders actions name their own parameters (#416, live F5)', () => {
+  const { handleCreateFolder, handleMoveEmails } = require('../../folder');
+  const { ensureAuthenticated } = require('../../auth');
+
+  beforeEach(() => {
+    ensureAuthenticated.mockResolvedValue('token');
+  });
+
+  it.each([
+    [
+      'create',
+      () =>
+        handleCreateFolder({ name: 'Child', parentFolder: 'NoSuchFolderZZ' }),
+      ['`parentFolder`', '`parentFolderId`'],
+    ],
+    [
+      'move',
+      () =>
+        handleMoveEmails({ emailIds: 'm1', targetFolder: 'NoSuchFolderZZ' }),
+      ['`targetFolder`', '`targetFolderId`'],
+    ],
+  ])('%s with a folder that does not exist', async (_a, call, names) => {
+    callGraphAPI.mockResolvedValue({ value: [folder('p1', 'Projects')] });
+
+    const result = await call();
+    const text = result.content[0].text;
+
+    expect(result.isError).toBe(true);
+    expect(text).toContain('"NoSuchFolderZZ" not found');
+    const step = text.slice(text.indexOf('Next step:'));
+    for (const name of names) expect(step).toContain(name);
+    expect(step).not.toMatch(/a folderId|`folderId`/);
   });
 });

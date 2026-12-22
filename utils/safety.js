@@ -5,6 +5,7 @@
  * to protect against unintended destructive actions.
  */
 const { toolError } = require('./tool-error');
+const { nothingWritten } = require('./graph-failure');
 
 // Per-tool session counters for rate limiting
 const sessionCounters = {};
@@ -96,7 +97,9 @@ function blockedTools() {
 
 /**
  * Check rate limit for a tool. Returns null if OK, or an error response if
- * the tool is blocked (cap 0) or its cap is used up.
+ * the tool is blocked (cap 0) or its cap is used up. OK takes a slot, in the
+ * same step as the check, so overlapping calls can't exceed the cap: call it
+ * right before the write, and run the write through `writeWithSlot`.
  * @param {string} toolName - The tool name to rate-limit
  * @param {number} [limit] - Override limit (tests); default from the env
  * @returns {object|null} - MCP error response if refused, null if OK
@@ -141,6 +144,23 @@ function checkRateLimit(toolName, limit) {
 }
 
 /**
+ * The refusal checkRateLimit would give, without taking a slot: for a tool
+ * that is blocked (cap 0) or has used up its cap. Lets a handler refuse
+ * before it reads anything from Graph, and still count only real writes
+ * (#376).
+ * @param {string} toolName
+ * @returns {object|null} - MCP error response if refused, null if OK
+ */
+function peekRateLimit(toolName) {
+  const { limit } = resolveSessionLimit(toolName);
+  if (limit === null) return null;
+  if (limit === 0 || (sessionCounters[toolName] || 0) >= limit) {
+    return checkRateLimit(toolName);
+  }
+  return null;
+}
+
+/**
  * Give back a slot taken by checkRateLimit when the call turned out to
  * leave nothing behind (e.g. a reply draft the allowlist refused and that
  * was deleted again, #299).
@@ -148,6 +168,27 @@ function checkRateLimit(toolName, limit) {
  */
 function releaseRateLimit(toolName) {
   if (sessionCounters[toolName] > 0) sessionCounters[toolName]--;
+}
+
+/**
+ * Run the write a slot was just taken for (`checkRateLimit`), giving the slot
+ * back when the failure proves nothing was written (#431). A 5xx, a timeout
+ * or a network failure keeps it: the write may have gone through. Pass only
+ * the write itself, so a later failure can't give back the slot of a write
+ * that happened.
+ * @param {string} toolName
+ * @param {() => Promise<T>} write
+ * @returns {Promise<T>} What the write returned
+ * @throws Whatever the write threw
+ * @template T
+ */
+async function writeWithSlot(toolName, write) {
+  try {
+    return await write();
+  } catch (error) {
+    if (nothingWritten(error)) releaseRateLimit(toolName);
+    throw error;
+  }
 }
 
 /**
@@ -256,6 +297,7 @@ function formatDryRunPreview(emailObject) {
     .join(', ');
 
   let preview = `Email NOT sent.\n\n`;
+  if (msg.from) preview += `From: ${msg.from.emailAddress.address}\n`;
   preview += `To: ${to}\n`;
   if (cc) preview += `CC: ${cc}\n`;
   if (bcc) preview += `BCC: ${bcc}\n`;
@@ -422,7 +464,9 @@ function dryRunUnsupported(toolName, action, previewAction) {
 
 module.exports = {
   checkRateLimit,
+  peekRateLimit,
   releaseRateLimit,
+  writeWithSlot,
   resolveSessionLimit,
   describeSessionLimits,
   blockedTools,

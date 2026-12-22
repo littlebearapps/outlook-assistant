@@ -1,3 +1,7 @@
+const { ownError } = require('../../utils/graph-failure');
+/** A resolver refusal as `folder/resolve.js` makes it: an own error with its kind. */
+const resolverError = (kind, message, options) =>
+  Object.assign(ownError(message, options), { stepKind: kind });
 const {
   parseCommaSeparated,
   formatRecipientObjects,
@@ -229,16 +233,18 @@ describe('buildActions', () => {
       path: 'Triage/Delete',
     });
 
-    const { actions, warnings } = await buildActions(
+    const { actions, warnings, folderErrors } = await buildActions(
       { moveToFolder: 'Triage/Delete' },
       mockToken
     );
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Triage/Delete',
+      params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('nested-id');
-    expect(warnings.filter((w) => w.includes('not found'))).toHaveLength(0);
+    expect(folderErrors).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 
   it('should resolve a well-known alias such as archive', async () => {
@@ -254,7 +260,10 @@ describe('buildActions', () => {
       mockToken
     );
 
-    expect(resolveFolder).toHaveBeenCalledWith(mockToken, { name: 'archive' });
+    expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
+      name: 'archive',
+      params: { path: 'moveToFolder' },
+    });
     expect(actions.moveToFolder).toBe('archive-id');
   });
 
@@ -271,7 +280,10 @@ describe('buildActions', () => {
       mockToken
     );
 
-    expect(resolveFolder).toHaveBeenCalledWith(mockToken, { id: FOLDER_ID });
+    expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
+      id: FOLDER_ID,
+      params: { path: 'moveToFolder' },
+    });
     expect(actions.moveToFolder).toBe(FOLDER_ID);
   });
 
@@ -290,13 +302,17 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: "Nathan's Bills",
+      params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('apostrophe-id');
   });
 
   it('should warn and add no action when moveToFolder is not found', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Folder "Triage/Nope" not found. Use `folders` action=list…')
+      resolverError(
+        'list',
+        'Folder "Triage/Nope" not found. Use `folders` action=list…'
+      )
     );
 
     const { actions, warnings } = await buildActions(
@@ -324,11 +340,17 @@ describe('buildActions', () => {
     expect(warnings).toEqual([
       expect.stringContaining(`Copy-to folder "${FOLDER_ID}" not found`),
     ]);
+    // Its step names only the parameter used (review).
+    expect(warnings[0]).toContain('or ID in `copyToFolder`.');
+    expect(warnings[0]).not.toContain('moveToFolder');
   });
 
   it('should report an invalid folder path as not found, with the reason', async () => {
     resolveFolder.mockRejectedValue(
-      new Error('Invalid folder path "Triage//Delete": empty path segment.')
+      resolverError(
+        'pathOrId',
+        'Invalid folder path "Triage//Delete": empty path segment.'
+      )
     );
 
     const { actions, warnings } = await buildActions(
@@ -343,43 +365,84 @@ describe('buildActions', () => {
     expect(warnings[0]).toContain('`folders` action=list');
   });
 
-  it("should report a Graph 400 as not found, with Graph's message", async () => {
+  it('should report a Graph 400 as an invalid folder ID, by status and code only (#408, P5)', async () => {
     resolveFolder.mockRejectedValue(
       new Error(
-        'API call failed with status 400: {"error":{"code":"ErrorInvalidIdMalformed"}}'
+        'API call failed with status 400: {"error":{"code":"ErrorInvalidIdMalformed","message":"secret body text"}}'
       )
     );
 
-    const { actions, warnings } = await buildActions(
-      { copyToFolder: FOLDER_ID },
-      mockToken
-    );
+    const { actions, warnings, folderErrors, failedFolderParams } =
+      await buildActions({ copyToFolder: FOLDER_ID }, mockToken);
 
     expect(actions.copyToFolder).toBeUndefined();
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(`Copy-to folder "${FOLDER_ID}" not found`);
-    expect(warnings[0]).toContain('ErrorInvalidIdMalformed');
+    expect(folderErrors).toEqual([
+      `Copy-to folder "${FOLDER_ID}" isn't a valid folder ID (400 ErrorInvalidIdMalformed).`,
+    ]);
+    // The failure is reported structurally, whatever the wording (review).
+    expect(failedFolderParams).toEqual(['copyToFolder']);
+    expect(warnings[0]).not.toContain('secret body text');
+  });
+
+  it('should report a Graph 404 with the full stop after the status (P5)', async () => {
+    resolveFolder.mockRejectedValue(
+      Object.assign(new Error('API call failed with status 404: {}'), {
+        status: 404,
+        graphCode: 'ErrorItemNotFound',
+      })
+    );
+
+    const { folderErrors } = await buildActions(
+      { moveToFolder: FOLDER_ID },
+      mockToken
+    );
+
+    expect(folderErrors).toEqual([
+      `Target folder "${FOLDER_ID}" not found (404 ErrorItemNotFound).`,
+    ]);
+  });
+
+  it('does not take "not found" in a Graph body for a folder warning (#408)', async () => {
+    resolveFolder.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"message":"Folder not found"}}'
+        ),
+        { status: 500 }
+      )
+    );
+
+    await expect(
+      buildActions({ moveToFolder: 'Archive' }, mockToken)
+    ).rejects.toThrow('status 500');
   });
 
   it("should keep the resolver's not-found guidance without repeating it", async () => {
     resolveFolder.mockRejectedValue(
-      new Error(
-        'Folder "Nope" not found. Use `folders` action=list to see folders (with IDs and full paths), pass a folder path like "Parent/Child", or a folderId.'
-      )
+      resolverError('list', 'Folder "Nope" not found.', {
+        nextStep:
+          'Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.',
+      })
     );
 
-    const { warnings } = await buildActions(
+    const { warnings, folderErrors } = await buildActions(
       { moveToFolder: 'Nope' },
       mockToken
     );
 
-    expect(warnings[0]).toContain('Target folder "Nope" not found');
-    expect(warnings[0].match(/action=list/g)).toHaveLength(1);
+    expect(warnings[0]).toBe(
+      'Target folder "Nope" not found. Use `folders` action=list to see folders (with IDs and full paths), then retry with a folder path like "Parent/Child" or a folderId.'
+    );
+    expect(warnings[0].match(/not found/g)).toHaveLength(1);
+    // Without the step, for a refused rule's one message line (#416 review).
+    expect(folderErrors).toEqual(['Target folder "Nope" not found.']);
   });
 
   it('should warn with the candidates when the folder name is ambiguous', async () => {
     resolveFolder.mockRejectedValue(
-      new Error(
+      resolverError(
+        'ambiguous',
         'Folder "Delete" is ambiguous — 2 folders match:\n  - Triage/Delete  (folderId: a)\n  - Old/Delete  (folderId: b)'
       )
     );
@@ -390,7 +453,6 @@ describe('buildActions', () => {
     );
 
     expect(actions.moveToFolder).toBeUndefined();
-    // "not found" keeps create/update treating it as fatal when it is the only action.
     expect(warnings[0]).toContain('Target folder "Delete" not found');
     expect(warnings[0]).toContain('Triage/Delete');
   });
@@ -418,6 +480,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Projects/Backup',
+      params: { path: 'copyToFolder' },
     });
     expect(actions.copyToFolder).toBe('copy-folder-id');
   });
@@ -488,6 +551,10 @@ describe('buildActions', () => {
       await expect(
         buildActions({ [param]: 'blocked@evil.com' }, mockToken)
       ).rejects.toThrow(`${param} recipients blocked`);
+      // Our own refusal: create/update show it, never hide it (#408).
+      await expect(
+        buildActions({ [param]: 'blocked@evil.com' }, mockToken)
+      ).rejects.toMatchObject({ ownMessage: true });
     }
   );
 

@@ -721,8 +721,8 @@ describe('reasons', () => {
       ).toMatch(/Deletes the folder «AAMkX»/);
     });
 
-    test('rule update and delete: ruleId wins over ruleName', () => {
-      for (const action of ['update', 'delete']) {
+    test('rule update, reorder and delete: ruleId wins over ruleName', () => {
+      for (const action of ['update', 'reorder', 'delete']) {
         expect(
           reason(
             pre('manage-rules', { action, ruleId: 'R1', ruleName: 'Safe' })
@@ -827,6 +827,181 @@ describe('reasons', () => {
         })
       )
     ).toMatch(/in the shared mailbox team@x\.com/);
+  });
+
+  test('send tools take no email alias, so it names no shared sender', () => {
+    for (const [tool, input] of [
+      ['send-email', { to: 'a@x.com', subject: 'Hi', email: 'team@x.com' }],
+      ['draft', { action: 'send', id: 'd-1', email: 'team@x.com' }],
+    ]) {
+      expect(reason(pre(tool, input))).not.toMatch(/shared mailbox/);
+    }
+  });
+
+  test('sending as a shared mailbox names it as the sender', () => {
+    expect(
+      reason(
+        pre('send-email', {
+          to: 'a@x.com',
+          subject: 'Hi',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toBe(
+      "Outlook Assistant: Sends an email as the shared mailbox team@x.com to a@x.com, subject «Hi». It can't be unsent."
+    );
+    expect(
+      reason(
+        pre('draft', {
+          action: 'send',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toMatch(
+      /Sends the draft .* as the shared mailbox team@x\.com to everyone/
+    );
+    expect(
+      reason(
+        pre('draft', {
+          action: 'delete',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toMatch(/Deletes the draft .* in the shared mailbox team@x\.com\.$/);
+  });
+
+  // The reason said "until switched off" for every call, a scheduled window
+  // included. Each case follows settings/schedule.js, and
+  // test/plugin-hook-auto-replies.test.js holds the two together.
+  const WINDOW =
+    'Turns on automatic replies from «2026-03-10T09:00» to «2026-03-15T17:00», sent to everyone who writes to you in that time (external senders: the current external setting).';
+  const NO_END =
+    'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting).';
+  const REFUSED = 'The server will refuse this and change nothing:';
+  const MAYBE =
+    ' The server refuses the call if the end turns out not to be after the start in its time zone.';
+  const START = '2026-03-10T09:00';
+  const END = '2026-03-15T17:00';
+  test.each([
+    [
+      'a scheduled window',
+      { enabled: true, startDateTime: START, endDateTime: END },
+      WINDOW,
+    ],
+    [
+      'a window without enabled',
+      { startDateTime: START, endDateTime: END },
+      WINDOW,
+    ],
+    [
+      'no end',
+      { enabled: true, externalAudience: 'none' },
+      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: none).',
+    ],
+    [
+      'two empty times',
+      { enabled: true, startDateTime: '', endDateTime: '' },
+      NO_END,
+    ],
+    [
+      'two blank times',
+      { enabled: true, startDateTime: ' ', endDateTime: '\t ' },
+      NO_END,
+    ],
+    [
+      'an end but no start',
+      { enabled: true, endDateTime: END },
+      `${REFUSED} an end time («${END}») needs a start time too.`,
+    ],
+    [
+      'a start but a blank end',
+      { enabled: true, startDateTime: START, endDateTime: ' ' },
+      `${REFUSED} a start time («${START}») needs an end time too.`,
+    ],
+    [
+      'a reversed window',
+      { enabled: true, startDateTime: END, endDateTime: START },
+      `${REFUSED} the end («${START}») is not after the start («${END}»).`,
+    ],
+    [
+      'an empty window written with two offsets',
+      {
+        startDateTime: '2026-03-10T09:00:00Z',
+        endDateTime: '2026-03-10T20:00:00+11:00',
+      },
+      `${REFUSED} the end («2026-03-10T20:00:00+11:00») is not after the start («2026-03-10T09:00:00Z»).`,
+    ],
+    [
+      'a date without a time',
+      { enabled: true, startDateTime: '2026-03-10', endDateTime: END },
+      `${REFUSED} it can't read «2026-03-10» as a date and time.`,
+    ],
+    [
+      'times only the server can compare',
+      { startDateTime: '2026-03-10T09:00', endDateTime: '2026-03-10T08:00Z' },
+      `Turns on automatic replies from «2026-03-10T09:00» to «2026-03-10T08:00Z», sent to everyone who writes to you in that time (external senders: the current external setting).${MAYBE}`,
+    ],
+    [
+      'a message only',
+      { externalReplyMessage: 'Away', externalAudience: 'all' },
+      'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version. It saves a new external reply message.',
+    ],
+    [
+      'an audience only',
+      { externalAudience: 'all' },
+      'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version.',
+    ],
+    [
+      'no end and a new message',
+      { enabled: true, internalReplyMessage: 'Away' },
+      `${NO_END} It also saves a new internal reply message.`,
+    ],
+    [
+      'a window and two messages',
+      {
+        startDateTime: START,
+        endDateTime: END,
+        internalReplyMessage: 'Away',
+        externalReplyMessage: '',
+      },
+      `${WINDOW} It also saves a new internal reply message and clears the external reply message.`,
+    ],
+    [
+      'off and blank times',
+      { enabled: false, startDateTime: '', endDateTime: ' ' },
+      'Turns off automatic replies.',
+    ],
+    [
+      'off and a new message',
+      { enabled: false, internalReplyMessage: 'Away' },
+      'Turns off automatic replies. It also saves a new internal reply message, for when they are next on.',
+    ],
+    [
+      'off, two messages and an audience',
+      {
+        enabled: false,
+        internalReplyMessage: '',
+        externalReplyMessage: 'Away',
+        externalAudience: 'all',
+      },
+      'Turns off automatic replies. It also clears the internal reply message, saves a new external reply message and sets external senders to all, for when they are next on.',
+    ],
+    [
+      'off and a schedule',
+      { enabled: false, startDateTime: START, endDateTime: END },
+      `${REFUSED} turning replies off can't be combined with a start or end time.`,
+    ],
+    [
+      'off and one time',
+      { enabled: 'false', endDateTime: END },
+      `${REFUSED} turning replies off can't be combined with a start or end time.`,
+    ],
+  ])('auto-replies with %s say how long they run', (_label, input, text) => {
+    expect(
+      reason(pre('mailbox-settings', { action: 'set-auto-replies', ...input }))
+    ).toBe(`Outlook Assistant: ${text}`);
   });
 
   test('auto-replies name the external audience', () => {
@@ -1081,15 +1256,6 @@ describe('fails closed', () => {
     expect(decision(pre('draft', { action: 'purge' }))).toBe('ask');
   });
 
-  test('a missing or non-object tool_input is treated as empty', () => {
-    expect(decision(pre('send-email', undefined))).toBe('ask');
-    expect(
-      decision(
-        preToolUse({ tool_name: `${PREFIX}send-email`, tool_input: 'x' }, {})
-      )
-    ).toBe('ask');
-  });
-
   test('unparseable input asks on PreToolUse and still warns on PostToolUse', () => {
     expect(decision(handle('not json', 'PreToolUse', {}))).toBe('ask');
     expect(
@@ -1101,6 +1267,139 @@ describe('fails closed', () => {
     expect(
       handle(JSON.stringify({ tool_name: 'Bash' }), 'PreToolUse', {})
     ).toBeNull();
+  });
+});
+
+/**
+ * tool_input that isn't an object (#454). It used to count as no arguments,
+ * so a call fell back to the tool's default action, a read for eight tools,
+ * and `folders` delete passed without asking.
+ */
+describe('tool_input that is not an object (#454)', () => {
+  const MODES = {
+    claude: (tool, rest) => ({ tool_name: `${PREFIX}${tool}`, ...rest }),
+    copilot: (tool, rest) => ({ tool_name: `outlook-${tool}`, ...rest }),
+    cursor: (tool, rest) => ({
+      hook_event_name: 'beforeMCPExecution',
+      mcp_server_name: 'plugin-outlook-assistant-outlook',
+      tool_name: tool,
+      ...rest,
+    }),
+  };
+  /** The hook's reason for asking, or null if it stayed silent. */
+  const askReason = (client, tool, rest, env = {}) => {
+    const out = handle(
+      JSON.stringify(MODES[client](tool, rest)),
+      client === 'cursor' ? 'beforeMCPExecution' : 'PreToolUse',
+      env,
+      client
+    );
+    if (client === 'cursor') {
+      return out.permission === 'ask' ? out.user_message : null;
+    }
+    if (client === 'copilot' && out) expect(out.permissionDecision).toBe('ask');
+    return decision(out) === 'ask' ? reason(out) : null;
+  };
+
+  const MULTI_ACTION = CALLS.filter(([, action]) => action);
+  const READ_BY_DEFAULT = Object.keys(TOOL_RISK).filter((tool) => {
+    const { actions, defaultAction } = TOOL_RISK[tool];
+    return actions?.[defaultAction] === 'read';
+  });
+
+  test('covers the tools whose default action is a read', () => {
+    expect(READ_BY_DEFAULT).toEqual(
+      expect.arrayContaining([
+        'folders',
+        'manage-rules',
+        'manage-contact',
+        'manage-category',
+        'mailbox-settings',
+        'attachments',
+        'manage-focused-inbox',
+      ])
+    );
+  });
+
+  describe.each(Object.keys(MODES))('%s mode', (client) => {
+    test.each(MULTI_ACTION)(
+      '%s %s as a JSON string is judged like the object',
+      (tool, action) => {
+        const input = { action, folderId: 'x', ruleId: 'x', id: 'x' };
+        const asObject = askReason(client, tool, { tool_input: input });
+        const asString = askReason(client, tool, {
+          tool_input: JSON.stringify(input),
+        });
+        expect(asString).toBe(asObject);
+        expect(asString !== null).toBe(
+          HIGH.includes(TOOL_RISK[tool].actions[action])
+        );
+      }
+    );
+
+    test.each([
+      ['an array', [{ action: 'delete' }]],
+      ['a number', 7],
+      ['a boolean', true],
+      ['a string that is not JSON', 'action=delete'],
+      ['a blank string', '  '],
+      ['a JSON array string', '[{"action":"delete"}]'],
+      ['a JSON number string', '7'],
+      [
+        'a double-encoded string',
+        JSON.stringify(JSON.stringify({ action: 'delete' })),
+      ],
+    ])('%s asks for every multi-action tool', (_label, toolInput) => {
+      for (const tool of [...READ_BY_DEFAULT, 'draft', 'manage-event']) {
+        expect(askReason(client, tool, { tool_input: toolInput })).toMatch(
+          new RegExp(`arguments of this ${tool} call can't be read`)
+        );
+      }
+    });
+
+    test.each([
+      ['a missing tool_input', {}],
+      ['an empty string', { tool_input: '' }],
+      // The server treats null arguments as {}; Cursor would send 'null'.
+      ['null', { tool_input: null }],
+      ['a JSON null string', { tool_input: 'null' }],
+    ])('%s means no arguments', (_label, rest) => {
+      // A read by default stays silent; the rest are judged as they were.
+      for (const tool of [...READ_BY_DEFAULT, 'list-events']) {
+        expect(askReason(client, tool, rest)).toBeNull();
+      }
+      for (const tool of ['send-email', 'draft', 'manage-event']) {
+        expect(askReason(client, tool, rest)).not.toBeNull();
+      }
+    });
+
+    test('confirm level off still asks before nothing', () => {
+      const env = { OUTLOOK_CONFIRM_LEVEL: 'off' };
+      expect(askReason(client, 'folders', { tool_input: [] }, env)).toBeNull();
+    });
+  });
+
+  test("another server's tools stay silent whatever their input", () => {
+    for (const toolInput of ['x', [], null, 7]) {
+      for (const client of ['claude', 'copilot']) {
+        const payload = {
+          tool_name: 'mcp__files__delete',
+          tool_input: toolInput,
+        };
+        expect(
+          handle(JSON.stringify(payload), 'PreToolUse', {}, client)
+        ).toBeNull();
+      }
+      const payload = {
+        hook_event_name: 'beforeMCPExecution',
+        mcp_server_name: 'files',
+        tool_name: 'delete',
+        tool_input: toolInput,
+      };
+      expect(
+        handle(JSON.stringify(payload), 'beforeMCPExecution', {}, 'cursor')
+      ).toEqual({});
+    }
   });
 });
 

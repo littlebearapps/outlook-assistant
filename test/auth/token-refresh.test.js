@@ -220,7 +220,13 @@ describe('TokenStorage.refreshAccessToken — client_secret handling', () => {
       .split(' ');
     expect(requested).toContain('offline_access');
     expect(requested).toContain('Mail.ReadWrite');
-    expect(storage.tokens.refresh_token).toBe('rotated_refresh_token');
+    expect(storage._saveTokensToFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: expect.objectContaining({
+          refresh_token: 'rotated_refresh_token',
+        }),
+      })
+    );
   });
 
   test('should preserve auth_method after refresh', async () => {

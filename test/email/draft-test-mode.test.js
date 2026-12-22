@@ -26,6 +26,7 @@ describe('draft actions in USE_TEST_MODE', () => {
   test.each([
     ['update', { subject: 'Updated in mock mode' }],
     ['delete', {}],
+    ['send', {}],
   ])('%s is not refused by the draft guard', async (action, extra) => {
     const result = await handleDraft({
       action,

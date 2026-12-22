@@ -60,6 +60,14 @@ describe('handleListEvents', () => {
     expect(result.content[0].text).toContain('Sprint Planning');
   });
 
+  it('says "Found 1 event" for one (#376)', async () => {
+    callGraphAPI.mockResolvedValue({ value: [mockEvents[0]] });
+
+    const result = await handleListEvents({});
+
+    expect(result.content[0].text).toContain('Found 1 event:');
+  });
+
   it('should handle empty events', async () => {
     callGraphAPI.mockResolvedValue({ value: [] });
 
@@ -85,13 +93,21 @@ describe('handleListEvents', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Calendar API failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleListEvents({});
 
-    expect(result.content[0].text).toBe(
-      'Error listing events: Calendar API failed'
+    expect(result.content[0].text).toMatch(
+      /^Error listing events \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -137,13 +153,21 @@ describe('handleDeclineEvent', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Decline failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleDeclineEvent({ eventId: 'event-1' });
 
-    expect(result.content[0].text).toBe(
-      'Error declining event: Decline failed'
+    expect(result.content[0].text).toMatch(
+      /^Error declining event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -188,13 +212,21 @@ describe('handleCancelEvent', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Cancel failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleCancelEvent({ eventId: 'event-1' });
 
-    expect(result.content[0].text).toBe(
-      'Error cancelling event: Cancel failed'
+    expect(result.content[0].text).toMatch(
+      /^Error cancelling event \(500 InternalServerError\)\.\n\nNext step: /
     );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 
@@ -223,11 +255,21 @@ describe('handleDeleteEvent', () => {
   });
 
   it('should handle API error', async () => {
-    callGraphAPI.mockRejectedValue(new Error('Delete failed'));
+    callGraphAPI.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'API call failed with status 500: {"error":{"code":"InternalServerError","message":"secret body text"}}'
+        ),
+        { status: 500, graphCode: 'InternalServerError' }
+      )
+    );
 
     const result = await handleDeleteEvent({ eventId: 'event-1' });
 
-    expect(result.content[0].text).toBe('Error deleting event: Delete failed');
+    expect(result.content[0].text).toMatch(
+      /^Error deleting event \(500 InternalServerError\)\.\n\nNext step: /
+    );
+    expect(result.content[0].text).not.toContain('secret body text');
   });
 });
 

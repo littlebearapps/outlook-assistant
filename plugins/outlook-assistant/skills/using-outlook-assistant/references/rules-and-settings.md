@@ -20,10 +20,15 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 
 - Rules apply to the signed-in user's own inbox.
 - Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview.
-- `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did.
-- On `update`, passing any condition replaces all conditions, and passing any action replaces all actions. They are not merged. Run `list` with `includeDetails: true` first, then pass the complete set you want.
+- `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did. If it says it couldn't list the rules afterwards, run action=`list` and tell the user the order.
+- Several rules can share a name. `update`, `reorder` and `delete` refuse a `ruleName` that fits more than one and list each match's ID, sequence and state. Work out which one the user means (`list` with `includeDetails: true` shows what each ID does), ask if it's unclear, then pass its `ruleId`. Never pick one at random.
+- If a `create` or rename warns that the name is already taken, tell the user: it may be a duplicate of a rule they already have.
+- On `update`, passing any condition replaces all conditions, passing any action replaces all actions, and passing any `except*` value replaces all exceptions. They are not merged. Run `list` with `includeDetails: true` first, then pass the complete set you want.
+- A condition, exception or action given with no usable value (an empty list such as `","`) refuses the whole `create` or `update`, dry runs included. Fix the value or leave the parameter out; a rule is never saved without it.
+- A `moveToFolder` or `copyToFolder` that can't be found, or matches several folders, also refuses the whole `create` or `update`, dry runs included, and nothing is saved. Look the folder up with `folders` action=`list` and use its path or ID. Don't drop the folder and retry unless the user agrees.
 - `deleteMessage: true` moves matches to Deleted Items. There is no permanent-delete action.
 - Lower `sequence` runs first. `stopProcessingRules: true` stops later rules from running on that message.
+- Exchange decides the stored `sequence` and may renumber rules, so the number in a preview is only the one requested. After `create`, `update` or `reorder`, tell the user the sequence the result reports as stored. If it says it couldn't confirm the number, don't quote the requested one as fact.
 - Changes may count towards a per-session cap. A `Rate limit reached` refusal is final until the server restarts. A limit of 0 (`manage-rules is blocked`) means rule changes are switched off.
 
 ### Forwarding and redirecting
@@ -51,9 +56,10 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 | `all`              | Everyone outside the organisation   |
 
 - Leaving `externalAudience` out keeps the current setting, which may already be `all`. Check it with `mailbox-settings` action=`get`, `section: "automaticRepliesSetting"`, and state it in your confirmation.
-- Prefer a schedule (`startDateTime` and `endDateTime`) over `enabled: true` with no end, so replies stop on their own.
+- Prefer a schedule (`startDateTime` and `endDateTime`) over `enabled: true` with no end, so replies stop on their own. A schedule needs both times: one alone, a window that ends before it starts, or a schedule with `enabled: false` is refused. Ask the user for the missing time; don't guess it.
+- Pass local clock time without `Z`, for example `2026-03-10T09:00:00`: it is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`), which the result and preview name. If the user is in another zone, add its offset (`+01:00`). A date without a time is refused.
 - Keep external messages short: no itinerary, phone numbers, colleague names or reasons for absence unless the user wrote them.
-- Personal Outlook.com accounts support scheduled replies only. `enabled: true` alone may be left off by Graph; the result warns when the applied status differs. Use a schedule there.
+- On a personal Outlook.com account, Graph saves automatic replies but Outlook.com may not send them (live-tested: neither a schedule nor always-on produced a reply). Tell the user so, and suggest checking them in Outlook on the web (Settings > Mail > Automatic replies) or the Outlook app. Some personal accounts also turn `enabled: true` alone off; the result warns when the applied status differs.
 - Turn them off with `enabled: false`.
 
 ## Working hours

@@ -13,6 +13,8 @@ const {
 const { ensureAuthenticated } = require('../auth');
 const { getEmailFields } = require('../utils/field-presets');
 const { resolveFolderPath } = require('./folder-utils');
+const { formatRefusal } = require('./export-formats');
+const { conversationHtml } = require('./conversation-html');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
@@ -22,6 +24,7 @@ const {
   OutputPathError,
 } = require('../utils/safe-write');
 const { escapeODataString } = require('../utils/odata-helpers');
+const { readReceivedWindow } = require('../utils/date-filter');
 const {
   formatEmailContent,
   formatEmailsAsCSV,
@@ -29,7 +32,16 @@ const {
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { toolError, authRequiredError } = require('../utils/tool-error');
+const { toolError } = require('../utils/tool-error');
+const {
+  graphFailureError,
+  folderIdOptions,
+} = require('../utils/graph-failure');
+const { looksLikeFolderId } = require('../folder/resolve');
+
+/** A 400 on a conversation read: the ID is likely stale or malformed. */
+const CONVERSATION_ID_NEXT_STEP =
+  'Take a current conversation ID from the conversation listing or `read-email`, then retry.';
 // Note: buildFromFilter/buildToFilter from search.js use OData $filter which causes
 // InefficientFilter on personal accounts with $orderby. Client-side filtering used instead.
 
@@ -68,6 +80,10 @@ function sanitizeForFilename(str, maxLength = 50) {
  * @returns {object} - MCP response with conversation list
  */
 async function handleListConversations(args) {
+  // An invalid date must not be ignored: that would widen the listing. (#402)
+  const dates = readReceivedWindow(args);
+  if (dates.error) return dates.error;
+  const { receivedAfter, receivedBefore } = dates.window;
   const folder = args.folder || 'inbox';
   const count = Math.min(args.count || 20, 50);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
@@ -111,21 +127,13 @@ async function handleListConversations(args) {
     if (args.hasAttachments === true) {
       serverFilterConditions.push('hasAttachments eq true');
     }
-    if (args.receivedAfter) {
-      try {
-        const afterDate = new Date(args.receivedAfter).toISOString();
-        serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedAfter) {
+      const afterDate = new Date(receivedAfter).toISOString();
+      serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
     }
-    if (args.receivedBefore) {
-      try {
-        const beforeDate = new Date(args.receivedBefore).toISOString();
-        serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
-      } catch (_e) {
-        /* ignore invalid date */
-      }
+    if (receivedBefore) {
+      const beforeDate = new Date(receivedBefore).toISOString();
+      serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
     }
 
     if (serverFilterConditions.length > 0) {
@@ -186,7 +194,8 @@ async function handleListConversations(args) {
 
       const conv = conversations.get(convId);
       conv.messages.push(msg);
-      conv.lastDate = msg.receivedDateTime;
+      // Messages arrive newest first, so each later one is the oldest so far.
+      conv.firstDate = msg.receivedDateTime;
       if (msg.from?.emailAddress?.address) {
         conv.participants.add(msg.from.emailAddress.address);
       }
@@ -242,10 +251,12 @@ async function handleListConversations(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error listing conversations: ${error.message}`);
+    // A 404/400 on a folder given as an ID names `folder` (P4).
+    return graphFailureError(error, 'Error listing conversations', {
+      sharedMailbox,
+      refused: 'listing',
+      ...folderIdOptions(looksLikeFolderId(folder), 'folder'),
+    });
   }
 }
 
@@ -422,10 +433,11 @@ async function handleGetConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
-    }
-    return toolError(`Error getting conversation: ${error.message}`);
+    return graphFailureError(error, 'Error getting conversation', {
+      sharedMailbox,
+      refused: 'read',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 
@@ -451,13 +463,12 @@ async function handleExportConversation(args) {
   const sharedMailbox = args.sharedMailbox || args.email || null;
   const prefix = buildMailboxPrefix(sharedMailbox);
 
+  // A format this target can't write is refused before anything else (#447).
+  const refusal = formatRefusal('conversation', format);
+  if (refusal) return refusal;
+
   if (!conversationId) {
     return toolError('Conversation ID is required.');
-  }
-
-  const validFormats = ['eml', 'mbox', 'markdown', 'json', 'html', 'csv'];
-  if (!validFormats.includes(format)) {
-    return toolError(`Invalid format. Use: ${validFormats.join(', ')}`);
   }
 
   // Resolve and check the directory before fetching anything; write only to
@@ -646,63 +657,9 @@ async function handleExportConversation(args) {
       }
 
       case 'html': {
-        // Export as HTML document
-        const htmlContent = [];
-
-        htmlContent.push('<!DOCTYPE html>');
-        htmlContent.push('<html><head>');
-        htmlContent.push(
-          `<title>${messages[0].subject || 'Email Conversation'}</title>`
-        );
-        htmlContent.push('<meta charset="utf-8">');
-        htmlContent.push('<style>');
-        htmlContent.push(
-          'body { font-family: Arial, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }'
-        );
-        htmlContent.push(
-          '.message { border: 1px solid #ddd; margin: 20px 0; padding: 15px; border-radius: 5px; }'
-        );
-        htmlContent.push(
-          '.header { color: #666; font-size: 0.9em; margin-bottom: 10px; }'
-        );
-        htmlContent.push('.body { white-space: pre-wrap; }');
-        htmlContent.push('</style>');
-        htmlContent.push('</head><body>');
-        htmlContent.push(
-          `<h1>${messages[0].subject || 'Email Conversation'}</h1>`
-        );
-        htmlContent.push(
-          `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${new Date().toISOString()}</p>`
-        );
-        htmlContent.push('<hr>');
-
-        for (let i = 0; i < messages.length; i++) {
-          const msg = messages[i];
-          htmlContent.push('<div class="message">');
-          htmlContent.push('<div class="header">');
-          htmlContent.push(
-            `<strong>From:</strong> ${msg.from?.emailAddress?.name || ''} &lt;${msg.from?.emailAddress?.address || ''}&gt;<br>`
-          );
-          htmlContent.push(
-            `<strong>Date:</strong> ${msg.receivedDateTime}<br>`
-          );
-          htmlContent.push(
-            `<strong>Subject:</strong> ${msg.subject || '(no subject)'}`
-          );
-          htmlContent.push('</div>');
-          htmlContent.push('<div class="body">');
-
-          if (msg.body?.contentType === 'html') {
-            htmlContent.push(msg.body.content);
-          } else {
-            htmlContent.push(`<pre>${msg.body?.content || ''}</pre>`);
-          }
-
-          htmlContent.push('</div></div>');
-        }
-
-        htmlContent.push('</body></html>');
-        const content = htmlContent.join('\n');
+        // One self-contained page; message content can't run or load anything
+        // in it (#453).
+        const content = conversationHtml(messages, new Date().toISOString());
         const htmlPath = writeExport(
           resolvedDir,
           filenameBase,
@@ -767,10 +724,16 @@ async function handleExportConversation(args) {
       },
     };
   } catch (error) {
-    if (error.message === 'Authentication required') {
-      return authRequiredError();
+    if (error instanceof OutputPathError) {
+      return toolError(error.message, { nextStep: error.nextStep });
     }
-    return toolError(`Error exporting conversation: ${error.message}`);
+    // Graph failures by status and code; a file-write failure by its errno
+    // code, without the local path (#408).
+    return graphFailureError(error, 'Error exporting conversation', {
+      sharedMailbox,
+      refused: 'export',
+      byStatus: { 400: CONVERSATION_ID_NEXT_STEP },
+    });
   }
 }
 

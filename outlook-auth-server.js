@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const url = require('url');
 const querystring = require('querystring');
 const https = require('https');
-const fs = require('fs');
 
 /**
  * Escapes HTML special characters to prevent XSS in rendered responses.
@@ -27,8 +26,19 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
 };
 
-// Pending OAuth state tokens for CSRF validation
+// Limit for the whole token exchange, as in auth/token-storage.js
+const TOKEN_REQUEST_TIMEOUT_MS = 15000;
+
+// Pending OAuth state tokens for CSRF validation: state -> when it was issued
 const pendingStates = new Map();
+const STATE_LIFETIME_MS = 10 * 60 * 1000;
+
+/** Use a state up: true when it was issued here and hasn't expired. */
+function consumeState(state) {
+  const issuedAt = pendingStates.get(state);
+  pendingStates.delete(state);
+  return issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS;
+}
 
 // Load environment variables from .env file
 require('dotenv').config();
@@ -38,6 +48,22 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
+const {
+  maskSecrets,
+  readReply,
+  parseReply,
+  requireAccessToken,
+} = require('./auth/sign-in-response');
+const { saveSignIn } = require('./auth/token-file');
+const { isTestMode } = require('./utils/test-mode');
+
+// Test mode has no real sign-in (#425)
+if (isTestMode()) {
+  console.error(
+    'USE_TEST_MODE=true: the server uses mock data, so there is no Microsoft sign-in to do. Unset USE_TEST_MODE to sign in.'
+  );
+  process.exit(1);
+}
 
 // Log to console
 console.log('Starting Outlook Authentication Server');
@@ -66,11 +92,14 @@ const server = http.createServer((req, res) => {
     const query = parsedUrl.query;
 
     if (query.error) {
-      console.error(
-        redact(
-          `Authentication error: ${query.error} - ${query.error_description}`
-        )
+      const [error, description] = [query.error, query.error_description].map(
+        (text) =>
+          maskSecrets(String(text ?? ''), [
+            AUTH_CONFIG.clientSecret,
+            query.code,
+          ])
       );
+      console.error(redact(`Authentication error: ${error} - ${description}`));
       res.writeHead(400, SECURITY_HEADERS);
       res.end(`
         <html>
@@ -85,8 +114,8 @@ const server = http.createServer((req, res) => {
           <body>
             <h1>Authentication Error</h1>
             <div class="error-box">
-              <p><strong>Error:</strong> ${escapeHtml(query.error)}</p>
-              <p><strong>Description:</strong> ${escapeHtml(query.error_description || 'No description provided')}</p>
+              <p><strong>Error:</strong> ${escapeHtml(error)}</p>
+              <p><strong>Description:</strong> ${escapeHtml(description || 'No description provided')}</p>
             </div>
             <p>Please close this window and try again.</p>
           </body>
@@ -97,7 +126,7 @@ const server = http.createServer((req, res) => {
 
     if (query.code) {
       // Validate OAuth state parameter for CSRF protection
-      if (!query.state || !pendingStates.has(query.state)) {
+      if (!consumeState(query.state)) {
         console.error('Invalid or missing OAuth state parameter');
         res.writeHead(403, SECURITY_HEADERS);
         res.end(`
@@ -121,8 +150,6 @@ const server = http.createServer((req, res) => {
           `);
         return;
       }
-      pendingStates.delete(query.state);
-
       console.log('Authorization code received, exchanging for tokens...');
 
       // Exchange code for tokens
@@ -239,10 +266,9 @@ const server = http.createServer((req, res) => {
     const state = crypto.randomUUID();
     pendingStates.set(state, Date.now());
 
-    // Clean up expired states (older than 10 minutes)
-    const TEN_MINUTES = 10 * 60 * 1000;
+    // Clean up expired states
     for (const [key, timestamp] of pendingStates) {
-      if (Date.now() - timestamp > TEN_MINUTES) pendingStates.delete(key);
+      if (Date.now() - timestamp > STATE_LIFETIME_MS) pendingStates.delete(key);
     }
 
     // Build the authorization URL
@@ -320,51 +346,41 @@ function exchangeCodeForTokens(code) {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(postData),
       },
+      // Show the error page if the token endpoint never answers (#428).
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
     };
 
     const req = https.request(options, (res) => {
-      let data = '';
-
-      res.on('data', (chunk) => {
-        data += chunk;
-      });
-
-      res.on('end', () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          try {
-            const tokenResponse = JSON.parse(data);
-
-            // Calculate expiration time (current time + expires_in seconds)
-            const expiresAt = Date.now() + tokenResponse.expires_in * 1000;
-
-            // Add expires_at for easier expiration checking
-            tokenResponse.expires_at = expiresAt;
-
-            // Save tokens to file
-            fs.writeFileSync(
-              AUTH_CONFIG.tokenStorePath,
-              JSON.stringify(tokenResponse, null, 2),
-              { encoding: 'utf8', mode: 0o600 }
+      const { statusCode } = res;
+      const done = async (data) => {
+        try {
+          const reply = parseReply(data, statusCode, postData);
+          if (statusCode < 200 || statusCode >= 300) {
+            // The OAuth fields only, never the body.
+            const reason = [reply.error, reply.error_description]
+              .filter((field) => typeof field === 'string')
+              .map((field) => `: ${field}`)
+              .join('');
+            throw new Error(
+              `Token exchange failed with status ${statusCode}${reason}`
             );
-            console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
-
-            resolve(tokenResponse);
-          } catch (error) {
-            reject(new Error(`Error parsing token response: ${error.message}`));
           }
-        } else {
-          reject(
-            new Error(
-              `Token exchange failed with status ${res.statusCode}: ${data}`
-            )
-          );
+          const tokens = {
+            ...requireAccessToken(reply),
+            // Easier to check than expires_in
+            expires_at: Date.now() + reply.expires_in * 1000,
+          };
+          await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
+          console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
+          resolve(tokens);
+        } catch (error) {
+          reject(error);
         }
-      });
+      };
+      readReply(res, done, reject);
     });
 
-    req.on('error', (error) => {
-      reject(error);
-    });
+    req.on('error', reject);
 
     req.write(postData);
     req.end();

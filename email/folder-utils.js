@@ -3,13 +3,17 @@
  */
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  classifyFailure,
+  localRefusal,
+  isOwnError,
+  shortLabel,
+  ownError,
+  failureDetails,
+  retryNextStep,
+} = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
-
-/**
- * Cache of folder information to reduce API calls
- * Format: { userId: { folderName: { id, path } } }
- */
-const _folderCache = {};
+const { idSegment } = require('../utils/graph-path');
 
 /**
  * Well-known folder names and their endpoints.
@@ -62,9 +66,16 @@ function scope(endpoint, prefix) {
  * @param {string} accessToken - Access token
  * @param {string} folderName - Folder name to resolve
  * @param {string|null} [mailbox] - Shared mailbox email, or null for the signed-in user
+ * @param {string} [param] - The caller's folder parameter, which a
+ *   folder-not-found next step names (#416, N4)
  * @returns {Promise<string>} - Resolved endpoint path
  */
-async function resolveFolderPath(accessToken, folderName, mailbox = null) {
+async function resolveFolderPath(
+  accessToken,
+  folderName,
+  mailbox = null,
+  param = 'folder'
+) {
   const prefix = buildMailboxPrefix(mailbox);
 
   // Default to inbox if no folder specified
@@ -74,7 +85,7 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
 
   // Check if it's a well-known folder (case-insensitive)
   const lowerFolderName = folderName.toLowerCase();
-  if (WELL_KNOWN_FOLDERS[lowerFolderName]) {
+  if (Object.hasOwn(WELL_KNOWN_FOLDERS, lowerFolderName)) {
     log.debug(`Using well-known folder path for "${folderName}"`);
     return scope(WELL_KNOWN_FOLDERS[lowerFolderName], prefix);
   }
@@ -82,7 +93,7 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
   // A raw folder ID is used as-is, as conversations/export did before name
   // resolution was added (resolving it as a display name would fail).
   if (looksLikeFolderId(folderName)) {
-    return `${prefix}/mailFolders/${folderName.trim()}/messages`;
+    return `${prefix}/mailFolders/${idSegment(folderName.trim())}/messages`;
   }
 
   try {
@@ -92,21 +103,40 @@ async function resolveFolderPath(accessToken, folderName, mailbox = null) {
     const resolved = await resolveFolder(accessToken, {
       name: folderName,
       mailbox,
+      params: { path: param },
     });
-    const path = `${prefix}/mailFolders/${resolved.id}/messages`;
+    const path = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages`;
     log.debug(`Resolved folder "${folderName}" to path: ${path}`);
     return path;
   } catch (error) {
-    // Surface not-found / ambiguity messages verbatim; wrap anything else.
-    if (
-      error.message.includes('not found') ||
-      error.message.includes('ambiguous')
-    ) {
+    // Surface the resolver's own messages (not found, ambiguous) and the
+    // Graph client's refusals verbatim; wrap anything else.
+    if (isOwnError(error) || localRefusal(error)) {
       throw error;
     }
-    throw new Error(
-      `Error resolving folder "${folderName}": ${error.message}. Use the folders tool (action=list) to see available folders.`,
-      { cause: error }
+    // A 401 or 403 is not a folder problem, and the `folders` tool would fail
+    // the same way: pass it on as it is for the handler to classify. (#341)
+    const kind = classifyFailure(error);
+    if (kind === 'auth' || kind === 'forbidden') {
+      throw error;
+    }
+    // Status and code only: the message can carry a Graph body (#408).
+    // The next step by status: a refused request (4xx) is a folder
+    // problem; a timeout, throttling or an outage may pass (#416).
+    const label = shortLabel(error);
+    const { status } = failureDetails(error);
+    const refused =
+      status >= 400 && status < 500 && status !== 408 && status !== 429;
+    throw ownError(
+      `Error resolving folder "${folderName}"${label ? ` (${label})` : ''}.`,
+      {
+        nextStep: refused
+          ? 'Use the `folders` tool (action=list) to see available folders, then retry with an exact name, a path like "Parent/Child", or the folder ID.'
+          : retryNextStep(error),
+        cause: error,
+        status: error?.status,
+        graphCode: error?.graphCode,
+      }
     );
   }
 }

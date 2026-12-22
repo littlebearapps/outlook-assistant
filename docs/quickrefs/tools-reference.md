@@ -137,7 +137,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime` and `endDateTime` (both or neither; a half, reversed or unreadable schedule is refused, as is one with `enabled: false`), `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
+| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime` and `endDateTime` (both or neither; a half, reversed or unreadable schedule is refused, as is one with `enabled: false`), `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. A schedule time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`, and the result says so; a date alone is refused. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
 
 ## Advanced (2 tools)
 

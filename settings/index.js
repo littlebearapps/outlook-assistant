@@ -145,8 +145,9 @@ function describeSchedule(start, end) {
  * keep their current values, so those are read first and marked unchanged.
  * @param {object} changes - The automaticRepliesSetting the call would PATCH
  * @param {object} current - The current automaticRepliesSetting
+ * @param {string|null} [zoneNote] - Which zone a time without one was read in
  */
-function previewAutomaticReplies(changes, current) {
+function previewAutomaticReplies(changes, current, zoneNote) {
   const effective = stripODataKeys({ ...current, ...changes });
   const unchanged = (field) => !(field in changes);
   const lines = [];
@@ -165,6 +166,7 @@ function previewAutomaticReplies(changes, current) {
     lines.push(
       `Status: ${describeSchedule(effective.scheduledStartDateTime, effective.scheduledEndDateTime)}${statusTag}.`
     );
+    if (zoneNote) lines.push(zoneNote);
   }
 
   lines.push(
@@ -294,7 +296,8 @@ async function handleGetMailboxSettings(args) {
  * The automaticRepliesSetting a set-auto-replies call asks for, built from
  * its arguments alone, so a bad call is refused before sign-in.
  * @param {object} args - Tool arguments
- * @returns {{error: object}|{settings: object}} a tool error, or the PATCH
+ * @returns {{error: object}|{settings: object, zoneNote: string|null}} a tool
+ *   error, or the PATCH with a note on the zone a time without one was read in
  */
 function buildAutomaticReplies(args) {
   const {
@@ -364,7 +367,7 @@ function buildAutomaticReplies(args) {
     };
   }
 
-  return { settings };
+  return { settings, zoneNote: schedule?.zoneNote || null };
 }
 
 /**
@@ -373,7 +376,7 @@ function buildAutomaticReplies(args) {
 async function handleSetAutomaticReplies(args) {
   const { internalReplyMessage, externalReplyMessage, dryRun = false } = args;
 
-  const { error: refusal, settings } = buildAutomaticReplies(args);
+  const { error: refusal, settings, zoneNote } = buildAutomaticReplies(args);
   if (refusal) return refusal;
   const requestedStatus = settings.status || null;
 
@@ -388,7 +391,7 @@ async function handleSetAutomaticReplies(args) {
         'GET',
         'me/mailboxSettings/automaticRepliesSetting'
       );
-      return previewAutomaticReplies(settings, current || {});
+      return previewAutomaticReplies(settings, current || {}, zoneNote);
     }
 
     // Apply settings
@@ -416,6 +419,7 @@ async function handleSetAutomaticReplies(args) {
       );
     }
     output.push(formatAutomaticReplies(updated));
+    if (zoneNote) output.push(`\n**Time zone**: ${zoneNote}`);
 
     // F-7: Graph silently coerces alwaysEnabled → disabled on personal
     // Outlook.com accounts (no error returned). Detect divergence
@@ -632,7 +636,7 @@ const settingsTools = [
   {
     name: 'mailbox-settings',
     description:
-      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
+      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
     ...toolMetadata('mailbox-settings', 'Mailbox Settings'),
     inputSchema: {
       type: 'object',
@@ -664,12 +668,12 @@ const settingsTools = [
         startDateTime: {
           type: 'string',
           description:
-            'When scheduled replies start, ISO 8601 (action=set-auto-replies). Needs endDateTime too.',
+            'When scheduled replies start (action=set-auto-replies), ISO 8601 with a time: "2026-03-01T09:00:00Z" or "2026-03-01T09:00:00+10:00" is that exact instant; "2026-03-01T09:00:00" (no zone) is read in OUTLOOK_DEFAULT_TIMEZONE. Needs endDateTime too.',
         },
         endDateTime: {
           type: 'string',
           description:
-            'When scheduled replies stop, ISO 8601 (action=set-auto-replies). Needs startDateTime too, and must be later than it.',
+            'When scheduled replies stop (action=set-auto-replies), in the same form as startDateTime. Needs startDateTime too, and must be later than it.',
         },
         internalReplyMessage: {
           type: 'string',

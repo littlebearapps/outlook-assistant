@@ -719,6 +719,73 @@ describe('set-auto-replies dryRun', () => {
     );
   });
 
+  // The call saves these even though replies go off, so the preview lists
+  // them; nothing the call leaves alone is listed.
+  const ALSO_SAVED = 'Also saved, for when replies are next on:';
+  const INTERNAL = 'Internal senders (your organisation):';
+  it.each([
+    [
+      'a new internal message',
+      { internalReplyMessage: 'Away' },
+      [`${INTERNAL} get a 4-character reply: "Away"`],
+    ],
+    [
+      'a cleared internal message',
+      { internalReplyMessage: '' },
+      [`${INTERNAL} — no reply message is set`],
+    ],
+    [
+      'a new external message',
+      { externalReplyMessage: 'x'.repeat(150) },
+      [
+        `External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) get a 150-character reply: "${'x'.repeat(100)}…"`,
+      ],
+    ],
+    [
+      'a new audience',
+      { externalAudience: 'all' },
+      [
+        'External senders: all external senders (externalAudience=all) — no reply message is set (unchanged)',
+      ],
+    ],
+    [
+      'a new external message nobody gets',
+      { externalReplyMessage: 'Away', externalAudience: 'none' },
+      [
+        'External senders: nobody (externalAudience=none).',
+        'External reply message, saved but not sent while externalAudience=none: 4 characters: "Away"',
+      ],
+    ],
+    [
+      'a cleared external message nobody gets',
+      { externalReplyMessage: '', externalAudience: 'none' },
+      [
+        'External senders: nobody (externalAudience=none).',
+        'External reply message, saved but not sent while externalAudience=none: empty',
+      ],
+    ],
+    ['nothing else', {}, null],
+  ])('previews switching replies off with %s', async (_label, args, lines) => {
+    // With and without `enabled`: replies are off already, and stay off.
+    for (const [enabled, tag] of [
+      [false, ''],
+      [undefined, ' (unchanged)'],
+    ]) {
+      if (enabled === undefined && !lines) continue;
+      const result = await handleSetAutomaticReplies({
+        enabled,
+        ...args,
+        dryRun: true,
+      });
+      const [, ...shown] = result.content[0].text.split('\n').filter(Boolean);
+      expect(shown).toEqual([
+        `Status: off (disabled)${tag}. Nobody gets an automatic reply.`,
+        ...(lines ? [ALSO_SAVED, ...lines] : []),
+      ]);
+    }
+    expect(writeCalls()).toEqual([]);
+  });
+
   it('still validates externalAudience on a dry run', async () => {
     const result = await handleSetAutomaticReplies({
       enabled: true,

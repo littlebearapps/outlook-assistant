@@ -91,7 +91,7 @@ The preview starts with `DRY RUN — nothing was changed.` and shows:
 - who gets each reply: internal senders, and the external audience (`none`, `contactsOnly` or `all`)
 - each message's length in characters and its first 100 characters
 
-Anything the call doesn't set keeps its current value, so the preview reads the current setting first and marks those parts "unchanged".
+Anything the call doesn't set keeps its current value, so the preview reads the current setting first and marks those parts "unchanged". When replies are off, it says nobody gets one, then lists any message or audience the call would still save for next time.
 
 ## Disable Auto-Replies
 

@@ -44,6 +44,8 @@ params:
   query: "john smith"
 ```
 
+If Microsoft refuses the search filter for your account, the server reads your contacts in name order (up to 2,000) and matches names and email addresses itself. When it stops at that limit the result says so, and gives the `skip` value to carry on from with `action: "list"`: a match may still be further on. A sign-in, permission, throttling or server failure is reported as an error, never as "Found: 0".
+
 ## List All Contacts
 
 > "Show me all my contacts"

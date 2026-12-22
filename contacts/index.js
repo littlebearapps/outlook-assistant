@@ -3,10 +3,7 @@
  *
  * Provides access to personal contacts and people search via Microsoft Graph API.
  */
-const {
-  callGraphAPI,
-  callGraphAPIPaginated: _callGraphAPIPaginated,
-} = require('../utils/graph-api');
+const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
@@ -14,6 +11,7 @@ const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { log, redact } = require('../utils/logger');
 const {
+  classifyFailure,
   failureDetails,
   failureLabel,
   graphFailureError,
@@ -344,6 +342,62 @@ async function handleListContactFolders() {
   }
 }
 
+/** Most contacts the local search reads when Graph refuses the filter. */
+const CONTACT_SCAN_LIMIT = 2000;
+
+/**
+ * Whether Graph refused the search's `$filter` itself, so matching locally is
+ * the answer (#445). The filter is the only part of the request that varies,
+ * and Graph names it in the code (ErrorInvalidUrlQueryFilter) or only in the
+ * message ("BadRequest", "Invalid filter clause"). Everything else (sign-in,
+ * permission, throttling, an outage) is a failure to report.
+ */
+function isFilterRefusal(error) {
+  const { status, code, message } = failureDetails(error);
+  if (status !== 400) return false;
+  return (
+    classifyFailure(error) === 'refusal' ||
+    /filter|restriction/i.test(`${code} ${message}`)
+  );
+}
+
+/**
+ * Match contacts by name or address locally, in name order, reading every
+ * page up to CONTACT_SCAN_LIMIT (#445). A page that fails throws: what was
+ * read before it can't say whether the contact exists.
+ * @returns {Promise<{matches: object[], scanned: number, truncated: boolean}>}
+ */
+async function scanContacts(accessToken, query, fields) {
+  const { value, hasMore } = await callGraphAPIPaginated(
+    accessToken,
+    'GET',
+    'me/contacts',
+    { $select: fields.join(','), $top: 100, $orderby: 'displayName' },
+    CONTACT_SCAN_LIMIT
+  );
+  const q = query.toLowerCase();
+  const matches = value.filter(
+    (c) =>
+      c.displayName?.toLowerCase().includes(q) ||
+      c.emailAddresses?.some((e) => e.address?.toLowerCase().includes(q))
+  );
+  return { matches, scanned: value.length, truncated: hasMore };
+}
+
+/** The "Found" lines of a local scan: never "0" flat when it stopped early. */
+function describeScan({ matches, scanned, truncated }, shown) {
+  const showing = matches.length > shown ? ` (showing the first ${shown})` : '';
+  if (!truncated) return [`**Found**: ${matches.length}${showing}`];
+  const consequence =
+    matches.length === 0
+      ? 'the contact may still be in the address book'
+      : 'there may be more matches';
+  return [
+    `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
+    `**Note**: Microsoft Graph refused the search filter, so contacts were matched here one page at a time, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`,
+  ];
+}
+
 /**
  * Search contacts handler
  */
@@ -367,54 +421,29 @@ async function handleSearchContacts(args) {
     const escapedQuery = query.replace(/'/g, "''");
     const filter = `contains(displayName,'${escapedQuery}')`;
 
-    let response;
+    let contacts;
+    let scan = null;
     try {
-      const queryParams = {
+      const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {
         $select: fields.join(','),
         $filter: filter,
         $top: count,
-      };
-
-      response = await callGraphAPI(
-        accessToken,
-        'GET',
-        endpoint,
-        null,
-        queryParams
-      );
+      });
+      contacts = response.value || [];
     } catch (filterError) {
-      // Fallback: fetch all contacts and filter client-side if $filter is unsupported
+      if (!isFilterRefusal(filterError)) throw filterError;
       log.debug(
-        `Contact $filter failed (${filterError.message}), falling back to client-side filter`
+        `Contact $filter refused (${failureLabel(filterError)}), matching locally`
       );
-      const allParams = {
-        $select: fields.join(','),
-        $top: 100,
-        $orderby: 'displayName',
-      };
-      const allResponse = await callGraphAPI(
-        accessToken,
-        'GET',
-        endpoint,
-        null,
-        allParams
-      );
-      const q = query.toLowerCase();
-      response = {
-        value: (allResponse.value || []).filter(
-          (c) =>
-            c.displayName?.toLowerCase().includes(q) ||
-            c.emailAddresses?.some((e) => e.address?.toLowerCase().includes(q))
-        ),
-      };
-      response.value = response.value.slice(0, count);
+      scan = await scanContacts(accessToken, query, fields);
+      contacts = scan.matches.slice(0, count);
     }
-    const contacts = response.value || [];
 
     const output = [];
     output.push(`# Contact Search Results\n`);
     output.push(`**Query**: "${query}"`);
-    output.push(`**Found**: ${contacts.length}`);
+    if (scan) output.push(...describeScan(scan, contacts.length));
+    else output.push(`**Found**: ${contacts.length}`);
     output.push('');
 
     contacts.forEach((contact) => {
@@ -423,7 +452,11 @@ async function handleSearchContacts(args) {
 
     return {
       content: [{ type: 'text', text: output.join('\n') }],
-      _meta: { query, count: contacts.length },
+      _meta: {
+        query,
+        count: contacts.length,
+        ...(scan && { scanned: scan.scanned, truncated: scan.truncated }),
+      },
     };
   } catch (error) {
     return graphFailureError(error, 'Error searching contacts', {

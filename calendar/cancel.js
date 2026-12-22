@@ -7,14 +7,16 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewCancelEvent } = require('./preview');
-const { EVENT_ID_STEPS, readGuardedEvent } = require('./series');
+const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
 
 /**
  * Cancel event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleCancelEvent(args) {
+async function handleCancelEvent(args, { signal } = {}) {
   const { eventId, comment, dryRun = false } = args;
 
   if (!eventId) {
@@ -29,6 +31,7 @@ async function handleCancelEvent(args) {
     const { event, refusal } = await readGuardedEvent(accessToken, args, {
       what: 'Error cancelling event',
       refused: 'cancellation',
+      signal,
     });
     if (refusal) return refusal;
 
@@ -47,14 +50,7 @@ async function handleCancelEvent(args) {
     // Make API call
     await callGraphAPI(accessToken, 'POST', endpoint, body);
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Event with ID ${eventId} has been successfully cancelled.`,
-        },
-      ],
-    };
+    return doneResult(event, eventId, 'cancelled');
   } catch (error) {
     return graphFailureError(error, 'Error cancelling event', {
       refused: 'cancellation',

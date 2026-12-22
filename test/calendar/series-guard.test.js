@@ -52,13 +52,13 @@ const eventFor = (action, extra) => ({
   ...extra,
 });
 
-function call(action, args) {
+function call(action, args, context) {
   const { args: coerced, error } = coerceArgsAgainstSchema(
     { action, eventId: 'e1', ...args },
     tool.inputSchema
   );
   expect(error).toBeUndefined();
-  return tool.handler(coerced);
+  return tool.handler(coerced, context);
 }
 
 const writes = () =>
@@ -188,6 +188,42 @@ describe.each(ACTIONS)('%s', (action, extra, method, path, verb) => {
       );
       expect(text(result)).not.toContain('secret');
       expect(writes()).toEqual([]);
+    }
+  );
+
+  test('nothing is sent once the client has cancelled the call', async () => {
+    // The read can wait out several retries, and the client gives up.
+    const client = new AbortController();
+    serve(eventFor(action, { type: 'singleInstance' }));
+    const read = callGraphAPI.getMockImplementation();
+    callGraphAPI.mockImplementation((...sent) => {
+      client.abort();
+      return read(...sent);
+    });
+
+    const result = await call(action, extra, { signal: client.signal });
+
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(/cancelled.*nothing was changed/);
+    expect(text(result)).toMatch(/Next step: /);
+    expect(writes()).toEqual([]);
+  });
+
+  test.each([
+    ['seriesMaster', { scope: 'series' }, 'series', /every occurrence/],
+    ['occurrence', {}, 'occurrence', /one occurrence/i],
+    ['singleInstance', {}, 'event', null],
+  ])(
+    'the result says what it acted on (%s)',
+    async (type, scope, expected, wording) => {
+      serve(eventFor(action, { type, seriesMasterId: 'm' }));
+
+      const result = await call(action, { ...extra, ...scope });
+
+      expect(text(result)).toMatch(/success/);
+      expect(result._meta.appliesTo).toBe(expected);
+      if (wording) expect(text(result)).toMatch(wording);
+      else expect(text(result)).not.toMatch(/occurrence|series/);
     }
   );
 

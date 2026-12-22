@@ -61,9 +61,11 @@ const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 /**
  * Update event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleUpdateEvent(args) {
+async function handleUpdateEvent(args, { signal } = {}) {
   const {
     eventId,
     subject,
@@ -196,6 +198,7 @@ async function handleUpdateEvent(args) {
     const { event, refusal } = await readGuardedEvent(accessToken, args, {
       what: 'Error updating event',
       refused: 'event update',
+      signal,
       fields: untypedAttendees ? ['attendees'] : [],
     });
     if (refusal) return refusal;
@@ -246,6 +249,12 @@ async function handleUpdateEvent(args) {
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,
     ];
+    const target = appliesTo(event);
+    if (target === 'series') {
+      output.push('Applies to the whole recurring series: every occurrence.');
+    } else if (target === 'occurrence') {
+      output.push('Applies to this one occurrence of a recurring event.');
+    }
     if (response.id) {
       output.push(`**ID**: \`${response.id}\``);
     }
@@ -273,6 +282,7 @@ async function handleUpdateEvent(args) {
       ],
       _meta: {
         eventId: response.id,
+        appliesTo: target,
         subject: response.subject,
         start: response.start,
         end: response.end,

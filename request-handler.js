@@ -116,8 +116,9 @@ async function runTool(tool, args, signal) {
   }
   const refusal = dryRunRefusal(tool.name, args);
   if (refusal) return refusal;
-  // A cancelled call still runs to its end; create-event reads the signal to
-  // know that nobody saw its result (#483).
+  // A cancelled call still runs to its end. create-event reads the signal to
+  // know that nobody saw its result (#483), and manage-event to stop between
+  // its read and its write (#405).
   const result = await tool.handler(args, { signal });
   return args.dryRun === true ? labelDryRun(result) : result;
 }

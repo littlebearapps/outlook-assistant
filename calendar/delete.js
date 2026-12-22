@@ -7,14 +7,16 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewDeleteEvent } = require('./preview');
-const { EVENT_ID_STEPS, readGuardedEvent } = require('./series');
+const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
 
 /**
  * Delete event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleDeleteEvent(args) {
+async function handleDeleteEvent(args, { signal } = {}) {
   const { eventId, dryRun = false } = args;
 
   if (!eventId) {
@@ -29,6 +31,7 @@ async function handleDeleteEvent(args) {
     const { event, refusal } = await readGuardedEvent(accessToken, args, {
       what: 'Error deleting event',
       refused: 'event deletion',
+      signal,
     });
     if (refusal) return refusal;
 
@@ -42,14 +45,7 @@ async function handleDeleteEvent(args) {
     // Make API call
     await callGraphAPI(accessToken, 'DELETE', endpoint);
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Event with ID ${eventId} has been successfully deleted.`,
-        },
-      ],
-    };
+    return doneResult(event, eventId, 'deleted');
   } catch (error) {
     return graphFailureError(error, 'Error deleting event', {
       refused: 'event deletion',

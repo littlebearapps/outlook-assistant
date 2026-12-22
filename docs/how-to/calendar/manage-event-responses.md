@@ -112,7 +112,7 @@ params:
   comment: "This meeting is finishing up. Thanks, everyone."
 ```
 
-A series ID without `scope: "series"` is refused, and nothing is changed or sent, because the call would affect every occurrence. `scope: "series"` on a single event or on one occurrence is refused too: it never turns one occurrence into the whole series. To check this, the event is read before every action. If that read fails, the action is refused and the error says nothing was changed. A `dryRun` gives the same refusals.
+A series ID without `scope: "series"` is refused, and nothing is changed or sent, because the call would affect every occurrence. `scope: "series"` on a single event or on one occurrence is refused too: it never turns one occurrence into the whole series. To check this, the event is read before every action. If that read fails, or your AI client cancels the call while it runs, nothing is sent and the error says nothing was changed. The result of a finished call says whether it applied to one occurrence or the whole series. A `dryRun` gives the same refusals.
 
 ## Preview Before You Update, Decline, Cancel or Delete
 

@@ -241,7 +241,7 @@ const calendarTools = [
       additionalProperties: false,
       required: ['action'],
     },
-    handler: async (args) => {
+    handler: async (args, call) => {
       // F-37: accept `id` as alias for `eventId` so callers don't have
       // to remember which tool uses which name. Both work; eventId
       // remains the canonical Graph param.
@@ -257,13 +257,13 @@ const calendarTools = [
       args = normalised;
       switch (args.action) {
         case 'update':
-          return handleUpdateEvent(args);
+          return handleUpdateEvent(args, call);
         case 'decline':
-          return handleDeclineEvent(args);
+          return handleDeclineEvent(args, call);
         case 'cancel':
-          return handleCancelEvent(args);
+          return handleCancelEvent(args, call);
         case 'delete':
-          return handleDeleteEvent(args);
+          return handleDeleteEvent(args, call);
         default:
           return toolError(
             "Invalid action. Use 'update', 'decline', 'cancel', or 'delete'."

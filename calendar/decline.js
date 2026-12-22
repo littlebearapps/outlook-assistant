@@ -7,14 +7,16 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewDeclineEvent } = require('./preview');
-const { EVENT_ID_STEPS, readGuardedEvent } = require('./series');
+const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
 
 /**
  * Decline event handler
  * @param {object} args - Tool arguments
+ * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
+ *   has cancelled the call
  * @returns {object} - MCP response
  */
-async function handleDeclineEvent(args) {
+async function handleDeclineEvent(args, { signal } = {}) {
   const { eventId, comment, sendResponse, dryRun = false } = args;
 
   if (!eventId) {
@@ -29,6 +31,7 @@ async function handleDeclineEvent(args) {
     const { event, refusal } = await readGuardedEvent(accessToken, args, {
       what: 'Error declining event',
       refused: 'decline',
+      signal,
     });
     if (refusal) return refusal;
 
@@ -52,14 +55,7 @@ async function handleDeclineEvent(args) {
     // Make API call
     await callGraphAPI(accessToken, 'POST', endpoint, body);
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Event with ID ${eventId} has been successfully declined.`,
-        },
-      ],
-    };
+    return doneResult(event, eventId, 'declined');
   } catch (error) {
     return graphFailureError(error, 'Error declining event', {
       refused: 'decline',

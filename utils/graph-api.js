@@ -610,12 +610,16 @@ async function callGraphAPI(
  * Graph repeated a nextLink). `@odata.count` is set only when every item was
  * returned, so a page size is never presented as a total. `@odata.nextLink`
  * is kept only when it continues exactly after the returned items.
+ *
+ * `hasMore` means there may be more: Graph links on from any exactly full
+ * page, and the page behind that link can be empty (#486). `moreSeen` is set
+ * only when an item past maxCount was read, so more certainly exist.
  * @param {string} accessToken - The access token for authentication
  * @param {string} method - HTTP method (GET only for pagination)
  * @param {string} path - API endpoint path
  * @param {object} queryParams - Initial query parameters
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
- * @returns {Promise<{value: Array<object>, hasMore: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
+ * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
  *   later page fails, the error carries `partial: {value, pages}`: the items
@@ -656,8 +660,8 @@ async function callGraphAPIPaginated(
       }
       nextLink = response['@odata.nextLink'];
 
-      // Stop at the desired count; more remain if items were trimmed or
-      // there is another page.
+      // Stop at the desired count; more remain if items were trimmed, and
+      // may if there is another page.
       if (maxCount > 0 && allItems.length >= maxCount) {
         hasMore = allItems.length > maxCount || Boolean(nextLink);
         if (allItems.length > maxCount) nextLink = undefined;
@@ -679,6 +683,7 @@ async function callGraphAPIPaginated(
     return {
       value: finalItems,
       hasMore,
+      ...(allItems.length > finalItems.length && { moreSeen: true }),
       ...(!hasMore && { '@odata.count': finalItems.length }),
       ...(hasMore && nextLink && { '@odata.nextLink': nextLink }),
     };

@@ -164,9 +164,12 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
+ *   moreSeen: an email past those shown was read, so more certainly exist.
+ *   Without it `hasMore` rests on a next-page link, which Graph also sends
+ *   when nothing is left (#486), so the footer says only that there may be;
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
  *   inUse: narrowing filters already applied, left out of the advice (#368)
@@ -177,7 +180,13 @@ function formatEmailList(
   folder,
   verbosity = VERBOSITY.STANDARD,
   meta = {},
-  { countAtMax = false, readCapped = false, sentItems = false, inUse = {} } = {}
+  {
+    countAtMax = false,
+    readCapped = false,
+    moreSeen = false,
+    sentItems = false,
+    inUse = {},
+  } = {}
 ) {
   if (!emails || emails.length === 0) {
     return `No emails found in ${folder}.`;
@@ -215,11 +224,16 @@ function formatEmailList(
   output += emails.map((email, i) => formatFn(email, i + 1)).join('\n\n');
 
   // Add metadata footer
+  const more = moreSeen
+    ? 'More emails available.'
+    : 'There may be more emails.';
+  const them = moreSeen ? 'them' : 'any';
+  const rest = moreSeen ? 'the rest' : 'any others';
   // There is no page cursor yet (#286): say what reaches the rest today.
   // A raw `searchExpression` takes no date window, so pointing at
   // `receivedAfter`/`receivedBefore` there would change nothing. (#329)
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
-    output += `\n\n---\n_More emails available. To see them, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
     // A `query` answered by `$search` already reads past the window it was
     // given, so another `receivedBefore` would re-read the same messages.
@@ -228,17 +242,17 @@ function formatEmailList(
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)
-    output += `\n\n---\n_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+    output += `\n\n---\n_${more} Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && meta.searchMetadata?.unsorted) {
     // The same for a `to` filter Graph accepted: it is sent without a sort,
     // so nothing was refused, but the page is still Graph's choice. (#435)
-    output += `\n\n---\n_More emails available. A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+    output += `\n\n---\n_${more} A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && readCapped) {
     output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {
-    output += `\n\n---\n_More emails available. \`count\` is already at its maximum of 50, so narrow the search to see them: for older mail, set \`receivedBefore\` to the oldest date shown, or add ${narrowBy}._`;
+    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: for older mail, set \`receivedBefore\` to the oldest date shown, or add ${narrowBy}._`;
   } else if (meta.hasMore) {
-    output += `\n\n---\n_More emails available. To see them, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\` (for older mail, set \`receivedBefore\` to the oldest date shown)._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\` (for older mail, set \`receivedBefore\` to the oldest date shown)._`;
   }
 
   return output;
@@ -279,7 +293,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
   }
 
   if (meta.hasMore) {
-    output += `\n\n---\n_More emails available._`;
+    output += `\n\n---\n_There may be more emails._`;
   }
 
   return output;

@@ -87,6 +87,7 @@ function makeGraph(mailbox, opts = {}) {
     const out = {
       value: project(max > 0 ? got.slice(0, max) : got, select),
       hasMore: got.length > max || linked,
+      ...(max > 0 && got.length > max && { moreSeen: true }),
     };
     if (linked && got.length <= max) {
       const link = `https://graph.microsoft.com/v1.0/next/${++linkN}`;

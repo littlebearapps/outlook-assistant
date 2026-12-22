@@ -26,4 +26,17 @@ function readScanLimit(raw = process.env.OUTLOOK_SEARCH_SCAN_LIMIT) {
   };
 }
 
-module.exports = { readScanLimit };
+/**
+ * Page size for a scan that asks for one item more than its limit, the only
+ * proof that something lies past it: Graph links on from any full page, even
+ * the last (#436, #486). Just large enough to need no more pages than reading
+ * the limit alone would.
+ * @param {number} limit - Most items the scan uses
+ * @param {number} pageSize - The page size it would use otherwise
+ * @returns {number}
+ */
+function pageSizePastLimit(limit, pageSize) {
+  return Math.ceil((limit + 1) / Math.ceil(limit / pageSize));
+}
+
+module.exports = { readScanLimit, pageSizePastLimit };

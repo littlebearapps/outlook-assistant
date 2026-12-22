@@ -127,7 +127,7 @@ const emailTools = [
         count: {
           type: 'number',
           description:
-            'Number of results (list default: 25, search default: 10, max: 50). There is no page cursor: when the result says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
+            'Number of results (list default: 25, search default: 10, max: 50). There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
         },
         outputVerbosity: {
           type: 'string',

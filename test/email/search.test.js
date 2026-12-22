@@ -4246,7 +4246,7 @@ describe('handleSearchEmails — advice matches the real state', () => {
 
       const text = result.content[0].text;
       expect(result._meta.hasMore).toBe(true);
-      expect(text).toMatch(/More emails (available|may match)/);
+      expect(text).toMatch(/There may be more emails|More emails may match/);
       expect(/raise `count`/.test(text)).toBe(suggestsRaise);
     }
   );
@@ -4961,5 +4961,6 @@ describe('handleSearchEmails — narrowing reads both ends and merges (N1)', () 
 
     expect(result._meta.returned).toBe(10);
     expect(result._meta.hasMore).toBe(true);
+    expect(result.content[0].text).toContain('More emails available.');
   });
 });

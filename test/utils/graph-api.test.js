@@ -495,6 +495,8 @@ describe('callGraphAPIPaginated', () => {
     // Items were dropped, so 2 is not a total (#279).
     expect(result['@odata.count']).toBeUndefined();
     expect(result.hasMore).toBe(true);
+    // The third item was read, so there really is more (#486).
+    expect(result.moreSeen).toBe(true);
   });
 
   it('reports more available when it stops at maxCount on a nextLink (#279)', async () => {
@@ -517,6 +519,8 @@ describe('callGraphAPIPaginated', () => {
     // The page ended exactly at maxCount, so the link continues it exactly.
     expect(result['@odata.nextLink']).toBe(next);
     expect(result['@odata.count']).toBeUndefined();
+    // Graph links on from any full page, so the link proves nothing (#486).
+    expect(result.moreSeen).toBeUndefined();
     expect(https.request).toHaveBeenCalledTimes(1);
   });
 
@@ -563,6 +567,7 @@ describe('callGraphAPIPaginated', () => {
     // First page, then the repeated link once; never a third request.
     expect(https.request).toHaveBeenCalledTimes(2);
     expect(result.hasMore).toBe(true);
+    expect(result.moreSeen).toBeUndefined();
     expect(result['@odata.count']).toBeUndefined();
   });
 

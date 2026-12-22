@@ -125,6 +125,7 @@ async function handleListEmails(args) {
       meta,
       {
         countAtMax: requestedCount >= MAX_COUNT,
+        moreSeen: Boolean(response.moreSeen),
         sentItems: isSentItemsEndpoint(endpoint),
         inUse: { folder: true },
       }

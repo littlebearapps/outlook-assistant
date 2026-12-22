@@ -648,7 +648,7 @@ describe('when Graph refuses the sort', () => {
 describe('a page from an unsorted request (#342)', () => {
   const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
   const NEW_FOOTER =
-    '_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, raise `count` (up to 50) or set `receivedAfter`/`receivedBefore` around the dates you want._';
+    '_There may be more emails. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see any others, raise `count` (up to 50) or set `receivedAfter`/`receivedBefore` around the dates you want._';
   const newestFirst = (ids) =>
     [...ids].sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
   const sortRefused = failWhen(
@@ -701,7 +701,13 @@ describe('a page from an unsorted request (#342)', () => {
     );
 
     expect(meta.sortRefused).toBe(true);
-    expect(text).toContain(NEW_FOOTER);
+    // The scan it was merged with matched more than ten: more were seen (#486).
+    expect(text).toContain(
+      NEW_FOOTER.replace(
+        'There may be more emails.',
+        'More emails available.'
+      ).replace('any others', 'the rest')
+    );
     expect(text).not.toContain(OLD_FOOTER);
   });
 
@@ -714,7 +720,7 @@ describe('a page from an unsorted request (#342)', () => {
     expect(ids).toEqual(['d309', 'd306', 'd303', 'd300', 'd30']);
     expect(result._meta.hasMore).toBe(false);
     expect(meta.sortRefused).toBe(true);
-    expect(text).not.toContain('More emails');
+    expect(text).not.toMatch(/more emails/i);
   });
 
   test('boolean step: the unsorted retry is put in date order, and says so', async () => {
@@ -773,7 +779,7 @@ describe('a page from an unsorted request (#342)', () => {
       expect(ids).toEqual(newestFirst(ids));
       expect(meta.sortRefused).toBeUndefined();
       expect(text).toContain(
-        '_More emails available. To see them, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore` (for older mail, set `receivedBefore` to the oldest date shown)._'
+        '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore` (for older mail, set `receivedBefore` to the oldest date shown)._'
       );
       expect(calls).toHaveLength(1);
     }
@@ -786,8 +792,8 @@ describe('a page from an unsorted request (#342)', () => {
 // tenant returns has not been measured (#334).
 describe('a `to` search Graph answers itself is unsorted, and says so (#435)', () => {
   const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
-  const footer = (raise) =>
-    `A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see the rest, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  const footer = (raise, rest = 'any others') =>
+    `A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   const RAISE = 'raise `count` (up to 50) or ';
   const M365 = { lambdaOk: true };
   const isLambda = (p) => /toRecipients\/any/.test(p.$filter || '');
@@ -801,7 +807,7 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
     [...ids].sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
 
   /** In date order, marked, with honest advice. */
-  function expectUnsorted({ result, text, meta, ids }, raise = RAISE) {
+  function expectUnsorted({ result, text, meta, ids }, raise = RAISE, rest) {
     expect(result.isError).toBeUndefined();
     expect(ids).toEqual(newestFirst(ids));
     expect(meta.unsorted).toBe(true);
@@ -809,7 +815,7 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
     expect(meta.sortRefused).toBeUndefined();
     expect(text).not.toContain('refused to sort');
     expect(result._meta.hasMore).toBe(true);
-    expect(text).toContain(footer(raise));
+    expect(text).toContain(footer(raise, rest));
     expect(text).not.toContain(OLD_FOOTER);
   }
 
@@ -893,7 +899,8 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
     // Bob is every fifth message, so ten to a page of 50 and all 13 need two.
     const out = await run({ to: 'empresio', query: 'bob', count: 12 }, M365);
 
-    expectUnsorted(out);
+    // The thirteenth match was read, so there really is more (#486).
+    expectUnsorted(out, RAISE, 'the rest');
     expect(out.meta.finalStrategy).toBe('combined-search');
     expect(out.ids).toEqual(down(160, 105, 5));
   });
@@ -958,7 +965,8 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
 
     expect(out.meta.finalStrategy).toBe('client-side-to');
     expect(out.ids).toEqual([...down(160, 141), ...down(119, 110)]);
-    expectUnsorted(out);
+    // Forty matches were read, so there really are more than 30 (#486).
+    expectUnsorted(out, RAISE, 'the rest');
   });
 
   test('control: unsorted rows that the merge drops leave the sorted result unmarked', async () => {
@@ -1930,7 +1938,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(text.match(/Partial coverage/g)).toHaveLength(1);
     expect(text).toContain('A request to Microsoft Graph failed');
     expect(text).not.toContain('Raise `count`');
-    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('there may be more beyond them');
     expect(text).not.toContain('between the two');
   };
 
@@ -2055,10 +2063,10 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
   );
   const failureNoteOnly = (text) => {
     expect(text).toContain('A request to Microsoft Graph failed');
-    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('there may be more beyond them');
     expect(text).not.toContain('Raise `count`');
     expect(text).not.toContain('between the two');
-    expect(text).not.toContain('More emails available');
+    expect(text).not.toMatch(/more emails/i);
   };
 
   test.each([
@@ -3853,5 +3861,63 @@ describe('a combined read cut short is not held when the next step repeats it (#
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBeGreaterThan(0);
     expect(calls.length).toBeGreaterThan(1);
+  });
+});
+
+// #486: Graph sends a next-page link from any exactly full page, and the page
+// behind it can be empty. A claim that rests on an unread link says "may".
+describe('a full page is not proof of more (#486)', () => {
+  test.each([
+    ['a listing', { count: 10 }],
+    ['from', { from: 'alice', count: 10 }],
+    ['subject', { subject: 'note', count: 10 }],
+    ['searchExpression', { searchExpression: 'note', count: 10 }],
+  ])('%s that holds exactly `count` messages', async (_name, args) => {
+    const ten = Array.from({ length: 10 }, (_, i) =>
+      msg({ id: `d${i}`, date: day(i), subject: `Note ${i}` })
+    );
+    const { ids, text, calls } = await run(args, {}, ten);
+
+    expect(ids).toHaveLength(10);
+    expect(text).toContain('There may be more emails');
+    expect(text).not.toContain('More emails available');
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a local scan that matched more than `count`: more, and said so', async () => {
+    const small = BOX.slice(0, 60);
+    const { text, result } = await run(
+      { to: 'me@live.com', count: 5 },
+      {},
+      small
+    );
+
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).toContain('More emails available. To see them,');
+  });
+
+  test('rows narrowed locally from a full page: "may be more beyond them"', async () => {
+    // `query` is matched locally in the messages from Bob.
+    const { text } = await run({
+      from: 'bob@corp.com',
+      query: 'nothing',
+      count: 50,
+    });
+
+    expect(text).toContain('Graph returned, and there may be more beyond them');
+    expect(text).not.toContain('more were available');
+  });
+
+  test('`$search` read to its limit: the window may lie beyond it', async () => {
+    const { text, meta } = await run({
+      query: 'nothing',
+      receivedBefore: day(100),
+      count: 10,
+    });
+
+    expect(meta.searchWindowUnreached).toBe(true);
+    expect(text).toContain(
+      'so the window may lie beyond what `$search` paging can reach'
+    );
   });
 });

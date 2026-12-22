@@ -2,7 +2,9 @@
  * The "more emails available" hint (#279), end to end: dispatcher →
  * search-emails → callGraphAPIPaginated → mocked HTTPS. When Graph has
  * another page beyond `count`, the result must say so and must not present
- * the page size as a total.
+ * the page size as a total. Graph links on from any full page, and that next
+ * page can be empty (#486), so an unread link means only that there may be
+ * more; the firm wording is for an item that was really read.
  */
 const https = require('https');
 const { EventEmitter } = require('events');
@@ -84,7 +86,7 @@ describe.each([
   ['list mode', { count: 2 }],
   ['search mode', { subject: 'Report', count: 2 }],
 ])('%s', (_label, args) => {
-  test('shows the hint when Graph has another page', async () => {
+  test('an unread next page: there may be more, not "more available" (#486)', async () => {
     graphAnswers({
       value: [message('a'), message('b')],
       '@odata.nextLink': NEXT,
@@ -97,7 +99,10 @@ describe.each([
     expect(result._meta.returned).toBe(2);
     expect(result._meta.hasMore).toBe(true);
     expect(result._meta.totalAvailable).toBeNull();
-    expect(text).toContain('More emails available');
+    expect(text).toContain('There may be more emails. To see any, raise');
+    expect(text).not.toContain('More emails available');
+    // Nothing extra is requested to find out.
+    expect(https.request).toHaveBeenCalledTimes(1);
     // "(2/2)" would present the page size as the total.
     expect(text).not.toContain('(2/2)');
   });
@@ -109,7 +114,9 @@ describe.each([
 
     expect(result._meta.returned).toBe(2);
     expect(result._meta.hasMore).toBe(true);
-    expect(result.content[0].text).toContain('More emails available');
+    expect(result.content[0].text).toContain(
+      'More emails available. To see them, raise'
+    );
   });
 
   test('shows no hint when everything fitted', async () => {
@@ -118,7 +125,7 @@ describe.each([
     const result = await search(args);
 
     expect(result._meta.hasMore).toBe(false);
-    expect(result.content[0].text).not.toContain('More emails available');
+    expect(result.content[0].text).not.toMatch(/more emails/i);
   });
 });
 
@@ -136,7 +143,7 @@ describe('raw searchExpression', () => {
     const text = result.content[0].text;
 
     expect(result._meta.searchMetadata.finalStrategy).toBe('raw-kql');
-    expect(text).toContain('More emails available');
+    expect(text).toContain('There may be more emails. To see any,');
     expect(text).toContain('raise `count`');
     expect(text).not.toContain('narrow the date range');
     expect(text).not.toMatch(/set `receivedBefore` to the oldest date/);

@@ -53,7 +53,8 @@ function addressBook(total, { filterAnswer = REFUSED, failAt, failure } = {}) {
       });
     }
     const body = { value };
-    if (skip + top < total) {
+    // On from any full page, even when nothing is left (#486).
+    if (value.length === top) {
       const next = new URL(url);
       next.searchParams.set('$skip', skip + top);
       body['@odata.nextLink'] = next.toString();
@@ -172,8 +173,18 @@ describe('Graph refuses the filter', () => {
   test('exactly the limit, with nothing after it, is a complete scan', async () => {
     addressBook(2000);
     const result = await search('nobody');
+    expect(scans()).toHaveLength(20);
+    expect(result._meta.scanned).toBe(2000);
     expect(result._meta.truncated).toBe(false);
     expect(result.text).toContain('**Found**: 0\n');
+  });
+
+  test('one contact past the limit: not a complete scan, in no more requests', async () => {
+    addressBook(2001);
+    const result = await search('Person 2001');
+    expect(scans()).toHaveLength(20);
+    expect(result._meta).toMatchObject({ scanned: 2000, truncated: true });
+    expect(result.text).toContain('not all were checked');
   });
 
   test('more matches than count are counted, not hidden', async () => {
@@ -208,7 +219,7 @@ describe.each(FAILURES)('%s', (_name, failure, expected) => {
   );
 
   test('part-way through the scan is an error, not a partial answer', async () => {
-    addressBook(300, { failAt: 100, failure });
+    addressBook(300, { failAt: 101, failure });
     const result = await search('Person 0250');
     expect(result.isError).toBe(true);
     expect(result.text).toContain(expected);
@@ -376,7 +387,7 @@ describe('more matches than count', () => {
     }
   );
 
-  test('says so when Graph sends a short page with a next link', async () => {
+  test('a short page with a next link: there may be more (#486)', async () => {
     addressBook(5, {
       filterAnswer: {
         value: names(3),
@@ -384,7 +395,10 @@ describe('more matches than count', () => {
       },
     });
     const result = await search('Smith', { count: 10 });
-    expect(result.text).toContain('**Found**: more than 3');
+    expect(result.text).toContain(
+      '**Found**: 3, and there may be more. Raise `count` (up to 50) or use a more specific `query` to see any others.'
+    );
+    expect(result._meta.hasMore).toBe(true);
   });
 
   test('exactly count matches is not "more"', async () => {

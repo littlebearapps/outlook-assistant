@@ -36,7 +36,7 @@ const {
 const { looksLikeFolderId } = require('../folder/resolve');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
-const { readScanLimit } = require('../utils/scan-limit');
+const { readScanLimit, pageSizePastLimit } = require('../utils/scan-limit');
 const { AsyncLocalStorage } = require('async_hooks');
 
 /** A 404 on every search request: the folder (or an ID in it) is stale. */
@@ -673,6 +673,7 @@ async function progressiveSearch(
       response._unsortedPage = scan._unsortedPage;
     }
     if (merged.length > maxCount || scan.hasMore) response.hasMore = true;
+    if (merged.length > maxCount || scan.moreSeen) response.moreSeen = true;
   }
   // A held-back read that was not a local scan (a single-term read a failed
   // page cut short) has no scan coverage to report.
@@ -1291,6 +1292,7 @@ async function runSearchLadder(
             `Search with ${term} successful: found ${matched.length} results${narrowing}`
           );
           narrowResponse(response, matched.slice(0, maxCount));
+          if (matched.length > maxCount) response.moreSeen = true;
           if (bothEnds) {
             // Whatever lies between the two pages was not read.
             response.hasMore = true;
@@ -1978,6 +1980,8 @@ function narrowResponse(response, matched) {
   const examined = (response.value || []).length;
   const dropped = examined !== matched.length;
   response.value = matched;
+  // An item read past the page was not checked against the other filters.
+  delete response.moreSeen;
   if (dropped) {
     const more = Boolean(response.hasMore || response['@odata.nextLink']);
     delete response['@odata.count'];
@@ -2086,9 +2090,11 @@ function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
   delete response['@odata.count'];
   delete response['@odata.nextLink'];
   delete response.hasMore;
+  delete response.moreSeen;
   delete response._partialNarrowing;
   if (hasMore) {
     response.hasMore = true;
+    if (ordered.length > maxCount) response.moreSeen = true;
     if (scanned > kept.length) {
       response._partialNarrowing = {
         examined: scanned,
@@ -2156,7 +2162,7 @@ function unreadBeyond(collected) {
   return Boolean(collected.more);
 }
 
-/** Whether Graph had rows beyond the page it returned. */
+/** Whether Graph may have rows beyond the page it returned (#486). */
 function hadMore(response) {
   return Boolean(response?.hasMore || response?.['@odata.nextLink']);
 }
@@ -2403,8 +2409,7 @@ async function narrowStructuredPage(response, ctx) {
  *
  * One message more than the limit is asked for, and dropped: only that message
  * proves older mail went unchecked. Neither a full budget nor a nextLink does
- * (#436): Graph links on from any full page, even the last (#486). The page
- * size is raised just enough (51, not 50) to need no extra request.
+ * (#436): Graph links on from any full page, even the last (#486).
  *
  * @param {string} accessToken - Access token
  * @param {string} endpoint - API endpoint
@@ -2420,7 +2425,7 @@ async function fetchRecentCandidates(
   const searchFields = getEmailFields('search');
   const readTo = scanLimit + 1;
   const params = {
-    $top: Math.ceil(readTo / Math.ceil(scanLimit / 50)),
+    $top: pageSizePastLimit(scanLimit, 50),
     $select: searchFields,
     $orderby: 'receivedDateTime desc',
   };
@@ -2614,7 +2619,7 @@ async function runClientSideFallback(
   );
   return {
     value: matched.slice(0, maxCount),
-    ...(matched.length > maxCount && { hasMore: true }),
+    ...(matched.length > maxCount && { hasMore: true, moreSeen: true }),
     _searchInfo: {
       attemptsCount: searchAttempts.length,
       strategies: searchAttempts,
@@ -2913,7 +2918,7 @@ function searchWindowNote(searchInfo) {
     bounds.length > 0
       ? ` To search bodies there, put the condition in a \`searchExpression\`, e.g. \`<words> AND ${bounds.join(' AND ')}\`.`
       : '';
-  return `Graph \`$search\` returned its ${read} newest results and none fell inside the date window or passed the other filters, so the window lies beyond what \`$search\` paging can reach. Anything listed here comes from a filter-based fallback that matches \`query\` against the subject, newest first; a message that matches only in its body is not included.${example}`;
+  return `Graph \`$search\` returned its ${read} newest results and none fell inside the date window or passed the other filters, so the window may lie beyond what \`$search\` paging can reach. Anything listed here comes from a filter-based fallback that matches \`query\` against the subject, newest first; a message that matches only in its body is not included.${example}`;
 }
 
 /**
@@ -3355,7 +3360,7 @@ function formatSearchResults(
       }
       searchNote += response._partialNarrowing.bothEnds
         ? `\n\n> **Partial coverage**: these were filtered locally from ${examined} messages matching the server-side filter, the newest and the oldest. Other matches may exist between the two; set \`receivedAfter\` and \`receivedBefore\` around the dates you expect.`
-        : `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and more were available beyond them, so other matches may exist. ${next}`;
+        : `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and there may be more beyond them, so other matches may exist. ${next}`;
     }
     if (response._searchInfo.scanCutShort && !response._searchInfo.truncated) {
       // Graph stopped returning pages before the scan's limit (N3).
@@ -3385,6 +3390,7 @@ function formatSearchResults(
     {
       countAtMax,
       readCapped: Boolean(response._partialNarrowing?.capped),
+      moreSeen: Boolean(response.moreSeen),
       sentItems,
       inUse,
     }

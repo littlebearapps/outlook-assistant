@@ -44,7 +44,9 @@ afterEach(() => {
   console.error.mockRestore();
 });
 
-const footer = (text) => (/\n---\n(_More emails[^\n]*_)/.exec(text) || [])[1];
+const footer = (text) =>
+  (/\n---\n(_(?:More emails|There may be more emails)[^\n]*_)/.exec(text) ||
+    [])[1];
 
 describe('the read cap stopped the search', () => {
   test.each([10, 50])(

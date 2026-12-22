@@ -599,6 +599,53 @@ describe('manage-contact list wording (#412)', () => {
     expect(result._meta.totalAvailable).toBe(123);
   });
 
+  // #486: Graph links on from an exactly full page even when it is the last.
+  const TWO = [
+    { id: 'c1', displayName: 'Ann' },
+    { id: 'c2', displayName: 'Bob' },
+  ];
+  const LINK = 'https://graph.microsoft.com/v1.0/me/contacts?$skip=2';
+
+  it('the last contacts fill the page: the total settles it, whatever the link', async () => {
+    graph.callGraphAPI.mockResolvedValue({
+      value: TWO,
+      '@odata.count': 2,
+      '@odata.nextLink': LINK,
+    });
+
+    const result = await run({ action: 'list', count: 2 });
+
+    expect(textOf(result)).toContain('**Showing**: 2 of 2');
+    expect(textOf(result)).not.toMatch(/more/i);
+    expect(result._meta.hasMore).toBe(false);
+  });
+
+  it('the total counts contacts beyond the page: more available', async () => {
+    graph.callGraphAPI.mockResolvedValue({
+      value: TWO,
+      '@odata.count': 5,
+    });
+
+    const result = await run({ action: 'list', count: 2 });
+
+    expect(textOf(result)).toContain('**More available**: pass `skip: 2`');
+    expect(result._meta.hasMore).toBe(true);
+  });
+
+  it('no total, only a link: there may be more', async () => {
+    graph.callGraphAPI.mockResolvedValue({
+      value: TWO,
+      '@odata.nextLink': LINK,
+    });
+
+    const result = await run({ action: 'list', count: 2 });
+
+    expect(textOf(result)).toContain(
+      '**There may be more**: pass `skip: 2` to fetch the next page'
+    );
+    expect(result._meta.hasMore).toBe(true);
+  });
+
   it.each([
     [50, true],
     [100, false],

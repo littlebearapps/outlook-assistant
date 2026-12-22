@@ -350,7 +350,8 @@ describe('draft guard: update/send/delete only act on drafts', () => {
       method: 'POST',
       path: 'me/messages/msg-received/send',
       // send also re-reads the recipients for the allowlist check
-      select: 'id,isDraft,subject,toRecipients,ccRecipients,bccRecipients',
+      select:
+        'id,isDraft,subject,toRecipients,ccRecipients,bccRecipients,from,sender',
     },
     {
       action: 'delete',

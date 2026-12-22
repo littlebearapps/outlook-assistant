@@ -19,6 +19,14 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
+const {
+  SENDER_FIELDS,
+  personIn,
+  personLabel,
+  samePerson,
+  ownAccount,
+  isOwn,
+} = require('./sender');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -30,6 +38,7 @@ const {
   resolveSendMailbox,
   sharedFrom,
   buildMailboxPrefix,
+  buildSendMailboxPrefix,
 } = require('../utils/mailbox');
 
 /**
@@ -491,6 +500,113 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
 }
 
 /**
+ * Refuse a draft that would go out as someone the call doesn't name (#422,
+ * #476): from your own Drafts, anyone but the signed-in account; as a shared
+ * mailbox, a From that isn't that mailbox, or a Sender that is neither it nor
+ * you (you is Send on Behalf). A missing From or Sender on your own draft is
+ * you, so it needs no look-up.
+ *
+ * If your own address can't be read, a draft that names someone is not sent:
+ * nothing shows it is you, and a send can't be taken back.
+ * @param {string} accessToken
+ * @param {object} draft - The draft, with its SENDER_FIELDS
+ * @param {string|null} sharedMailbox
+ * @param {string} id - The draft's ID
+ * @returns {Promise<object|null>} The refusal, or null to send
+ * @throws If the From look-up of a shared draft fails
+ */
+async function refuseOtherSender(accessToken, draft, sharedMailbox, id) {
+  const from = personIn(draft.from);
+  const sender = personIn(draft.sender);
+  const unchanged = `The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`;
+
+  // A shared draft whose From was changed (in Outlook, say) would go out as
+  // someone else while the call names this mailbox (#422).
+  if (
+    sharedMailbox &&
+    !(await isFromMailbox(accessToken, from?.address, sharedMailbox, id))
+  ) {
+    return toolError(
+      `Draft not sent: it is from ${from ? personLabel(from) : 'no one'}, not ${sharedMailbox}, the mailbox this call sends as. ${unchanged}`,
+      {
+        nextStep: `Show this to the user. To send it as ${sharedMailbox}, set its From with draft action=update${sharedMailboxArg(sharedMailbox)} id=${id}, then send again; otherwise change it in Outlook.`,
+      }
+    );
+  }
+
+  const toCheck = sharedMailbox
+    ? [['Sender', sender]].filter(
+        ([, person]) =>
+          person &&
+          !samePerson(person, from) &&
+          !samePerson(person, { address: sharedMailbox, name: '' })
+      )
+    : [
+        ['From', from],
+        ['Sender', sender],
+      ].filter(([, person]) => person);
+  if (toCheck.length === 0) return null;
+
+  const names = toCheck
+    .map(([field, person]) => `its ${field} is ${personLabel(person)}`)
+    .join(' and ');
+  const unknown = `Draft not sent: ${names}, and your own address could not be read to compare`;
+  let account;
+  try {
+    account = await ownAccount(accessToken);
+  } catch (error) {
+    return graphFailureError(error, unknown, {
+      refused: `check of whether the draft is yours (${names}), so the draft was not sent`,
+    });
+  }
+  if (!account.personal && account.addresses.size === 0) {
+    return toolError(`${unknown}. ${unchanged}`, {
+      nextStep:
+        'Run `auth` with action=about to check the signed-in account, then retry; or send the draft from Outlook.',
+    });
+  }
+
+  const other = toCheck.find(([, person]) => !isOwn(person, account));
+  if (!other) return null;
+  const [field, person] = other;
+  const who = personLabel(person);
+  return toolError(
+    `Draft not sent: its ${field} is ${who}, which is not ${sharedMailbox ? `${sharedMailbox} or ` : ''}an address of the signed-in account, so it would not go out as the user expects. ${unchanged}`,
+    {
+      nextStep: `Show this to the user and let them decide. To send it as ${sharedMailbox || 'themselves'}, they can change the ${field} in Outlook, or you can create a new draft with the same content.${createAsHint(person, sharedMailbox)}`,
+    }
+  );
+}
+
+/**
+ * How to send as the mailbox an own draft names, when this server is set up
+ * to send as it; otherwise '' (the call would be refused).
+ */
+function createAsHint({ address }, sharedMailbox) {
+  if (sharedMailbox) return '';
+  try {
+    if (buildSendMailboxPrefix(address) === 'me') return '';
+  } catch {
+    return '';
+  }
+  return ` To send it as ${address}, create it there with draft action=create sharedMailbox=${address}.`;
+}
+
+/**
+ * Who a sent draft went out as, from its From and Sender, for the result. A
+ * Sender with another address is shown even if its name matches the From.
+ */
+function sentAs(draft) {
+  const from = personIn(draft.from);
+  const sender = personIn(draft.sender);
+  const main = from || sender;
+  if (!main) return 'your own account';
+  return sender && sender.address.toLowerCase() !== main.address.toLowerCase()
+    ? `${personLabel(main)} (sender: ${personLabel(sender)})`
+    : personLabel(main);
+}
+
+/**
  * Send an existing draft
  */
 async function handleSendDraft(args, { prefix, sharedMailbox }) {
@@ -512,27 +628,10 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const accessToken = await ensureAuthenticated();
     // Fetch the recipients as they are now: the draft may have been edited
     // (here or in Outlook) since it was created.
-    const draft = await assertIsDraft(
-      accessToken,
-      prefix,
-      id,
-      'send',
-      sharedMailbox ? [...RECIPIENT_FIELDS, 'from'] : RECIPIENT_FIELDS
-    );
-    // A shared draft whose From was changed (in Outlook, say) would go out
-    // as someone else while the call names this mailbox (#422).
-    const from = draft.from?.emailAddress?.address;
-    if (
-      sharedMailbox &&
-      !(await isFromMailbox(accessToken, from, sharedMailbox, id))
-    ) {
-      return toolError(
-        `Draft not sent: it is from ${from || 'no one'}, not ${sharedMailbox}, the mailbox this call sends as. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
-        {
-          nextStep: `Show this to the user. To send it as ${sharedMailbox}, set its From with draft action=update${sharedMailboxArg(sharedMailbox)} id=${id}, then send again; otherwise change it in Outlook.`,
-        }
-      );
-    }
+    const draft = await assertIsDraft(accessToken, prefix, id, 'send', [
+      ...RECIPIENT_FIELDS,
+      ...SENDER_FIELDS,
+    ]);
     const blocked = findBlockedRecipients(recipientsOf(draft));
     if (blocked) {
       return toolError(
@@ -542,6 +641,15 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
         }
       );
     }
+
+    // After the recipients, which need no further request.
+    const refusal = await refuseOtherSender(
+      accessToken,
+      draft,
+      sharedMailbox,
+      id
+    );
+    if (refusal) return refusal;
 
     // Rate limit via send-email counter (shares limit with direct sends)
     const rateLimitError = checkRateLimit('send-email');
@@ -562,7 +670,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       content: [
         {
           type: 'text',
-          text: `Draft sent successfully.\n\n**Note**: The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`,
+          text: `Draft sent successfully.\n\n**From**: ${sentAs(draft)}\n\n**Note**: The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`,
         },
       ],
     };

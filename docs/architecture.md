@@ -24,6 +24,7 @@ auth/                 # 1 tool: auth (action: status|authenticate|device-code-co
 
 email/                # 8 tools: search-emails, read-email, send-email, draft, update-email, attachments, export, get-mail-tips
   ├── draft.js            # Draft create/update/send/delete/reply/forward; recipient allowlist on each (send re-checks the draft's current to/cc/bcc)
+  ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
   ├── folder-utils.js     # Folder name → ID resolution (delegates to folder/resolve.js)
   ├── attachments.js      # List, download, view attachments

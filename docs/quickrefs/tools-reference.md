@@ -79,7 +79,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | `reply-all` | Create reply-all draft from message | `id` |
 | `forward` | Create forward draft with new recipients | `id`, `to` |
 
-> **Draft safety**: `dryRun: true` previews without saving (create only). `checkRecipients: true` returns the recipients' mail tips with the draft (create only; it never refuses, and `send` checks no mail tips). The `send` action shares rate limits with `send-email`, so a `send-email` limit of `0` blocks it too. Recipient allowlist applies to create, update, forward, reply and reply-all (a reply draft with a recipient outside it is deleted and refused), and send re-checks the draft's current to/cc/bcc. Reply, reply-all and forward count towards the draft rate limit (a reply the allowlist refuses gives its slot back once its draft is deleted; no draft action uses a slot when sign-in fails or Graph rejects it outright; a timeout or server error keeps the slot used). `update`, `send` and `delete` check the `id` first and refuse anything that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. `comment` and `body` are mutually exclusive on reply/forward.
+> **Draft safety**: `dryRun: true` previews without saving (create only). `checkRecipients: true` returns the recipients' mail tips with the draft (create only; it never refuses, and `send` checks no mail tips). The `send` action shares rate limits with `send-email`, so a `send-email` limit of `0` blocks it too. Recipient allowlist applies to create, update, forward, reply and reply-all (a reply draft with a recipient outside it is deleted and refused), and send re-checks the draft's current to/cc/bcc. `send` also refuses a draft whose From or Sender is someone other than you (or the `sharedMailbox` you pass), and its result names the From. Reply, reply-all and forward count towards the draft rate limit (a reply the allowlist refuses gives its slot back once its draft is deleted; no draft action uses a slot when sign-in fails or Graph rejects it outright; a timeout or server error keeps the slot used). `update`, `send` and `delete` check the `id` first and refuse anything that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. `comment` and `body` are mutually exclusive on reply/forward.
 
 ### Export formats
 
@@ -217,6 +217,7 @@ These are the names you pass in `tipTypes`. Graph's response uses some different
 | Session rate limit (send) | Counts towards the `send-email` limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`) | No limit when unset; `0` blocks |
 | Recipient allowlist | `OUTLOOK_ALLOWED_RECIPIENTS` env: create, update, forward, reply and reply-all (a refused reply draft is deleted); send re-checks the draft's current to/cc/bcc | Allow all |
 | Drafts-only guard (update/send/delete) | Always on | Non-drafts refused |
+| Sender check (send) | Always on | A draft whose From or Sender is neither you nor the `sharedMailbox` named is refused; the result says who it went out as |
 
 ## Common Patterns
 

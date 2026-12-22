@@ -147,7 +147,7 @@ params:
 
 - `send-email` sends from the shared address and saves the sent copy in the shared mailbox's Sent Items. `saveToSentItems: false` skips that, unless an Exchange admin setting keeps a copy anyway.
 - `draft` create, update, send and delete work in the shared mailbox's Drafts; a sent draft goes to the shared mailbox's Sent Items (`draft` has no `saveToSentItems` option). Reply, reply-all and forward take a message ID from the shared mailbox, so pass the same `sharedMailbox` you found it with, and again on the follow-up `update`/`send`.
-- `draft action=send` refuses a shared draft whose From isn't the mailbox the call names (for example after the From was changed in Outlook). `draft action=update` with `sharedMailbox` sets the From back to it.
+- `draft action=send` refuses a shared draft whose From isn't the mailbox the call names (for example after the From was changed in Outlook). `draft action=update` with `sharedMailbox` sets the From back to it. A Sender that is neither that mailbox nor you is refused too; you as the Sender is normal with "Send on Behalf". The result's **From** line names both when they differ.
 - The recipient allowlist, session limits, `dryRun` and `checkRecipients` apply exactly as for your own mailbox. A `dryRun` preview shows the shared address as `From`.
 
 Your account also needs permissions on the mailbox in Exchange (Exchange admin center → the shared mailbox → Delegation): **Full Access**, which Microsoft requires for sending through the shared mailbox (drafts live there too), plus one of these two:
@@ -201,6 +201,7 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 | "Sending and drafting as a shared mailbox is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't `send` | Set it to `send`, restart, and re-authenticate with `force=true` |
 | "… is not allowed: it is not on the OUTLOOK_SEND_AS_MAILBOXES list" | `OUTLOOK_SEND_AS_MAILBOXES` is set and doesn't include that mailbox | Add the address to the list and restart the server, if that mailbox should be used |
 | `Draft not sent: it is from …, not …` | The draft's From was changed, or the draft belongs to another sender | Check the draft in Outlook; `draft action=update` with the same `sharedMailbox` sets the From back |
+| `Draft not sent: its From is …, which is not an address of the signed-in account` | `sharedMailbox` was left out and the draft in your own Drafts is from another address | Create the draft with `sharedMailbox`, or send it from Outlook |
 | 403 or `ErrorSendAsDenied` when sending, drafting or checking recipients as a shared mailbox | No Full Access to the mailbox, no "Send As" or "Send on Behalf" on it, or no `Mail.Send.Shared` in the token | Check `auth action=about`; ask an Exchange admin for Full Access plus one of the two send permissions |
 
 ## Tips

@@ -183,7 +183,7 @@ npx @littlebearapps/outlook-assistant
 To check which version you have, or to see the available options:
 
 ```bash
-outlook-assistant --version     # prints e.g. 3.14.3
+outlook-assistant --version     # prints e.g. 3.14.4
 outlook-assistant --help        # usage, options and key environment variables
 ```
 

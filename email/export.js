@@ -799,7 +799,8 @@ async function exportWithConcurrency(
  * @param {string} emailId
  * @param {string} format
  * @param {string} prefix - Mailbox resource prefix
- * @returns {string|Promise<string>} A promise for MIME, which is downloaded
+ * @returns {string|Promise<Buffer>} A promise for MIME, which is downloaded
+ *   and written as the bytes Graph sent (#487)
  */
 function messageContent(accessToken, email, emailId, format, prefix) {
   switch (format) {

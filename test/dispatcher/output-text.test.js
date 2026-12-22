@@ -115,7 +115,7 @@ test('export target=mime headersOnly keeps the headers within maxSize', async ()
     (_, i) => `X-Header-${i}: ${'v'.repeat(40)}`
   ).join('\r\n');
   graph.callGraphAPIRaw.mockResolvedValue(
-    `${headers}\r\nSubject: S\r\n\r\nbody`
+    Buffer.from(`${headers}\r\nSubject: S\r\n\r\nbody`)
   );
   const result = await run('export', {
     target: 'mime',

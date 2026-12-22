@@ -189,7 +189,7 @@ beforeEach(() => {
     for (const r of requests || []) recordGraph(r.method, r.url);
     return Promise.resolve([]);
   });
-  graph.callGraphAPIRaw.mockResolvedValue('');
+  graph.callGraphAPIRaw.mockResolvedValue(Buffer.from(''));
   for (const fn of ['writeFileSync', 'mkdirSync', 'openSync', 'renameSync']) {
     jest.spyOn(fs, fn).mockImplementation((p) => {
       writes.push(`fs.${fn} ${p}`);

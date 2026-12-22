@@ -35,7 +35,9 @@ beforeEach(() => {
       { name: 'X-Custom', value: 'kept' },
     ],
   });
-  callGraphAPIRaw.mockResolvedValue('Subject: Hello\r\n\r\nhi\r\n');
+  callGraphAPIRaw.mockResolvedValue(
+    Buffer.from('Subject: Hello\r\n\r\nhi\r\n')
+  );
   outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-same-content-'));
 });
 

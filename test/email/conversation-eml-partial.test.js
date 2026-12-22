@@ -45,7 +45,9 @@ function mockThread(count, failures = {}) {
   });
   callGraphAPIRaw.mockImplementation((_token, id) => {
     const error = failures[Number(id.slice(1))];
-    return error ? Promise.reject(error) : Promise.resolve('Subject: Hello');
+    return error
+      ? Promise.reject(error)
+      : Promise.resolve(Buffer.from('Subject: Hello'));
   });
 }
 

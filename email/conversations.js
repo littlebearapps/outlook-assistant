@@ -522,7 +522,7 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
           'utf8'
         )
       );
-      result.bytes += Buffer.byteLength(mime, 'utf8');
+      result.bytes += mime.length;
       stopped = shouldStop(null);
     } catch (cause) {
       result.failed.push({ number: tried, emailId: msg.id, cause });
@@ -531,6 +531,18 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
   }
   if (result.folder && result.files.length === 0) removeIfEmpty(result.folder);
   return { ...result, notTried: messages.slice(tried).map((m) => m.id) };
+}
+
+/**
+ * Escape the lines of a raw message that an mbox reader would take for the
+ * start of the next one ("From " becomes ">From "). Works on bytes: latin1
+ * maps each byte to one character and back, whatever the real charset (#487).
+ * @param {Buffer} mime
+ * @returns {Buffer}
+ */
+function escapeFromLines(mime) {
+  const text = mime.toString('latin1');
+  return Buffer.from(text.replace(/(?<=^|\n)From /g, '>From '), 'latin1');
 }
 
 /** How a result names one message of a conversation. */
@@ -840,7 +852,7 @@ async function handleExportConversation(args) {
 
       case 'mbox': {
         // Export all messages to single MBOX file
-        let mboxContent = '';
+        const parts = [];
 
         for (const msg of messages) {
           const mimeContent = await callGraphAPIRaw(
@@ -853,10 +865,13 @@ async function handleExportConversation(args) {
           const mboxDate = msgDate.toUTCString().replace('GMT', '+0000');
 
           // MBOX format: From line + MIME content + blank line
-          mboxContent += `From ${from} ${mboxDate}\n`;
-          mboxContent += mimeContent.replace(/^From /gm, '>From '); // Escape From lines
-          mboxContent += '\n\n';
+          parts.push(
+            Buffer.from(`From ${from} ${mboxDate}\n`),
+            escapeFromLines(mimeContent),
+            Buffer.from('\n\n')
+          );
         }
+        const mboxContent = Buffer.concat(parts);
 
         const mboxPath = writeExport(
           resolvedDir,
@@ -864,7 +879,7 @@ async function handleExportConversation(args) {
           'mbox',
           mboxContent
         );
-        exportStats.bytes = Buffer.byteLength(mboxContent, 'utf8');
+        exportStats.bytes = mboxContent.length;
         exportedFiles.push(mboxPath);
         break;
       }

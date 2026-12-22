@@ -58,7 +58,9 @@ beforeEach(() => {
     }
     return Promise.resolve(message);
   });
-  callGraphAPIRaw.mockResolvedValue('Subject: Hello\r\n\r\nhi\r\n');
+  callGraphAPIRaw.mockResolvedValue(
+    Buffer.from('Subject: Hello\r\n\r\nhi\r\n')
+  );
 });
 
 afterEach(() => {

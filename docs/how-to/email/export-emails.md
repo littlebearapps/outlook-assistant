@@ -38,6 +38,8 @@ params:
   savePath: "~/Downloads/email.eml"
 ```
 
+An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
+
 To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name.
 
 ## Export a Full Conversation Thread
@@ -137,7 +139,7 @@ params:
   id: "AAMkAGR..."
 ```
 
-This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for encoded output, or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
+This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for the exact bytes in encoded form (plain output converts older character sets to readable text, and says so), or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
 
 ## Export from a Shared Mailbox
 

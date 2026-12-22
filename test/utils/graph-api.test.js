@@ -691,7 +691,7 @@ describe('callGraphAPIRaw', () => {
 
       const result = await callGraphAPIRaw('test_access_token_abc', 'msg-123');
 
-      expect(result).toBe('MIME-Version: 1.0\n\nMock content');
+      expect(result.toString()).toBe('MIME-Version: 1.0\n\nMock content');
       expect(mockData.getMockMimeContent).toHaveBeenCalledWith('msg-123');
 
       mockData.getMockMimeContent = original;
@@ -704,22 +704,22 @@ describe('callGraphAPIRaw', () => {
 
       const result = await callGraphAPIRaw('test_access_token_abc', 'msg-456');
 
-      expect(result).toContain('MIME-Version: 1.0');
-      expect(result).toContain('msg-456');
+      expect(result.toString()).toContain('MIME-Version: 1.0');
+      expect(result.toString()).toContain('msg-456');
 
       mockData.getMockMimeContent = original;
     });
   });
 
   describe('real API call', () => {
-    it('should return raw MIME string on success', async () => {
+    it('should return the raw MIME bytes on success', async () => {
       const mimeContent =
         'MIME-Version: 1.0\nContent-Type: text/plain\n\nHello';
       mockHttpsRequest(200, mimeContent);
 
       const result = await callGraphAPIRaw('token', 'email-123');
 
-      expect(result).toBe(mimeContent);
+      expect(result).toEqual(Buffer.from(mimeContent));
     });
 
     it('should build correct URL with encoded email ID', async () => {

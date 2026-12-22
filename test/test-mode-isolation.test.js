@@ -186,7 +186,9 @@ test('$batch, paging, MIME and full URLs use mock data whatever the token', asyn
     { id: '1', method: 'GET', url: '/me/messages' },
   ]);
   expect(batched.status).toBe(200);
-  expect(await graph.callGraphAPIRaw(token, 'x')).toContain('MIME-Version');
+  expect(String(await graph.callGraphAPIRaw(token, 'x'))).toContain(
+    'MIME-Version'
+  );
   expectIsolated();
 });
 

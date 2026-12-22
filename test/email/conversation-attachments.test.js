@@ -69,7 +69,7 @@ function mockThread(entries) {
       })),
     });
   });
-  callGraphAPIRaw.mockResolvedValue('Subject: Hello');
+  callGraphAPIRaw.mockResolvedValue(Buffer.from('Subject: Hello'));
 }
 
 const run = (args = {}) =>
@@ -256,7 +256,7 @@ test('a throttle stops the attachment requests and gives the wait', async () => 
 test('eml: no attachment requests once the message downloads were stopped', async () => {
   mockThread([[file('a.pdf')], [file('b.pdf')], [file('c.pdf')]]);
   callGraphAPIRaw
-    .mockResolvedValueOnce('Subject: Hello')
+    .mockResolvedValueOnce(Buffer.from('Subject: Hello'))
     .mockRejectedValueOnce(new Error('MIME export failed with status 429: {}'));
 
   const result = await run({ format: 'eml', includeAttachments: true });
@@ -271,7 +271,7 @@ test('eml: no attachment requests once the message downloads were stopped', asyn
 test('eml: a message that was not exported has no attachment request', async () => {
   mockThread([[file('a.pdf')], [file('b.pdf')], [file('c.pdf')]]);
   callGraphAPIRaw
-    .mockResolvedValueOnce('Subject: Hello')
+    .mockResolvedValueOnce(Buffer.from('Subject: Hello'))
     .mockRejectedValueOnce(new Error('MIME export failed with status 404: {}'));
 
   await run({ format: 'eml', includeAttachments: true });

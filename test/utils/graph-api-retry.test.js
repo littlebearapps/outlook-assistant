@@ -740,7 +740,7 @@ describe('callGraphAPIRaw retries', () => {
     await jest.advanceTimersByTimeAsync(1000);
 
     expect(https.request).toHaveBeenCalledTimes(2);
-    expect(state.value).toBe('MIME-Version: 1.0\r\n\r\nhi');
+    expect(state.value.toString()).toBe('MIME-Version: 1.0\r\n\r\nhi');
     for (const call of https.request.mock.calls) {
       expect(call[1].method).toBe('GET');
       expect(call[1].headers.Accept).toBe('message/rfc822');

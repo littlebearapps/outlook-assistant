@@ -56,7 +56,9 @@ jest.mock('../../utils/graph-api', () => {
     callGraphAPIPaginated: jest.fn(() => Promise.resolve({ value: [] })),
     callGraphAPIBatch: jest.fn(() => Promise.resolve([])),
     callGraphAPIRaw: jest.fn(() =>
-      Promise.resolve('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      Promise.resolve(
+        Buffer.from('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      )
     ),
   };
 });

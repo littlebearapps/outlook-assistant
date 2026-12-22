@@ -257,14 +257,15 @@ function releaseSlot() {
 }
 
 /**
- * Perform a single HTTPS request (no retries). The body is read as UTF-8.
+ * Perform a single HTTPS request (no retries). The body is kept as the bytes
+ * received; `text` reads them as UTF-8, which JSON and error bodies are.
  * @param {object} options
  * @param {string} options.url
  * @param {string} options.method
  * @param {object} options.headers
  * @param {string|null} [options.body] - Serialised request body
  * @param {number} options.timeoutMs - Socket idle timeout
- * @returns {Promise<{status: number, headers: object, text: string}>}
+ * @returns {Promise<{status: number, headers: object, bytes: Buffer, text: string}>}
  * @throws {Error} Network errors (with `.code`); timeouts have code `ETIMEDOUT`
  */
 function sendOnce({ url, method, headers, body = null, timeoutMs }) {
@@ -290,10 +291,14 @@ function sendOnce({ url, method, headers, body = null, timeoutMs }) {
         res.on('end', () => {
           if (settled) return;
           settled = true;
+          const bytes = Buffer.concat(chunks);
           resolve({
             status: res.statusCode,
             headers: res.headers || {},
-            text: Buffer.concat(chunks).toString('utf8'),
+            bytes,
+            get text() {
+              return bytes.toString('utf8');
+            },
           });
         });
       }
@@ -751,21 +756,24 @@ async function callGraphAPIBatch(accessToken, requests) {
 }
 
 /**
- * Calls Graph API to get raw MIME content (for email export)
+ * Calls Graph API to get raw MIME content (for email export), as the bytes
+ * Graph sent: a message may hold 8-bit text in any charset (#487).
  * In test mode (USE_TEST_MODE=true), returns mock MIME content instead of calling the real API.
  * @param {string} accessToken - The access token for authentication
  * @param {string} emailId - The email ID to export
  * @param {string} [mailboxPrefix] - Resource prefix (`me` or `users/{email}`) for shared mailboxes. Defaults to `me`.
- * @returns {Promise<string>} - Raw MIME content as string
+ * @returns {Promise<Buffer>} - Raw MIME content
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
  * @throws {Error} If the HTTP status is outside 2xx or a network error occurs
  */
 async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   // Test mode: return mock MIME content
   if (config.USE_TEST_MODE) {
-    return mockData.getMockMimeContent
-      ? mockData.getMockMimeContent(emailId)
-      : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`;
+    return Buffer.from(
+      mockData.getMockMimeContent
+        ? mockData.getMockMimeContent(emailId)
+        : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+    );
   }
 
   // `$value` is sent as it is, so this path isn't built by buildGraphUrl.
@@ -794,7 +802,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   }
 
   if (response.status >= 200 && response.status < 300) {
-    return response.text;
+    return response.bytes;
   }
   if (response.status === 401) {
     throw new Error('UNAUTHORIZED');

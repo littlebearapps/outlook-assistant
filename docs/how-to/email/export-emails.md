@@ -67,6 +67,8 @@ params:
 
 A conversation export includes up to 1000 messages (beyond that the result says the conversation was truncated). Conversation files are named `<date>_<subject>_conversation.<ext>`; `eml` writes one file per message into a new `<date>_<subject>_conversation/` directory. Exporting the same thread again never overwrites the earlier export or follows a symlink: since v3.12.1 the new copy gets a `-1` (then `-2`, ...) suffix.
 
+If some messages of an `eml` export can't be downloaded, for example because one was deleted in the meantime, the files already written are kept. The result says "Partly Exported" and gives the folder, the files, and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. The other conversation formats write one file at the end, so if a message can't be read, no file is written.
+
 ## Batch Export Multiple Emails
 
 Export a list of specific emails:

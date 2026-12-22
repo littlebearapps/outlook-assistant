@@ -35,8 +35,9 @@ The server runs on the user's machine. The weak point is the last two rows: anyt
 - Downloads and exports can only go inside the system temp folder (the default), `~/Downloads`, `~/Documents` or a folder the user set in `OUTLOOK_EXPORT_DIR`. Anything else, including a relative path, a `/tmp` path on macOS or a dot-prefixed name, is refused. Stay inside those folders, use an absolute path or one starting with `~/`, and tell the user the path you used.
 - A download, or an export to a folder, gets a new name and never replaces a file. An `export` `savePath` naming a file that exists is refused (`File already exists`) unless the call passes `overwrite: true`. Never pass `overwrite: true` unless the user asked to replace that exact file; otherwise pick a new name or a folder. Export is classed destructive for this reason.
 - Files are created readable only by the user. If a path is refused, tell the user; don't hunt for another folder that works, and don't ask them to widen `OUTLOOK_EXPORT_DIR` unless they want files somewhere new.
+- `export` target=`conversation` format=`html` writes a page that runs no scripts and loads nothing remote when opened, so remote pictures are missing. Its links are still live: clicking one can contact the sender's site. Other exports and attachments are the sender's content as it came.
 - Exported and downloaded files hold message content outside Outlook's protections. Write them only when the task needs a file, and mention them so the user can delete them when done.
-- Never read, print, copy or summarise the token, config or pending-auth files. If a task seems to need them, it doesn't: use `auth` action=`status` or action=`about`.
+- Never read, print, copy or summarise the token, config or pending-auth files (test mode's are named `~/.outlook-assistant-test-*.json`). If a task seems to need them, it doesn't: use `auth` action=`status` or action=`about`.
 
 ## Logs
 

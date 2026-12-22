@@ -371,6 +371,149 @@ describe('send-email dryRun with checkRecipients', () => {
   });
 });
 
+describe('send-email when a recipient could not be checked (#432)', () => {
+  const internal = (address) => ({
+    emailAddress: { address },
+    recipientScope: 'internal',
+  });
+  const TWO = { ...BASE_ARGS, to: 'a@example.com', cc: 'b@example.com' };
+  const send = (tips, args = {}) => {
+    mockGraph(tips);
+    return handleSendEmail({ ...TWO, checkRecipients: true, ...args });
+  };
+
+  const UNCHECKED = [
+    [
+      'Graph returned an error for it',
+      [
+        internal('a@example.com'),
+        {
+          emailAddress: { address: 'b@example.com' },
+          error: { code: 'ErrorMailTipsFailed', message: 'secret detail' },
+        },
+      ],
+    ],
+    ['it is missing from the response', [internal('a@example.com')]],
+  ];
+
+  it.each(UNCHECKED)('refuses when %s', async (_label, tips) => {
+    const result = await send(tips);
+
+    expect(result.isError).toBe(true);
+    expect(sendMailCalls()).toHaveLength(0);
+    const text = result.content[0].text;
+    expect(text).toContain('- b@example.com: could not be checked');
+    expect(text).not.toContain('- a@example.com:');
+    expect(text).toContain('acknowledgeWarnings: true');
+    expect(text).not.toContain('secret detail');
+  });
+
+  it.each(UNCHECKED)(
+    'sends when acknowledged although %s',
+    async (_label, tips) => {
+      const result = await send(tips, { acknowledgeWarnings: true });
+
+      expect(result.isError).toBeUndefined();
+      expect(sendMailCalls()).toHaveLength(1);
+      expect(result.content[0].text).toContain(
+        'Sent with 1 acknowledged warning(s):\n- b@example.com: could not be checked'
+      );
+    }
+  );
+
+  it.each(UNCHECKED)(
+    'says in the dry run that the send would be refused when %s',
+    async (_label, tips) => {
+      const result = await send(tips, { dryRun: true });
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toMatch(
+        /a real send would be refused until acknowledgeWarnings: true[^]*- b@example\.com: could not be checked/
+      );
+    }
+  );
+
+  it('says in the dry run that a failed check would refuse the send, acknowledged or not', async () => {
+    for (const acknowledgeWarnings of [false, true]) {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('API call failed with status 500: x'), {
+          status: 500,
+        })
+      );
+      const result = await handleSendEmail({
+        ...TWO,
+        checkRecipients: true,
+        dryRun: true,
+        acknowledgeWarnings,
+      });
+
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0].text).toContain('Email NOT sent');
+      expect(result.content[0].text).toMatch(
+        /a real send would be refused because the recipient check failed/
+      );
+    }
+  });
+
+  it.each([
+    [
+      'different letter case',
+      [internal('A@Example.com'), internal('B@EXAMPLE.com')],
+    ],
+    [
+      'another address for one of them (an alias)',
+      [internal('a@example.com'), internal('b.primary@example.com')],
+    ],
+  ])('sends when Graph answers with %s', async (_label, tips) => {
+    const result = await send(tips);
+
+    expect(result.isError).toBeUndefined();
+    expect(sendMailCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ['one empty object', [{}]],
+    [
+      'an echo of one recipient with nothing in it',
+      [{ emailAddress: { address: 'a@example.com' } }],
+    ],
+  ])('sends when a personal account answers with %s', async (_label, tips) => {
+    const result = await send(tips);
+
+    expect(result.isError).toBeUndefined();
+    expect(sendMailCalls()).toHaveLength(1);
+  });
+
+  it('refuses when the response has no list of tips', async () => {
+    callGraphAPI.mockResolvedValue({});
+    const result = await handleSendEmail({
+      ...TWO,
+      checkRecipients: true,
+      acknowledgeWarnings: true,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/the recipient check failed/);
+    expect(sendMailCalls()).toHaveLength(0);
+  });
+
+  it('refuses when two aliases come back as one person', async () => {
+    const result = await send([internal('primary@example.com')]);
+
+    expect(result.isError).toBe(true);
+    expect(sendMailCalls()).toHaveLength(0);
+  });
+
+  it('sends when Graph answers once for an address given twice', async () => {
+    const result = await send([internal('a@example.com')], {
+      cc: 'A@example.com',
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(sendMailCalls()).toHaveLength(1);
+  });
+});
+
 describe('send-email schema', () => {
   const tool = emailTools.find((t) => t.name === 'send-email');
 

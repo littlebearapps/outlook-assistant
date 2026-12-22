@@ -5,11 +5,12 @@ name: Notify Website
 #
 # Triggers:
 # 1. release: published (legacy / external manual releases)
-# 2. workflow_dispatch (chained from auto-tag.yml — GITHUB_TOKEN-created
-#    releases do NOT fire the `release: published` event because of
-#    GitHub's infinite-loop prevention, so auto-tag dispatches this
-#    workflow explicitly. workflow_dispatch IS exempt from that
-#    restriction. Same workaround pattern as publish.yml.)
+# 2. workflow_dispatch (chained from publish.yml once npm and the MCP
+#    Registry have the version — GITHUB_TOKEN-created releases do NOT fire
+#    the `release: published` event because of GitHub's infinite-loop
+#    prevention, so publish.yml dispatches this workflow explicitly.
+#    workflow_dispatch IS exempt from that restriction. Same workaround
+#    pattern as auto-tag.yml dispatching publish.yml.)
 #
 # Manual retroactive trigger:
 #   gh workflow run notify-website.yml -f tag=v3.7.4

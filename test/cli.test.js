@@ -19,9 +19,8 @@ const PKG_VERSION = require('../package.json').version;
 function runCli(args) {
   return execFileAsync(process.execPath, [ENTRY, ...args], {
     timeout: 10000,
-    // index.js installs a SIGTERM handler that deliberately stays alive, so a
-    // default-signal timeout would never reap a child that wrongly booted the
-    // server instead of handling the flag.
+    // A child that wrongly booted the server would exit 0 on SIGTERM and look
+    // like a success; SIGKILL makes the timeout an error.
     killSignal: 'SIGKILL',
     env: { ...process.env, USE_TEST_MODE: 'true' },
   }).then(

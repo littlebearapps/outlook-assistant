@@ -1,3 +1,4 @@
+const util = require('util');
 const https = require('https');
 const {
   initiateDeviceCodeFlow,
@@ -18,11 +19,11 @@ jest.mock('../../config', () => ({
 /**
  * Helper to mock an HTTPS POST response
  */
-function mockHttpsResponse(statusCode, body) {
+function mockHttpsResponse(statusCode, body, raw = JSON.stringify(body)) {
   const mockRes = {
     statusCode,
     on: jest.fn((event, cb) => {
-      if (event === 'data') cb(JSON.stringify(body));
+      if (event === 'data') cb(raw);
       if (event === 'end') cb();
       return mockRes;
     }),
@@ -105,6 +106,25 @@ describe('device-code', () => {
       expect(isScopeConsentError(error)).toBe(true);
     });
 
+    it.each(['user_code', 'verification_uri', 'device_code', 'expires_in'])(
+      'refuses a reply without %s',
+      async (field) => {
+        const reply = {
+          user_code: 'ABCD-EFGH',
+          verification_uri: 'https://microsoft.com/devicelogin',
+          device_code: 'device_code_123',
+          expires_in: 900,
+        };
+        delete reply[field];
+        mockHttpsResponse(200, reply);
+        const error = await initiateDeviceCodeFlow('id', ['Mail.Read']).catch(
+          (e) => e
+        );
+        expect(error.message).toMatch(/incomplete reply/);
+        expect(util.inspect(error)).not.toContain('device_code_123');
+      }
+    );
+
     it('defaults interval to 5 when not provided', async () => {
       mockHttpsResponse(200, {
         user_code: 'XXXX-YYYY',
@@ -119,24 +139,33 @@ describe('device-code', () => {
 
     // #191 — a hung request (e.g. blocked outbound egress in a sandboxed
     // connector) must fail fast with a clear timeout error rather than hang.
-    it('rejects with a timeout message when the request times out', async () => {
-      const mockReq = {
-        on: jest.fn(),
-        setTimeout: jest.fn((_ms, cb) => cb()), // fire the timeout immediately
-        write: jest.fn(),
-        end: jest.fn(),
-      };
-      // destroy(err) re-emits via the registered 'error' handler (Node behaviour)
-      mockReq.destroy = jest.fn((err) => {
-        const errCall = mockReq.on.mock.calls.find((c) => c[0] === 'error');
-        if (errCall) errCall[1](err);
-      });
-      // Never invoke the response callback — simulates no response / hang
-      https.request.mockImplementationOnce(() => mockReq);
+    // `req.setTimeout` only starts once connected, so it never fires here.
+    it('gives up after 15 s, even if the connection is never made', async () => {
+      jest.useFakeTimers();
+      try {
+        const mockReq = {
+          on: jest.fn(),
+          setTimeout: jest.fn(),
+          write: jest.fn(),
+          end: jest.fn(),
+          destroy: jest.fn(),
+        };
+        https.request.mockImplementationOnce(() => mockReq);
+        const settled = jest.fn();
+        initiateDeviceCodeFlow('test-client', ['Mail.Read']).catch(settled);
 
-      await expect(
-        initiateDeviceCodeFlow('test-client', ['Mail.Read'])
-      ).rejects.toThrow(/timed out/i);
+        await jest.advanceTimersByTimeAsync(14999);
+        expect(settled).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(settled).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringMatching(/timed out/i),
+          })
+        );
+        expect(mockReq.destroy).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
@@ -168,6 +197,95 @@ describe('device-code', () => {
       const result = await pollForToken('test-client', 'dc_123', 0.001, 30);
       expect(result.access_token).toBe('at_direct');
     });
+
+    it('never quotes a response it cannot parse', async () => {
+      mockHttpsResponse(200, null, 'x{"access_token":"SECRET-TOKEN","ref');
+      const error = await pollForToken('test-client', 'dc', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.message).toMatch(/could not be read \(status 200\)/);
+      expect(util.inspect(error)).not.toMatch(/SECRET|access_token/);
+    });
+
+    it('rejects a reply without an access token', async () => {
+      mockHttpsResponse(200, { expires_in: 3600 });
+      await expect(
+        pollForToken('test-client', 'dc', 0.001, 30)
+      ).rejects.toThrow(/without an access token/);
+    });
+
+    it('masks the device code in an error that echoes it', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'AADSTS70000: bad code DEVICE-CODE-1',
+      });
+      const error = await pollForToken(
+        'test-client',
+        'DEVICE-CODE-1',
+        0.001,
+        30
+      ).catch((e) => e);
+      expect(error.message).toMatch(/^AADSTS70000: bad code /);
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
+    it.each([
+      ['lower-case', 'a%2fb%7ec'],
+      ['mixed', 'a%2Fb~c'],
+      ['strict', 'a%2Fb%7Ec'],
+    ])('masks a secret in %s URL encoding', async (_name, encoded) => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: `AADSTS70000: bad code ${encoded}!`,
+      });
+      const error = await pollForToken('id', 'a/b~c', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.message).toBe('AADSTS70000: bad code <redacted>!');
+    });
+
+    it('never garbles the error code', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'code grant refused',
+      });
+      const error = await pollForToken('id', 'grant', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.oauth.error).toBe('invalid_grant');
+      expect(error.message).toBe('code <redacted> refused');
+    });
+
+    it('masks an error field that is not a code', async () => {
+      mockHttpsResponse(400, { error: 'bad DEVICE-CODE-1' });
+      const error = await pollForToken('id', 'DEVICE-CODE-1', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
+    it('rejects when the connection drops mid-reply', async () => {
+      const handlers = {};
+      const res = {
+        statusCode: 200,
+        complete: false,
+        on: (event, cb) => (handlers[event] = cb),
+      };
+      https.request.mockImplementationOnce((_url, _opts, cb) => {
+        cb(res);
+        return { on() {}, write() {}, end() {}, destroy() {} };
+      });
+      const reply = pollForToken('test-client', 'dc', 0.001, 30);
+      const check = expect(reply).rejects.toThrow(/connection .* closed/i);
+      while (!handlers.data) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1);
+        });
+      }
+      handlers.data('{"acc');
+      handlers.close?.();
+      await check;
+    }, 1000);
 
     it('increases interval on slow_down', async () => {
       // slow_down, then success

@@ -9,6 +9,7 @@
  * left out, and `possiblyIncomplete` when it stopped without knowing.
  */
 const { callGraphAPIPaginated } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { toolError } = require('../utils/tool-error');
 
 /** Deepest level listed (top-level folders are level 1). */
@@ -43,9 +44,9 @@ function decodeRepeatedly(value) {
 
 /**
  * Why a contact folder ID can't be used as one Graph path segment, or null
- * if it can. `utils/graph-api.js` encodes each `/`-separated segment, so an
- * ID must not contain `/` (it would become two segments) and must not be a
- * dot segment (graph-api refuses those too; this says why, in tool terms).
+ * if it can. Graph reads a `/` in it, plain or encoded, as the start of
+ * another segment, and a URL parser resolves a dot segment. `graph-api.js`
+ * refuses those too; this says why, in tool terms.
  * @param {*} id
  * @returns {string|null}
  */
@@ -82,7 +83,7 @@ async function anyHasChildren(accessToken, parents) {
       const page = await callGraphAPIPaginated(
         accessToken,
         'GET',
-        `me/contactFolders/${parent.id}/childFolders`,
+        `me/contactFolders/${idSegment(parent.id)}/childFolders`,
         { $select: 'id', $top: 1 },
         1
       );
@@ -136,7 +137,7 @@ async function collectContactFolders(accessToken) {
         const page = await callGraphAPIPaginated(
           accessToken,
           'GET',
-          `me/contactFolders/${parent.id}/childFolders`,
+          `me/contactFolders/${idSegment(parent.id)}/childFolders`,
           FOLDER_PARAMS,
           MAX_FOLDERS
         );

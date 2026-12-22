@@ -26,6 +26,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { stateFileName } = require('../utils/test-mode');
 
 const ROOT = path.join(__dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins', 'outlook-assistant');
@@ -182,7 +183,7 @@ function buildPlugin(variant, tmp) {
   const home = path.join(tmp, `home-${variant}`);
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(
-    path.join(home, '.outlook-assistant-tokens.json'),
+    path.join(home, stateFileName('tokens', true)),
     JSON.stringify({
       access_token: 'test_access_token_eval',
       refresh_token: 'test_refresh_token_eval',

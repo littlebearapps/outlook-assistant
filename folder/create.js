@@ -2,6 +2,7 @@
  * Create folder functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -122,7 +123,7 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
     }
 
     const endpoint = parent
-      ? `${prefix}/mailFolders/${parent.id}/childFolders`
+      ? `${prefix}/mailFolders/${idSegment(parent.id)}/childFolders`
       : `${prefix}/mailFolders`;
 
     // Create the folder

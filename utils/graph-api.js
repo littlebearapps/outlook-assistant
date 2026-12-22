@@ -4,7 +4,9 @@
 const https = require('https');
 const config = require('../config');
 const mockData = require('./mock-data');
+const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
+const { refuseNetworkInTestMode } = require('./test-mode');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
 const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -41,52 +43,126 @@ function assertGraphUrl(url) {
   }
 }
 
+/** Thrown before any request; `graph-failure.js` recognises the prefix. */
+function unsafePathError() {
+  return new Error(
+    'Invalid resource path: IDs must not contain "." or ".." path segments'
+  );
+}
+
+/** Percent-escapes that matter to a URL parser are all ASCII. */
+const ASCII_ESCAPE = /%([0-7][0-9a-f])/gi;
+const MAX_DECODE_PASSES = 10;
+
 /**
- * Fully percent-decode a value (bounded), so `%2e`, `%252e` etc. are seen as
- * the characters they eventually stand for. Malformed escapes stop decoding.
- * @param {string} value
- * @returns {string}
+ * Undo percent-escapes however deeply they are nested.
+ * @param {string} text
+ * @returns {string|null} - null when it is nested too deeply to tell
  */
-function decodeFully(value) {
-  let current = value;
-  for (let i = 0; i < 5; i++) {
-    let next;
-    try {
-      next = decodeURIComponent(current);
-    } catch {
-      return current;
-    }
-    if (next === current) return current;
-    current = next;
+function decodeFully(text) {
+  for (let pass = 0; pass <= MAX_DECODE_PASSES; pass++) {
+    const decoded = text.replace(ASCII_ESCAPE, (_match, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    if (decoded === text) return text;
+    text = decoded;
   }
-  return current;
+  return null;
 }
 
 /**
- * Is this path segment a dot segment (`.` or `..`) in any encoding?
+ * Could this path segment act as `.` or `..`, or hold one, once every layer
+ * that reads it has had its turn? Percent-escapes are undone however deeply
+ * they are nested, tabs, newlines and other control characters are dropped
+ * (URL parsers strip them), and an encoded slash, backslash, `?` or `#` is
+ * taken as the separator it stands for.
  * @param {string} segment
- * @returns {boolean}
+ * @returns {boolean} - True also when it is nested too deeply to tell
  */
-function isDotSegment(segment) {
-  const decoded = decodeFully(String(segment)).trim();
-  return decoded === '.' || decoded === '..';
+function hidesDotSegment(segment) {
+  const text = decodeFully(segment);
+  if (text === null) return true;
+  return text
+    .replace(/\p{Cc}/gu, '')
+    .split(/[/\\?#]/)
+    .some((part) => /^\s*\.{1,2}\s*$/.test(part));
 }
 
 /**
- * Reject relative Graph resource paths containing dot segments. Caller-supplied
- * IDs (message, folder, attachment, delta tokens) are interpolated into these
+ * Reject Graph resource paths containing dot segments. Caller-supplied IDs
+ * (message, folder, attachment, delta tokens) are interpolated into these
  * paths, and URL normalisation would otherwise let `..` walk the request to a
  * different Graph resource (another mailbox, another API version) than the
- * tool intended. Legitimate Graph IDs never contain a bare `.`/`..` segment.
- * @param {string} resourcePath - Relative path (query string, if any, ignored)
- * @throws {Error} If any segment is `.` or `..` (literal or percent-encoded)
+ * tool intended. Legitimate Graph IDs never contain a `.`/`..` segment.
+ *
+ * The whole string is judged, because the whole string is sent as the path:
+ * a `?` or `#` in it is part of an ID, never the start of a query.
+ * @param {string} resourcePath - Relative path, without a query string
+ * @throws {Error} If any segment is `.` or `..`, literally or in disguise
  */
 function assertSafeResourcePath(resourcePath) {
-  const pathOnly = String(resourcePath).split('?')[0];
-  if (pathOnly.split('/').some(isDotSegment)) {
-    throw new Error(
-      'Invalid resource path: IDs must not contain "." or ".." path segments'
-    );
+  if (String(resourcePath).split('/').some(hidesDotSegment)) {
+    throw unsafePathError();
+  }
+}
+
+/**
+ * The absolute URL for a path that is already encoded. The last check before
+ * a request is built: the URL parser that will send it must read back exactly
+ * this path, on the Graph host, or nothing is sent.
+ * @param {string} encodedPath - Relative path, percent-encoded
+ * @param {string} [queryString] - Encoded query string, without the `?`
+ * @returns {string}
+ * @throws {Error} If the parser would send a different path
+ */
+function graphUrlFor(encodedPath, queryString = '') {
+  const built = `${config.GRAPH_API_ENDPOINT}${encodedPath}`;
+  const base = new URL(config.GRAPH_API_ENDPOINT);
+  const sent = new URL(built);
+  if (
+    sent.origin !== base.origin ||
+    sent.pathname !== `${base.pathname}${encodedPath}` ||
+    sent.search !== '' ||
+    sent.hash !== ''
+  ) {
+    throw unsafePathError();
+  }
+  return queryString ? `${built}?${queryString}` : built;
+}
+
+/** Percent-encode each segment of a relative path. */
+function encodePath(path) {
+  return path
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
+/** Does a segment hold a slash or backslash, however deeply it is encoded? */
+function hidesSlash(segment) {
+  const text = decodeFully(segment);
+  return text === null || /[/\\]/.test(text);
+}
+
+/** Shown as it is by `graphFailureError`, with this next step. */
+const SLASH_REFUSAL =
+  'Invalid resource path: an ID must not contain a slash or backslash, plain or percent-encoded, so the request was not sent';
+const SLASH_NEXT_STEP =
+  "Pass the ID exactly as the matching list or search returned it. A folder path such as `Projects/Archive` goes in the folder name parameter, not the ID one. If the listed ID itself has a slash in it, this server can't use it: make the change in Outlook.";
+
+/**
+ * Refuse a path with a slash or backslash inside one of its segments. Graph
+ * reads an encoded slash as a separator, so no encoding keeps an ID with one
+ * in a single segment; `idSegment` marks it as `%2F` for this check to find.
+ * Not for continuation links, which Graph wrote itself.
+ * @param {string} path - Relative path, without a query string
+ * @throws {Error} With a `nextStep`, if a segment holds a slash
+ */
+function assertNoSlashInSegments(path) {
+  if (String(path).split('/').some(hidesSlash)) {
+    throw Object.assign(new Error(SLASH_REFUSAL), {
+      nextStep: SLASH_NEXT_STEP,
+    });
   }
 }
 
@@ -94,26 +170,28 @@ function assertSafeResourcePath(resourcePath) {
  * Build the request URL for a Graph resource path (or validate a full
  * continuation URL). Pure: never mutates `queryParams`, so retries and
  * callers that reuse the object always see the original `$filter`.
- * Host and dot-segment guards run here, once, before any attempt.
- * @param {string} path - Relative resource path, or a full nextLink/deltaLink URL
+ * Host, dot-segment and slash guards run here, once, before any attempt.
+ * @param {string} path - Relative resource path without a query string (use
+ *   `queryParams`), with every ID put in through `idSegment`, or a full
+ *   nextLink/deltaLink URL
  * @param {object} [queryParams] - Query parameters (`$filter` gets OData-safe encoding)
  * @returns {string} Absolute URL
- * @throws {Error} If the full URL is not Graph, or the path has dot segments
+ * @throws {Error} If the full URL is not Graph, the path has dot segments, or
+ *   an ID in it has a slash
  */
 function buildGraphUrl(path, queryParams = {}) {
   if (path.startsWith('http://') || path.startsWith('https://')) {
-    // Path is already a full URL (from pagination nextLink / deltaLink)
+    // Path is already a full URL (from pagination nextLink / deltaLink), so
+    // here a `?` does start the query.
     assertGraphUrl(path);
+    assertSafeResourcePath(
+      path.replace(/^https?:\/\/[^/\\?#]*/, '').split(/[?#]/)[0]
+    );
     return path;
   }
 
-  // Refuse dot segments before encoding: encodeURIComponent leaves `..`
-  // intact, and the URL parser would then resolve it to a different resource.
   assertSafeResourcePath(path);
-  const encodedPath = path
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
+  assertNoSlashInSegments(path);
 
   // $filter is encoded separately to ensure proper OData URI encoding
   const { $filter: filter, ...rest } = queryParams || {};
@@ -129,7 +207,27 @@ function buildGraphUrl(path, queryParams = {}) {
       : encodedFilter;
   }
 
-  return `${config.GRAPH_API_ENDPOINT}${encodedPath}${queryString ? `?${queryString}` : ''}`;
+  return graphUrlFor(encodePath(path), queryString);
+}
+
+/**
+ * The URL of a `$batch` sub-request, as sent: relative, with a leading slash.
+ * It goes to Graph as written, so unlike `callGraphAPI`'s path it may carry a
+ * query string, and the caller must already have encoded any ID in it with
+ * `encodeURIComponent`, which leaves a slash in the ID for the check to find.
+ * @param {string} url - e.g. `/me/messages/<id>?$select=subject`
+ * @returns {string}
+ * @throws {Error} If a URL parser would read a different path from it, or an
+ *   ID in it has a slash
+ */
+function batchUrl(url) {
+  const relative = String(url).replace(/^\//, '');
+  const mark = relative.indexOf('?');
+  const path = mark === -1 ? relative : relative.slice(0, mark);
+  assertSafeResourcePath(path);
+  assertNoSlashInSegments(path);
+  graphUrlFor(path);
+  return `/${relative}`;
 }
 
 // --- Concurrency gate -------------------------------------------------------
@@ -170,6 +268,7 @@ function releaseSlot() {
  * @throws {Error} Network errors (with `.code`); timeouts have code `ETIMEDOUT`
  */
 function sendOnce({ url, method, headers, body = null, timeoutMs }) {
+  refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error) => {
@@ -284,8 +383,10 @@ function sleep(ms) {
  * ≤ 10 s and its total sleep stays ≤ 20 s. The slot is released before any
  * backoff sleep.
  * @param {object} request - See sendOnce (timeoutMs defaults to config)
- * @returns {Promise<{status: number, headers: object, text: string}>} The
- *   final response (2xx, or the last non-retried error status)
+ * @returns {Promise<{status: number, headers: object, text: string, afterServerError: boolean}>}
+ *   The final response (2xx, or the last non-retried error status).
+ *   `afterServerError`: an earlier attempt got a 5xx, so it may have taken
+ *   effect whatever the final status says (#431)
  * @throws {Error} The network error of the final attempt
  */
 async function sendWithRetry(request) {
@@ -293,6 +394,7 @@ async function sendWithRetry(request) {
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   let networkRetryUsed = false;
   let totalSleepMs = 0;
+  let afterServerError = false;
 
   for (let retry = 0; ; retry++) {
     await acquireSlot();
@@ -317,9 +419,11 @@ async function sendWithRetry(request) {
       networkRetryUsed = true;
       delayMs = backoffDelayMs(retry);
     } else {
+      response.afterServerError = afterServerError;
       if (retry >= MAX_RETRIES || !isRetryableStatus(method, response.status)) {
         return response;
       }
+      if (response.status >= 500) afterServerError = true;
       const retryAfter = parseRetryAfterSeconds(response.headers);
       if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
         return response; // fail fast rather than block for minutes
@@ -405,8 +509,8 @@ async function callGraphAPI(
   queryParams = {},
   extraHeaders = {}
 ) {
-  // For test tokens, we'll simulate the API call
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  // Test mode never sends a request, whatever the token looks like (#425)
+  if (config.USE_TEST_MODE) {
     return mockData.simulateGraphAPIResponse(method, path, data, queryParams);
   }
 
@@ -469,7 +573,10 @@ async function callGraphAPI(
   }
   if (response.status === 401) {
     // Token expired or invalid
-    throw Object.assign(new Error('UNAUTHORIZED'), { status: 401 });
+    throw Object.assign(new Error('UNAUTHORIZED'), {
+      status: 401,
+      ...(response.afterServerError && { afterServerError: true }),
+    });
   }
   // Truncate response to avoid leaking sensitive data in error messages
   const failure = new Error(
@@ -477,6 +584,7 @@ async function callGraphAPI(
   );
   // Callers classify failures by these, not by the message text.
   failure.status = response.status;
+  if (response.afterServerError) failure.afterServerError = true;
   // The wait Graph asked for when it was too long to retry (#419): a
   // number, never header text.
   const retryAfter = parseRetryAfterSeconds(response.headers || {});
@@ -600,7 +708,7 @@ async function callGraphAPIBatch(accessToken, requests) {
   }
 
   // Test mode
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  if (config.USE_TEST_MODE) {
     return requests.map((req) => ({
       id: req.id,
       status: 200,
@@ -613,17 +721,13 @@ async function callGraphAPIBatch(accessToken, requests) {
     }));
   }
 
-  // Batch sub-request URLs are resolved by Graph itself — apply the same
-  // dot-segment guard as single requests.
-  for (const req of requests) {
-    assertSafeResourcePath(req.url);
-  }
-
+  // Batch sub-request URLs are resolved by Graph itself, so batchUrl applies
+  // the same path guards as single requests.
   const batchPayload = {
     requests: requests.map((req) => ({
       id: req.id,
       method: req.method,
-      url: req.url.startsWith('/') ? req.url : `/${req.url}`,
+      url: batchUrl(req.url),
       ...(req.body && { body: req.body }),
       ...(req.headers && { headers: req.headers }),
     })),
@@ -653,31 +757,22 @@ async function callGraphAPIBatch(accessToken, requests) {
  */
 async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   // Test mode: return mock MIME content
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  if (config.USE_TEST_MODE) {
     return mockData.getMockMimeContent
       ? mockData.getMockMimeContent(emailId)
       : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`;
   }
 
-  // `emailId` is encoded as a single segment, but a bare `.`/`..` id would
-  // still be resolved as a dot segment — refuse it (and any in the prefix).
-  assertSafeResourcePath(`${mailboxPrefix}/messages`);
-  if (isDotSegment(emailId)) {
-    throw new Error(
-      'Invalid resource path: IDs must not contain "." or ".." path segments'
-    );
-  }
-
-  const encodedPrefix = mailboxPrefix
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const path = `${encodedPrefix}/messages/${encodeURIComponent(emailId)}/$value`;
+  // `$value` is sent as it is, so this path isn't built by buildGraphUrl.
+  const path = `${mailboxPrefix}/messages/${idSegment(emailId)}`;
+  assertSafeResourcePath(path);
+  assertNoSlashInSegments(path);
+  const url = graphUrlFor(`${encodePath(path)}/$value`);
 
   let response;
   try {
     response = await requestWithRetry({
-      url: `${config.GRAPH_API_ENDPOINT}${path}`,
+      url,
       method: 'GET',
       headers: {
         Authorization: `Bearer ${accessToken}`,

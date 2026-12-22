@@ -62,6 +62,38 @@ describe('zone conversion', () => {
     ).toBe(Date.UTC(2026, 9, 4, 22));
   });
 
+  // A time the clocks skip has no instant. It used to move forward in zones
+  // east of UTC and back in zones west of it, so New York's 01:45 to 02:30 on
+  // 8 March 2026 came out reversed.
+  it.each([
+    ['America/New_York', '2026-03-08T02:30:00', '2026-03-08T07:30:00Z'],
+    ['America/Los_Angeles', '2026-03-08T02:00:00', '2026-03-08T10:00:00Z'],
+    ['Europe/London', '2026-03-29T01:30:00', '2026-03-29T01:30:00Z'],
+    ['Europe/Paris', '2026-03-29T02:59:59', '2026-03-29T01:59:59Z'],
+    ['Australia/Melbourne', '2026-10-04T02:30:00', '2026-10-03T16:30:00Z'],
+    // Half-hour change, and a whole skipped day.
+    ['Australia/Lord_Howe', '2026-10-04T02:15:00', '2026-10-03T15:45:00Z'],
+    ['Pacific/Apia', '2011-12-30T12:00:00', '2011-12-30T22:00:00Z'],
+  ])('moves a skipped time forward in %s', (zone, wall, instant) => {
+    expect(new Date(zonedWallTimeToUtcMs(wall, zone)).toISOString()).toBe(
+      new Date(instant).toISOString()
+    );
+  });
+
+  it.each([
+    ['America/New_York', '2026-03-08T01:59:59', '2026-03-08T06:59:59Z'],
+    ['America/New_York', '2026-03-08T03:00:00', '2026-03-08T07:00:00Z'],
+    ['America/New_York', '2026-11-01T01:30:00', '2026-11-01T05:30:00Z'],
+    ['Europe/London', '2026-03-29T02:00:00', '2026-03-29T01:00:00Z'],
+    ['Australia/Melbourne', '2026-10-04T01:59:59', '2026-10-03T15:59:59Z'],
+    ['Australia/Melbourne', '2026-10-04T03:00:00', '2026-10-03T16:00:00Z'],
+    ['Australia/Melbourne', '2026-04-05T02:30:00', '2026-04-04T16:30:00Z'],
+  ])('leaves times beside a change alone in %s: %s', (zone, wall, instant) => {
+    expect(new Date(zonedWallTimeToUtcMs(wall, zone)).toISOString()).toBe(
+      new Date(instant).toISOString()
+    );
+  });
+
   it('returns NaN for an unknown zone', () => {
     expect(zonedWallTimeToUtcMs('2026-10-01T09:00:00', 'Not/AZone')).toBeNaN();
     expect(zonedParts(Date.UTC(2026, 0, 1), 'Not/AZone')).toBeNull();

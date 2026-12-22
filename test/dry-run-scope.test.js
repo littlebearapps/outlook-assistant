@@ -15,6 +15,7 @@ const { contactsTools } = require('../contacts');
 const { settingsTools } = require('../settings');
 const graph = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
+const { wellKnownFolder } = require('./helpers/well-known-folders');
 
 const TOOLS = [...folderTools, ...contactsTools, ...settingsTools];
 
@@ -79,6 +80,8 @@ function respond(method, path) {
   if (/contacts\//.test(p)) {
     return { id: 'c1', displayName: 'Ann', emailAddresses: [] };
   }
+  const system = wellKnownFolder(method, p);
+  if (system) return system;
   if (/mailFolders\/f1$/.test(p)) {
     return {
       id: 'f1',

@@ -465,9 +465,7 @@ describe('handleCreateRule', () => {
     );
   });
 
-  it('a rule created without its folder still notes the folder step', async () => {
-    callGraphAPI.mockResolvedValueOnce({ value: [] });
-    callGraphAPI.mockResolvedValueOnce({ id: 'rule-1', sequence: 100 });
+  it('refuses a rule whose folder is missing, even with another action (#440)', async () => {
     resolveFolder.mockRejectedValue(
       resolverError('list', 'Folder "Nope" not found.', {
         nextStep: 'Use `folders` action=list to see folders.',
@@ -481,13 +479,11 @@ describe('handleCreateRule', () => {
       markAsRead: true,
     });
 
-    expect(result.isError).toBeFalsy();
-    expect(result.content[0].text).toContain(
-      '- Target folder "Nope" not found. Use `folders` action=list to see folders.'
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(
+      'Target folder "Nope" not found.\n\nNext step: Nothing was saved. Run `folders` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in `moveToFolder`.'
     );
-    expect(result.content[0].text).not.toContain(
-      'Folder "Nope" not found. Folder'
-    );
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('should move to a nested folder path (#248)', async () => {

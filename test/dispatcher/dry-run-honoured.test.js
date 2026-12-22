@@ -29,6 +29,7 @@ const {
 const { DRY_RUN_LABEL } = require('../../utils/safety');
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
+const { wellKnownFolder } = require('../helpers/well-known-folders');
 
 const call = createRequestHandler(TOOLS);
 
@@ -154,6 +155,8 @@ function respond(method, path) {
   if (/contacts\//.test(p)) {
     return { id: 'c1', displayName: 'Ann', emailAddresses: [] };
   }
+  const system = wellKnownFolder(method, p);
+  if (system) return system;
   if (/mailFolders\/f1$/.test(p)) {
     return {
       id: 'f1',

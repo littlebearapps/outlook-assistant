@@ -7,6 +7,164 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.4] - 2026-12-22
+
+Patch release: fixes from an audit of the server's sign-in, sending,
+folder, export and release code (milestone #12). Signing in again takes
+effect at once and is never overwritten by an older session (#424), a send
+stops when a recipient couldn't be checked (#432), rules and automatic
+replies are refused instead of saved with a part missing (#440, #443),
+protected folders can't be deleted by another name (#442), and HTML
+conversation exports are safe to open (#453). Restart every client after
+updating, and read the other upgrade notes if you keep HTML exports, set
+`USE_TEST_MODE`, or schedule automatic replies.
+
+### Upgrade notes
+
+- **Restart every client that uses Outlook Assistant** (#424). A server still
+  running an older version can overwrite a new sign-in.
+- **Export old HTML conversations again** (#453). `html` conversation
+  exports from earlier versions contain each email's own code. Avoid
+  opening them; make a fresh export instead.
+- **`USE_TEST_MODE=true` is now fully separate from your account** (#425).
+  If it was left on while you were signed in, calls were still reaching your
+  real mailbox. They now go to the mock mailbox, where a send only pretends.
+  Test mode has its own sign-in, so calls answer "Authentication required"
+  until you run `auth action=authenticate` in it. Remove the setting to use
+  your real mailbox.
+- **Automatic replies need a whole schedule** (#443, #444). Give both a
+  start and an end, or neither, and give each as a date with a time: a date
+  on its own is now refused. A time with no zone is now read in
+  `OUTLOOK_DEFAULT_TIMEZONE`, not the zone of the computer the server runs
+  on.
+- **`export` refuses formats a target can't write** (#447). A batch export
+  asked for `mbox` or `html` used to write JSON into `.md` files and report
+  success.
+
+### Security
+
+- **IDs are checked exactly as they are sent.** An ID given to a tool can no
+  longer point a request at a different Microsoft Graph resource: an ID with
+  a slash or backslash in it, plain or encoded, is refused for reads and
+  writes alike, and the finished address is compared with the intended one
+  before it is sent. Folder paths such as `Projects/Archive` still work
+  wherever a folder name is accepted.
+- **HTML conversation exports can't run or load an email's content**
+  (#453). Scripts don't run, remote images and trackers aren't loaded, and
+  subjects and sender names are escaped. Links are still live, so treat them
+  as you would in any email.
+- **`deltaToken` accepts only a messages delta link** (#438). A link to a
+  shared mailbox now needs the `OUTLOOK_SHARED_MAILBOX` opt-in, like every
+  other shared-mailbox call.
+- **Existing token files are tightened to owner-only** the next time they
+  are saved (#429). Before, `0600` applied only to newly created files.
+- **Sign-in errors never quote Microsoft's raw response** (#428), and the
+  browser sign-in server refuses a sign-in state older than 10 minutes
+  (#458).
+
+### Fixed
+
+- **Signing in again takes effect at once in every running server** (#424).
+  A server that was already running kept the old session, and its next
+  refresh overwrote the new sign-in. Deleting the token file now signs you
+  out without a restart. If a renewed session can't be saved, for example
+  on a full disk, it keeps working from memory and is saved as soon as the
+  file can be written. A token file that can't be read is left alone.
+- **`auth` `action=authenticate force=true` really starts over** (#430).
+  Without `force`, a working session is reported and kept. Giving a client
+  ID always starts a new sign-in. The old session works until the new one is
+  saved.
+- **A sign-in service that doesn't answer no longer blocks later calls**
+  (#428). The call gives up after 15 seconds. If the service can't be reached
+  or is having problems, tools now say you're still signed in and to try
+  again, instead of asking you to sign in. A reply without tokens, or one
+  cut off part-way, is an error and nothing is saved.
+- **Browser sign-ins set up with `MS_CLIENT_SECRET` keep working** (#426).
+  The older name was ignored on refresh, so they stopped after about an
+  hour.
+- **`send-email` with `checkRecipients` stops when a recipient couldn't be
+  checked** (#432), until you repeat it with `acknowledgeWarnings: true`.
+  Personal Outlook.com accounts usually return empty mail tips, which don't
+  stop a send.
+- **A refused write no longer uses up a session limit** (#431). A sign-in
+  failure or a request Microsoft rejects gives the slot back. A timeout or
+  server error still counts, because the change may have gone through.
+- **A blocked or used-up session limit refuses before any request** (#433),
+  the recipient check included.
+- **`manage-rules` refuses a rule whose folder can't be found** (#440).
+  Before, the rule was saved without the folder, and an update lost the
+  rule's existing move.
+- **`folders` delete protects system folders however they are named**
+  (#442): `Inbox/`, a localised name or an ID, dry runs included. Your own
+  `Projects/Archive` can still be deleted, and a folder called
+  `constructor` is an ordinary folder.
+- **`mailbox-settings` refuses half, reversed or unreadable automatic-reply
+  schedules** (#443). Before, a start with no end switched replies on at
+  once. The dry run also lists messages and audience settings that are saved
+  while replies are off.
+- **Automatic-reply times use your default zone** (#444), and the reply says
+  which one. A mistyped `OUTLOOK_DEFAULT_TIMEZONE` is refused by name.
+- **`manage-contact` search finds contacts by email address** (#445), also
+  when pasted as `Name <address>`. When Microsoft refuses the filter or it
+  finds nothing, or for part of an address, up to 2,000 contacts are checked
+  one by one (it was 100). The result says if that stopped early or if more
+  match than `count`. Sign-in and server errors are no longer shown as
+  "Found: 0". At the highest `count`, contact searches and lists no longer
+  suggest raising it.
+- **A delta continuation token in use keeps its label** (#439) when many
+  other syncs run.
+- **The plugin's safety hook asks when it can't read a call** (#454)
+  instead of treating the arguments as empty. Its automatic-reply prompt
+  now says how long replies will run, which messages are saved or cleared,
+  or that the server will refuse the call.
+- **The server stops cleanly** on SIGTERM, SIGINT and `docker stop`, and
+  logs one line without personal data if it crashes (#457). A client that
+  disconnects during a call is no longer logged as a crash.
+- **Batch exports write a repeated ID once** (#458), list files in the order
+  requested and report sizes in bytes. The note about renamed files
+  appears only when a file was renamed (#450).
+- **`search-emails` with `groupByConversation` sorts threads by their newest
+  message** (#481) and shows dates from oldest to newest. Before, an old
+  thread with a new reply could sort last or be left out.
+- **Startup warnings name settings that do nothing** (#458): a recipient
+  allowlist that restricts nothing, and an unusable
+  `OUTLOOK_SEARCH_SCAN_LIMIT`.
+- **Cancel and decline previews say when an event is already cancelled**
+  (#458).
+- **An update preview for an event that is gone, or that Microsoft Graph
+  refuses to show, is an error** (#479), like the real update. Before, it looked as if it would
+  work.
+
+### Changed
+
+- **A failed release can be finished by running it again** (#455). Only the
+  missing steps run, and the website is told after npm and the MCP Registry
+  have the version. Releases run one at a time and only from the tag that
+  matches the package version (#458).
+- **Plugin users stay on the last stable version during a prerelease**
+  (#456).
+- Removed the unused Express sign-in routes and the `supertest` development
+  dependency (#458).
+
+### Dependencies
+
+- `@modelcontextprotocol/sdk` 1.32.2 → 1.32.3 (#477).
+- Development: `vite` 8.4.4 (#474), `@modelcontextprotocol/inspector`
+  2.20.0 (#478), `lint-staged` 17.7.0 (#472), `globals` 17.15.0 (#469) and
+  four grouped updates (#464).
+- GitHub Actions: CodeQL 4.39.7 (#459, #460), `claude-code-action` 1.0.298
+  (#462) and `dependency-review-action` 5.0.1 (#465).
+
+### Documentation
+
+- `draft` send doesn't check mail tips; run `get-mail-tips` first (#434).
+- Device code sign-in: a password manager that fills in a passkey on Microsoft's email page can
+  leave sign-in unfinished. The guides now say so, and no longer say the "wrongplace" page always
+  means sign-in completed (#480).
+- Every guide was checked against the code: corrected error messages, `minimal` output, folder and
+  delta sync descriptions, and the settings list, which now has `OUTLOOK_IMMUTABLE_IDS` and
+  `OUTLOOK_AUTH_METHOD`.
+
 ## [3.14.3] - 2026-12-18
 
 Patch release: live-test fixes, part 2 (milestone #11). Tool errors no

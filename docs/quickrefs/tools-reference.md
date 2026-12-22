@@ -11,7 +11,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force`, `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). Device code state persists across server restarts (v3.7.2+). |
+| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force` (`authenticate` reports a session that already works and starts no sign-in; `force=true`, or passing `clientId`, starts a new one, and the old session keeps working until the new sign-in is completed), `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). Device code state persists across server restarts (v3.7.2+). |
 
 ## Email (8 tools)
 
@@ -53,7 +53,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 > **Search metadata**: every `search-emails` response carries `_meta.searchMetadata`. `finalStrategy` names the rung that answered (`combined-search`, `single-term-*`, `client-side-*`, `boolean-filters-only`, `raw-kql` for a `searchExpression` answered by `$search`, `raw-kql-translated`, `recent-emails`); `filterApplied` says whether every supplied filter was honoured; `droppedFilters` lists any that were not, and a non-empty value means the result set is broader than the query (#229); the expected case is a date or boolean filter passed with a raw `searchExpression` (#329). `orderedWithinPage` and `clientSideFilters` say that a `query` result was sorted and filtered locally (#261); `partialCoverage` with `narrowedCandidates` says filters were applied locally to that many messages while Graph had more, so other matches may exist. `searchWindowUnreached` (with `searchResultsRead`) says a `query`'s date window lay beyond what `$search` paging returned, so a subject-only fallback answered. `sortRefused` says Graph refused to sort the request, so the results are an unsorted page put in date order locally and, with `hasMore`, may not be the newest matches (#342). `incomplete` says a request failed without answering (a 5xx, a timeout) or Graph rejected the `searchExpression`, so an empty result is not proof that nothing matches. `candidatesScanned` (with `scanLimit` and `truncated`) discloses how many messages a client-side fallback examined, so a bounded scan never reads as a whole-mailbox answer; `kqlTranslatedTo` records the rewrite when a field-scoped `searchExpression` was translated. An empty search additionally reports in its guidance text how many messages any local narrowing pass looked at.
 
-> **Delta sync** is designed for inbox monitoring workflows. The first call returns current emails and a `deltaToken`; subsequent calls with that token return only new, modified, and deleted messages. `maxResults` (1–200, default 100) sets the page size, sent as `Prefer: odata.maxpagesize` on every request; when a page returns a continuation token (`_meta.tokenType: "continuation"`), keep passing it back with the same `maxResults` until a delta token arrives. Every page of an initial sync is labelled initial and every page of an incremental sync incremental (`_meta.syncType`); a continuation token the server didn't issue (for example from before a restart) is labelled `unknown`. At `outputVerbosity: "minimal"` each page lists changed messages as `ID | subject | sender` and removed ones by ID (#322); an updated message carries only the properties that changed, so it shows as `ID | changed: isRead` — read it by ID for the rest. See [Monitor Inbox with Delta Sync](../how-to/ai-agents/monitor-inbox-with-delta-sync.md).
+> **Delta sync** is designed for inbox monitoring workflows. The first call returns current emails and a `deltaToken`; subsequent calls with that token return only new, modified and removed (deleted or moved) messages. `maxResults` (1–200, default 100) sets the page size, sent as `Prefer: odata.maxpagesize` on every request; when a page returns a continuation token (`_meta.tokenType: "continuation"`), keep passing it back with the same `maxResults` until a delta token arrives. Every page of an initial sync is labelled initial and every page of an incremental sync incremental (`_meta.syncType`); a continuation token the server didn't issue (for example from before a restart) is labelled `unknown`. At `outputVerbosity: "minimal"` each page lists changed messages as `ID | subject | sender` and removed ones by ID (#322); an updated message carries only the properties that changed, so it shows as `ID | changed: isRead` — read it by ID for the rest. See [Monitor Inbox with Delta Sync](../how-to/ai-agents/monitor-inbox-with-delta-sync.md).
 
 ### update-email actions
 
@@ -79,17 +79,17 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | `reply-all` | Create reply-all draft from message | `id` |
 | `forward` | Create forward draft with new recipients | `id`, `to` |
 
-> **Draft safety**: `dryRun: true` previews without saving (create only). `checkRecipients: true` validates recipients via mail-tips before saving. The `send` action shares rate limits with `send-email`, so a `send-email` limit of `0` blocks it too. Recipient allowlist applies to create, update, forward, reply and reply-all (a reply draft with a recipient outside it is deleted and refused), and send re-checks the draft's current to/cc/bcc. Reply, reply-all and forward count towards the draft rate limit (a reply the allowlist refuses gives its slot back once its draft is deleted, and so does one Graph rejects outright; a timeout or server error keeps the slot used). `update`, `send` and `delete` check the `id` first and refuse anything that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. `comment` and `body` are mutually exclusive on reply/forward.
+> **Draft safety**: `dryRun: true` previews without saving (create only). `checkRecipients: true` returns the recipients' mail tips with the draft (create only; it never refuses, and `send` checks no mail tips). The `send` action shares rate limits with `send-email`, so a `send-email` limit of `0` blocks it too. Recipient allowlist applies to create, update, forward, reply and reply-all (a reply draft with a recipient outside it is deleted and refused), and send re-checks the draft's current to/cc/bcc. Reply, reply-all and forward count towards the draft rate limit (a reply the allowlist refuses gives its slot back once its draft is deleted; no draft action uses a slot when sign-in fails or Graph rejects it outright; a timeout or server error keeps the slot used). `update`, `send` and `delete` check the `id` first and refuse anything that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. `comment` and `body` are mutually exclusive on reply/forward.
 
 ### Export formats
 
 | Format | Use Case |
 |--------|----------|
-| `mime` / `eml` | Full MIME with headers — archival and forensics |
-| `mbox` | Unix MBOX archive — batch export conversations |
+| `mime` / `eml` | Full MIME with headers — archival and forensics (for `target=conversation`, use `eml`) |
+| `mbox` | Unix MBOX archive — `target=conversation` only |
 | `markdown` | Human-readable — paste into documents |
 | `json` | Structured data — programmatic processing |
-| `html` | Formatted — visual archival of threads |
+| `html` | Formatted — visual archival of threads, `target=conversation` only; scripts don't run and nothing remote is loaded when it's opened |
 | `csv` | Spreadsheet-friendly metadata export |
 
 > **Content-type handling**: The `attachments` tool handles text and binary content types. Text attachments (text/\*, application/json, application/xml) are displayed inline; binary attachments require download. The `contentType` field is included in attachment listings.
@@ -106,19 +106,19 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `name`, `parentFolder`/`parentFolderId` (create), `emailIds`, `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
+| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `name`, `parentFolder`/`parentFolderId` (create), `emailIds`, `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost; system folders such as Inbox are refused however they're named, dry runs included), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
 
 ## Rules (1 tool)
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `manage-rules` | `list` (default), `create`, `update`, `reorder`, `delete` | **destructive** | `name` (or alias `displayName`), `fromAddresses`, `containsSubject`, `bodyContains`, `hasAttachments`, `moveToFolder`/`copyToFolder` (name, nested path like `Triage/Delete`, or ID), `forwardTo`/`redirectTo` (a rule with any address blocked by `OUTLOOK_ALLOWED_RECIPIENTS` is refused whole), `assignCategories`, `dryRun` (create/update; doesn't count towards the rate limit), `except*`, `ruleName`, `ruleId`, `sequence` (reorder lists the resulting rule order). Create, update, reorder and delete count towards `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks them) |
+| `manage-rules` | `list` (default), `create`, `update`, `reorder`, `delete` | **destructive** | `name` (or alias `displayName`), `fromAddresses`, `containsSubject`, `bodyContains`, `hasAttachments`, `moveToFolder`/`copyToFolder` (name, nested path like `Triage/Delete`, or ID; a rule or update with a folder that can't be found is refused whole), `forwardTo`/`redirectTo` (a rule with any address blocked by `OUTLOOK_ALLOWED_RECIPIENTS` is refused whole), `assignCategories`, `dryRun` (create/update; doesn't count towards the rate limit), `except*`, `ruleName`, `ruleId`, `sequence` (reorder lists the resulting rule order). Create, update, reorder and delete count towards `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks them) |
 
 ## Contacts (2 tools)
 
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
-| `manage-contact` | Full CRUD: `list` (default), `list-folders`, `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `folder` (list: contact folder ID from `list-folders`) or `folderName` (list: exact folder name, any case; a shared name is refused with the IDs), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed). `list-folders` shows each folder's name, ID and parent path, 5 levels deep |
+| `manage-contact` | Full CRUD: `list` (default), `list-folders`, `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `folder` (list: contact folder ID from `list-folders`) or `folderName` (list: exact folder name, any case; a shared name is refused with the IDs), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed). `list-folders` shows each folder's name, ID and parent path, 5 levels deep. `search` takes a name, a whole email address, or part of one with its `@`. If Graph's own search finds nothing, refuses or can't answer, the first 2,000 contacts by name are matched locally by name and address, and the result says when it stopped there or when more match than `count` |
 | `search-people` | Relevance-based search (People API) | read-only | `query`, `count` |
 
 ## Categories (3 tools)
@@ -137,7 +137,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime`, `endDateTime`, `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
+| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime` and `endDateTime` (both or neither; a half, reversed or unreadable schedule is refused, as is one with `enabled: false`), `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. A schedule time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`, and the result says so; a date alone is refused. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
 
 ## Advanced (2 tools)
 
@@ -174,7 +174,7 @@ All four hints are set explicitly on every tool, and derived from the risk-class
 
 | Control | Config | Default |
 |---------|--------|---------|
-| Pre-send mail tips | `checkRecipients: true` param. Out-of-office, mailbox full, delivery restricted or external recipients refuse the send | Disabled |
+| Pre-send mail tips | `checkRecipients: true` param. Out-of-office, mailbox full, delivery restricted, external or unchecked recipients refuse the send | Disabled |
 | Send despite mail-tip warnings | `acknowledgeWarnings: true` param (with `checkRecipients`) | `false` |
 | Dry-run preview | `dryRun: true` param | Disabled |
 | Session rate limit | `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION` (shared with `draft action=send`) | No limit when unset; `0` blocks |
@@ -195,8 +195,9 @@ Check recipients before sending — detects out-of-office, mailbox full, deliver
 | `maxMessageSize` | Maximum message size limit |
 | `totalMemberCount` | Group size (total members) |
 | `externalMemberCount` | How many group members are external |
+| `recipientSuggestions` | Suggested recipients (requested, but not shown in the result) |
 
-These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external` or `externalMembers`. Mail tips are Microsoft 365 only; personal accounts return none.
+These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external`, `externalMembers` or `notChecked` (Graph returned an error, or nothing, for that recipient). Mail tips are Microsoft 365 only; personal accounts return none.
 
 ## Output Verbosity
 
@@ -211,7 +212,7 @@ These are the names you pass in `tipTypes`. Graph's response uses some different
 | Control | Config | Default |
 |---------|--------|---------|
 | Dry-run preview | `dryRun: true` param (create only; refused on other actions) | Disabled |
-| Pre-save mail tips | `checkRecipients: true` param (create only; the tips are returned with the saved draft and never stop it) | Disabled |
+| Pre-save mail tips | `checkRecipients: true` param (create only; the tips are returned with the saved draft and never stop it). `send` checks no mail tips: use `get-mail-tips` first | Disabled |
 | Session rate limit (create/update/reply/reply-all/forward) | `OUTLOOK_MAX_DRAFT_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION` | No limit when unset; `0` blocks |
 | Session rate limit (send) | Counts towards the `send-email` limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`) | No limit when unset; `0` blocks |
 | Recipient allowlist | `OUTLOOK_ALLOWED_RECIPIENTS` env: create, update, forward, reply and reply-all (a refused reply draft is deleted); send re-checks the draft's current to/cc/bcc | Allow all |
@@ -220,7 +221,7 @@ These are the names you pass in `tipTypes`. Graph's response uses some different
 ## Common Patterns
 
 ```
-// Create a draft for review
+// Preview a draft without saving it
 draft(action: "create", to: "sarah@company.com", subject: "Project Update", body: "Hi Sarah...", dryRun: true)
 
 // Save draft, then update it
@@ -273,7 +274,7 @@ mailbox-settings(action: "set-auto-replies", enabled: true, internalReplyMessage
 update-email(action: "flag", id: "...", dueDateTime: "2026-03-01T09:00:00Z")
 update-email(action: "flag", id: "...", dueDateTime: "2026-03-01T17:00:00")
 
-// Access shared mailbox (needs OUTLOOK_SHARED_MAILBOX for listFolders / custom names)
+// Access shared mailbox (needs OUTLOOK_SHARED_MAILBOX)
 access-shared-mailbox(sharedMailbox: "team@company.com", folder: "inbox")
 
 // Discover a shared mailbox's custom subfolders (names, paths, IDs)

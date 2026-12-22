@@ -288,13 +288,16 @@ describe('own refusals reach the caller with their next step (dispatcher)', () =
       id: 1,
     });
     const text = (result.content || []).map((c) => c.text || '').join('\n');
-    // An own refusal is shown by its message, or (as a rule warning) by
-    // its next step.
-    const surfaced = mockMade.filter(
-      (e) =>
-        text.includes(e.message.split('\n')[0]) ||
+    // An own refusal is shown by its message (a refused rule names which
+    // folder first: "Target folder …"), or by its next step.
+    const surfaced = mockMade.filter((e) => {
+      const lead = e.message.split('\n')[0];
+      return (
+        text.includes(lead) ||
+        text.includes(lead.replace(/^Folder /, 'Target folder ')) ||
         (e.nextStep && text.includes(e.nextStep))
-    );
+      );
+    });
     const draftRefusal = text.includes('is not a draft');
     expect({ label, shows: surfaced.length > 0 || draftRefusal }).toEqual({
       label,
@@ -324,8 +327,8 @@ describe('own refusals reach the caller with their next step (dispatcher)', () =
       );
       expect({ label, text, hasOwn }).toEqual({ label, text, hasOwn: true });
     } else {
-      // Shown as a warning in a result that went through (a rule created
-      // without its folder action): the refusal's next step goes with it.
+      // Shown as a warning in a result that went through: the refusal's
+      // next step goes with it.
       for (const error of surfaced) {
         expect({ label, text }).toEqual({
           label,

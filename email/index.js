@@ -138,7 +138,7 @@ const emailTools = [
         deltaToken: {
           type: 'string',
           description:
-            'Token from previous delta call for incremental sync (deltaMode only). The token is authoritative — it encodes its own mailbox and folder, so `folder`/`sharedMailbox` are ignored and a token from a different mailbox is rejected.',
+            'Token from previous delta call for incremental sync (deltaMode only). Pass it exactly as returned: only a Microsoft Graph messages delta link is accepted. The token is authoritative — it encodes its own mailbox and folder, so `folder` is ignored. A token that names a different mailbox by address is rejected; one that names it by object ID cannot be compared with `sharedMailbox` and is followed. A token for a shared mailbox needs the server opt-in setting OUTLOOK_SHARED_MAILBOX.',
         },
         maxResults: {
           type: 'number',
@@ -260,7 +260,7 @@ const emailTools = [
   {
     name: 'send-email',
     description:
-      'Compose and send an email immediately (destructive: sends external comms). Returns a confirmation. Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction or external recipients, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Comma-separated recipient strings or arrays both accepted.',
+      'Compose and send an email immediately (destructive: sends external comms). Returns a confirmation. Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Comma-separated recipient strings or arrays both accepted.',
     ...toolMetadata('send-email', 'Send Email'),
     inputSchema: {
       type: 'object',
@@ -302,13 +302,13 @@ const emailTools = [
         checkRecipients: {
           type: 'boolean',
           description:
-            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions or external recipients refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
+            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions, external recipients or a recipient Graph could not check refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
         },
         acknowledgeWarnings: {
           type: 'boolean',
           default: false,
           description:
-            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction or external recipients (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
+            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
         },
       },
       additionalProperties: false,
@@ -565,7 +565,7 @@ const emailTools = [
           type: 'string',
           enum: ['mime', 'eml', 'markdown', 'json', 'mbox', 'html', 'csv'],
           description:
-            'Export format. Valid values vary by target: target=message accepts mime/eml/markdown/json/csv (mbox and html are conversation-only). target=conversation accepts eml/mbox/markdown/json/html/csv. target=messages (batch) accepts mime/eml/markdown/json (one file per message) or csv (one file). mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
+            'Export format (default: markdown). target=message: mime/eml/markdown/json/csv. target=messages: mime/eml/markdown/json/csv (csv: one file for all; otherwise one file per message). target=conversation: eml/mbox/markdown/json/html/csv. For these three, any other format is refused before anything is fetched or written. target=mime ignores `format`: it returns raw MIME and writes no file. mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
         },
         savePath: {
           type: 'string',

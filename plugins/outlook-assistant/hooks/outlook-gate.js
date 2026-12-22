@@ -24,8 +24,10 @@
  * reversible ones; `off` asks before nothing. An unknown value counts as
  * `outward`.
  *
- * Fails closed: an unknown Outlook tool or action, unreadable input or any
- * internal error produces `ask`, never `allow`.
+ * Fails closed at `outward` and `all-writes`: an unknown Outlook tool or
+ * action, unreadable arguments or an internal error produces `ask`, never
+ * `allow`. At `off` the user has turned the checks off, so those calls pass
+ * silently too; only an internal error or unreadable hook input still asks.
  *
  * No dependencies, so the plugin runs it with plain `node`.
  */
@@ -289,6 +291,13 @@ function list(items) {
   return `${items.slice(0, MAX_LIST).join(', ')} and ${hidden.length} more (at ${domains.join(', ')})`;
 }
 
+/** "a, b and c", for the hook's own words. */
+function sentenceList(parts) {
+  return [parts.slice(0, -1).join(', '), parts.at(-1)]
+    .filter(Boolean)
+    .join(' and ');
+}
+
 /** "to a, b; cc c; bcc d", or null if there are no recipients. */
 function recipients(input) {
   const parts = [];
@@ -415,11 +424,8 @@ function describe(tool, action, input) {
       return `Moves ${named('inbox rule', input, ['ruleName'])} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
     case 'manage-rules:delete':
       return `Deletes ${named('inbox rule', input, RULE_ID)}. It can't be restored.`;
-    case 'mailbox-settings:set-auto-replies': {
-      if (falsy(input.enabled)) return 'Turns off automatic replies.';
-      const audience = input.externalAudience ?? 'the current external setting';
-      return `Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: ${clean(audience)}).`;
-    }
+    case 'mailbox-settings:set-auto-replies':
+      return describeAutoReplies(input);
     case 'folders:delete':
       return `Deletes ${named('folder', input, FOLDER_ID)}${mailbox(tool, input)} with every email and subfolder in it. Deleted folders may not be recoverable.`;
     case 'folders:move':
@@ -517,10 +523,120 @@ function describeRule(action, input) {
     effects.push('stops later rules running');
   }
 
-  const what = effects.length
-    ? `: it ${[effects.slice(0, -1).join(', '), effects.at(-1)].filter(Boolean).join(' and ')}`
-    : '';
+  const what = effects.length ? `: it ${sentenceList(effects)}` : '';
   return `${subject}, which keeps acting on new mail until removed${what}.`;
+}
+
+const ISO_TIME =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):\d{2}(?::\d{2}(?:\.\d{1,9})?)?([Zz]|[+-]\d{2}:\d{2})?$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A schedule time as the server reads it (utils/datetime.js), or null when it
+ * can't. Without a zone it is read in the server's OUTLOOK_DEFAULT_TIMEZONE,
+ * which the hook doesn't know, so `ms` is then only the clock time.
+ */
+function scheduleTime(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const [, date, hour, zone] = ISO_TIME.exec(text) || [];
+  if (!date || date < '1900' || (!zone && hour > '23')) return null;
+  const day = new Date(`${date}T00:00Z`);
+  // An impossible day (30 February) is invalid or rolls over to another one.
+  if (Number.isNaN(day.getTime()) || !day.toISOString().startsWith(date)) {
+    return null;
+  }
+  const ms = Date.parse(zone ? text.toUpperCase() : `${text.toUpperCase()}Z`);
+  return Number.isNaN(ms) ? null : { ms, zoned: Boolean(zone) };
+}
+
+/**
+ * How the server takes a window with both times: `refusal` says why it
+ * refuses it, and `unsure` that only the server can tell. Two times without a
+ * zone can swap order when the clocks change, and one without can't be placed
+ * against one with; neither moves a time by a day.
+ */
+function checkWindow(start, end) {
+  const times = [start, end].map(scheduleTime);
+  if (times.includes(null)) {
+    const unread = times[0] ? end : start;
+    return { refusal: `it can't read ${quoted(unread)} as a date and time` };
+  }
+  const [from, to] = times;
+  const length = to.ms - from.ms;
+  const comparable =
+    (from.zoned && to.zoned) ||
+    Math.abs(length) > DAY_MS ||
+    (from.zoned === to.zoned && length >= 0);
+  if (!comparable) return { unsure: true };
+  return length > 0
+    ? {}
+    : {
+        refusal: `the end (${quoted(end)}) is not after the start (${quoted(start)})`,
+      };
+}
+
+/**
+ * Which reply messages a set-auto-replies call saves. The server keeps any
+ * message given (settings/index.js), whatever happens to the status, and an
+ * empty one replaces what was there.
+ */
+function savedMessages(input) {
+  return ['internal', 'external']
+    .filter((who) => input[`${who}ReplyMessage`] !== undefined)
+    .map(
+      (who) =>
+        `${input[`${who}ReplyMessage`] ? 'saves a new' : 'clears the'} ${who} reply message`
+    );
+}
+
+/**
+ * What set-auto-replies does and for how long, decided as the server decides
+ * it (settings/schedule.js): blank times count as not given, and a lone time,
+ * a time beside `enabled: false`, an unreadable time or a window that doesn't
+ * end after it starts is refused. A refusal is stated only when it is
+ * certain: "nothing changes" must never be said of a call that goes through.
+ * test/plugin-hook-auto-replies.test.js compares this with the server.
+ */
+function describeAutoReplies(input) {
+  const { startDateTime: start, endDateTime: end } = input;
+  const refused = (why) =>
+    `The server will refuse this and change nothing: ${why}.`;
+  const saved = savedMessages(input);
+  const alsoSaves = saved.length ? ` It also ${sentenceList(saved)}.` : '';
+  const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
+
+  if (falsy(input.enabled)) {
+    if (present(start) || present(end)) {
+      return refused(
+        "turning replies off can't be combined with a start or end time"
+      );
+    }
+    if (input.externalAudience) {
+      saved.push(`sets external senders to ${clean(input.externalAudience)}`);
+    }
+    return saved.length
+      ? `Turns off automatic replies. It also ${sentenceList(saved)}, for when they are next on.`
+      : 'Turns off automatic replies.';
+  }
+  if (present(start) && present(end)) {
+    const { refusal, unsure } = checkWindow(start, end);
+    if (refusal) return refused(refusal);
+    const note = unsure
+      ? ' The server refuses the call if the end turns out not to be after the start in its time zone.'
+      : '';
+    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.${note}${alsoSaves}`;
+  }
+  if (present(start)) {
+    return refused(`a start time (${quoted(start)}) needs an end time too`);
+  }
+  if (present(end)) {
+    return refused(`an end time (${quoted(end)}) needs a start time too`);
+  }
+  if (input.enabled == null) {
+    const saves = saved.length ? ` It ${sentenceList(saved)}.` : '';
+    return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.${saves}`;
+  }
+  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.${alsoSaves}`;
 }
 
 function confirmLevel(env) {
@@ -556,6 +672,29 @@ function ask(reason, client = 'claude') {
 }
 
 /**
+ * The call's arguments as an object, or null if they can't be read, which
+ * asks (#454): treating them as empty would check the tool's default action,
+ * often a read, instead of the action the call runs. A JSON string is parsed
+ * once (Cursor sends one). A missing, null or empty tool_input means no
+ * arguments, as it does to the server (utils/schema-coerce.js), and is how a
+ * client may report a plain read such as `folders` list.
+ * @param {*} toolInput
+ * @returns {object|null}
+ */
+function readInput(toolInput) {
+  let input = toolInput === '' ? null : toolInput;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      return null;
+    }
+  }
+  if (input == null) return {};
+  return typeof input === 'object' && !Array.isArray(input) ? input : null;
+}
+
+/**
  * The hook's output for one PreToolUse call, or null to stay silent.
  * @param {object} payload - hook input (tool_name, tool_input)
  * @param {object} [env]
@@ -565,12 +704,15 @@ function ask(reason, client = 'claude') {
 function preToolUse(payload, env = process.env, client = 'claude') {
   const tool = outlookTool(payload?.tool_name, client);
   if (!tool) return null;
-  const input =
-    payload.tool_input && typeof payload.tool_input === 'object'
-      ? payload.tool_input
-      : {};
   const level = confirmLevel(env);
   if (level === 'off') return null;
+  const input = readInput(payload.tool_input);
+  if (!input) {
+    return ask(
+      `the arguments of this ${clean(tool)} call can't be read, so it can't be checked. Review it before allowing.`,
+      client
+    );
+  }
 
   const riskMap = loadRiskMap();
   const riskClass = classify(riskMap, tool, input);
@@ -660,12 +802,11 @@ function handleCursor(payload, event, env) {
     return note ? { additional_context: UNTRUSTED_NOTE } : {};
   }
   if (!/outlook/i.test(String(payload.mcp_server_name ?? ''))) return {};
-  const input =
-    typeof payload.tool_input === 'string'
-      ? JSON.parse(payload.tool_input || '{}')
-      : payload.tool_input;
   const output = preToolUse(
-    { tool_name: `outlook-${payload.tool_name}`, tool_input: input },
+    {
+      tool_name: `outlook-${payload.tool_name}`,
+      tool_input: payload.tool_input,
+    },
     env,
     'copilot'
   );

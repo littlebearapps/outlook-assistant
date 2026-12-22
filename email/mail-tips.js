@@ -35,8 +35,9 @@ const MAIL_TIP_TYPES = [
  * @returns {{formatted: string, warningCount: number, issues: Array<{address: string, type: string}>}}
  *   `issues` lists each flagged condition per recipient, with `type` one of
  *   outOfOffice, mailboxFull, customTip, deliveryRestricted, moderated,
- *   external or externalMembers. Every issue is also a warning in the text,
- *   so the text never shows ✓ for a recipient send-email would refuse
+ *   external, externalMembers or notChecked. Every issue is also a warning
+ *   in the text, so the text never shows ✓ for a recipient send-email would
+ *   refuse
  */
 function formatMailTips(mailTips) {
   const lines = [];
@@ -136,11 +137,21 @@ function formatMailTips(mailTips) {
     // Graph couldn't check this recipient, so its other fields say nothing.
     if (tip.error) {
       warnings.push('Not Checked');
+      flag('notChecked');
       const code = /^[A-Za-z0-9]{1,64}$/.test(tip.error.code || '')
         ? ` (${tip.error.code})`
         : '';
       tipLines.push(
         `  **Not checked**: Graph returned an error for this recipient${code}`
+      );
+    }
+
+    // Asked about, but not in Graph's answer (`missingRecipients`).
+    if (tip.missing) {
+      warnings.push('Not Checked');
+      flag('notChecked');
+      tipLines.push(
+        '  **Not checked**: Graph returned nothing for this recipient'
       );
     }
 
@@ -184,6 +195,32 @@ function hasTipContent(tip) {
     tip.customMailTip ||
     (tip.recipientScope && tip.recipientScope !== 'none')
   );
+}
+
+/**
+ * Requested recipients Graph's answer leaves out (#432), so nothing is known
+ * about them. Addresses are compared case-insensitively and counted once.
+ *
+ * Graph may answer for a recipient under another address (an alias resolved
+ * to the primary one), so each returned address nobody asked about accounts
+ * for one unmatched recipient. If there aren't enough of those, which one is
+ * missing can't be told, so every unmatched recipient is listed.
+ * @param {string[]} requested - The addresses asked about
+ * @param {Array<object>} mailTips - Graph's mailTips objects
+ * @returns {string[]} The requested addresses that can't be accounted for
+ */
+function missingRecipients(requested, mailTips) {
+  const asked = new Map(requested.map((a) => [a.toLowerCase(), a]));
+  const answered = new Set(
+    mailTips
+      .map((tip) => tip.emailAddress?.address?.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const unmatched = [...asked.keys()].filter((key) => !answered.has(key));
+  const otherAddresses = [...answered].filter((key) => !asked.has(key));
+  return unmatched.length > otherAddresses.length
+    ? unmatched.map((key) => asked.get(key))
+    : [];
 }
 
 /**
@@ -241,7 +278,18 @@ async function handleGetMailTips(args) {
       requestBody
     );
 
-    const mailTips = response.value || [];
+    // An empty list is a personal account's answer; no list at all is not an
+    // answer, so the check failed (#432).
+    const mailTips = response?.value;
+    if (!Array.isArray(mailTips)) {
+      return toolError(
+        'Error getting mail tips: Microsoft Graph returned no mail tips list, so no recipient was checked.',
+        {
+          nextStep:
+            'Retry the call. If it keeps failing, run `auth` with action=about to check the account.',
+        }
+      );
+    }
 
     if (mailTips.length === 0) {
       return {
@@ -260,8 +308,6 @@ async function handleGetMailTips(args) {
       };
     }
 
-    const { formatted, warningCount, issues } = formatMailTips(mailTips);
-
     // F-23: Detect a "fully empty" tips response — every recipient
     // returned with no actionable fields. Personal Outlook.com
     // accounts surface this as a successful empty response rather
@@ -269,8 +315,22 @@ async function handleGetMailTips(args) {
     // when callers see "No issues detected".
     const allEmpty = mailTips.every((tip) => !hasTipContent(tip));
 
+    // An answer with nothing in it says as little as no answer, so it can't
+    // show that a recipient was left out (#432).
+    const missing = allEmpty ? [] : missingRecipients(recipientList, mailTips);
+    const { formatted, warningCount, issues } = formatMailTips([
+      ...mailTips,
+      ...missing.map((address) => ({
+        emailAddress: { address },
+        missing: true,
+      })),
+    ]);
+
     let header = `# Mail Tips\n\n`;
-    header += `**Recipients checked**: ${mailTips.length}\n`;
+    const notChecked = issues.filter((i) => i.type === 'notChecked').length;
+    const checked = mailTips.filter((tip) => !tip.error).length;
+    header += `**Recipients checked**: ${checked}\n`;
+    if (notChecked > 0) header += `**Not checked**: ${notChecked}\n`;
     header += `**Warnings**: ${warningCount}\n`;
     if (allEmpty && warningCount === 0) {
       header +=

@@ -2,6 +2,7 @@
  * Decline event functionality
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
@@ -33,7 +34,7 @@ async function handleDeclineEvent(args) {
     if (dryRun) return await previewDeclineEvent(accessToken, args);
 
     // Build API endpoint
-    const endpoint = `me/events/${eventId}/decline`;
+    const endpoint = `me/events/${idSegment(eventId)}/decline`;
 
     // Only send what the caller gave: no placeholder comment, and Graph's
     // own default (notify the organiser) unless sendResponse is set.

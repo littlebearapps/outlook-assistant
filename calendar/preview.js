@@ -11,6 +11,8 @@
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
+const { failureDetails, localRefusal } = require('../utils/graph-failure');
+const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
@@ -204,12 +206,25 @@ function eventTitle(event) {
   return `${subject} ${eventWhen(event)}`;
 }
 
+/**
+ * A line for a cancel or decline preview of an event that is already
+ * cancelled, or none. What Graph does with the call then isn't documented, so
+ * the rest of the preview stays as it is.
+ */
+function alreadyCancelledLines(event) {
+  return event.isCancelled
+    ? [
+        'It is already cancelled. To take it off your calendar, use action=delete.',
+      ]
+    : [];
+}
+
 /** Read the fields a preview needs, with times in UTC. */
 function fetchEvent(accessToken, eventId) {
   return callGraphAPI(
     accessToken,
     'GET',
-    `me/events/${eventId}`,
+    `me/events/${idSegment(eventId)}`,
     null,
     {
       $select: 'subject,start,end,isOrganizer,isCancelled,organizer,attendees',
@@ -324,11 +339,14 @@ async function previewCancelEvent(accessToken, { eventId, comment }) {
             : `Cancels ${title}. It has no attendees, so nobody is emailed.`,
         ];
 
-  return dryRunResult([...lines, ...recipientLines(summary)], {
-    ...meta,
-    notified: totals.notified,
-    external: summary.external,
-  });
+  return dryRunResult(
+    [...lines, ...alreadyCancelledLines(event), ...recipientLines(summary)],
+    {
+      ...meta,
+      notified: totals.notified,
+      external: summary.external,
+    }
+  );
 }
 
 /** Preview manage-event decline: whether the organiser is emailed. */
@@ -353,7 +371,10 @@ async function previewDeclineEvent(
 
   if (sendResponse === false) {
     return dryRunResult(
-      `Declines ${title} without notifying ${organiser} (sendResponse=false).`,
+      [
+        `Declines ${title} without notifying ${organiser} (sendResponse=false).`,
+        ...alreadyCancelledLines(event),
+      ],
       { ...meta, notified: 0 }
     );
   }
@@ -369,6 +390,7 @@ async function previewDeclineEvent(
     [
       `Declines ${title} and emails your response to ${organiser}${status}.`,
       messageLine(comment),
+      ...alreadyCancelledLines(event),
     ],
     { ...meta, notified: 1 }
   );
@@ -434,6 +456,16 @@ const PERSONAL_FIELDS = new Set([
   'showAs',
 ]);
 
+/** 4xx answers that say nothing about the event: a timeout and throttling. */
+const PASSING_STATUSES = new Set([408, 429]);
+
+/** Whether a failed read settles it: this event can't be read. */
+function readRefused(error) {
+  if (localRefusal(error)) return true;
+  const { status } = failureDetails(error);
+  return status >= 400 && status < 500 && !PASSING_STATUSES.has(status);
+}
+
 /**
  * Who a manage-event update would email (#303): the attendees of an event
  * you organise, plus who is added or removed when `attendees` is replaced.
@@ -450,7 +482,10 @@ async function describeUpdateRecipients(
   if (event === undefined) {
     try {
       event = await fetchEvent(accessToken, eventId);
-    } catch (_error) {
+    } catch (error) {
+      // A refused ID, or an event that is gone or not ours to read: the real
+      // update would be refused too, so say so (#479).
+      if (readRefused(error)) throw error;
       // Fall through to the cautious wording below.
     }
   }

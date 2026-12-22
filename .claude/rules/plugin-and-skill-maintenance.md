@@ -2,14 +2,14 @@
 
 The marketplace plugin (`plugins/outlook-assistant/`) ships the MCP server pinned to an exact npm version, plus (from v3.14.0, milestone #6) an agent skill (#282) and a safety hook (#283). They must stay in step with the server, or the safety guidance drifts from what the tools actually do. File layout: `docs/architecture.md` (Plugin Layout).
 
-## Current state (v3.14.2 released)
+## Current state (v3.14.4)
 
 - **Manifests, one per client:**
   - `plugins/outlook-assistant/.claude-plugin/plugin.json` (Claude Code: `userConfig` plus inline `mcpServers`)
   - `plugins/outlook-assistant/plugin.json` + `mcp.json` (Agent Plugins 1.0: Copilot CLI, VS Code)
   - `plugins/outlook-assistant/.cursor-plugin/plugin.json` (Cursor, v3.14.0): no `mcpServers`, so Cursor uses `mcp.json`; points at `hooks/hooks-cursor.json`. Without it Cursor loads `.claude-plugin` and leaves `${user_config.*}` unexpanded (`test/plugin-manifests.test.js` checks it declares no servers).
   - `.claude-plugin/marketplace.json` (self-hosted Claude marketplace)
-- **Versions:** never hand-edit versions or the pinned `npx …@x.y.z` launchers. `npm version <patch|minor>` runs `scripts/sync-version.js` (`server.json`, all three plugin manifests, `mcp.json` and the skill's `metadata.version`); `npm run version:check` reports drift; `test/plugin-manifests.test.js` fails on drift.
+- **Versions:** never hand-edit versions or the pinned `npx …@x.y.z` launchers. `npm version <patch|minor>` runs `scripts/sync-version.js` (`server.json`, all three plugin manifests, `mcp.json` and the skill's `metadata.version`); at a prerelease only `server.json` moves and the plugin files stay on the last stable version (#456); `npm run version:check` reports drift; `test/plugin-manifests.test.js` fails on drift.
 - **`userConfig`:** every option needs a `default` and must not be `sensitive`, so Cowork can load the plugin. Never put a client secret in any manifest. v3.14.0 adds `read_only` (maps to `OUTLOOK_READ_ONLY`, #271; the gate is `utils/read-only.js`, driven by the risk map) and `confirm_level` (read by the hook only, as `CLAUDE_PLUGIN_OPTION_CONFIRM_LEVEL`).
 - **The Agent Plugins `plugin.json` schema is closed:** only `$schema`, `name`, `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` and `extensions` are allowed.
 - **Server `instructions`** (`utils/server-instructions.js`, #271): the skill and hook must restate these hard rules, so change them together. The hard rules stay within the first 512 characters.
@@ -32,7 +32,7 @@ In Copilot and Cursor modes the gate also fails closed on naming: any tool (or C
 1. **Classify it** in the risk-class map (`utils/risk-classes.js`, #270) as `read`, `reversible`, `outward`, `destructive` or `persistent`, and spread `...toolMetadata(name, title)` into the definition. The `title` and all four annotation hints derive from it, and `test/utils/risk-classes.test.js` fails on any unclassified tool or action. `OUTLOOK_READ_ONLY` (#271) refuses every non-`read` call from it; if `action` is optional, set the map's `defaultAction` to the handler's default. Set `untrustedContent` if results carry other people's content (the hook's note follows it).
 2. **Add any new `dryRun` preview to `DRY_RUN_ACTIONS`** in the same file, so the hook lets that preview through without asking.
 3. **Regenerate the plugin copies:** run `node scripts/sync-risk-map.js` (the hook's `risk-map.json` and the skill's risk table); `test/plugin-hooks.test.js` fails while either is stale.
-4. **Add hook reason text** in `describe()` (`plugins/outlook-assistant/hooks/outlook-gate.js`, #283) for any new `outward`, `destructive` or `persistent` action. It must say exactly who is notified or what is lost; `test/plugin-hooks.test.js` fails on the generic fallback.
+4. **Add hook reason text** in `describe()` (`plugins/outlook-assistant/hooks/outlook-gate.js`, #283) for any new `outward`, `destructive` or `persistent` action. It must say exactly who is notified or what is lost; `test/plugin-hooks.test.js` fails on the generic fallback. The automatic-reply reason copies the server's schedule rules (`settings/schedule.js`), so change them together; `test/plugin-hook-auto-replies.test.js` compares the two.
 5. **Update the skill reference for that surface** under `plugins/outlook-assistant/skills/using-outlook-assistant/references/` (#282). A new Microsoft surface (OneDrive, To Do, Teams) gets its own reference file plus a row in the SKILL.md routing table. `test/plugin-skill.test.js` fails if the skill names a tool or action the server doesn't have.
 6. **Keep the skill format portable:**
    - only the 6 Agent Skills frontmatter fields (`name`, `description`, `license`, `compatibility`, `metadata` with string values, `allowed-tools` as a string);

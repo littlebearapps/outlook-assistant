@@ -4,6 +4,8 @@
 const fs = require('fs');
 const config = require('../config');
 const { log } = require('../utils/logger');
+const { writePrivateFile } = require('../utils/private-file');
+const { newTestSession } = require('../utils/test-mode');
 
 // Global variable to store tokens
 let cachedTokens = null;
@@ -59,9 +61,7 @@ function saveTokenCache(tokens) {
   try {
     const tokenPath = config.AUTH_CONFIG.tokenStorePath;
 
-    fs.writeFileSync(tokenPath, JSON.stringify(tokens, null, 2), {
-      mode: 0o600,
-    });
+    writePrivateFile(tokenPath, JSON.stringify(tokens, null, 2));
 
     // Update the cache
     cachedTokens = tokens;
@@ -91,12 +91,7 @@ function getAccessToken() {
  * @returns {object} - The test tokens
  */
 function createTestTokens() {
-  const testTokens = {
-    access_token: `test_access_token_${Date.now()}`,
-    refresh_token: `test_refresh_token_${Date.now()}`,
-    expires_at: Date.now() + 3600 * 1000, // 1 hour
-  };
-
+  const testTokens = newTestSession();
   saveTokenCache(testTokens);
   return testTokens;
 }

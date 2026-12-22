@@ -7,7 +7,7 @@
 | 3.14.x   | :white_check_mark: |
 | < 3.14.0 | :x:                |
 
-Security fixes ship in the latest release only. v3.11.2 and v3.12.0 both
+Security fixes ship in the latest release only. v3.11.2, v3.12.0, v3.14.0 and v3.14.4
 contain security fixes (see [`CHANGELOG.md`](CHANGELOG.md)), so upgrade rather
 than staying on an older 3.x build.
 
@@ -32,7 +32,7 @@ If you discover a security vulnerability, please report it privately:
 ### Token Storage
 
 - OAuth tokens are stored locally at `~/.outlook-assistant-tokens.json`
-- Ensure this file has appropriate permissions (readable only by owner): `chmod 600 ~/.outlook-assistant-tokens.json`
+- The server writes this file readable only by you (mode `0600`), and from v3.14.4 tightens an older, looser file the next time it saves (at the latest, the next token refresh). To do it now: `chmod 600 ~/.outlook-assistant-tokens.json`
 - Never commit token files to version control
 
 ### Environment Variables
@@ -92,7 +92,7 @@ Every tool carries [MCP annotations](https://modelcontextprotocol.io/docs/concep
 
 - **7 read-only tools** (search, read and list operations) can be auto-approved
 - **11 destructive tools** (`send-email`, `draft`, `create-event`, `manage-event`, `manage-rules`, `mailbox-settings`, `folders`, `manage-contact`, `manage-category`, `manage-focused-inbox`, `export`) are the ones clients prompt for. Destructive here also covers anything that reaches other people or keeps acting after the call, such as invitations, inbox rules and automatic replies
-- **5 other write tools** (`auth`, `update-email`, `apply-category`, `attachments`, `export`) follow your client's normal approval settings
+- **4 other write tools** (`auth`, `update-email`, `apply-category`, `attachments`) follow your client's normal approval settings
 
 See the [Tools Reference](docs/quickrefs/tools-reference.md#safety-annotations) for the full list.
 
@@ -135,7 +135,7 @@ The `send-email` tool includes additional server-side controls:
 
 | Control | Environment Variable | Default | Description |
 |---------|---------------------|---------|-------------|
-| Pre-send mail tips | — (use `checkRecipients: true` param) | Disabled | Refuses to send when Microsoft 365 mail tips show an out-of-office reply, a full mailbox, a delivery restriction, an external recipient or a group with external members, or when the check fails. Send anyway with `acknowledgeWarnings: true` |
+| Pre-send mail tips | — (use `checkRecipients: true` param) | Disabled | Refuses to send when Microsoft 365 mail tips show an out-of-office reply, a full mailbox, a delivery restriction, an external recipient, a group with external members or a recipient that couldn't be checked. Send anyway with `acknowledgeWarnings: true`. If the whole check fails, the send is refused either way: retry, or send without `checkRecipients` |
 | Dry-run mode | — (use `dryRun: true` param) | Disabled | Preview composed email without sending |
 | Session rate limit | `OUTLOOK_MAX_EMAILS_PER_SESSION` | No limit (unset) | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` writes and `create-event`; dry runs don't count. Override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`. Unset or empty means no limit; **`0` blocks the tool** (before v3.14.1, `0` meant no limit), and so does any value that isn't a whole number. |
 | Recipient allowlist | `OUTLOOK_ALLOWED_RECIPIENTS` | Allow all | Comma-separated domains/addresses for outgoing mail, rule forwards and event attendees (scope below) |
@@ -149,11 +149,14 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 
 ### Input and File Hardening
 
-- Caller-supplied IDs can't contain `.` or `..` path segments (literal or
-  percent-encoded), so an ID can't redirect a request to a different Graph
-  resource.
+- An ID with a slash or backslash in it, or a `.` or `..` path segment, plain
+  or percent-encoded at any depth, is refused and never sent, for reads and
+  writes alike. (Encoding a slash wouldn't be enough: Microsoft Graph reads
+  `%2F` as a path separator.) The final URL is parsed and compared with the
+  intended path before it is sent, so an ID can't redirect a request to a
+  different Graph resource.
 - Continuation links (`deltaToken`, `nextLink`) must be `https` URLs on
-  `graph.microsoft.com`; the access token is never sent anywhere else.
+  `graph.microsoft.com`; the access token is never sent anywhere else. A `deltaToken` must also be a messages delta link, and one for a shared mailbox needs the `OUTLOOK_SHARED_MAILBOX` opt-in.
 - Attachment downloads and exports (including conversation exports) write
   the files they name with sanitised filenames and exclusive create (no
   overwriting, no following symlinks; a clash gets a `-1`, `-2`, … suffix)
@@ -170,6 +173,10 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - Exported and downloaded files are created readable only by you (mode
   `0600`), and folders the server creates with mode `0700`. A file replaced
   with `overwrite: true` keeps its previous mode.
+- HTML conversation exports (v3.14.4 or later) show each message in a
+  sandboxed frame: scripts don't run and nothing remote loads when you open
+  the file. Links are still live. Files exported by earlier versions don't
+  have this protection, so export them again (#453).
 - Shared-mailbox addresses must be printable-ASCII email addresses, and
   shared-mailbox access is off unless `OUTLOOK_SHARED_MAILBOX` is set. While
   it is off, every call for another mailbox, `access-shared-mailbox`

@@ -1,0 +1,223 @@
+/**
+ * `auth action=authenticate` with and without `force` (#430). Without it, a
+ * session that works is reported and kept. With it, the cached session and
+ * any pending device code are dropped and a new sign-in starts, but the old
+ * session keeps working until the new one is completed.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ORIGINAL_HOME = process.env.HOME;
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-force-'));
+process.env.HOME = HOME;
+process.env.OUTLOOK_CLIENT_ID = '11111111-2222-3333-4444-555555555555';
+
+jest.mock('../../auth/device-code', () => ({
+  ...jest.requireActual('../../auth/device-code'),
+  initiateDeviceCodeFlow: jest.fn(),
+  pollForToken: jest.fn(),
+}));
+jest.mock('../../utils/graph-api', () => ({
+  ...jest.requireActual('../../utils/graph-api'),
+  callGraphAPI: jest.fn(),
+}));
+
+const { ensureAuthenticated, tokenStorage } = require('../../auth');
+const {
+  initiateDeviceCodeFlow,
+  pollForToken,
+} = require('../../auth/device-code');
+const { callGraphAPI } = require('../../utils/graph-api');
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
+
+const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
+const PENDING_PATH = path.join(HOME, '.outlook-assistant-pending-auth.json');
+
+async function auth(args) {
+  const result = await createRequestHandler(TOOLS)({
+    method: 'tools/call',
+    params: { name: 'auth', arguments: args },
+    id: 1,
+  });
+  return { text: result.content[0].text, isError: Boolean(result.isError) };
+}
+
+const signedIn = (overrides = {}) =>
+  fs.writeFileSync(
+    TOKEN_PATH,
+    JSON.stringify({
+      access_token: 'access-A',
+      refresh_token: 'refresh-A',
+      expires_at: Date.now() + 3600 * 1000,
+      ...overrides,
+    })
+  );
+const pending = (deviceCode) =>
+  fs.writeFileSync(
+    PENDING_PATH,
+    JSON.stringify({
+      deviceCode,
+      interval: 0,
+      expiresAt: Date.now() + 900 * 1000,
+    })
+  );
+const pendingCode = () =>
+  JSON.parse(fs.readFileSync(PENDING_PATH, 'utf8')).deviceCode;
+
+const savedEnv = { ...process.env };
+
+beforeEach(async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  tokenStorage.forgetCachedSession();
+  callGraphAPI.mockReset().mockResolvedValue({
+    displayName: 'Jane',
+    mail: 'jane@example.com',
+  });
+  initiateDeviceCodeFlow.mockReset().mockResolvedValue({
+    userCode: 'NEWCODE',
+    deviceCode: 'new-device-code',
+    verificationUri: 'https://microsoft.com/devicelogin',
+    expiresIn: 900,
+    interval: 0,
+  });
+  pollForToken.mockReset().mockResolvedValue({
+    access_token: 'access-B',
+    refresh_token: 'refresh-B',
+    expires_in: 3600,
+    scope: 'Mail.Read',
+  });
+});
+
+afterEach(async () => {
+  // Clear any code still held in memory.
+  pollForToken.mockRejectedValue(new Error('cleanup'));
+  await auth({ action: 'device-code-complete' });
+  jest.restoreAllMocks();
+  process.env = { ...savedEnv };
+  for (const name of fs.readdirSync(HOME)) fs.rmSync(path.join(HOME, name));
+});
+
+afterAll(() => {
+  if (ORIGINAL_HOME === undefined) delete process.env.HOME;
+  else process.env.HOME = ORIGINAL_HOME;
+  fs.rmSync(HOME, { recursive: true, force: true });
+});
+
+describe('without force', () => {
+  test('a working session is reported, and no sign-in starts', async () => {
+    signedIn();
+    const { text, isError } = await auth({ action: 'authenticate' });
+    expect(isError).toBe(false);
+    expect(text).toMatch(/Already signed in as Jane <jane@example\.com>/);
+    expect(text).toMatch(/force=true/);
+    expect(initiateDeviceCodeFlow).not.toHaveBeenCalled();
+    expect(fs.existsSync(PENDING_PATH)).toBe(false);
+  });
+
+  test('the same for the browser method', async () => {
+    signedIn();
+    const { text } = await auth({ action: 'authenticate', method: 'browser' });
+    expect(text).toMatch(/Already signed in/);
+    expect(text).not.toMatch(/localhost:3333/);
+  });
+
+  test('signs in when nobody is signed in', async () => {
+    const { text } = await auth({ action: 'authenticate' });
+    expect(text).toContain('NEWCODE');
+  });
+
+  test('signs in when Microsoft Graph rejects the token', async () => {
+    // Tools then say "sign in with action=authenticate"; that has to work.
+    signedIn();
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+    );
+    const { text } = await auth({ action: 'authenticate' });
+    expect(text).toContain('NEWCODE');
+  });
+
+  test('a Graph outage does not count as signed out', async () => {
+    signedIn();
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('API call failed with status 503: x'), {
+        status: 503,
+      })
+    );
+    const { text } = await auth({ action: 'authenticate' });
+    expect(text).toMatch(/Already signed in, so/);
+    expect(initiateDeviceCodeFlow).not.toHaveBeenCalled();
+  });
+
+  test('a new client ID needs a new sign-in', async () => {
+    signedIn();
+    delete process.env.OUTLOOK_CLIENT_ID;
+    const { text } = await auth({
+      action: 'authenticate',
+      clientId: '99999999-2222-3333-4444-555555555555',
+    });
+    expect(text).toContain('NEWCODE');
+  });
+});
+
+describe('with force', () => {
+  const force = { action: 'authenticate', force: true };
+
+  test('starts a sign-in over a working session', async () => {
+    signedIn();
+    const { text } = await auth(force);
+    expect(text).toContain('NEWCODE');
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test('drops the cached session but keeps the old one usable', async () => {
+    signedIn();
+    expect(await ensureAuthenticated()).toBe('access-A');
+    const before = fs.readFileSync(TOKEN_PATH, 'utf8');
+    const forget = jest.spyOn(tokenStorage, 'forgetCachedSession');
+    await auth(force);
+    expect(forget).toHaveBeenCalled();
+    // Never completed: nothing is lost.
+    expect(fs.readFileSync(TOKEN_PATH, 'utf8')).toBe(before);
+    expect(await ensureAuthenticated()).toBe('access-A');
+  });
+
+  test('the new session replaces the old one once completed', async () => {
+    signedIn();
+    await ensureAuthenticated();
+    await auth(force);
+    await auth({ action: 'device-code-complete' });
+    expect(await ensureAuthenticated()).toBe('access-B');
+  });
+
+  test('replaces a pending device code', async () => {
+    pending('old-device-code');
+    await auth(force);
+    expect(pendingCode()).toBe('new-device-code');
+  });
+
+  test('drops the pending code even when no new one can be had', async () => {
+    pending('old-device-code');
+    initiateDeviceCodeFlow.mockRejectedValue(new Error('timed out'));
+    expect((await auth(force)).isError).toBe(true);
+    expect(fs.existsSync(PENDING_PATH)).toBe(false);
+    const { text } = await auth({ action: 'device-code-complete' });
+    expect(text).toMatch(/No pending device code flow/);
+    expect(pollForToken).not.toHaveBeenCalled();
+  });
+
+  test('drops a pending device code for a browser sign-in', async () => {
+    pending('old-device-code');
+    const { text } = await auth({ ...force, method: 'browser' });
+    expect(text).toContain('localhost:3333');
+    expect(fs.existsSync(PENDING_PATH)).toBe(false);
+  });
+
+  test('a refused client ID changes nothing', async () => {
+    pending('old-device-code');
+    const { isError } = await auth({ ...force, clientId: 'not-a-guid' });
+    expect(isError).toBe(true);
+    expect(pendingCode()).toBe('old-device-code');
+  });
+});

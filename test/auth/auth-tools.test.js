@@ -977,6 +977,10 @@ describe('auth clientId param — runtime Azure Application (client) ID', () => 
     delete process.env.MS_CLIENT_ID;
     fs.rmSync(CONFIG_PATH, { force: true });
     fs.rmSync(DEVICE_CODE_STATE_PATH, { force: true });
+    // Signed out: with a working session, authenticate starts no sign-in (#430).
+    require('../../auth').ensureAuthenticated.mockRejectedValue(
+      new Error('Authentication required')
+    );
     initiateDeviceCodeFlow.mockResolvedValue({
       deviceCode: 'dc_runtime',
       userCode: 'RUNTIME1',

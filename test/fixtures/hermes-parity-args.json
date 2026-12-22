@@ -33,6 +33,18 @@
       "sharedMailbox": "team@example.com"
     },
     "a rule by ID only": { "ruleId": "AQAAAJ5dZp8=", "sequence": 1 },
+    "a whole series": {
+      "eventId": "AAMkAD-event-1",
+      "scope": "series",
+      "comment": "Moved to next week"
+    },
+    "sending as another mailbox": {
+      "to": "alice@example.com",
+      "subject": "From the team",
+      "from": "team@example.com",
+      "bodyFormat": "html",
+      "sharedMailbox": "team@example.com"
+    },
     "a dry run": { "to": "alice@example.com", "dryRun": true },
     "a dry run as text": { "to": "alice@example.com", "dryRun": "true" },
     "half a reply schedule": {

@@ -13,6 +13,7 @@ blocks it when nobody can answer. Standard library only.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import shutil
@@ -30,6 +31,15 @@ TIMEOUT_SECONDS = 20
 CONFIRM_LEVELS = ("outward", "all-writes", "block", "off")
 DEFAULT_CONFIRM_LEVEL = "outward"
 NOTE_SEPARATOR = "\n\n"
+
+# Hermes's approval cards cut a longer reason and end it with "...": Discord
+# after 300 characters, Telegram and Slack after 500, counted once escaped.
+# The terminal prompt shows up to 10 rows.
+CARD_REASON_LIMIT = 300
+LONG_REASON_NOTICE = (
+    "Outlook Assistant: this is a long reason and Hermes may cut it short. If its end is "
+    'missing ("..." or "truncated"), someone or something may be hidden: deny it. '
+)
 
 _get_config: Optional[Callable[..., Any]] = None
 
@@ -104,6 +114,14 @@ def _run(event: str, payload: dict, level: str) -> Optional[dict]:
     return answer
 
 
+def _shown(message: str) -> str:
+    """The reason, with a warning first if an approval card would cut its end,
+    where the last recipients are."""
+    if len(html.escape(message)) <= CARD_REASON_LIMIT:
+        return message
+    return LONG_REASON_NOTICE + message
+
+
 def pre_tool_call(tool_name: Any = None, args: Any = None, **_: Any) -> Optional[dict]:
     """Hermes ``pre_tool_call``: approve (ask the user) before Outlook calls that
     reach other people, delete something or keep acting; nothing otherwise."""
@@ -139,7 +157,7 @@ def pre_tool_call(tool_name: Any = None, args: Any = None, **_: Any) -> Optional
                 "calls like this never run. Tell the user; don't try another way."
             ),
         }
-    result = {"action": "approve", "message": message}
+    result = {"action": "approve", "message": _shown(message)}
     if isinstance(answer.get("rule_key"), str) and answer["rule_key"]:
         result["rule_key"] = answer["rule_key"]
     return result

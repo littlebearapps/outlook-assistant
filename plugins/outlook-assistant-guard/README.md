@@ -24,11 +24,13 @@ Start a new session afterwards. Check that both are listed as enabled with `herm
 | Where Hermes runs | What happens before a risky Outlook call |
 |---|---|
 | Terminal | A confirmation prompt with the reason: allow once, for the session, always, or deny |
-| Messaging gateway (Telegram, Discord, …) | An approval message with the reason; answer `/approve` or `/deny` |
+| Messaging gateway (Telegram, Discord, …) | An approval message with the reason; use its buttons, or answer `/approve` or `/deny` |
 | Cron jobs, `hermes chat -q`, webhooks | Refused, because nobody is there to approve it |
 | `--yolo`, `/yolo` or approvals turned off | Runs without asking; use `confirm_level: block` to refuse these calls instead |
 
 Answering "always" approves only an identical call again (the same recipients, subject, body and options), not every later email.
+
+**Long reasons.** Hermes cuts a long reason short (after 300 characters on Discord, 500 on Telegram and Slack, 10 rows in a terminal), so the prompt for an email to many people may not show every recipient. The guard starts a long reason with a warning. If its end is missing, deny it and send to fewer people at a time.
 
 **Fails closed.** If the check itself can't run (Node.js missing, an error, no answer within 20 seconds), Hermes asks you, with a "couldn't check" reason. An Outlook tool or action this plugin doesn't recognise also asks.
 

@@ -12,6 +12,7 @@ action the answer is the one the outlook-assistant plugin's own hook gives.
 
 from __future__ import annotations
 
+import html
 import importlib.util
 import json
 import os
@@ -164,6 +165,21 @@ class WithTheRealGate(Base):
         self.assertIn("Sends an email to alice@example.com", out["message"])
         self.assertTrue(out["rule_key"].startswith("outlook:send-email:"))
 
+    def test_a_reason_a_chat_app_would_cut_says_so_first(self):
+        # Hermes's cards cut a reason silently (Discord after 300 characters,
+        # Telegram and Slack after 500), which could hide the last recipients.
+        many = ",".join(f"person{i}@a-long-company-name.example.com" for i in range(10))
+        out = gate.pre_tool_call(
+            tool_name="mcp__outlook__send_email",
+            args={"to": many, "bcc": "outsider@elsewhere.example"},
+        )
+        self.assertTrue(out["message"].startswith(gate.LONG_REASON_NOTICE))
+        self.assertLess(len(html.escape(gate.LONG_REASON_NOTICE)), gate.CARD_REASON_LIMIT)
+        self.assertIn("bcc outsider@elsewhere.example", out["message"])
+        # Counted as the card counts: escaped, so 200 ampersands are 1,000.
+        self.assertTrue(gate._shown("&" * 200).startswith(gate.LONG_REASON_NOTICE))
+        self.assertEqual(gate._shown("a" * 300), "a" * 300)
+
     def test_reads_and_dry_runs_pass(self):
         self.assertIsNone(gate.pre_tool_call(tool_name="mcp__outlook__search_emails", args={}))
         self.assertIsNone(gate.pre_tool_call(
@@ -225,7 +241,7 @@ class SameAnswerAsTheHook(Base):
             tool, args = call
             out = gate.pre_tool_call(
                 tool_name="mcp__outlook__" + tool.replace("-", "_"), args=args)
-            return out and out["message"]
+            return out and out["message"].removeprefix(gate.LONG_REASON_NOTICE)
 
         with ThreadPoolExecutor(8) as pool:
             actual = list(pool.map(guard_answer, calls))

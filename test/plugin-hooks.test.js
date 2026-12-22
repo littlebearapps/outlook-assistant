@@ -698,6 +698,54 @@ describe('reasons', () => {
     ).toMatch(/in the shared mailbox team@x\.com/);
   });
 
+  // The reason said "until switched off" for every call, a scheduled window
+  // included. Each case follows settings/index.js.
+  test.each([
+    [
+      'a scheduled window',
+      { enabled: true, startDateTime: '2026-03-10', endDateTime: '2026-03-15' },
+      'Turns on automatic replies from «2026-03-10» to «2026-03-15», sent to everyone who writes to you in that time (external senders: the current external setting).',
+    ],
+    [
+      'a window without enabled',
+      { startDateTime: '2026-03-10', endDateTime: '2026-03-15' },
+      'Turns on automatic replies from «2026-03-10» to «2026-03-15», sent to everyone who writes to you in that time (external senders: the current external setting).',
+    ],
+    [
+      'no end',
+      { enabled: true, externalAudience: 'none' },
+      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: none).',
+    ],
+    [
+      'an end the server ignores, as there is no start',
+      { enabled: true, endDateTime: '2026-03-15' },
+      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting). The end time is ignored without a start time.',
+    ],
+    [
+      'a start the server ignores, as there is no end',
+      { enabled: true, startDateTime: '2026-03-10', endDateTime: '' },
+      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting). The start time is ignored without an end time.',
+    ],
+    [
+      'a message only',
+      { externalReplyMessage: 'Away', externalAudience: 'all' },
+      'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version.',
+    ],
+    [
+      'off, whatever the dates',
+      {
+        enabled: false,
+        startDateTime: '2026-03-10',
+        endDateTime: '2026-03-15',
+      },
+      'Turns off automatic replies.',
+    ],
+  ])('auto-replies with %s say how long they run', (_label, input, text) => {
+    expect(
+      reason(pre('mailbox-settings', { action: 'set-auto-replies', ...input }))
+    ).toBe(`Outlook Assistant: ${text}`);
+  });
+
   test('auto-replies name the external audience', () => {
     expect(
       reason(

@@ -66,7 +66,7 @@ If you omit `externalAudience`, the existing setting is preserved. If no externa
 
 ## Preview Before You Switch Them On
 
-Automatic replies go to other people, including senders outside your organisation, until they're switched off. Add `dryRun: true` to see what a call would do without changing anything:
+Automatic replies go to other people, including senders outside your organisation, until the scheduled end or, without one, until they're switched off. Add `dryRun: true` to see what a call would do without changing anything:
 
 ```
 tool: mailbox-settings

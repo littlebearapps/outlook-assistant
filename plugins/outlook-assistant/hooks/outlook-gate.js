@@ -415,11 +415,8 @@ function describe(tool, action, input) {
       return `Moves ${named('inbox rule', input, ['ruleName'])} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
     case 'manage-rules:delete':
       return `Deletes ${named('inbox rule', input, RULE_ID)}. It can't be restored.`;
-    case 'mailbox-settings:set-auto-replies': {
-      if (falsy(input.enabled)) return 'Turns off automatic replies.';
-      const audience = input.externalAudience ?? 'the current external setting';
-      return `Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: ${clean(audience)}).`;
-    }
+    case 'mailbox-settings:set-auto-replies':
+      return describeAutoReplies(input);
     case 'folders:delete':
       return `Deletes ${named('folder', input, FOLDER_ID)}${mailbox(tool, input)} with every email and subfolder in it. Deleted folders may not be recoverable.`;
     case 'folders:move':
@@ -521,6 +518,27 @@ function describeRule(action, input) {
     ? `: it ${[effects.slice(0, -1).join(', '), effects.at(-1)].filter(Boolean).join(' and ')}`
     : '';
   return `${subject}, which keeps acting on new mail until removed${what}.`;
+}
+
+/**
+ * What set-auto-replies does and for how long, decided as the server decides
+ * it (settings/index.js): `enabled: false` wins, then a window needs both
+ * times, and a call with neither only edits the messages or audience.
+ */
+function describeAutoReplies(input) {
+  if (falsy(input.enabled)) return 'Turns off automatic replies.';
+  const { startDateTime: start, endDateTime: end } = input;
+  const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
+  if (start && end) {
+    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.`;
+  }
+  if (input.enabled == null) {
+    return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.`;
+  }
+  let ignored = '';
+  if (start) ignored = ' The start time is ignored without an end time.';
+  if (end) ignored = ' The end time is ignored without a start time.';
+  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.${ignored}`;
 }
 
 function confirmLevel(env) {

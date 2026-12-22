@@ -71,10 +71,10 @@ utils/
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
 
 scripts/
-  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check)
+  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
   ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json and the skill's risk table (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
-  ├── release-check.js    # Release workflow version checks: higher-version and prerelease decisions for auto-tag (no deps)
+  ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)
   ├── docker-smoke.js     # CI smoke test for the Docker image: initialize + tools/list over stdio, checks name, version and tool count (no deps)
   └── e2e-stdio.js        # Fresh stdio server: initialize + one tools/call
 ```

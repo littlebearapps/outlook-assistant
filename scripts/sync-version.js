@@ -15,23 +15,65 @@
  * Plugin directories reject unpinned launchers, so the npx argument must
  * always name an exact version.
  *
+ * At a prerelease (e.g. 3.15.0-rc.1) only server.json moves. The plugin files
+ * stay on the last stable version, because the marketplaces serve them from
+ * main (#456); the next stable bump moves them again.
+ *
  * Usage: node scripts/sync-version.js [--check]
  *   --check  exit 1 if any file is out of sync, without writing
  */
 const fs = require('fs');
 const path = require('path');
+const { pluginVersion } = require('./release-check');
 
 const root = path.join(__dirname, '..');
 const pkg = require(path.join(root, 'package.json'));
 const version = pkg.version;
-const pinned = `${pkg.name}@${version}`;
 const check = process.argv.includes('--check');
 
+const PLUGIN = 'plugins/outlook-assistant';
+const CLAUDE_PLUGIN = `${PLUGIN}/.claude-plugin/plugin.json`;
+const AGENT_PLUGIN = `${PLUGIN}/plugin.json`;
+const CURSOR_PLUGIN = `${PLUGIN}/.cursor-plugin/plugin.json`;
+const AGENT_MCP = `${PLUGIN}/mcp.json`;
+/** Its version lives in a line of YAML frontmatter. */
+const SKILL_MD = `${PLUGIN}/skills/using-outlook-assistant/SKILL.md`;
+const SKILL_VERSION = /^( {2}version: )(['"])([^'"]*)\2$/m;
+
+const isLauncher = (arg) => arg === pkg.name || arg.startsWith(`${pkg.name}@`);
+
+/** The version in every place the plugin carries one. */
+function heldPluginVersions() {
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  const held = {};
+  for (const file of [CLAUDE_PLUGIN, AGENT_PLUGIN, CURSOR_PLUGIN]) {
+    held[file] = JSON.parse(read(file)).version;
+  }
+  for (const file of [CLAUDE_PLUGIN, AGENT_MCP]) {
+    for (const [name, server] of Object.entries(
+      JSON.parse(read(file)).mcpServers
+    )) {
+      held[`${file} (${name} launcher)`] = server.args
+        .find(isLauncher)
+        ?.slice(pkg.name.length + 1);
+    }
+  }
+  held[SKILL_MD] = SKILL_VERSION.exec(read(SKILL_MD))?.[3];
+  return held;
+}
+
+let forPlugin;
+try {
+  forPlugin = pluginVersion(version, heldPluginVersions());
+} catch (error) {
+  console.error(`sync-version: ${error.message}`);
+  process.exit(1);
+}
+
 function pinLaunchers(servers) {
+  const pinned = `${pkg.name}@${forPlugin}`;
   for (const server of Object.values(servers)) {
-    server.args = server.args.map((arg) =>
-      arg === pkg.name || arg.startsWith(`${pkg.name}@`) ? pinned : arg
-    );
+    server.args = server.args.map((arg) => (isLauncher(arg) ? pinned : arg));
   }
 }
 
@@ -40,29 +82,26 @@ const updates = {
     json.version = version;
     json.packages[0].version = version;
   },
-  'plugins/outlook-assistant/.claude-plugin/plugin.json': (json) => {
-    json.version = version;
+  [CLAUDE_PLUGIN]: (json) => {
+    json.version = forPlugin;
     pinLaunchers(json.mcpServers);
   },
-  'plugins/outlook-assistant/plugin.json': (json) => {
-    json.version = version;
+  [AGENT_PLUGIN]: (json) => {
+    json.version = forPlugin;
   },
-  'plugins/outlook-assistant/.cursor-plugin/plugin.json': (json) => {
-    json.version = version;
+  [CURSOR_PLUGIN]: (json) => {
+    json.version = forPlugin;
   },
-  'plugins/outlook-assistant/mcp.json': (json) => {
+  [AGENT_MCP]: (json) => {
     pinLaunchers(json.mcpServers);
   },
 };
 
-/** Markdown files whose version lives in a line of YAML frontmatter. */
-const SKILL_MD =
-  'plugins/outlook-assistant/skills/using-outlook-assistant/SKILL.md';
 const textUpdates = {
   [SKILL_MD]: (text) =>
     text.replace(
-      /^( {2}version: )(['"])[^'"]*\2$/m,
-      (_match, key, quote) => `${key}${quote}${version}${quote}`
+      SKILL_VERSION,
+      (_match, key, quote) => `${key}${quote}${forPlugin}${quote}`
     ),
 };
 
@@ -109,6 +148,9 @@ async function main() {
         ? `Synced ${version}: ${stale.join(', ')}`
         : `All manifests already at ${version}`
     );
+    if (forPlugin !== version) {
+      console.log(`Plugin files stay on the last stable version ${forPlugin}`);
+    }
   }
 }
 

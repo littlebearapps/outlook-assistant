@@ -9,8 +9,16 @@
  *       <previous>; a missing or unreadable <previous> means no change.
  *   node scripts/release-check.js prerelease <version>
  *     → "prerelease=true|false"
+ *   node scripts/release-check.js plan <tag> <tag-refs> <releases> <publish-runs>
+ *     → "create_tag", "create_release" and "dispatch_publish" (=true|false):
+ *       the auto-tag steps still missing, so a re-run finishes only those (#455).
+ *       <tag-refs> is `git ls-remote` output; <releases> and <publish-runs> are
+ *       `gh release list` / `gh run list` JSON.
+ *   node scripts/release-check.js ref <github.ref> <version>
+ *     → no output; exits 1 unless the ref is the tag v<version> (#458)
  *
- * Exits 1 when <current> (or <version>) isn't a semver version.
+ * Exits 1 when <current> (or <version>) isn't a semver version, or a lookup
+ * passed to `plan` isn't a JSON list.
  */
 
 const SEMVER =
@@ -78,6 +86,21 @@ function isPrerelease(version) {
 }
 
 /**
+ * publish.yml publishes package.json's version, whatever ref it runs on, so
+ * the ref has to be that version's tag.
+ * @param {string} ref - github.ref, e.g. refs/tags/v3.14.4
+ * @param {string} version - package.json's version at that ref
+ * @throws {Error} When they don't match
+ */
+function assertReleaseRef(ref, version) {
+  if (ref !== `refs/tags/v${version}`) {
+    throw new Error(
+      `package.json is at ${version}, so publish from the tag v${version}, not from "${ref}"`
+    );
+  }
+}
+
+/**
  * Whether a push that moved package.json from <previous> to <current>
  * should be tagged and released.
  * @param {string} previous - Version before the push ('' when unknown)
@@ -118,6 +141,86 @@ function decideRelease(previous, current) {
   };
 }
 
+/**
+ * Which auto-tag steps are still missing for a version. Each step has its own
+ * condition: using "the tag exists" for all of them made a re-run after a
+ * failed Release or dispatch go green without finishing (#455).
+ *
+ * publish.yml ends by notifying the website, so a successful run for the tag
+ * means npm, the MCP Registry and the website are all done. npm having the
+ * version wouldn't: the Registry or the website may have failed after it.
+ * publish.yml skips what is already published, so dispatching it again after a
+ * failed run is safe.
+ * @param {object} facts
+ * @param {string} facts.tag - e.g. v3.14.4
+ * @param {string} facts.tagRefs - `git ls-remote --tags origin refs/tags/<tag>`
+ * @param {Array<{tagName: string, isDraft: boolean}>} facts.releases
+ * @param {Array<{status: string, conclusion: string}>} facts.publishRuns -
+ *   publish.yml runs for this tag
+ * @returns {{createTag: boolean, createRelease: boolean, dispatchPublish: boolean, reasons: string[]}}
+ * @throws {Error} When a lookup isn't a list ("couldn't tell" is not "missing")
+ */
+function planRelease({ tag, tagRefs, releases, publishRuns }) {
+  if (!Array.isArray(releases)) throw new Error('releases is not a list');
+  if (!Array.isArray(publishRuns)) {
+    throw new Error('publish runs is not a list');
+  }
+  const tagged = tagRefs
+    .split('\n')
+    .some((line) => line.split('\t')[1]?.trim() === `refs/tags/${tag}`);
+  const released = releases.some((r) => r.tagName === tag && !r.isDraft);
+  const running = publishRuns.some((r) => r.status !== 'completed');
+  const published = publishRuns.some((r) => r.conclusion === 'success');
+
+  let publishState = `no successful or running run for ${tag}, dispatching`;
+  if (running) publishState = `already running for ${tag}`;
+  else if (published) publishState = `already succeeded for ${tag}`;
+
+  return {
+    createTag: !tagged,
+    createRelease: !released,
+    dispatchPublish: !running && !published,
+    reasons: [
+      `tag ${tag}: ${tagged ? 'already pushed' : 'missing, creating'}`,
+      `GitHub Release ${tag}: ${released ? 'already published' : 'missing, creating'}`,
+      `publish.yml: ${publishState}`,
+    ],
+  };
+}
+
+/**
+ * The version the marketplace plugin should carry and pin. The marketplaces
+ * serve the plugin from main, so while package.json is at a prerelease the
+ * plugin stays on the last stable version (#456), which is the one its files
+ * already hold: `npm version` last wrote them at that release.
+ * @param {string} packageVersion - package.json's version
+ * @param {Record<string, string|undefined>} held - Version found in each
+ *   place that carries one
+ * @returns {string}
+ * @throws {Error} At a prerelease, when the files don't all hold one stable
+ *   version older than it
+ */
+function pluginVersion(packageVersion, held) {
+  if (!isPrerelease(packageVersion)) return packageVersion;
+  const versions = [...new Set(Object.values(held))];
+  const [version] = versions;
+  if (
+    versions.length === 1 &&
+    SEMVER.test(version) &&
+    !isPrerelease(version) &&
+    compareSemver(version, packageVersion) < 0
+  ) {
+    return version;
+  }
+  const found = Object.entries(held)
+    .map(([place, value]) => `  ${place}: ${value || 'none'}`)
+    .join('\n');
+  throw new Error(
+    `package.json is at the prerelease ${packageVersion}, so every plugin file must stay on the last stable version, but they hold:\n` +
+      `${found}\nSet them all to the last released stable version.`
+  );
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (command === 'compare' && args.length === 2) {
@@ -132,8 +235,29 @@ function main(argv) {
     process.stdout.write(`prerelease=${isPrerelease(args[0])}\n`);
     return 0;
   }
+  if (command === 'ref' && args.length === 2) {
+    assertReleaseRef(args[0], args[1]);
+    return 0;
+  }
+  if (command === 'plan' && args.length === 4) {
+    const plan = planRelease({
+      tag: args[0],
+      tagRefs: args[1],
+      releases: JSON.parse(args[2]),
+      publishRuns: JSON.parse(args[3]),
+    });
+    console.error(plan.reasons.join('\n'));
+    process.stdout.write(
+      `create_tag=${plan.createTag}\n` +
+        `create_release=${plan.createRelease}\n` +
+        `dispatch_publish=${plan.dispatchPublish}\n`
+    );
+    return 0;
+  }
   console.error(
-    'usage: release-check.js compare <previous> <current> | prerelease <version>'
+    'usage: release-check.js compare <previous> <current> | prerelease <version>' +
+      ' | ref <github.ref> <version>' +
+      ' | plan <tag> <tag-refs> <releases> <publish-runs>'
   );
   return 2;
 }
@@ -147,4 +271,11 @@ if (require.main === module) {
   }
 }
 
-module.exports = { compareSemver, isPrerelease, decideRelease };
+module.exports = {
+  compareSemver,
+  isPrerelease,
+  assertReleaseRef,
+  decideRelease,
+  planRelease,
+  pluginVersion,
+};

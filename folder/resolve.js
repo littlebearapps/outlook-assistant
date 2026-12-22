@@ -184,9 +184,13 @@ async function resolveById(accessToken, id, mailbox, extraSelect) {
     null,
     { $select: extraSelect ? `${FOLDER_SELECT},${extraSelect}` : FOLDER_SELECT }
   );
-  // The ID asked for stands in if a response leaves `id` out.
+  // The ID asked for stands in if a response leaves `id` out; `idFromGraph`
+  // says whether it did, for callers that must know what they address (#442).
   const folder = { ...resp, id: resp?.id || id };
-  const record = toRecord(folder, folder.displayName);
+  const record = {
+    ...toRecord(folder, folder.displayName),
+    idFromGraph: Boolean(resp?.id),
+  };
   return extraSelect ? { ...record, fields: folder } : record;
 }
 
@@ -282,7 +286,7 @@ async function resolveByName(accessToken, name, mailbox) {
 async function resolvePath(accessToken, segments, mailbox) {
   let current;
   const first = segments[0];
-  if (WELL_KNOWN[first.toLowerCase()]) {
+  if (Object.hasOwn(WELL_KNOWN, first.toLowerCase())) {
     current = await resolveWellKnown(accessToken, first.toLowerCase(), mailbox);
   } else {
     const top = await listChildFolders(accessToken, null, undefined, mailbox);
@@ -351,10 +355,11 @@ function looksLikeFolderId(value) {
  *   `extraSelect`: more fields to read when resolving by ID (e.g. item
  *   counts), returned as `fields` so the caller needn't read the folder again.
  *   `params`: the caller's parameter names, which the next steps name
- * @returns {Promise<{id: string, displayName: string, parentId: string|null, path: string, fields?: object}>}
+ * @returns {Promise<{id: string, displayName: string, parentId: string|null, path: string, idFromGraph?: boolean, fields?: object}>}
  *   `path` is the full slash-separated path when resolved by name/path/alias;
  *   when resolved by ID it is the folder's display name only (ancestors are not
- *   fetched).
+ *   fetched). `idFromGraph` is set when resolving by ID: false means Graph's
+ *   answer had no `id` and `id` is the caller's own string.
  */
 async function resolveFolder(accessToken, spec = {}) {
   try {
@@ -429,7 +434,7 @@ async function resolveFolderSpec(accessToken, spec) {
     }
     return resolvePath(accessToken, segments, mailbox);
   }
-  if (WELL_KNOWN[name.toLowerCase()]) {
+  if (Object.hasOwn(WELL_KNOWN, name.toLowerCase())) {
     return resolveWellKnown(accessToken, name.toLowerCase(), mailbox);
   }
   return resolveByName(accessToken, name, mailbox);

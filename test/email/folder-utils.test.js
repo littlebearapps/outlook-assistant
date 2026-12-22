@@ -32,6 +32,18 @@ describe('resolveFolderPath', () => {
       expect(callGraphAPI).not.toHaveBeenCalled();
     });
 
+    test.each(['constructor', '__proto__'])(
+      'a folder called %s is not a well-known one',
+      async (name) => {
+        callGraphAPI.mockResolvedValueOnce({
+          value: [{ id: 'own-id', displayName: name }],
+        });
+        await expect(resolveFolderPath(mockAccessToken, name)).resolves.toBe(
+          'me/mailFolders/own-id/messages'
+        );
+      }
+    );
+
     test('should return inbox endpoint when empty string is provided', async () => {
       const result = await resolveFolderPath(mockAccessToken, '');
       expect(result).toBe(WELL_KNOWN_FOLDERS.inbox);

@@ -78,6 +78,10 @@ function summary({ body: _body, ...message }) {
   };
 }
 
+/** A read of one well-known mail folder, e.g. me/mailFolders/inbox. */
+const WELL_KNOWN_FOLDER_PATH =
+  /\/mailFolders\/(?:inbox|drafts|sentitems|deleteditems|junkemail|archive|outbox)$/;
+
 /**
  * Simulates Microsoft Graph API responses for testing
  * @param {string} method - HTTP method
@@ -219,6 +223,10 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
           ],
         };
       }
+    } else if (WELL_KNOWN_FOLDER_PATH.test(path)) {
+      // One well-known folder, e.g. me/mailFolders/inbox
+      const id = path.split('/').pop();
+      return { id, displayName: id, parentFolderId: 'msgfolderroot' };
     } else if (path.includes('mailFolders')) {
       // Simulate a mail folders response
       return {

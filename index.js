@@ -48,7 +48,7 @@ Key environment variables:
   OUTLOOK_MAX_<TOOL>_PER_SESSION    Per-tool cap overriding the default, tool name in upper
                                     case with _ for -, e.g. OUTLOOK_MAX_SEND_EMAIL_PER_SESSION
                                     (also covers draft action=send); 0 blocks that tool
-  OUTLOOK_DEFAULT_TIMEZONE          IANA timezone for event times (default Australia/Melbourne)
+  OUTLOOK_DEFAULT_TIMEZONE          IANA timezone for times without one (default Australia/Melbourne)
   OUTLOOK_IMMUTABLE_IDS             Set to "true" for message IDs that survive folder moves
   OUTLOOK_SEARCH_SCAN_LIMIT         Local search fallback window (default 500, max 5000)
   OUTLOOK_REQUEST_TIMEOUT_MS        Graph request inactivity timeout (default 60000)

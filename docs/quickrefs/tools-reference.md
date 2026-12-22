@@ -112,13 +112,13 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `manage-rules` | `list` (default), `create`, `update`, `reorder`, `delete` | **destructive** | `name` (or alias `displayName`), `fromAddresses`, `containsSubject`, `bodyContains`, `hasAttachments`, `moveToFolder`/`copyToFolder` (name, nested path like `Triage/Delete`, or ID), `forwardTo`/`redirectTo` (a rule with any address blocked by `OUTLOOK_ALLOWED_RECIPIENTS` is refused whole), `assignCategories`, `dryRun` (create/update; doesn't count towards the rate limit), `except*`, `ruleName`, `ruleId`, `sequence` (reorder lists the resulting rule order). Create, update, reorder and delete count towards `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks them) |
+| `manage-rules` | `list` (default), `create`, `update`, `reorder`, `delete` | **destructive** | `name` (or alias `displayName`), `fromAddresses`, `containsSubject`, `bodyContains`, `hasAttachments`, `moveToFolder`/`copyToFolder` (name, nested path like `Triage/Delete`, or ID; a rule or update with a folder that can't be found is refused whole), `forwardTo`/`redirectTo` (a rule with any address blocked by `OUTLOOK_ALLOWED_RECIPIENTS` is refused whole), `assignCategories`, `dryRun` (create/update; doesn't count towards the rate limit), `except*`, `ruleName`, `ruleId`, `sequence` (reorder lists the resulting rule order). Create, update, reorder and delete count towards `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks them) |
 
 ## Contacts (2 tools)
 
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
-| `manage-contact` | Full CRUD: `list` (default), `list-folders`, `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `folder` (list: contact folder ID from `list-folders`) or `folderName` (list: exact folder name, any case; a shared name is refused with the IDs), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed). `list-folders` shows each folder's name, ID and parent path, 5 levels deep |
+| `manage-contact` | Full CRUD: `list` (default), `list-folders`, `search`, `get`, `create`, `update`, `delete` | **destructive** | `action`, `query`, `id`, `displayName`, `firstName`/`lastName`, `email`, `emails`, `count`, `skip` (list paging), `folder` (list: contact folder ID from `list-folders`) or `folderName` (list: exact folder name, any case; a shared name is refused with the IDs), `outputVerbosity`, `dryRun` (delete: preview which contact would be removed). `list-folders` shows each folder's name, ID and parent path, 5 levels deep. `search` takes a name, a whole email address, or part of one with its `@`. If Graph's own search finds nothing, refuses or can't answer, the first 2,000 contacts by name are matched locally by name and address, and the result says when it stopped there or when more match than `count` |
 | `search-people` | Relevance-based search (People API) | read-only | `query`, `count` |
 
 ## Categories (3 tools)
@@ -137,7 +137,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime`, `endDateTime`, `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
+| `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime` and `endDateTime` (both or neither; a half, reversed or unreadable schedule is refused, as is one with `enabled: false`), `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. A schedule time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`, and the result says so; a date alone is refused. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time |
 
 ## Advanced (2 tools)
 

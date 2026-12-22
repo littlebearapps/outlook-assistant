@@ -44,6 +44,10 @@ params:
   query: "john smith"
 ```
 
+`query` can be a name or part of one, a whole email address, or part of one with its `@`, such as `@example.com`. A name that matches is found by name only, and the result says so.
+
+When Microsoft's own search finds nothing, refuses the request or can't search for part of an address, the server reads your contacts in name order (up to 2,000) and matches names and email addresses itself, which takes longer in a big address book. When it stops at that limit the result says so, and gives the `skip` value to carry on from with `action: "list"`: a match may still be further on. A sign-in, permission, throttling or server failure is reported as an error, never as "Found: 0". When there are more matches than `count` (default 25, up to 50), the result says so too. Only the default Contacts folder is searched.
+
 ## List All Contacts
 
 > "Show me all my contacts"

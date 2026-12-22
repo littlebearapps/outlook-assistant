@@ -130,7 +130,12 @@ const DROP = {
 /** Values the generic sample gets wrong for a tool. */
 const OVERRIDES = {
   'list-events': { startBefore: '2026-01-02T09:00:00Z' },
-  'mailbox-settings': { startTime: '09:00', endTime: '17:00' },
+  'mailbox-settings': {
+    startTime: '09:00',
+    endTime: '17:00',
+    enabled: true,
+    endDateTime: '2026-01-02T09:00:00Z',
+  },
   'access-shared-mailbox': { sharedMailbox: 'team@example.com' },
 };
 

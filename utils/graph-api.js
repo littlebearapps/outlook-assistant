@@ -5,6 +5,7 @@ const https = require('https');
 const config = require('../config');
 const mockData = require('./mock-data');
 const { log, graphPathShape } = require('./logger');
+const { refuseNetworkInTestMode } = require('./test-mode');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
 const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -170,6 +171,7 @@ function releaseSlot() {
  * @throws {Error} Network errors (with `.code`); timeouts have code `ETIMEDOUT`
  */
 function sendOnce({ url, method, headers, body = null, timeoutMs }) {
+  refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error) => {
@@ -410,8 +412,8 @@ async function callGraphAPI(
   queryParams = {},
   extraHeaders = {}
 ) {
-  // For test tokens, we'll simulate the API call
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  // Test mode never sends a request, whatever the token looks like (#425)
+  if (config.USE_TEST_MODE) {
     return mockData.simulateGraphAPIResponse(method, path, data, queryParams);
   }
 
@@ -609,7 +611,7 @@ async function callGraphAPIBatch(accessToken, requests) {
   }
 
   // Test mode
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  if (config.USE_TEST_MODE) {
     return requests.map((req) => ({
       id: req.id,
       status: 200,
@@ -662,7 +664,7 @@ async function callGraphAPIBatch(accessToken, requests) {
  */
 async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   // Test mode: return mock MIME content
-  if (config.USE_TEST_MODE && accessToken.startsWith('test_access_token_')) {
+  if (config.USE_TEST_MODE) {
     return mockData.getMockMimeContent
       ? mockData.getMockMimeContent(emailId)
       : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`;

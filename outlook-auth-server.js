@@ -4,7 +4,6 @@ const crypto = require('crypto');
 const url = require('url');
 const querystring = require('querystring');
 const https = require('https');
-const fs = require('fs');
 
 /**
  * Escapes HTML special characters to prevent XSS in rendered responses.
@@ -27,6 +26,9 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
 };
 
+// Limit for the whole token exchange, as in auth/token-storage.js
+const TOKEN_REQUEST_TIMEOUT_MS = 15000;
+
 // Pending OAuth state tokens for CSRF validation
 const pendingStates = new Map();
 
@@ -38,6 +40,17 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
+const { parseSignInResponse } = require('./auth/auth-errors');
+const { saveSignIn } = require('./auth/token-file');
+const { isTestMode } = require('./utils/test-mode');
+
+// Test mode has no real sign-in (#425)
+if (isTestMode()) {
+  console.error(
+    'USE_TEST_MODE=true: the server uses mock data, so there is no Microsoft sign-in to do. Unset USE_TEST_MODE to sign in.'
+  );
+  process.exit(1);
+}
 
 // Log to console
 console.log('Starting Outlook Authentication Server');
@@ -320,6 +333,8 @@ function exchangeCodeForTokens(code) {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(postData),
       },
+      // Show the error page if the token endpoint never answers (#428).
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
     };
 
     const req = https.request(options, (res) => {
@@ -329,10 +344,10 @@ function exchangeCodeForTokens(code) {
         data += chunk;
       });
 
-      res.on('end', () => {
+      res.on('end', async () => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try {
-            const tokenResponse = JSON.parse(data);
+            const tokenResponse = parseSignInResponse(data, res.statusCode);
 
             // Calculate expiration time (current time + expires_in seconds)
             const expiresAt = Date.now() + tokenResponse.expires_in * 1000;
@@ -341,11 +356,7 @@ function exchangeCodeForTokens(code) {
             tokenResponse.expires_at = expiresAt;
 
             // Save tokens to file
-            fs.writeFileSync(
-              AUTH_CONFIG.tokenStorePath,
-              JSON.stringify(tokenResponse, null, 2),
-              { encoding: 'utf8', mode: 0o600 }
-            );
+            await saveSignIn(AUTH_CONFIG.tokenStorePath, tokenResponse);
             console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
 
             resolve(tokenResponse);

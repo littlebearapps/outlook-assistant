@@ -1,8 +1,10 @@
 /**
  * Browser auth server console output (#278). It may tell the user where to
  * sign in, but never prints the client secret, the CSRF state or an
- * authorisation code, and Azure error descriptions are redacted.
+ * authorisation code, and Azure error descriptions are redacted. Also checks
+ * that the tokens it saves are owner-only (#429).
  *
+ * The token endpoint is stubbed by a preload, so nothing leaves the machine.
  * Spawns `outlook-auth-server.js` (fixed port 3333); skipped if the port is
  * already taken on this machine.
  */
@@ -17,6 +19,30 @@ const ENTRY = path.join(__dirname, '..', '..', 'outlook-auth-server.js');
 const SECRET = 'super-secret-client-value';
 const ADDRESS = 'jane.doe@example.com';
 
+/**
+ * Answers every HTTPS request from the child with a token response, or an
+ * error for a request with no time limit (#428). `code=malformed` gets a 200
+ * that isn't JSON.
+ */
+const STUB = `
+const https = require('https');
+https.request = (options, cb) => ({
+  on() { return this; },
+  write(data) { this.malformed = data.includes('code=malformed'); },
+  end() {
+    const { malformed } = this;
+    cb({
+      statusCode: options.signal instanceof AbortSignal ? 200 : 500,
+      on(event, fn) {
+        if (event === 'data') fn(malformed ? 'x{"SECRET' : JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 }));
+        if (event === 'end') fn();
+        return this;
+      },
+    });
+  },
+});
+`;
+
 function portFree(port) {
   return new Promise((resolve) => {
     const probe = net.createServer();
@@ -29,7 +55,8 @@ function get(urlPath) {
   return new Promise((resolve, reject) => {
     http
       .get({ host: '127.0.0.1', port: 3333, path: urlPath }, (res) => {
-        res.resume();
+        res.body = '';
+        res.on('data', (chunk) => (res.body += chunk));
         res.on('end', () => resolve(res));
       })
       .on('error', reject);
@@ -46,13 +73,19 @@ function pause(ms) {
 let child;
 let output = '';
 let home;
+let tokenPath;
 let available = true;
 
 beforeAll(async () => {
   available = await portFree(3333);
   if (!available) return;
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-auth-server-'));
-  child = spawn(process.execPath, [ENTRY], {
+  tokenPath = path.join(home, '.outlook-assistant-tokens.json');
+  fs.writeFileSync(tokenPath, '{"access_token":"old"}');
+  fs.chmodSync(tokenPath, 0o644);
+  const stub = path.join(home, 'stub-https.js');
+  fs.writeFileSync(stub, STUB);
+  child = spawn(process.execPath, ['--require', stub, ENTRY], {
     cwd: home, // no stray .env picked up by dotenv
     env: {
       ...process.env,
@@ -116,4 +149,29 @@ test('a callback with a code never prints the code', async () => {
   expect(res.statusCode).toBe(403);
   await pause(100);
   expect(output).not.toContain('0.AXoA-auth-code-value');
+});
+
+test('a completed sign-in saves the tokens with mode 0600 (#429)', async () => {
+  if (!available) return;
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  const res = await get(`/auth/callback?code=auth-code&state=${state}`);
+  expect(res.statusCode).toBe(200);
+  expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).access_token).toBe(
+    'stub-access'
+  );
+  if (process.platform !== 'win32') {
+    expect(fs.statSync(tokenPath).mode & 0o777).toBe(0o600);
+  }
+});
+
+test('a response that cannot be parsed is never quoted', async () => {
+  if (!available) return;
+  const auth = await get('/auth');
+  const state = new URL(auth.headers.location).searchParams.get('state');
+  const res = await get(`/auth/callback?code=malformed&state=${state}`);
+  expect(res.statusCode).toBe(500);
+  await pause(100);
+  expect(res.body + output).toMatch(/could not be read/);
+  expect(res.body + output).not.toContain('SECRET');
 });

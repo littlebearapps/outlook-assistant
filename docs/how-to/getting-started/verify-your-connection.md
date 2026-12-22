@@ -111,7 +111,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 ## Tips
 
 - Tokens auto-refresh in the background — you rarely need to manually re-authenticate
-- If you switch Microsoft accounts, use `force: true` to authenticate with the new account
+- If you switch Microsoft accounts, use `force: true` to authenticate with the new account. Without it, a session that already works is kept and no sign-in starts. The old account stays signed in until you complete the new sign-in
 - After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a token refresh keeps the scopes you were originally granted and never adds new ones
 - The token file at `~/.outlook-assistant-tokens.json` contains sensitive credentials — don't share or commit it
 

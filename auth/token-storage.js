@@ -3,9 +3,28 @@ const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
-const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
+const {
+  describeAuthError,
+  authErrorLogLabel,
+  parseSignInResponse,
+} = require('./auth-errors');
 const { resolveClientId } = require('./client-config');
+const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
+const { restrictToOwner } = require('../utils/private-file');
+const {
+  isTestMode,
+  newTestSession,
+  stateFileName,
+  refuseNetworkInTestMode,
+} = require('../utils/test-mode');
+const {
+  fileStamp,
+  isSameSession,
+  readTokenFile,
+  saveSignIn,
+  saveRefresh,
+} = require('./token-file');
 
 /**
  * Decide which scopes a refresh request should use. Prefer the scopes that were
@@ -37,12 +56,81 @@ function resolveRefreshScopes(tokens, configScopes) {
     : [...scopes, 'offline_access'];
 }
 
+/** A timeout is not an expired session: signing in again wouldn't help (#428). */
+const TOKEN_TIMEOUT_NEXT_STEP =
+  'You are still signed in, so do not re-authenticate: wait a minute, then retry this call. If it keeps failing, check that this machine can reach login.microsoftonline.com (network, proxy or firewall).';
+
+/**
+ * How often one refresh may start again from a newer session found in the
+ * token file. More than this and something else is wrong.
+ */
+const MAX_REFRESH_ROUNDS = 3;
+
+/**
+ * How long a token request may take, connecting included. The same limit as
+ * the device-code requests (#213).
+ */
+const TOKEN_REQUEST_TIMEOUT_MS = 15000;
+
+/**
+ * POST a form to the token endpoint. Always settles: without a limit, an
+ * endpoint that accepts the connection and never answers would hang every
+ * later call that needs a token (#428).
+ * @param {string} url
+ * @param {string} postData - URL-encoded form data
+ * @param {number} timeoutMs - Limit for the whole request
+ * @returns {Promise<{statusCode: number, data: string}>}
+ * @throws {Error} The socket error, or our own (`ownError`) on a timeout;
+ *   both timeouts have code `ETIMEDOUT`
+ */
+function postTokenRequest(url, postData, timeoutMs) {
+  refuseNetworkInTestMode();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const error = ownError(
+        "Microsoft's sign-in service did not answer in time, so the access token could not be renewed.",
+        { nextStep: TOKEN_TIMEOUT_NEXT_STEP }
+      );
+      error.code = 'ETIMEDOUT';
+      reject(error);
+      req.destroy(error);
+    }, timeoutMs);
+    const fail = (error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+
+    const req = https.request(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(postData),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('error', fail);
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolve({ statusCode: res.statusCode, data });
+        });
+      }
+    );
+    req.on('error', fail);
+    req.write(postData);
+    req.end();
+  });
+}
+
 class TokenStorage {
   constructor(config) {
     this.config = {
       tokenStorePath: path.join(
         process.env.HOME || process.env.USERPROFILE,
-        '.outlook-assistant-tokens.json'
+        stateFileName('tokens')
       ),
       // No default clientId: when none is passed, getClientId() resolves it on
       // every use (env → saved ~/.outlook-assistant-config.json), so an ID
@@ -58,15 +146,26 @@ class TokenStorage {
         process.env.MS_TOKEN_ENDPOINT ||
         'https://login.microsoftonline.com/common/oauth2/v2.0/token',
       refreshTokenBuffer: 5 * 60 * 1000, // 5 minutes buffer for token refresh
+      tokenRequestTimeoutMs: TOKEN_REQUEST_TIMEOUT_MS,
+      // Wait for another process to save, after Microsoft says the refresh
+      // token was already used (#424).
+      refreshConflictWaitMs: 500,
       ...config, // Allow overriding default config
     };
     this.tokens = null;
+    // Version of the token file `tokens` came from: null after our own save
+    // (read it again next time), undefined while `tokens` isn't from the file.
+    this._stamp = undefined;
+    // The session the token file held then: `tokens` itself, unless a refresh
+    // couldn't be saved.
+    this._fileSession = undefined;
     this._loadPromise = null;
     this._refreshPromise = null;
 
-    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present
+    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present.
+    // Never in test mode: they are real tokens (#425).
     const homeDir = process.env.HOME || process.env.USERPROFILE;
-    if (homeDir) {
+    if (homeDir && !isTestMode()) {
       const oldTokenPath = path.join(homeDir, '.outlook-mcp-tokens.json');
       if (
         oldTokenPath !== this.config.tokenStorePath &&
@@ -74,6 +173,8 @@ class TokenStorage {
         !fsSync.existsSync(this.config.tokenStorePath)
       ) {
         try {
+          // A rename keeps the old mode, usually 0644 (#429).
+          restrictToOwner(oldTokenPath);
           fsSync.renameSync(oldTokenPath, this.config.tokenStorePath);
           console.error(
             '[auth] Migrated tokens: .outlook-mcp-tokens.json → .outlook-assistant-tokens.json'
@@ -102,48 +203,109 @@ class TokenStorage {
     return this.config.clientId || resolveClientId();
   }
 
-  async _loadTokensFromFile() {
-    try {
-      const tokenData = await fs.readFile(this.config.tokenStorePath, 'utf8');
-      this.tokens = JSON.parse(tokenData);
-      return this.tokens;
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        log.note('auth', 'token-cache-unreadable');
-        log.debug('Error loading token cache:', error.message);
-      }
-      this.tokens = null;
-      return null;
-    }
+  /** Use a session read from the token file or just saved to it, or none. */
+  _adopt({ tokens = null, stamp, fileSession = tokens }) {
+    this.tokens = tokens;
+    this._stamp = stamp;
+    this._fileSession = fileSession;
   }
 
-  async _saveTokensToFile() {
-    if (!this.tokens) {
+  /** Whether `tokens` is a refresh that couldn't be saved over this session. */
+  _isUnsavedRefreshOf(session) {
+    return Boolean(
+      this.tokens &&
+      this._fileSession &&
+      this.tokens !== this._fileSession &&
+      isSameSession(session, this._fileSession)
+    );
+  }
+
+  /**
+   * Bring `tokens` into line with the token file. A missing file means signed
+   * out: deleting it is the documented way to sign out. A file that can't be
+   * read or parsed says nothing about the session, so a working one is kept.
+   * @returns {Promise<object|null>}
+   */
+  async _loadTokensFromFile() {
+    const file = await readTokenFile(this.config.tokenStorePath);
+    if (file.problem) {
+      log.note('auth', 'token-cache-unreadable');
+      log.debug('Error loading token cache:', file.problem);
+    } else if (file.tokens && this._isUnsavedRefreshOf(file.tokens)) {
+      this._stamp = file.stamp;
+    } else {
+      this._adopt(file);
+    }
+    return this.tokens;
+  }
+
+  /**
+   * Save a session and use it from then on. A sign-in replaces whatever the
+   * file holds. A refresh passes the session it started from: if the file
+   * holds another by now (a new sign-in, or another process's refresh), that
+   * one is adopted instead, and if the file is gone the user has signed out
+   * (#424). Until the save is done, `this.tokens` stays as it was: it may
+   * already be a newer sign-in.
+   * @param {object} [options]
+   * @param {object} [options.tokens] - Default: the current session
+   * @param {object} [options.refreshedFrom]
+   * @returns {Promise<boolean>} false when `tokens` was not saved
+   */
+  async _saveTokensToFile({ tokens = this.tokens, refreshedFrom } = {}) {
+    if (!tokens) {
       return false;
     }
+    const filePath = this.config.tokenStorePath;
     try {
-      await fs.writeFile(
-        this.config.tokenStorePath,
-        JSON.stringify(this.tokens, null, 2),
-        { mode: 0o600 }
-      );
+      const other = refreshedFrom
+        ? await saveRefresh(filePath, refreshedFrom, tokens)
+        : await saveSignIn(filePath, tokens);
+      if (other) {
+        this._adopt(other);
+        return false;
+      }
     } catch (error) {
       log.note('auth', 'token-cache-save-failed');
       log.debug('Error saving token cache:', error.message);
       throw error;
     }
+    this._adopt({ tokens, stamp: null });
+    return true;
   }
 
-  async getTokens() {
-    if (this.tokens) {
-      return this.tokens;
+  /** Whether the token file is still the version `tokens` came from. */
+  async _isCurrent() {
+    if (!this.tokens) return false;
+    if (this._stamp === undefined) return true;
+    try {
+      return (await fileStamp(this.config.tokenStorePath)) === this._stamp;
+    } catch {
+      return false; // Loading decides what a missing file means.
     }
+  }
+
+  /**
+   * The current session. Checked against the token file on every call (one
+   * `stat`), so a new sign-in or another process's refresh is used at once.
+   * @returns {Promise<object|null>}
+   */
+  getTokens() {
     if (!this._loadPromise) {
-      this._loadPromise = this._loadTokensFromFile().finally(() => {
-        this._loadPromise = null; // Reset promise once completed
-      });
+      this._loadPromise = this._isCurrent()
+        .then((current) => (current ? this.tokens : this._loadTokensFromFile()))
+        .finally(() => {
+          this._loadPromise = null;
+        });
     }
     return this._loadPromise;
+  }
+
+  /**
+   * Forget the in-memory session, so the next call reads the token file. The
+   * file is not touched.
+   */
+  forgetCachedSession() {
+    this._adopt({ stamp: undefined });
   }
 
   getExpiryTime() {
@@ -178,11 +340,13 @@ class TokenStorage {
         } catch (refreshError) {
           log.note('auth', authErrorLogLabel('refresh-failed', refreshError));
           log.debug('Failed to refresh access token:', refreshError);
+          // No answer says nothing about the session, so it is kept (#428).
+          if (isOwnError(refreshError)) throw refreshError;
           // Drop the in-memory tokens so callers re-authenticate. The save
           // below is intentionally a no-op — `_saveTokensToFile` returns early
           // when `tokens` is null — which is the behaviour we want: a transient
           // network failure must not erase a still-valid refresh token from
-          // disk. The next process start reloads it and retries. (#72)
+          // disk. The next call reloads it and retries. (#72)
           this.tokens = null;
           await this._saveTokensToFile();
           return null;
@@ -212,104 +376,163 @@ class TokenStorage {
       return this._refreshPromise.then((tokens) => tokens.access_token);
     }
 
+    this._refreshPromise = this._refreshSession().finally(() => {
+      this._refreshPromise = null;
+    });
+    return this._refreshPromise.then((tokens) => tokens.access_token);
+  }
+
+  /**
+   * Refresh the current session. When the token file turns out to hold
+   * another one, use that instead, refreshing it in turn if it has expired.
+   * @returns {Promise<object>} The session to use
+   */
+  async _refreshSession() {
+    for (let round = 0; round < MAX_REFRESH_ROUNDS; round++) {
+      const session = this.tokens;
+      const fileSession =
+        this._stamp === undefined ? undefined : this._fileSession;
+      try {
+        const refreshed = await this._requestRefresh(session);
+        if (await this._saveRefreshed(refreshed, session, fileSession)) {
+          return refreshed;
+        }
+        log.debug('The token file changed during the refresh; following it.');
+      } catch (error) {
+        if (
+          !fileSession ||
+          !(await this._adoptNewerSession(fileSession, error))
+        ) {
+          throw error;
+        }
+      }
+      if (!this.tokens) {
+        throw new Error('Signed out while the access token was refreshed.');
+      }
+      if (!this.isTokenExpired()) return this.tokens;
+      if (!this.tokens.refresh_token) {
+        throw new Error('The newer session has expired.');
+      }
+    }
+    throw new Error('The token file kept changing during the refresh.');
+  }
+
+  /**
+   * Save a refreshed session; see `_saveTokensToFile`. If nothing can be
+   * written it is still good, so it is used from memory, unless the file or
+   * another call has moved on to a different session meanwhile.
+   * @param {object} refreshed
+   * @param {object} session - What was refreshed
+   * @param {object} [fileSession] - What the token file held then, if anything
+   * @returns {Promise<boolean>} Whether to use `refreshed`, not `this.tokens`
+   */
+  async _saveRefreshed(refreshed, session, fileSession) {
+    try {
+      const saved = await this._saveTokensToFile({
+        tokens: refreshed,
+        refreshedFrom: fileSession,
+      });
+      return saved !== false;
+    } catch {
+      // Logged by _saveTokensToFile.
+    }
+    let stamp;
+    if (fileSession) {
+      const file = await readTokenFile(this.config.tokenStorePath);
+      if (
+        file.missing ||
+        (file.tokens && !isSameSession(file.tokens, fileSession))
+      ) {
+        this._adopt(file);
+        return false;
+      }
+      stamp = file.stamp ?? null;
+    }
+    if (!this.tokens || !isSameSession(this.tokens, session)) return false;
+    this._adopt({ tokens: refreshed, stamp, fileSession });
+    return true;
+  }
+
+  /**
+   * After a failed refresh: use the session in the token file if it isn't the
+   * one that failed. A rejected refresh token may just have been used by
+   * another process that hasn't saved its answer yet, so look twice.
+   * @param {object} failed - What the token file held when it was refreshed
+   * @param {Error} error
+   * @returns {Promise<boolean>} Whether another session was adopted
+   */
+  async _adoptNewerSession(failed, error) {
+    const waits =
+      error.oauthError === 'invalid_grant'
+        ? [0, this.config.refreshConflictWaitMs]
+        : [0];
+    for (const wait of waits) {
+      if (wait > 0) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, wait);
+        });
+      }
+      const file = await readTokenFile(this.config.tokenStorePath);
+      if (file.tokens && !isSameSession(file.tokens, failed)) {
+        this._adopt(file);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Ask Microsoft for a new access token.
+   * @param {object} session - Tokens with a refresh token (not changed)
+   * @returns {Promise<object>} The refreshed tokens
+   */
+  async _requestRefresh(session) {
+    if (isTestMode()) return { ...session, ...newTestSession() };
+
     // Device code flow is a public client flow — Microsoft rejects client_secret
     // in refresh requests for tokens obtained via device code.
     // Browser flow (confidential client) requires client_secret.
-    const isDeviceCode = this.tokens.auth_method === 'device-code';
+    const isDeviceCode = session.auth_method === 'device-code';
     log.debug(
-      `Attempting to refresh access token (auth_method: ${this.tokens.auth_method || 'browser'})...`
+      `Attempting to refresh access token (auth_method: ${session.auth_method || 'browser'})...`
     );
-
     const refreshParams = {
       client_id: this.getClientId(),
       grant_type: 'refresh_token',
-      refresh_token: this.tokens.refresh_token,
+      refresh_token: session.refresh_token,
       // Use the GRANTED scopes, not the full configured set. After a base-only
       // fallback, re-requesting `.Shared` here would fail and log the user out.
-      scope: resolveRefreshScopes(this.tokens, this.config.scopes).join(' '),
+      scope: resolveRefreshScopes(session, this.config.scopes).join(' '),
     };
     if (!isDeviceCode) {
       refreshParams.client_secret = this.config.clientSecret;
     }
-    const postData = querystring.stringify(refreshParams);
 
-    const requestOptions = {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(postData),
-      },
-    };
-
-    this._refreshPromise = new Promise((resolve, reject) => {
-      const req = https.request(
-        this.config.tokenEndpoint,
-        requestOptions,
-        (res) => {
-          let data = '';
-          res.on('data', (chunk) => (data += chunk));
-          res.on('end', async () => {
-            try {
-              const responseBody = JSON.parse(data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                this.tokens.access_token = responseBody.access_token;
-                // Microsoft Graph API refresh tokens may or may not return a new refresh_token
-                if (responseBody.refresh_token) {
-                  this.tokens.refresh_token = responseBody.refresh_token;
-                }
-                this.tokens.expires_in = responseBody.expires_in;
-                this.tokens.expires_at =
-                  Date.now() + responseBody.expires_in * 1000;
-                try {
-                  await this._saveTokensToFile();
-                  log.debug('Access token refreshed and saved successfully.');
-                  resolve(this.tokens);
-                } catch (saveError) {
-                  log.debug('Failed to save refreshed tokens:', saveError);
-                  // Even if save fails, tokens are updated in memory.
-                  // Depending on desired strictness, could reject here.
-                  // For now, resolve with in-memory tokens but log critical error.
-                  // Or, to be stricter and align with re-throwing:
-                  reject(
-                    new Error(
-                      `Access token refreshed but failed to save: ${saveError.message}`
-                    )
-                  );
-                }
-              } else {
-                log.debug('Error refreshing token:', responseBody);
-                reject(
-                  new Error(
-                    describeAuthError(
-                      responseBody.error_description ||
-                        `Token refresh failed with status ${res.statusCode}`
-                    )
-                  )
-                );
-              }
-            } catch (e) {
-              // Catch any error during parsing or saving
-              log.debug(
-                'Error processing refresh token response or saving tokens:',
-                e
-              );
-              reject(e);
-            } finally {
-              this._refreshPromise = null; // Clear promise after completion
-            }
-          });
-        }
+    const { statusCode, data } = await postTokenRequest(
+      this.config.tokenEndpoint,
+      querystring.stringify(refreshParams),
+      this.config.tokenRequestTimeoutMs
+    );
+    const responseBody = parseSignInResponse(data, statusCode);
+    if (statusCode < 200 || statusCode >= 300) {
+      log.debug('Error refreshing token:', responseBody);
+      const error = new Error(
+        describeAuthError(
+          responseBody.error_description ||
+            `Token refresh failed with status ${statusCode}`
+        )
       );
-      req.on('error', (error) => {
-        log.debug('HTTP error during token refresh:', error);
-        reject(error);
-        this._refreshPromise = null; // Clear promise on error
-      });
-      req.write(postData);
-      req.end();
-    });
-
-    return this._refreshPromise.then((tokens) => tokens.access_token);
+      error.oauthError = responseBody.error;
+      throw error;
+    }
+    return {
+      ...session,
+      access_token: responseBody.access_token,
+      // Microsoft may or may not return a new refresh token.
+      refresh_token: responseBody.refresh_token || session.refresh_token,
+      expires_in: responseBody.expires_in,
+      expires_at: Date.now() + responseBody.expires_in * 1000,
+    };
   }
 
   async exchangeCodeForTokens(authCode) {
@@ -330,98 +553,67 @@ class TokenStorage {
       scope: requestedScopes.join(' '),
     });
 
-    const requestOptions = {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(postData),
-      },
-    };
-
-    return new Promise((resolve, reject) => {
-      const req = https.request(
-        this.config.tokenEndpoint,
-        requestOptions,
-        (res) => {
-          let data = '';
-          res.on('data', (chunk) => (data += chunk));
-          res.on('end', async () => {
-            try {
-              const responseBody = JSON.parse(data);
-              if (res.statusCode >= 200 && res.statusCode < 300) {
-                this.tokens = {
-                  access_token: responseBody.access_token,
-                  refresh_token: responseBody.refresh_token,
-                  expires_in: responseBody.expires_in,
-                  expires_at: Date.now() + responseBody.expires_in * 1000,
-                  scope: responseBody.scope,
-                  // Persist granted scopes so refresh re-requests exactly what
-                  // was granted (mirrors the device-code path). If the token
-                  // response omits `scope`, fall back to what we requested.
-                  granted_scopes:
-                    typeof responseBody.scope === 'string' &&
-                    responseBody.scope.trim()
-                      ? responseBody.scope.split(' ').filter(Boolean)
-                      : requestedScopes,
-                  token_type: responseBody.token_type,
-                };
-                try {
-                  await this._saveTokensToFile();
-                  log.debug('Tokens exchanged and saved successfully.');
-                  resolve(this.tokens);
-                } catch (saveError) {
-                  log.debug('Failed to save exchanged tokens:', saveError);
-                  // Similar to refresh, tokens are in memory but not persisted.
-                  // Rejecting to indicate the operation wasn't fully successful.
-                  reject(
-                    new Error(
-                      `Tokens exchanged but failed to save: ${saveError.message}`
-                    )
-                  );
-                }
-              } else {
-                log.debug('Error exchanging code for tokens:', responseBody);
-                reject(
-                  new Error(
-                    describeAuthError(
-                      responseBody.error_description ||
-                        `Token exchange failed with status ${res.statusCode}`
-                    )
-                  )
-                );
-              }
-            } catch (e) {
-              // Catch any error during parsing or saving. Never log or show
-              // the raw response or a parse message that quotes it: it can
-              // hold tokens, and a truncated one may slip past redact()
-              // (#408). Status, error type and field names only.
-              const fields = [...data.matchAll(/"([A-Za-z_]+)"\s*:/g)].map(
-                (m) => m[1]
-              );
-              log.debug(
-                `Error processing token exchange response or saving tokens: ${e.code || e.name} (status ${res.statusCode}; fields: ${fields.join(', ') || 'none'})`
-              );
-              reject(
-                new Error(
-                  `Error processing token response (${e.code || e.name || 'error'}).`
-                )
-              );
-            }
-          });
-        }
+    const { statusCode, data } = await postTokenRequest(
+      this.config.tokenEndpoint,
+      postData,
+      this.config.tokenRequestTimeoutMs
+    );
+    let responseBody;
+    try {
+      responseBody = JSON.parse(data);
+    } catch (e) {
+      // Never log or show the raw response or a parse message that quotes it:
+      // it can hold tokens, and a truncated one may slip past redact()
+      // (#408). Status, error type and field names only.
+      const fields = [...data.matchAll(/"([A-Za-z_]+)"\s*:/g)].map((m) => m[1]);
+      log.debug(
+        `Error processing token exchange response: ${e.name} (status ${statusCode}; fields: ${fields.join(', ') || 'none'})`
       );
-      req.on('error', (error) => {
-        log.debug('HTTP error during code exchange:', error);
-        reject(error);
+      throw new Error(`Error processing token response (${e.name}).`, {
+        cause: e,
       });
-      req.write(postData);
-      req.end();
-    });
+    }
+    if (statusCode < 200 || statusCode >= 300) {
+      log.debug('Error exchanging code for tokens:', responseBody);
+      throw new Error(
+        describeAuthError(
+          responseBody.error_description ||
+            `Token exchange failed with status ${statusCode}`
+        )
+      );
+    }
+    this.tokens = {
+      access_token: responseBody.access_token,
+      refresh_token: responseBody.refresh_token,
+      expires_in: responseBody.expires_in,
+      expires_at: Date.now() + responseBody.expires_in * 1000,
+      scope: responseBody.scope,
+      // Persist granted scopes so refresh re-requests exactly what was
+      // granted (mirrors the device-code path). If the token response omits
+      // `scope`, fall back to what we requested.
+      granted_scopes:
+        typeof responseBody.scope === 'string' && responseBody.scope.trim()
+          ? responseBody.scope.split(' ').filter(Boolean)
+          : requestedScopes,
+      token_type: responseBody.token_type,
+    };
+    try {
+      await this._saveTokensToFile();
+    } catch (saveError) {
+      log.debug('Failed to save exchanged tokens:', saveError);
+      // The tokens are in memory but not on disk: say it didn't fully work.
+      throw new Error(
+        `Tokens exchanged but failed to save: ${saveError.message}`,
+        { cause: saveError }
+      );
+    }
+    log.debug('Tokens exchanged and saved successfully.');
+    return this.tokens;
   }
 
   // Utility to clear tokens, e.g., for logout or forcing re-auth
   async clearTokens() {
-    this.tokens = null;
+    this.forgetCachedSession();
     try {
       await fs.unlink(this.config.tokenStorePath);
       log.debug('Token file deleted successfully.');

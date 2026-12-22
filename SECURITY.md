@@ -32,7 +32,7 @@ If you discover a security vulnerability, please report it privately:
 ### Token Storage
 
 - OAuth tokens are stored locally at `~/.outlook-assistant-tokens.json`
-- Ensure this file has appropriate permissions (readable only by owner): `chmod 600 ~/.outlook-assistant-tokens.json`
+- The server writes this file readable only by you (mode `0600`), and from v3.14.4 tightens an older, looser file the next time it saves (at the latest, the next token refresh). To do it now: `chmod 600 ~/.outlook-assistant-tokens.json`
 - Never commit token files to version control
 
 ### Environment Variables

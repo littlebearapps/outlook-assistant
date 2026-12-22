@@ -1,0 +1,170 @@
+/**
+ * The token file, as shared by every server process and every sign-in (#424).
+ *
+ * Whoever holds tokens in memory checks the file's stamp before using them,
+ * and every save happens under a lock, so a refresh can check that the file
+ * still holds the session it started from.
+ */
+const fs = require('fs');
+const { writePrivateFile } = require('../utils/private-file');
+
+/** Tries to read a file that may be half-written, and the wait between. */
+const READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 20;
+
+const LOCK_POLL_MS = 10;
+/** Saving takes milliseconds: an older lock was left behind by a crash. */
+const LOCK_STALE_MS = 2000;
+/** Then save without it, rather than fail a sign-in. */
+const LOCK_GIVE_UP_MS = 5000;
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/**
+ * Identifies one version of the file. Every save makes a new file, so the
+ * inode changes too, whatever the clock's resolution.
+ * @param {string} filePath
+ * @returns {Promise<string>}
+ */
+async function fileStamp(filePath) {
+  const stat = await fs.promises.stat(filePath, { bigint: true });
+  return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+/** Whether parsed file content is a session at all. */
+function isSession(value) {
+  return Boolean(value && (value.access_token || value.refresh_token));
+}
+
+/** Whether two token objects are the same version of the same session. */
+function isSameSession(a, b) {
+  return (
+    a.access_token === b.access_token && a.refresh_token === b.refresh_token
+  );
+}
+
+/**
+ * Read the token file. Half-written content (an older server version writes
+ * in place) is read again before it counts as unusable.
+ * @param {string} filePath
+ * @returns {Promise<{tokens?: object, stamp?: string, missing?: true, problem?: string}>}
+ *   the session and its stamp, or `missing`, or `problem` (why it's unusable)
+ */
+async function readTokenFile(filePath) {
+  let problem;
+  for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(READ_RETRY_MS);
+    let text;
+    let stamp;
+    try {
+      // Stamp first: if the file changes in between, the next check sees it.
+      stamp = await fileStamp(filePath);
+      text = await fs.promises.readFile(filePath, 'utf8');
+    } catch (error) {
+      return error.code === 'ENOENT'
+        ? { missing: true }
+        : { problem: error.message };
+    }
+    try {
+      const tokens = JSON.parse(text);
+      if (isSession(tokens)) return { tokens, stamp };
+      problem = 'no tokens in the file';
+    } catch {
+      // The parser's message quotes the content.
+      problem = 'not valid JSON';
+    }
+  }
+  return { problem };
+}
+
+/** Remove a lock left behind by a crash. */
+function removeStaleLock(lockPath) {
+  try {
+    // Either way: a lock from the future means the clock was set back.
+    const age = Math.abs(Date.now() - fs.statSync(lockPath).mtimeMs);
+    if (age > LOCK_STALE_MS) {
+      fs.rmSync(lockPath, { force: true });
+    }
+  } catch {
+    // Already gone.
+  }
+}
+
+/** @returns {Promise<boolean>} Whether the lock was taken */
+async function takeLock(lockPath) {
+  const giveUpAt = Date.now() + LOCK_GIVE_UP_MS;
+  while (Date.now() < giveUpAt) {
+    try {
+      fs.closeSync(fs.openSync(lockPath, 'wx', 0o600));
+      return true;
+    } catch (error) {
+      // No file can be created here (e.g. a read-only directory).
+      if (error.code !== 'EEXIST') return false;
+    }
+    removeStaleLock(lockPath);
+    await sleep(LOCK_POLL_MS);
+  }
+  return false;
+}
+
+/**
+ * Run `fn` while no other process saves the token file. Never hold it across
+ * a network request.
+ * @template T
+ * @param {string} filePath - The token file
+ * @param {() => T|Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+async function withTokenFileLock(filePath, fn) {
+  const lockPath = `${filePath}.lock`;
+  const locked = await takeLock(lockPath);
+  try {
+    return await fn();
+  } finally {
+    if (locked) fs.rmSync(lockPath, { force: true });
+  }
+}
+
+const writeTokens = (filePath, tokens) =>
+  writePrivateFile(filePath, JSON.stringify(tokens, null, 2));
+
+/**
+ * Save a new sign-in, replacing whatever session the file holds.
+ * @param {string} filePath
+ * @param {object} tokens
+ */
+function saveSignIn(filePath, tokens) {
+  return withTokenFileLock(filePath, () => writeTokens(filePath, tokens));
+}
+
+/**
+ * Save a refreshed session, but only over the session it was refreshed from.
+ * A file that is damaged rather than changed is replaced.
+ * @param {string} filePath
+ * @param {object} previous - The session the refresh started from
+ * @param {object} refreshed
+ * @returns {Promise<object|null>} null when saved, else what the file holds
+ *   instead (see readTokenFile): a newer session, or `missing` (signed out)
+ */
+function saveRefresh(filePath, previous, refreshed) {
+  return withTokenFileLock(filePath, async () => {
+    const file = await readTokenFile(filePath);
+    const changed = file.tokens && !isSameSession(file.tokens, previous);
+    if (changed || file.missing) return file;
+    writeTokens(filePath, refreshed);
+    return null;
+  });
+}
+
+module.exports = {
+  fileStamp,
+  isSameSession,
+  readTokenFile,
+  withTokenFileLock,
+  saveSignIn,
+  saveRefresh,
+};

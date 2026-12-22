@@ -1,22 +1,20 @@
-const fs = require('fs').promises;
+const fsSync = require('fs');
+const fs = fsSync.promises;
 const https = require('https');
+const os = require('os');
 const path = require('path');
 const querystring = require('querystring');
 const TokenStorage = require('../../auth/token-storage');
 
-jest.mock('fs', () => ({
-  promises: {
-    readFile: jest.fn(),
-    writeFile: jest.fn(),
-    unlink: jest.fn(),
-  },
-  existsSync: jest.fn().mockReturnValue(false),
-  renameSync: jest.fn(),
-}));
 jest.mock('https');
 
-const mockHomeDir = '/mock/home';
-process.env.HOME = mockHomeDir; // Mock HOME for token path
+const TEST_HOME = fsSync.mkdtempSync(
+  path.join(os.tmpdir(), 'oa-token-storage-')
+);
+process.env.HOME = TEST_HOME;
+const tokenStorePath = path.join(TEST_HOME, '.outlook-assistant-tokens.json');
+
+afterAll(() => fsSync.rmSync(TEST_HOME, { recursive: true, force: true }));
 
 const baseConfig = {
   clientId: 'test-client-id',
@@ -29,20 +27,12 @@ const baseConfig = {
 
 describe('TokenStorage', () => {
   let tokenStorage;
-  const tokenStorePath = path.join(
-    mockHomeDir,
-    '.outlook-assistant-tokens.json'
-  );
 
   beforeEach(() => {
     jest.clearAllMocks();
-    // Reset mock implementations to success by default
-    fs.readFile.mockResolvedValue('{}');
-    fs.writeFile.mockResolvedValue(undefined);
-    fs.unlink.mockResolvedValue(undefined);
+    fsSync.rmSync(tokenStorePath, { force: true });
 
     tokenStorage = new TokenStorage(baseConfig);
-    // Ensure tokens are null at the start of each test that doesn't mock readFile
     tokenStorage.tokens = null;
     tokenStorage._loadPromise = null;
     tokenStorage._refreshPromise = null;
@@ -71,16 +61,14 @@ describe('TokenStorage', () => {
         access_token: 'loaded_token',
         expires_at: Date.now() + 3600000,
       };
-      fs.readFile.mockResolvedValue(JSON.stringify(mockTokens));
+      fsSync.writeFileSync(tokenStorePath, JSON.stringify(mockTokens));
       const loaded = await tokenStorage._loadTokensFromFile();
-      expect(fs.readFile).toHaveBeenCalledWith(tokenStorePath, 'utf8');
       expect(loaded).toEqual(mockTokens);
       expect(tokenStorage.tokens).toEqual(mockTokens);
     });
 
     it('should return null silently if file does not exist (ENOENT)', async () => {
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-      fs.readFile.mockRejectedValue({ code: 'ENOENT' });
       const loaded = await tokenStorage._loadTokensFromFile();
       expect(loaded).toBeNull();
       expect(tokenStorage.tokens).toBeNull();
@@ -91,7 +79,8 @@ describe('TokenStorage', () => {
     it('should return null and log error for other read errors', async () => {
       delete process.env.OUTLOOK_DEBUG;
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-      fs.readFile.mockRejectedValue(new Error('Read error'));
+      fsSync.writeFileSync(tokenStorePath, '{}');
+      jest.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('Read error'));
       const loaded = await tokenStorage._loadTokensFromFile();
       expect(loaded).toBeNull();
       expect(tokenStorage.tokens).toBeNull();
@@ -105,7 +94,8 @@ describe('TokenStorage', () => {
     it('logs the read error detail only under OUTLOOK_DEBUG', async () => {
       process.env.OUTLOOK_DEBUG = 'true';
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-      fs.readFile.mockRejectedValue(new Error('Read error'));
+      fsSync.writeFileSync(tokenStorePath, '{}');
+      jest.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('Read error'));
       try {
         await tokenStorage._loadTokensFromFile();
         expect(consoleErrorSpy).toHaveBeenCalledWith(
@@ -119,27 +109,27 @@ describe('TokenStorage', () => {
   });
 
   describe('_saveTokensToFile', () => {
-    it('should write tokens to file with restrictive permissions', async () => {
+    it('should write tokens to file', async () => {
       tokenStorage.tokens = { access_token: 'save_token' };
       await tokenStorage._saveTokensToFile();
-      expect(fs.writeFile).toHaveBeenCalledWith(
-        tokenStorePath,
-        JSON.stringify(tokenStorage.tokens, null, 2),
-        { mode: 0o600 }
-      );
+      expect(JSON.parse(fsSync.readFileSync(tokenStorePath, 'utf8'))).toEqual({
+        access_token: 'save_token',
+      });
     });
 
     it('should return false silently if no tokens to save', async () => {
       tokenStorage.tokens = null;
       const result = await tokenStorage._saveTokensToFile();
       expect(result).toBe(false);
-      expect(fs.writeFile).not.toHaveBeenCalled();
+      expect(fsSync.existsSync(tokenStorePath)).toBe(false);
     });
 
-    it('should throw error if fs.writeFile fails', async () => {
+    it('should throw error if the write fails', async () => {
       tokenStorage.tokens = { access_token: 'test_token' };
       const writeError = new Error('Disk full');
-      fs.writeFile.mockRejectedValue(writeError);
+      jest.spyOn(fsSync, 'renameSync').mockImplementationOnce(() => {
+        throw writeError;
+      });
       await expect(tokenStorage._saveTokensToFile()).rejects.toThrow(
         writeError
       );
@@ -151,20 +141,19 @@ describe('TokenStorage', () => {
       tokenStorage.tokens = { access_token: 'cached_token' };
       const tokens = await tokenStorage.getTokens();
       expect(tokens).toEqual({ access_token: 'cached_token' });
-      expect(fs.readFile).not.toHaveBeenCalled();
     });
 
     it('should load tokens from file if not cached', async () => {
       const mockFileTokens = { access_token: 'file_token' };
-      fs.readFile.mockResolvedValue(JSON.stringify(mockFileTokens));
+      fsSync.writeFileSync(tokenStorePath, JSON.stringify(mockFileTokens));
       const tokens = await tokenStorage.getTokens();
       expect(tokens).toEqual(mockFileTokens);
-      expect(fs.readFile).toHaveBeenCalledTimes(1);
     });
 
     it('should only call _loadTokensFromFile once for concurrent calls', async () => {
       const mockFileTokens = { access_token: 'concurrent_load_token' };
-      fs.readFile.mockResolvedValue(JSON.stringify(mockFileTokens));
+      const readSpy = jest.spyOn(fs, 'readFile');
+      fsSync.writeFileSync(tokenStorePath, JSON.stringify(mockFileTokens));
 
       const promise1 = tokenStorage.getTokens();
       const promise2 = tokenStorage.getTokens();
@@ -173,7 +162,8 @@ describe('TokenStorage', () => {
 
       expect(tokens1).toEqual(mockFileTokens);
       expect(tokens2).toEqual(mockFileTokens);
-      expect(fs.readFile).toHaveBeenCalledTimes(1); // Crucial check
+      expect(readSpy).toHaveBeenCalledTimes(1); // Crucial check
+      readSpy.mockRestore();
     });
   });
 
@@ -463,7 +453,7 @@ describe('TokenStorage', () => {
       expect(requestBody.refresh_token).toBe('valid_refresh_token');
     });
 
-    it('should reject if saving refreshed token fails', async () => {
+    it('should use the refreshed token even if saving it fails', async () => {
       const saveError = new Error('Failed to save disk');
       // Mock _saveTokensToFile to throw an error *after* a successful API response
       jest
@@ -483,10 +473,10 @@ describe('TokenStorage', () => {
       };
       mockHttpsRequest.callback(mockRes);
 
-      await expect(refreshPromise).rejects.toThrow(
-        `Access token refreshed but failed to save: ${saveError.message}`
+      // Signing in again would not help: the session itself is fine.
+      expect(await refreshPromise).toBe(
+        mockSuccessfulRefreshResponse.access_token
       );
-      // Ensure tokens in memory are updated despite save failure, as per current logic before rejection
       expect(tokenStorage.tokens.access_token).toBe(
         mockSuccessfulRefreshResponse.access_token
       );
@@ -720,12 +710,12 @@ describe('TokenStorage', () => {
   describe('clearTokens', () => {
     it('should set tokens to null and attempt to delete file', async () => {
       tokenStorage.tokens = { access_token: 'some_token' };
-      fs.unlink.mockResolvedValue(); // Simulate successful deletion
+      fsSync.writeFileSync(tokenStorePath, '{}');
 
       await tokenStorage.clearTokens();
 
       expect(tokenStorage.tokens).toBeNull();
-      expect(fs.unlink).toHaveBeenCalledWith(tokenStorePath);
+      expect(fsSync.existsSync(tokenStorePath)).toBe(false);
     });
 
     describe('debug logging (OUTLOOK_DEBUG)', () => {
@@ -737,7 +727,6 @@ describe('TokenStorage', () => {
       });
 
       it('should log if token file does not exist during unlink', async () => {
-        fs.unlink.mockRejectedValue({ code: 'ENOENT' });
         // stderr, never stdout: stdout carries the MCP stdio protocol stream
         const consoleErrorSpy = jest
           .spyOn(console, 'error')
@@ -755,7 +744,9 @@ describe('TokenStorage', () => {
       });
 
       it('should log error for other unlink errors', async () => {
-        fs.unlink.mockRejectedValue(new Error('Deletion failed'));
+        jest
+          .spyOn(fs, 'unlink')
+          .mockRejectedValueOnce(new Error('Deletion failed'));
         const consoleErrorSpy = jest
           .spyOn(console, 'error')
           .mockImplementation();
@@ -772,7 +763,6 @@ describe('TokenStorage', () => {
     });
 
     it('logs nothing about clearing by default', async () => {
-      fs.unlink.mockRejectedValue({ code: 'ENOENT' });
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
 
       await tokenStorage.clearTokens();

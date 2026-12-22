@@ -11,7 +11,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force`, `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). Device code state persists across server restarts (v3.7.2+). |
+| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force` (`authenticate` reports a session that already works and starts no sign-in; `force=true`, or passing `clientId`, starts a new one, and the old session keeps working until the new sign-in is completed), `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). Device code state persists across server restarts (v3.7.2+). |
 
 ## Email (8 tools)
 

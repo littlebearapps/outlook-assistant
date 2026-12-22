@@ -1,3 +1,4 @@
+const util = require('util');
 const https = require('https');
 const {
   initiateDeviceCodeFlow,
@@ -18,11 +19,11 @@ jest.mock('../../config', () => ({
 /**
  * Helper to mock an HTTPS POST response
  */
-function mockHttpsResponse(statusCode, body) {
+function mockHttpsResponse(statusCode, body, raw = JSON.stringify(body)) {
   const mockRes = {
     statusCode,
     on: jest.fn((event, cb) => {
-      if (event === 'data') cb(JSON.stringify(body));
+      if (event === 'data') cb(raw);
       if (event === 'end') cb();
       return mockRes;
     }),
@@ -119,24 +120,33 @@ describe('device-code', () => {
 
     // #191 — a hung request (e.g. blocked outbound egress in a sandboxed
     // connector) must fail fast with a clear timeout error rather than hang.
-    it('rejects with a timeout message when the request times out', async () => {
-      const mockReq = {
-        on: jest.fn(),
-        setTimeout: jest.fn((_ms, cb) => cb()), // fire the timeout immediately
-        write: jest.fn(),
-        end: jest.fn(),
-      };
-      // destroy(err) re-emits via the registered 'error' handler (Node behaviour)
-      mockReq.destroy = jest.fn((err) => {
-        const errCall = mockReq.on.mock.calls.find((c) => c[0] === 'error');
-        if (errCall) errCall[1](err);
-      });
-      // Never invoke the response callback — simulates no response / hang
-      https.request.mockImplementationOnce(() => mockReq);
+    // `req.setTimeout` only starts once connected, so it never fires here.
+    it('gives up after 15 s, even if the connection is never made', async () => {
+      jest.useFakeTimers();
+      try {
+        const mockReq = {
+          on: jest.fn(),
+          setTimeout: jest.fn(),
+          write: jest.fn(),
+          end: jest.fn(),
+          destroy: jest.fn(),
+        };
+        https.request.mockImplementationOnce(() => mockReq);
+        const settled = jest.fn();
+        initiateDeviceCodeFlow('test-client', ['Mail.Read']).catch(settled);
 
-      await expect(
-        initiateDeviceCodeFlow('test-client', ['Mail.Read'])
-      ).rejects.toThrow(/timed out/i);
+        await jest.advanceTimersByTimeAsync(14999);
+        expect(settled).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(settled).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringMatching(/timed out/i),
+          })
+        );
+        expect(mockReq.destroy).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
@@ -167,6 +177,15 @@ describe('device-code', () => {
 
       const result = await pollForToken('test-client', 'dc_123', 0.001, 30);
       expect(result.access_token).toBe('at_direct');
+    });
+
+    it('never quotes a response it cannot parse', async () => {
+      mockHttpsResponse(200, null, 'x{"access_token":"SECRET-TOKEN","ref');
+      const error = await pollForToken('test-client', 'dc', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.message).toMatch(/could not be read \(status 200\)/);
+      expect(util.inspect(error)).not.toMatch(/SECRET|access_token/);
     });
 
     it('increases interval on slow_down', async () => {

@@ -5,22 +5,18 @@
  * hint actually reaches the caller from the two code paths that talk to the
  * Microsoft token endpoint with a client_secret.
  */
-const fs = require('fs').promises;
+const fs = require('fs');
 const https = require('https');
+const os = require('os');
+const path = require('path');
 const TokenStorage = require('../../auth/token-storage');
 
-jest.mock('fs', () => ({
-  promises: {
-    readFile: jest.fn(),
-    writeFile: jest.fn(),
-    unlink: jest.fn(),
-  },
-  existsSync: jest.fn().mockReturnValue(false),
-  renameSync: jest.fn(),
-}));
 jest.mock('https');
 
-process.env.HOME = '/mock/home';
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-secret-error-'));
+process.env.HOME = TEST_HOME;
+
+afterAll(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
 
 const baseConfig = {
   clientId: 'test-client-id',
@@ -45,8 +41,6 @@ describe('AADSTS7000215 surfaces an actionable error', () => {
     jest.clearAllMocks();
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.spyOn(console, 'log').mockImplementation(() => {});
-    fs.readFile.mockResolvedValue('{}');
-    fs.writeFile.mockResolvedValue(undefined);
 
     tokenStorage = new TokenStorage(baseConfig);
     tokenStorage.tokens = null;

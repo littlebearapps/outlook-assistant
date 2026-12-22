@@ -605,6 +605,8 @@ Run with mock data (no real API calls):
 USE_TEST_MODE=true npm start
 ```
 
+Every request is answered from mock data, and nothing is sent over the network, even if you're signed in on this computer. Test mode keeps its own sign-in files (`~/.outlook-assistant-test-*.json`) and never reads or writes your real ones. Call `auth action=authenticate` first: it signs in to the mock mailbox at once, with no code to enter.
+
 ### Extending the Server
 
 1. Create a new module directory (e.g. `tasks/`)

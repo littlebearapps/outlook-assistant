@@ -200,7 +200,8 @@ module.exports = {
     get clientId() {
       return resolveClientId();
     },
-    clientSecret: process.env.OUTLOOK_CLIENT_SECRET || '',
+    clientSecret:
+      process.env.OUTLOOK_CLIENT_SECRET || process.env.MS_CLIENT_SECRET || '',
     redirectUri: 'http://localhost:3333/auth/callback',
     // Base scopes, plus the `.Shared` scopes only when OUTLOOK_SHARED_MAILBOX
     // opts in. With the flag on, device-code auth falls back to

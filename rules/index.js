@@ -20,6 +20,7 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_GONE_NEXT_STEP =
   'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
 const {
+  sequenceRefusal,
   pickStoredSequence,
   describeSequence,
   readBackRules,
@@ -118,11 +119,8 @@ async function handleEditRuleSequence(args) {
     return toolError('Either ruleName or ruleId is required.');
   }
 
-  if (!sequence || isNaN(sequence) || sequence < 1) {
-    return toolError(
-      'A positive sequence number is required. Lower numbers run first (higher priority).'
-    );
-  }
+  const sequenceError = sequenceRefusal(sequence, { required: true });
+  if (sequenceError) return sequenceError;
 
   // A blocked or used-up limit refuses before any Graph read (#376).
   const limitError = peekRateLimit('manage-rules');
@@ -233,10 +231,12 @@ const rulesTools = [
           description:
             'Enable/disable rule (action=create default: true, action=update)',
         },
+        // No `minimum`: list and delete ignore it, so a filler 0 is harmless
+        // there. sequenceRefusal checks it for the actions that use it (#446).
         sequence: {
-          type: 'number',
+          type: 'integer',
           description:
-            'Execution order, lower = higher priority (action=create default: auto, action=reorder required)',
+            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=reorder required)',
         },
 
         // --- Conditions (comma-separated strings become OR arrays) ---

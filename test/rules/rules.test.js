@@ -391,7 +391,7 @@ describe('handleCreateRule', () => {
     });
 
     expect(result.content[0].text).toContain(
-      'Sequence must be a positive number'
+      '`sequence` must be a whole number of at least 1'
     );
   });
 
@@ -797,7 +797,7 @@ describe('handleUpdateRule', () => {
     });
 
     expect(result.content[0].text).toContain(
-      'Sequence must be a positive number'
+      '`sequence` must be a whole number of at least 1'
     );
   });
 });
@@ -829,7 +829,7 @@ describe('handleEditRuleSequence', () => {
       sequence: 0,
     });
 
-    expect(result.content[0].text).toContain('positive sequence number');
+    expect(result.content[0].text).toContain('whole number of at least 1');
   });
 
   it('should handle rule not found', async () => {

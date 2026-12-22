@@ -27,7 +27,7 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 - A condition, exception or action given with no usable value (an empty list such as `","`) refuses the whole `create` or `update`, dry runs included. Fix the value or leave the parameter out; a rule is never saved without it.
 - A `moveToFolder` or `copyToFolder` that can't be found, or matches several folders, also refuses the whole `create` or `update`, dry runs included, and nothing is saved. Look the folder up with `folders` action=`list` and use its path or ID. Don't drop the folder and retry unless the user agrees.
 - `deleteMessage: true` moves matches to Deleted Items. There is no permanent-delete action.
-- Lower `sequence` runs first. `stopProcessingRules: true` stops later rules from running on that message.
+- `sequence` is a whole number from 1, and lower runs first. `stopProcessingRules: true` stops later rules from running on that message.
 - Exchange decides the stored `sequence` and may renumber rules, so the number in a preview is only the one requested. After `create`, `update` or `reorder`, tell the user the sequence the result reports as stored. If it says it couldn't confirm the number, don't quote the requested one as fact.
 - Changes may count towards a per-session cap. A `Rate limit reached` refusal is final until the server restarts. A limit of 0 (`manage-rules is blocked`) means rule changes are switched off.
 

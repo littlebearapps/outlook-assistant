@@ -279,7 +279,7 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 | `name` | `create`, `update` | Rule name (required for create, rename for update) |
 | `dryRun` | `create`, `update` | Preview without committing |
 | `isEnabled` | `create`, `update` | Enable/disable (default on `create`: true; `update` leaves it as it is) |
-| `sequence` | `create`, `update`, `reorder` | Execution order (lower = first) |
+| `sequence` | `create`, `update`, `reorder` | Execution order: a whole number from 1 (lower = first) |
 | `ruleName` | `update`, `reorder`, `delete` | Identify rule by its exact name (refused if several rules share it) |
 | `ruleId` | `update`, `reorder`, `delete` | Identify rule by ID (used if `ruleName` is given too) |
 | All conditions | `create`, `update` | See tables above |

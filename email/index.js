@@ -138,7 +138,7 @@ const emailTools = [
         deltaToken: {
           type: 'string',
           description:
-            'Token from previous delta call for incremental sync (deltaMode only). Pass it exactly as returned: only a Microsoft Graph messages delta link is accepted. The token is authoritative — it encodes its own mailbox and folder, so `folder` is ignored and a token from a different mailbox is rejected; one from a shared mailbox needs the server opt-in setting OUTLOOK_SHARED_MAILBOX.',
+            'Token from previous delta call for incremental sync (deltaMode only). Pass it exactly as returned: only a Microsoft Graph messages delta link is accepted. The token is authoritative — it encodes its own mailbox and folder, so `folder` is ignored. A token that names a different mailbox by address is rejected; one that names it by object ID cannot be compared with `sharedMailbox` and is followed. A token for a shared mailbox needs the server opt-in setting OUTLOOK_SHARED_MAILBOX.',
         },
         maxResults: {
           type: 'number',
@@ -565,7 +565,7 @@ const emailTools = [
           type: 'string',
           enum: ['mime', 'eml', 'markdown', 'json', 'mbox', 'html', 'csv'],
           description:
-            'Export format (default: markdown). target=message: mime/eml/markdown/json/csv. target=messages: mime/eml/markdown/json/csv (csv: one file for all; otherwise one file per message). target=conversation: eml/mbox/markdown/json/html/csv. Any other pair is refused before anything is fetched or written. mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
+            'Export format (default: markdown). target=message: mime/eml/markdown/json/csv. target=messages: mime/eml/markdown/json/csv (csv: one file for all; otherwise one file per message). target=conversation: eml/mbox/markdown/json/html/csv. For these three, any other format is refused before anything is fetched or written. target=mime ignores `format`: it returns raw MIME and writes no file. mime is an alias for eml (same RFC822 bytes, .eml extension on disk).',
         },
         savePath: {
           type: 'string',

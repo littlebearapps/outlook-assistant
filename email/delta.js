@@ -94,7 +94,11 @@ function deltaTokenMailbox(token) {
     segments.shift();
   } else {
     const user = takeKey(segments, 'users');
-    if (!user || user.toLowerCase() === 'me') return null;
+    // The raw token is sent, so a padded or blank user, which the validator
+    // would trim to an address or to `me`, is refused.
+    if (!user || user !== user.trim() || user.toLowerCase() === 'me') {
+      return null;
+    }
     if (MAILBOX_ID.test(user)) {
       mailbox.id = user;
     } else {

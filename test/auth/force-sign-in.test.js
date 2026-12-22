@@ -1,10 +1,11 @@
 /**
  * `auth action=authenticate` with and without `force` (#430). Without it, a
- * session that works is reported and kept. With it, the cached session and
- * any pending device code are dropped and a new sign-in starts, but the old
- * session keeps working until the new one is completed.
+ * session that works is reported and kept. With it, any pending device code
+ * is dropped and a new sign-in starts, but the old session keeps working
+ * until the new one is completed.
  */
 const fs = require('fs');
+const https = require('https');
 const os = require('os');
 const path = require('path');
 
@@ -191,16 +192,98 @@ describe('with force', () => {
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
-  test('drops the cached session but keeps the old one usable', async () => {
+  test('keeps the old session usable', async () => {
     signedIn();
     expect(await ensureAuthenticated()).toBe('access-A');
     const before = fs.readFileSync(TOKEN_PATH, 'utf8');
-    const forget = jest.spyOn(tokenStorage, 'forgetCachedSession');
     await auth(force);
-    expect(forget).toHaveBeenCalled();
     // Never completed: nothing is lost.
     expect(fs.readFileSync(TOKEN_PATH, 'utf8')).toBe(before);
     expect(await ensureAuthenticated()).toBe('access-A');
+  });
+
+  describe('when the old session is only in memory', () => {
+    const TOKENS = JSON.stringify({
+      access_token: 'access-A2',
+      refresh_token: 'refresh-A2',
+      expires_in: 3600,
+    });
+    let posts;
+
+    /** Session A is refreshed to A2, which the full disk can't take. */
+    async function unsavedSession() {
+      signedIn({ expires_at: Date.now() - 1000 });
+      posts = 0;
+      jest.spyOn(https, 'request').mockImplementation((_url, _options, cb) => ({
+        on() {},
+        write() {},
+        end() {
+          posts += 1;
+          cb({
+            statusCode: posts === 1 ? 200 : 400, // Single-use refresh token
+            on(event, fn) {
+              if (event === 'data') {
+                fn(posts === 1 ? TOKENS : '{"error":"invalid_grant"}');
+              }
+              if (event === 'end') fn();
+            },
+          });
+        },
+      }));
+      const full = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      });
+      expect(await ensureAuthenticated()).toBe('access-A2');
+      return () => full.mockRestore();
+    }
+
+    test('it works until the new sign-in is completed, and not after', async () => {
+      const restore = await unsavedSession();
+      expect((await auth(force)).text).toContain('NEWCODE');
+      expect((await auth(force)).text).toContain('NEWCODE');
+      expect(initiateDeviceCodeFlow).toHaveBeenCalledTimes(2);
+      expect(await ensureAuthenticated()).toBe('access-A2');
+      expect(posts).toBe(1);
+
+      restore();
+      await auth({ action: 'device-code-complete' });
+      expect(await ensureAuthenticated()).toBe('access-B');
+      expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'))).toMatchObject({
+        access_token: 'access-B',
+      });
+    });
+
+    test('it still works if the new sign-in cannot be saved either', async () => {
+      await unsavedSession();
+      await auth(force);
+      expect((await auth({ action: 'device-code-complete' })).isError).toBe(
+        true
+      );
+      expect(await ensureAuthenticated()).toBe('access-A2');
+    });
+
+    test('a browser sign-in saved by the auth server replaces it', async () => {
+      const restore = await unsavedSession();
+      await auth({ ...force, method: 'browser' });
+      restore();
+      signedIn({ access_token: 'access-B', refresh_token: 'refresh-B' });
+      expect(await ensureAuthenticated()).toBe('access-B');
+    });
+
+    test('the same when the file can no longer be read', async () => {
+      signedIn();
+      await ensureAuthenticated();
+      const denied = jest
+        .spyOn(fs.promises, 'readFile')
+        .mockRejectedValue(
+          Object.assign(new Error('permission denied'), { code: 'EACCES' })
+        );
+      await auth(force);
+      expect(await ensureAuthenticated()).toBe('access-A');
+      denied.mockRestore();
+      await auth({ action: 'device-code-complete' });
+      expect(await ensureAuthenticated()).toBe('access-B');
+    });
   });
 
   test('the new session replaces the old one once completed', async () => {

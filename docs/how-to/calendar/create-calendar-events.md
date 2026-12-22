@@ -73,6 +73,18 @@ If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every at
 
 `create-event` also counts towards the session rate limit when one is set (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`); previews don't count, and neither does a call that is refused, fails at sign-in or is rejected by Microsoft Graph. A timeout or server error does count, because the event may have been created. A limit of `0` blocks `create-event` entirely (unset means no limit).
 
+### If a create fails partway
+
+A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, and only call `create-event` again if the event isn't there.
+
+If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
+
+The same applies when your AI client gives up waiting and cancels the call: if the event was booked after that, an identical call within five minutes returns it. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
+
+To book two identical events on purpose, call `create-event` twice, one after the other. Once a create has succeeded or been refused, the next identical call is a new event. Two identical calls running at the same moment count as one.
+
+A repeat counts towards the session limit like any other create, so it's refused if the limit is used up.
+
 ## Add a Description
 
 > "Set up an offsite planning session with an agenda"
@@ -125,7 +137,7 @@ Times are interpreted using the server's configured timezone (default: `Australi
 - Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find the last occurrence of a meeting you're rescheduling
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first
-- Each `create-event` call sends Microsoft Graph a unique `transactionId`, so if a throttled request is retried, Graph recognises the repeat and doesn't create (or send invitations for) a second copy. A separate, repeated `create-event` call is a new event, so check `list-events` before retrying one that seemed to fail
+- If `create-event` times out or fails with a server error, the event may already exist: check `list-events` before trying again. See [If a create fails partway](#if-a-create-fails-partway)
 - For finding available rooms, see [Find Meeting Rooms](../advanced/find-meeting-rooms.md)
 
 ## Related

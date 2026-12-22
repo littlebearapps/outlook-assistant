@@ -9,20 +9,20 @@ const querystring = require('querystring');
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
 /**
- * Replace a secret in a text, with any of its characters URL-encoded in
- * either case. Compares text rather than building a pattern from the secret.
+ * Where a secret ends if it starts at a position of the text, or -1. Any of
+ * its characters may be URL-encoded, in either case. Compares text rather
+ * than building a pattern from the secret.
  */
-function maskSecret(text, secret) {
+function secretFinder(text, secret) {
   const characters = [...secret].map((char) => ({
     char,
     encoded: [...Buffer.from(char)]
       .map((byte) => `%${byte.toString(16).padStart(2, '0')}`)
       .join(''),
   }));
-
-  // Where the secret ends if it starts here, or -1. A "%" can be a plain
-  // character or the start of an encoded one, so both readings are followed.
-  const endOfSecret = (start) => {
+  return (start) => {
+    // A "%" can be a plain character or the start of an encoded one, so both
+    // readings are followed, and the longest one counts.
     let ends = new Set([start]);
     for (const { char, encoded } of characters) {
       const next = new Set();
@@ -36,29 +36,32 @@ function maskSecret(text, secret) {
     }
     return Math.max(...ends);
   };
-
-  let masked = '';
-  let position = 0;
-  while (position < text.length) {
-    const end = endOfSecret(position);
-    masked += end === -1 ? text[position] : '<redacted>';
-    position = end === -1 ? position + 1 : end;
-  }
-  return masked;
 }
 
 /**
- * Replace known secrets in a text, URL-encoded or not.
+ * Replace known secrets in a text, URL-encoded or not. Every secret is looked
+ * for at every position of the original text, and matches that overlap are
+ * hidden together, so one match can't leave part of another showing.
  * @param {string} text
  * @param {Array<string|string[]|undefined>} secrets
  * @returns {string}
  */
 function maskSecrets(text, secrets) {
-  return secrets
+  const finders = secrets
     .flat() // A repeated form field is an array.
     .filter((secret) => typeof secret === 'string' && secret)
-    .sort((a, b) => b.length - a.length) // One may contain another.
-    .reduce(maskSecret, text);
+    .map((secret) => secretFinder(text, secret));
+
+  let masked = '';
+  let hiddenUntil = 0;
+  for (let position = 0; position < text.length; position++) {
+    const end = Math.max(-1, ...finders.map((find) => find(position)));
+    if (position >= hiddenUntil) {
+      masked += end === -1 ? text[position] : '<redacted>';
+    }
+    hiddenUntil = Math.max(hiddenUntil, end);
+  }
+  return masked;
 }
 
 /**

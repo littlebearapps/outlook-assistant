@@ -25,6 +25,12 @@ describe('maskSecrets', () => {
     expect(maskSecrets('a%25.', ['a%'])).toBe('<redacted>.');
   });
 
+  test('one match never leaves part of the next one showing', () => {
+    expect(maskSecrets('<25a%25a%>', ['25a%'])).toBe('<<redacted>>');
+    expect(maskSecrets('<a%25bc>', ['a%', '25bc'])).toBe('<<redacted>>');
+    expect(maskSecrets('<abcd>', ['abc', 'bcd'])).toBe('<<redacted>>');
+  });
+
   test('hides every copy, after letters that change length in lower case', () => {
     expect(maskSecrets('İİ é%C3%A9 x éé', ['éé'])).toBe(
       'İİ <redacted> x <redacted>'

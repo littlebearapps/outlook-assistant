@@ -347,6 +347,18 @@ const CONTACT_SCAN_LIMIT = 2000;
 /** One whole email address; "@acme.com" or "ann@" is only part of one. */
 const FULL_ADDRESS = /^[^\s@]+@[^\s@]+$/;
 
+/**
+ * What to search for: the address in a pasted `Ann <ann@example.com>`, which
+ * matches neither the name nor the address as a whole, else the query as
+ * given.
+ */
+function searchText(query) {
+  const text = String(query || '').trim();
+  const bracketed = [...text.matchAll(/<([^<>]*)>/g)];
+  const address = bracketed.length === 1 ? bracketed[0][1].trim() : '';
+  return FULL_ADDRESS.test(address) ? address : text;
+}
+
 /** Whether one of the contact's addresses passes `test` (lower case). */
 function someAddress(contact, test) {
   return (contact.emailAddresses || []).some(
@@ -481,7 +493,7 @@ function describeScan({ matches, scanned, truncated }, shown) {
  * when that can't answer.
  */
 async function handleSearchContacts(args) {
-  const query = String(args.query || '').trim();
+  const query = searchText(args.query);
   const count = Math.min(args.count || 25, 50);
   const verbosity = args.outputVerbosity || 'standard';
 

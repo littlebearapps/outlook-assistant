@@ -3,11 +3,12 @@ const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
+const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
 const {
-  describeAuthError,
-  authErrorLogLabel,
-  parseSignInResponse,
-} = require('./auth-errors');
+  readReply,
+  parseReply,
+  requireAccessToken,
+} = require('./sign-in-response');
 const { resolveClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -111,13 +112,11 @@ function postTokenRequest(url, postData, timeoutMs) {
         },
       },
       (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('error', fail);
-        res.on('end', () => {
+        const done = (data) => {
           clearTimeout(timer);
           resolve({ statusCode: res.statusCode, data });
-        });
+        };
+        readReply(res, done, fail);
       }
     );
     req.on('error', fail);
@@ -351,12 +350,14 @@ class TokenStorage {
   async getValidAccessToken() {
     await this.getTokens(); // Ensure tokens are loaded
 
-    if (!this.tokens || !this.tokens.access_token) {
+    const { access_token: accessToken, refresh_token: refreshToken } =
+      this.tokens || {};
+    if (!accessToken && !refreshToken) {
       log.debug('No access token available.');
       return null;
     }
 
-    if (this.isTokenExpired()) {
+    if (!accessToken || this.isTokenExpired()) {
       log.debug(
         'Access token expired or nearing expiration. Attempting refresh.'
       );
@@ -539,12 +540,13 @@ class TokenStorage {
       refreshParams.client_secret = this.config.clientSecret;
     }
 
+    const postData = querystring.stringify(refreshParams);
     const { statusCode, data } = await postTokenRequest(
       this.config.tokenEndpoint,
-      querystring.stringify(refreshParams),
+      postData,
       this.config.tokenRequestTimeoutMs
     );
-    const responseBody = parseSignInResponse(data, statusCode);
+    const responseBody = parseReply(data, statusCode, postData);
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
       const error = new Error(
@@ -556,6 +558,7 @@ class TokenStorage {
       error.oauthError = responseBody.error;
       throw error;
     }
+    requireAccessToken(responseBody);
     return {
       ...session,
       access_token: responseBody.access_token,
@@ -604,6 +607,7 @@ class TokenStorage {
       throw new Error(`Error processing token response (${e.name}).`);
     }
     if (statusCode < 200 || statusCode >= 300) {
+      responseBody = parseReply(data, statusCode, postData); // Masked
       log.debug('Error exchanging code for tokens:', responseBody);
       throw new Error(
         describeAuthError(
@@ -612,6 +616,7 @@ class TokenStorage {
         )
       );
     }
+    requireAccessToken(responseBody);
     this.tokens = {
       access_token: responseBody.access_token,
       refresh_token: responseBody.refresh_token,

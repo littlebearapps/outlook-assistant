@@ -371,6 +371,45 @@ describe('when the token file cannot be read', () => {
   });
 });
 
+describe('a reply without an access token', () => {
+  test.each([
+    ['nothing', {}],
+    ['only an expiry', { expires_in: 3600 }],
+    ['an empty one', { access_token: '', refresh_token: 'r' }],
+    ['one that is not text', { access_token: { a: 1 }, expires_in: 3600 }],
+  ])('is not saved (%s)', async (_name, body) => {
+    writeFile(expired('A'));
+    const storage = newProcess();
+    answer = () => ({ status: 200, body });
+    expect(await storage.getValidAccessToken()).toBeNull();
+    expect(readFile().refresh_token).toBe('refresh-A');
+    answer = rotated;
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+
+  test('a file it was saved to before is refreshed', async () => {
+    writeFile({ refresh_token: 'refresh-A', expires_at: Date.now() + HOUR });
+    expect(await newProcess().getValidAccessToken()).toBe('refresh-A>access');
+  });
+});
+
+test('an error that echoes what was sent is masked', async () => {
+  writeFile(expired('A', { auth_method: 'browser' }));
+  const storage = newProcess();
+  storage.config.clientSecret = 'My~Secret/Value';
+  answer = (refreshToken) => ({
+    status: 400,
+    body: {
+      error: 'invalid_client',
+      error_description: `AADSTS7000215: got My~Secret/Value, My~Secret%2FValue and ${refreshToken}`,
+    },
+  });
+  await storage.getTokens();
+  const error = await storage.refreshAccessToken().catch((e) => e);
+  expect(error.message).toMatch(/^AADSTS7000215: got /);
+  expect(util.inspect(error)).not.toMatch(/My~Secret|refresh-A/);
+});
+
 describe('when the refreshed session cannot be saved', () => {
   /** Session A expires, and nothing can be written until `restore`. */
   async function refreshWithoutSaving(beforeFailure = () => {}) {

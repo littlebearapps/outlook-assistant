@@ -10,7 +10,11 @@
 const https = require('https');
 const querystring = require('querystring');
 const config = require('../config');
-const { parseSignInResponse } = require('./auth-errors');
+const {
+  readReply,
+  parseReply,
+  requireAccessToken,
+} = require('./sign-in-response');
 const { refuseNetworkInTestMode } = require('../utils/test-mode');
 
 // Fail fast if the OAuth endpoint is unreachable (e.g. blocked outbound
@@ -49,21 +53,19 @@ function postRequest(url, postData) {
         },
       },
       (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('error', fail);
-        res.on('end', () => {
+        const { statusCode } = res;
+        const done = (data) => {
           clearTimeout(timer);
-          const { statusCode } = res;
           try {
             resolve({
               statusCode,
-              body: parseSignInResponse(data, statusCode),
+              body: parseReply(data, statusCode, postData),
             });
           } catch (error) {
             reject(error);
           }
-        });
+        };
+        readReply(res, done, fail);
       }
     );
     req.on('error', fail);
@@ -140,7 +142,7 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
     const { statusCode, body } = await postRequest(endpoint, postData);
 
     if (statusCode >= 200 && statusCode < 300) {
-      return body;
+      return requireAccessToken(body);
     }
 
     switch (body.error) {

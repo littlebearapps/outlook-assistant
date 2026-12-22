@@ -48,7 +48,12 @@ const { AUTH_CONFIG: centralAuth } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
-const { parseSignInResponse } = require('./auth/auth-errors');
+const {
+  maskSecrets,
+  readReply,
+  parseReply,
+  requireAccessToken,
+} = require('./auth/sign-in-response');
 const { saveSignIn } = require('./auth/token-file');
 const { isTestMode } = require('./utils/test-mode');
 
@@ -87,11 +92,14 @@ const server = http.createServer((req, res) => {
     const query = parsedUrl.query;
 
     if (query.error) {
-      console.error(
-        redact(
-          `Authentication error: ${query.error} - ${query.error_description}`
-        )
+      const [error, description] = [query.error, query.error_description].map(
+        (text) =>
+          maskSecrets(String(text ?? ''), [
+            AUTH_CONFIG.clientSecret,
+            query.code,
+          ])
       );
+      console.error(redact(`Authentication error: ${error} - ${description}`));
       res.writeHead(400, SECURITY_HEADERS);
       res.end(`
         <html>
@@ -106,8 +114,8 @@ const server = http.createServer((req, res) => {
           <body>
             <h1>Authentication Error</h1>
             <div class="error-box">
-              <p><strong>Error:</strong> ${escapeHtml(query.error)}</p>
-              <p><strong>Description:</strong> ${escapeHtml(query.error_description || 'No description provided')}</p>
+              <p><strong>Error:</strong> ${escapeHtml(error)}</p>
+              <p><strong>Description:</strong> ${escapeHtml(description || 'No description provided')}</p>
             </div>
             <p>Please close this window and try again.</p>
           </body>
@@ -343,55 +351,36 @@ function exchangeCodeForTokens(code) {
     };
 
     const req = https.request(options, (res) => {
-      let data = '';
-
-      res.on('data', (chunk) => {
-        data += chunk;
-      });
-
-      res.on('end', async () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          try {
-            const tokenResponse = parseSignInResponse(data, res.statusCode);
-
-            // Calculate expiration time (current time + expires_in seconds)
-            const expiresAt = Date.now() + tokenResponse.expires_in * 1000;
-
-            // Add expires_at for easier expiration checking
-            tokenResponse.expires_at = expiresAt;
-
-            // Save tokens to file
-            await saveSignIn(AUTH_CONFIG.tokenStorePath, tokenResponse);
-            console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
-
-            resolve(tokenResponse);
-          } catch (error) {
-            reject(new Error(`Error parsing token response: ${error.message}`));
-          }
-        } else {
-          try {
+      const { statusCode } = res;
+      const done = async (data) => {
+        try {
+          const reply = parseReply(data, statusCode, postData);
+          if (statusCode < 200 || statusCode >= 300) {
             // The OAuth fields only, never the body.
-            const { error, error_description: description } =
-              parseSignInResponse(data, res.statusCode);
-            const reason = [error, description]
+            const reason = [reply.error, reply.error_description]
               .filter((field) => typeof field === 'string')
               .map((field) => `: ${field}`)
               .join('');
-            reject(
-              new Error(
-                `Token exchange failed with status ${res.statusCode}${reason}`
-              )
+            throw new Error(
+              `Token exchange failed with status ${statusCode}${reason}`
             );
-          } catch (error) {
-            reject(error);
           }
+          const tokens = {
+            ...requireAccessToken(reply),
+            // Easier to check than expires_in
+            expires_at: Date.now() + reply.expires_in * 1000,
+          };
+          await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
+          console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
+          resolve(tokens);
+        } catch (error) {
+          reject(error);
         }
-      });
+      };
+      readReply(res, done, reject);
     });
 
-    req.on('error', (error) => {
-      reject(error);
-    });
+    req.on('error', reject);
 
     req.write(postData);
     req.end();

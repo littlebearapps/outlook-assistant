@@ -103,28 +103,7 @@ function authErrorLogLabel(label, input) {
     : label;
 }
 
-/**
- * Parse a response from the sign-in service. The error never quotes the body,
- * nor the parser's message, which does: it can hold tokens.
- * @param {string} data
- * @param {number} statusCode
- * @returns {object}
- */
-function parseSignInResponse(data, statusCode) {
-  let body;
-  try {
-    body = JSON.parse(data);
-  } catch {
-    // Reported below.
-  }
-  if (body && typeof body === 'object') return body;
-  throw new Error(
-    `Microsoft's sign-in service sent a response that could not be read (status ${statusCode}).`
-  );
-}
-
 module.exports = {
-  parseSignInResponse,
   getAuthErrorHints,
   describeAuthError,
   authErrorLogLabel,

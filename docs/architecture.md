@@ -18,6 +18,7 @@ auth/                 # 1 tool: auth (action: status|authenticate|device-code-co
   ├── token-storage.js    # Token storage with auto-refresh (granted scopes + offline_access)
   ├── device-code.js      # Device code flow (headless/remote auth), .Shared scope fallback detection
   ├── auth-errors.js      # AADSTS error → remediation hint table
+  ├── sign-in-response.js # Token endpoint replies: read, parse, mask echoed secrets, require an access token
   ├── client-config.js    # Runtime client ID saved to ~/.outlook-assistant-config.json; env → saved resolution
   └── tools.js            # Tool definitions
 

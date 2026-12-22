@@ -188,6 +188,51 @@ describe('device-code', () => {
       expect(util.inspect(error)).not.toMatch(/SECRET|access_token/);
     });
 
+    it('rejects a reply without an access token', async () => {
+      mockHttpsResponse(200, { expires_in: 3600 });
+      await expect(
+        pollForToken('test-client', 'dc', 0.001, 30)
+      ).rejects.toThrow(/without an access token/);
+    });
+
+    it('masks the device code in an error that echoes it', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'AADSTS70000: bad code DEVICE-CODE-1',
+      });
+      const error = await pollForToken(
+        'test-client',
+        'DEVICE-CODE-1',
+        0.001,
+        30
+      ).catch((e) => e);
+      expect(error.message).toMatch(/^AADSTS70000: bad code /);
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
+    it('rejects when the connection drops mid-reply', async () => {
+      const handlers = {};
+      const res = {
+        statusCode: 200,
+        complete: false,
+        on: (event, cb) => (handlers[event] = cb),
+      };
+      https.request.mockImplementationOnce((_url, _opts, cb) => {
+        cb(res);
+        return { on() {}, write() {}, end() {}, destroy() {} };
+      });
+      const reply = pollForToken('test-client', 'dc', 0.001, 30);
+      const check = expect(reply).rejects.toThrow(/connection .* closed/i);
+      while (!handlers.data) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 1);
+        });
+      }
+      handlers.data('{"acc');
+      handlers.close?.();
+      await check;
+    }, 1000);
+
     it('increases interval on slow_down', async () => {
       // slow_down, then success
       mockHttpsResponse(400, { error: 'slow_down' });

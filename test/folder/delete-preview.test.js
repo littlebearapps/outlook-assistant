@@ -38,21 +38,31 @@ test('reads the folder once when addressed by ID', async () => {
   expect(result._meta).toMatchObject({ dryRun: true, items: 4 });
 });
 
-test('never prints "undefined" when Graph returns no displayName or id', async () => {
-  answerWellKnown(callGraphAPI, { totalItemCount: 0, childFolderCount: 0 });
+test('never prints "undefined" for a folder with no displayName', async () => {
+  answerWellKnown(callGraphAPI, {
+    id: 'fid-1',
+    totalItemCount: 0,
+    childFolderCount: 0,
+  });
 
-  const result = await handleDeleteFolder({ folderId: 'fid-1', dryRun: true });
-
-  const text = result.content[0].text;
-  expect(text).not.toContain('undefined');
-  expect(text).toContain('fid-1');
+  for (const dryRun of [true, undefined]) {
+    const result = await handleDeleteFolder({ folderId: 'fid-1', dryRun });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).not.toContain('undefined');
+    expect(result.content[0].text).toContain('fid-1');
+  }
 });
 
-test('a real delete of an unnamed folder never says "undefined"', async () => {
-  answerWellKnown(callGraphAPI, {});
+test('an answer with no id is refused, never previewed or deleted (#442)', async () => {
+  answerWellKnown(callGraphAPI, { totalItemCount: 0, childFolderCount: 0 });
 
-  const result = await handleDeleteFolder({ folderId: 'fid-1' });
-
-  expect(result.content[0].text).not.toContain('undefined');
-  expect(result.content[0].text).toContain('fid-1');
+  for (const dryRun of [true, undefined]) {
+    const result = await handleDeleteFolder({ folderId: 'fid-1', dryRun });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).not.toContain('undefined');
+    expect(result.content[0].text).toContain('fid-1');
+  }
+  expect(callGraphAPI.mock.calls.every(([, method]) => method === 'GET')).toBe(
+    true
+  );
 });

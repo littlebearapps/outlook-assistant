@@ -64,7 +64,8 @@ function answer(prefix, failing, method, path) {
   if (method !== 'GET') throw new Error(`Unexpected ${method}`);
   const inFolder = (parent) => ALL.filter((f) => f.parentFolderId === parent);
   if (!id) return { value: inFolder('root-id') };
-  const realId = SYSTEM[id.toLowerCase()]?.[0] || id;
+  const realId =
+    id === 'msgfolderroot' ? 'root-id' : SYSTEM[id.toLowerCase()]?.[0] || id;
   if (rest) return { value: inFolder(realId) };
   const found = ALL.find((f) => f.id === realId);
   if (!found) throw graphError(404, 'ErrorItemNotFound');
@@ -229,14 +230,13 @@ describe('when a well-known folder cannot be read', () => {
     }
   );
 
-  test.each([
-    ['401', graphError(401, 'InvalidAuthenticationToken'), 'Authentication'],
-    ['403', graphError(403, 'ErrorAccessDenied'), '403 ErrorAccessDenied'],
-  ])('%s is reported as such', async (_n, err, expected) => {
-    fakeMailbox('me', { outbox: err });
+  test('401 is reported as such', async () => {
+    fakeMailbox('me', {
+      outbox: graphError(401, 'InvalidAuthenticationToken'),
+    });
     const result = await handleDeleteFolder(projects);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toContain(expected);
+    expect(result.content[0].text).toContain('Authentication');
     expect(deletes()).toEqual([]);
   });
 
@@ -250,6 +250,131 @@ describe('when a well-known folder cannot be read', () => {
     const result = await handleDeleteFolder(projects);
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('so nothing was deleted');
+    expect(deletes()).toEqual([]);
+  });
+});
+
+// A path given as the ID read a collection, whose answer has no `id`, so the
+// caller's own string stood in for it, passed the check and was deleted.
+describe('a folderId that is not one folder ID', () => {
+  test.each([
+    'inbox/messages',
+    'inbox/childFolders',
+    'sentitems/messages',
+    '/inbox',
+    'inbox%2Fmessages',
+    'inbox%252fmessages',
+    'inbox\\messages',
+    'inbox?$select=id',
+    'inbox%3Fx',
+    'inbox#x',
+    'projects-id/childFolders',
+  ])('%j is refused before sign-in', async (folderId) => {
+    for (const dryRun of [undefined, true]) {
+      const result = await handleDeleteFolder({ folderId, dryRun });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("isn't a folder ID");
+      expect(result.content[0].text).toContain('Nothing was deleted.');
+      expect(result.content[0].text).toMatch(/\n\nNext step: .*folderName/);
+    }
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test.each([{}, { displayName: 'Projects' }, { value: [] }, null])(
+    'an answer without an ID (%j) deletes nothing',
+    async (body) => {
+      const usual = callGraphAPI.getMockImplementation();
+      callGraphAPI.mockImplementation((token, method, path) =>
+        path === 'me/mailFolders/odd-id'
+          ? Promise.resolve(body)
+          : usual(token, method, path)
+      );
+      for (const dryRun of [undefined, true]) {
+        const result = await handleDeleteFolder({ folderId: 'odd-id', dryRun });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('nothing was deleted');
+        expect(result.content[0].text).toMatch(/\n\nNext step: /);
+      }
+      expect(deletes()).toEqual([]);
+    }
+  );
+});
+
+// A delegate of part of a shared mailbox gets 403 on the system folders that
+// weren't shared. A folder this sign-in can read isn't one of those.
+describe('403 on system folders', () => {
+  enableSharedMailbox();
+  const DENIED = graphError(403, 'ErrorAccessDenied');
+  const users = `users/${MAILBOX}`;
+  const deny = (...names) =>
+    fakeMailbox(users, Object.fromEntries(names.map((n) => [n, DENIED])));
+  const remove = (args) =>
+    handleDeleteFolder({ ...args, sharedMailbox: MAILBOX });
+
+  test.each([
+    ['by ID', { folderId: 'projects-id' }],
+    ['by name', { folderName: 'Projects' }],
+    ['by path', { folderName: 'Projects/Archive' }],
+  ])('a readable folder %s is still deleted', async (_name, args) => {
+    deny('sentitems', 'drafts', 'outbox');
+    expect((await remove({ ...args, dryRun: true })).isError).toBeUndefined();
+    expect(deletes()).toEqual([]);
+    expect((await remove(args)).isError).toBeUndefined();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  test('also when no system folder can be read', async () => {
+    deny(...Object.keys(SYSTEM), 'msgfolderroot');
+    expect((await remove({ folderId: 'projects-id' })).isError).toBeUndefined();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  test('the system folders that can be read are still protected', async () => {
+    deny('sentitems', 'outbox');
+    expectProtected(await remove({ folderId: 'inbox-id' }), 'Inbox');
+    expectProtected(await remove({ folderId: 'root-id' }));
+  });
+
+  test('without the Inbox, the root folder is still protected', async () => {
+    deny('inbox');
+    expectProtected(await remove({ folderId: 'root-id' }));
+    expectProtected(await remove({ folderId: 'root-id', dryRun: true }));
+  });
+
+  test('a folder only seen in a listing is read before it counts', async () => {
+    // Listed, but its own read is refused: it could be the refused one.
+    deny('sentitems', 'sent-id');
+    for (const dryRun of [undefined, true]) {
+      const result = await remove({ folderName: SYSTEM.sentitems[1], dryRun });
+      const text = result.content[0].text;
+      expect(result.isError).toBe(true);
+      expect(text).toContain("Couldn't check whether");
+      expect(text).toContain('so nothing was deleted (403 ErrorAccessDenied)');
+      expect(text).not.toContain('Access denied to shared mailbox');
+      expect(text).toMatch(/\n\nNext step: /);
+    }
+    expect(deletes()).toEqual([]);
+  });
+
+  test('another failure beside a 403 still deletes nothing', async () => {
+    fakeMailbox(users, {
+      sentitems: DENIED,
+      outbox: graphError(503, 'ServiceUnavailable'),
+    });
+    const result = await remove({ folderId: 'projects-id' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('so nothing was deleted');
+    expect(deletes()).toEqual([]);
+  });
+
+  test('nor does a root folder that cannot be checked', async () => {
+    fakeMailbox(users, {
+      inbox: DENIED,
+      msgfolderroot: graphError(503, 'ServiceUnavailable'),
+    });
+    const result = await remove({ folderId: 'projects-id' });
+    expect(result.isError).toBe(true);
     expect(deletes()).toEqual([]);
   });
 });

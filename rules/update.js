@@ -127,20 +127,21 @@ async function handleUpdateRule(args) {
       folderErrors,
       failedFolderParams,
     } = await buildActions(args, accessToken);
+    // Any folder that didn't resolve refuses the whole update, dry runs
+    // included: actions are replaced whole, so the rule would lose the ones
+    // it has (#440). Decided by the folders that failed, never by warning
+    // text: a 400 reads "isn't a valid folder ID", not "not found" (P5
+    // review).
+    if (folderErrors.length > 0) {
+      return toolError(folderErrors.join('\n'), {
+        nextStep: ruleFolderNextStep(failedFolderParams),
+      });
+    }
     if (Object.keys(actions).length > 0) {
       patch.actions = actions;
       allWarnings.push(ACTIONS_REPLACED);
     }
     allWarnings.push(...actWarnings);
-
-    // Check for fatal folder-not-found
-    // Decided by the folders that failed, never by warning text: a 400
-    // reads "isn't a valid folder ID", not "not found" (P5 review).
-    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
-      return toolError(folderErrors.join('\n'), {
-        nextStep: ruleFolderNextStep(failedFolderParams),
-      });
-    }
 
     // Build exceptions if any except* param was provided
     const { exceptions, warnings: excWarnings } = buildExceptions(args);

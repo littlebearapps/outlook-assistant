@@ -102,10 +102,11 @@ async function handleCreateRule(args) {
 
     const allWarnings = [...condWarnings, ...actWarnings, ...excWarnings];
 
-    // Check for fatal warnings (folder not found = no valid action)
-    // Decided by the folders that failed, never by warning text: a 400
-    // reads "isn't a valid folder ID", not "not found" (P5 review).
-    if (folderErrors.length > 0 && Object.keys(actions).length === 0) {
+    // Any folder that didn't resolve refuses the whole rule, dry runs
+    // included, whatever other actions it has (#440). Decided by the folders
+    // that failed, never by warning text: a 400 reads "isn't a valid folder
+    // ID", not "not found" (P5 review).
+    if (folderErrors.length > 0) {
       return toolError(folderErrors.join('\n'), {
         nextStep: ruleFolderNextStep(failedFolderParams),
       });

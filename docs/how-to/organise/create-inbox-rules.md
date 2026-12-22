@@ -276,6 +276,7 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 - **`dryRun`**: Preview rules before creating or updating. A dry run doesn't count towards the rate limit, and still previews once the limit is reached.
 - **Rate limiting**: every change (create, update, reorder and delete) counts towards one per-session cap, set with `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). Unset means no limit; `0` blocks every rule change. Once it's reached, further changes return a "Rate limit reached" error until the server restarts. `list` is never counted.
 - **Recipient allowlist**: `forwardTo` and `redirectTo` are checked against `OUTLOOK_ALLOWED_RECIPIENTS`. If any address is blocked, the whole rule (or update) is refused rather than saved without the forwarding.
+- **Unknown folder**: if `moveToFolder` or `copyToFolder` can't be found, or its name matches more than one folder, the whole rule (or update) is refused, dry runs included, whatever other actions it has. Nothing is saved.
 - **No permanent delete**: `deleteMessage` moves to Deleted Items (recoverable). Permanent deletion is not available via this tool.
 - **Replace semantics on update**: When updating conditions or actions, the entire section is replaced. Use `dryRun` to preview before applying.
 - **Read-only mode**: with `OUTLOOK_READ_ONLY=true`, every rule change (and dry run) is refused before it reaches Microsoft; `list` still works.

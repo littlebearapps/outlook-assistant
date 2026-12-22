@@ -10,7 +10,11 @@
 #
 # Full release chain:
 #   version bump on main → auto-tag → GitHub Release → publish.yml
-#   → npm publish + MCP Registry publish (via OIDC)
+#   → npm publish + MCP Registry publish (via OIDC) → notify-website.yml
+#
+# Safe to re-run after a failure: each step runs only if its own result is
+# missing (#455), so a re-run finishes the rest, and does nothing once the
+# release is complete.
 #
 # A prerelease version (e.g. 3.15.0-rc.1) is tagged and released as a GitHub
 # prerelease, published to npm under the `next` dist-tag, and skips the MCP
@@ -80,23 +84,27 @@ jobs:
             node scripts/release-check.js compare "$PREVIOUS" "$CURRENT"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check tag doesn't already exist
+      - name: Check what this release still needs
         if: steps.version.outputs.changed == 'true'
-        id: check-tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.current }}
         run: |
-          TAG="v${{ steps.version.outputs.current }}"
-          if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Tag $TAG already exists, skipping"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "Tag $TAG does not exist, will create"
-          fi
+          # One lookup per variable, so a failed one stops the job instead of
+          # reading as "missing" or "already done".
+          TAG="v$VERSION"
+          TAG_REFS=$(git ls-remote --tags origin "refs/tags/$TAG")
+          RELEASES=$(gh release list --limit 100 --json tagName,isDraft)
+          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json status,conclusion)
+          node scripts/release-check.js plan "$TAG" "$TAG_REFS" "$RELEASES" "$RUNS" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag
-        if: steps.version.outputs.changed == 'true' && steps.check-tag.outputs.exists == 'false'
+        if: steps.plan.outputs.create_tag == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.current }}
         run: |
-          TAG="v${{ steps.version.outputs.current }}"
+          TAG="v$VERSION"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "Release $TAG"
@@ -104,42 +112,31 @@ jobs:
           echo "Created and pushed tag: $TAG"
 
       - name: Create GitHub Release
-        if: steps.version.outputs.changed == 'true' && steps.check-tag.outputs.exists == 'false'
+        if: steps.plan.outputs.create_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.current }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
+          # --verify-tag: without it, gh would create a missing tag itself.
           TAG="v$VERSION"
           if [ "$PRERELEASE" = "true" ]; then
             # A prerelease never becomes the repo's "Latest" release.
-            gh release create "$TAG" --generate-notes --title "$TAG" --prerelease
+            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" --prerelease
             echo "Created GitHub prerelease: $TAG"
           else
-            gh release create "$TAG" --generate-notes --title "$TAG"
+            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
             echo "Created GitHub Release: $TAG"
           fi
 
-      - name: Trigger publish (npm + MCP Registry)
-        if: steps.version.outputs.changed == 'true' && steps.check-tag.outputs.exists == 'false'
+      - name: Trigger publish (npm + MCP Registry + website)
+        # publish.yml notifies the website itself, once npm and the Registry
+        # have the version (#455).
+        if: steps.plan.outputs.dispatch_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.current }}
         run: |
-          TAG="v${{ steps.version.outputs.current }}"
+          TAG="v$VERSION"
           gh workflow run publish.yml --ref "$TAG"
           echo "Triggered publish workflow for $TAG"
-
-      - name: Trigger website notification
-        # Releases created by GITHUB_TOKEN don't fire the `release: published`
-        # event (infinite-loop prevention), so notify-website.yml needs to be
-        # dispatched explicitly. Same workaround pattern as the publish step
-        # above. workflow_dispatch IS exempt from the GITHUB_TOKEN trigger
-        # restriction, so this works without a PAT.
-        # Prereleases aren't announced: the site shows the latest release.
-        if: steps.version.outputs.changed == 'true' && steps.check-tag.outputs.exists == 'false' && steps.version.outputs.prerelease != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v${{ steps.version.outputs.current }}"
-          gh workflow run notify-website.yml --ref main -f tag="$TAG"
-          echo "Triggered notify-website workflow for $TAG"

@@ -28,7 +28,14 @@
 # Server name must match the publishing repo's GitHub owner (littlebearapps).
 #
 # Prereleases (a version such as 3.15.0-rc.1, per scripts/release-check.js)
-# publish to npm under the `next` dist-tag and skip the MCP Registry.
+# publish to npm under the `next` dist-tag and skip the MCP Registry and the
+# website.
+#
+# Safe to re-run: a version npm or the Registry already has is skipped. npm and
+# the Registry can lag a fresh publish; when that fails the run, wait a few
+# minutes and use `gh run rerun <run-id> --failed`. The website is notified by
+# a separate job that needs the publish job, so it always follows a successful
+# publish, re-run or not, and is re-run on its own if only it failed (#455).
 #
 # Note: This workflow uses no untrusted input in run commands.
 
@@ -40,14 +47,18 @@ on:
       - 'v*'
   workflow_dispatch:
 
-permissions:
-  id-token: write # Required for npm provenance + MCP Registry OIDC
-  contents: read
+permissions: {} # Set per job
 
 jobs:
   publish:
     name: Publish to npm and MCP Registry
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write # Required for npm provenance + MCP Registry OIDC
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
 
     steps:
       - name: Checkout repository
@@ -136,16 +147,58 @@ jobs:
             exit 1
           fi
 
-      - name: Install mcp-publisher
+      - name: Check whether the MCP Registry has this version
+        id: registry
         # Prereleases stay out of the MCP Registry.
         if: steps.meta.outputs.prerelease != 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          # The Registry rejects a version it already has, which would fail
+          # every re-run after a successful publish. Anything but 200 goes on
+          # to publish, where a real problem fails the job.
+          NAME=$(node -p "encodeURIComponent(require('./server.json').name)")
+          STATUS=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+            "https://registry.modelcontextprotocol.io/v0.1/servers/$NAME/versions/$VERSION" || true)
+          echo "MCP Registry lookup for $VERSION: HTTP $STATUS"
+          if [ "$STATUS" = "200" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install mcp-publisher
+        if: steps.registry.outputs.published == 'false'
         run: |
           curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
           chmod +x mcp-publisher
 
       - name: Publish to MCP Registry
-        if: steps.meta.outputs.prerelease != 'true'
+        if: steps.registry.outputs.published == 'false'
         run: |
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
           echo "Published to MCP Registry"
+
+  notify-website:
+    name: Notify website
+    # Prereleases aren't announced: the site shows the latest release.
+    needs: publish
+    if: needs.publish.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # Required to dispatch notify-website.yml
+    steps:
+      - name: Trigger website notification
+        # Releases created by GITHUB_TOKEN don't fire the `release: published`
+        # event (infinite-loop prevention), so notify-website.yml is dispatched
+        # explicitly. workflow_dispatch IS exempt from that restriction, so
+        # this works without a PAT. GH_REPO: this job has no checkout.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          gh workflow run notify-website.yml --ref main -f tag="$TAG"
+          echo "Triggered notify-website workflow for $TAG"

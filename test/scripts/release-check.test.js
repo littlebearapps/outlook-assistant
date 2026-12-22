@@ -8,6 +8,7 @@ const {
   compareSemver,
   isPrerelease,
   decideRelease,
+  planRelease,
 } = require('../../scripts/release-check');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'release-check.js');
@@ -101,7 +102,136 @@ describe('decideRelease', () => {
   });
 });
 
+// auto-tag runs one job: tag, GitHub Release, publish dispatch. Re-running it
+// after a failure has to finish what is missing, whichever step failed (#455).
+describe('planRelease', () => {
+  const TAG = 'v3.14.4';
+  const TAGGED = `0123abcd\trefs/tags/${TAG}`;
+  const RELEASED = [{ tagName: TAG, isDraft: false }];
+  const publishRun = (status, conclusion = '') => ({ status, conclusion });
+  const plan = (facts) =>
+    planRelease({
+      tag: TAG,
+      tagRefs: '',
+      releases: [],
+      publishRuns: [],
+      ...facts,
+    });
+
+  test('nothing done yet: every step is needed', () => {
+    expect(plan({})).toMatchObject({
+      createTag: true,
+      createRelease: true,
+      dispatchPublish: true,
+    });
+  });
+
+  test('tag pushed, Release creation failed: Release and publish remain', () => {
+    expect(plan({ tagRefs: TAGGED })).toMatchObject({
+      createTag: false,
+      createRelease: true,
+      dispatchPublish: true,
+    });
+  });
+
+  test('publish dispatch failed: only the dispatch remains', () => {
+    expect(plan({ tagRefs: TAGGED, releases: RELEASED })).toMatchObject({
+      createTag: false,
+      createRelease: false,
+      dispatchPublish: true,
+    });
+  });
+
+  // A successful publish run includes npm, the MCP Registry and the website.
+  test('a successful publish run: nothing remains', () => {
+    expect(
+      plan({
+        tagRefs: TAGGED,
+        releases: RELEASED,
+        publishRuns: [
+          publishRun('completed', 'success'),
+          publishRun('completed', 'failure'),
+        ],
+      })
+    ).toMatchObject({
+      createTag: false,
+      createRelease: false,
+      dispatchPublish: false,
+    });
+  });
+
+  test.each(['queued', 'in_progress', 'pending', 'waiting'])(
+    'a publish run that is %s is not dispatched twice',
+    (status) => {
+      expect(
+        plan({
+          tagRefs: TAGGED,
+          releases: RELEASED,
+          publishRuns: [publishRun(status)],
+        })
+      ).toMatchObject({ dispatchPublish: false });
+    }
+  );
+
+  test.each(['failure', 'cancelled', 'timed_out', 'startup_failure'])(
+    'a publish run that ended in %s is dispatched again',
+    (conclusion) => {
+      expect(
+        plan({
+          tagRefs: TAGGED,
+          releases: RELEASED,
+          publishRuns: [publishRun('completed', conclusion)],
+        })
+      ).toMatchObject({ dispatchPublish: true });
+    }
+  );
+
+  test('other tags and releases, and a draft for this tag, do not count', () => {
+    expect(
+      plan({
+        tagRefs: `0123abcd\trefs/tags/${TAG}0\n0123abcd\trefs/tags/${TAG}-rc.1`,
+        releases: [
+          { tagName: 'v3.14.3', isDraft: false },
+          { tagName: `${TAG}-rc.1`, isDraft: false },
+          { tagName: TAG, isDraft: true },
+        ],
+      })
+    ).toMatchObject({ createTag: true, createRelease: true });
+  });
+
+  test('says what it found', () => {
+    expect(plan({ tagRefs: TAGGED, releases: RELEASED }).reasons).toEqual([
+      'tag v3.14.4: already pushed',
+      'GitHub Release v3.14.4: already published',
+      'publish.yml: no successful or running run for v3.14.4, dispatching',
+    ]);
+  });
+
+  test.each([
+    ['releases', { releases: { message: 'Bad credentials' } }],
+    ['publish runs', { publishRuns: null }],
+  ])('throws when the %s lookup is not a list', (_name, facts) => {
+    expect(() => plan(facts)).toThrow(/not a list/);
+  });
+});
+
 describe('CLI', () => {
+  test('plan prints GITHUB_OUTPUT lines', () => {
+    expect(
+      run(
+        'plan',
+        'v3.14.4',
+        '0123abcd\trefs/tags/v3.14.4',
+        '[{"tagName":"v3.14.3","isDraft":false}]',
+        '[]'
+      )
+    ).toBe('create_tag=false\ncreate_release=true\ndispatch_publish=true\n');
+  });
+
+  test('plan exits non-zero on a lookup it cannot read', () => {
+    expect(() => run('plan', 'v3.14.4', '', '', '[]')).toThrow();
+  });
+
   test('compare prints GITHUB_OUTPUT lines', () => {
     expect(run('compare', '3.14.1', '3.15.0-rc.1')).toBe(
       'changed=true\nprerelease=true\n'

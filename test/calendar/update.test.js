@@ -738,6 +738,27 @@ test('update dryRun stays a preview when the event cannot be read (#303)', async
   expect(result.content[0].text).toMatch(/Couldn't read the event/);
 });
 
+test.each([{ subject: 'x' }, { attendees: ['a@corp.com'] }])(
+  'update dryRun reports an ID the client refuses (%j)',
+  async (changes) => {
+    callGraphAPI.mockReset();
+    ensureAuthenticated.mockResolvedValue('token');
+    callGraphAPI.mockRejectedValue(
+      Object.assign(new Error('Invalid resource path: an ID must not …'), {
+        nextStep: 'Pass the ID exactly as listed.',
+      })
+    );
+    const result = await handleUpdateEvent({
+      eventId: 'a/b',
+      ...changes,
+      dryRun: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/Invalid resource path/);
+    expect(result.content[0].text).not.toMatch(/Would PATCH/i);
+  }
+);
+
 // CodeRabbit review on #308: attendee-only updates email only who changed;
 // a room-only meeting still notifies its room.
 describe('handleUpdateEvent dryRun recipients, review follow-ups', () => {

@@ -696,6 +696,11 @@ async function progressiveSearch(
   if (scanState.searchWindowUnreached && result?._searchInfo) {
     result._searchInfo.searchWindowUnreached = scanState.searchWindowUnreached;
   }
+  // The `query` step reads subjects only, so what it found can leave out a
+  // message with the words in its body, unless `$search` read bodies. (#492)
+  if (scanState.subjectStepFound && !scanState.searchAnswered) {
+    result._searchInfo.bodiesUnread = true;
+  }
   // A step failed without answering and a later one answered: its results
   // are a fallback's, so mark them rather than present them as complete.
   if (scanState.incomplete && result?._searchInfo) {
@@ -1300,6 +1305,7 @@ async function runSearchLadder(
             `Search with ${term} successful: found ${matched.length} results${narrowing}`
           );
           narrowResponse(response, matched.slice(0, maxCount));
+          if (term === 'query') scanState.subjectStepFound = true;
           if (matched.length > maxCount) response.moreSeen = true;
           if (allRead) {
             // Between them the two pages held every message the filter
@@ -2963,9 +2969,21 @@ function searchWindowNote(searchInfo) {
 }
 
 /**
- * What `query` was matched against when nothing was found. Message bodies are
- * searched only by a `$search` that answered; beside `from`, `to` or
- * `subject` none is sent. (#492)
+ * Why no message body was searched for `query`: only a `$search` that answered
+ * reads them, and beside `from`, `to` or `subject` none is sent. (#492)
+ * @param {object} searchInfo - The `_searchInfo` block
+ * @returns {string} - Without a full stop
+ */
+function bodiesUnreadNote(searchInfo) {
+  const { from, to, subject } = searchInfo.originalTerms || {};
+  const unread = 'Message bodies were not searched for `query`';
+  return from || to || subject
+    ? `${unread}: beside \`from\`, \`to\` or \`subject\` it is matched against the subject, preview and sender only — to search bodies, use \`query\` without them`
+    : `${unread}: the Graph \`$search\` failed, which leaves the subject, preview and sender`;
+}
+
+/**
+ * What `query` was matched against when nothing was found. (#492)
  * @param {object} searchInfo - The no-results `_searchInfo` block
  * @returns {string}
  */
@@ -2974,10 +2992,9 @@ function queryNote(searchInfo) {
     return '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly';
   }
   const { from, to, subject } = searchInfo.originalTerms || {};
-  const unread = 'Message bodies were not searched for `query`';
   return from || to || subject
-    ? `${unread}: beside \`from\`, \`to\` or \`subject\` it is matched against the subject, preview and sender only — to search bodies, use \`query\` without them; otherwise try fewer words`
-    : `${unread}: the Graph \`$search\` failed, which leaves the subject, preview and sender — try fewer words, or \`subject\` directly`;
+    ? `${bodiesUnreadNote(searchInfo)}; otherwise try fewer words`
+    : `${bodiesUnreadNote(searchInfo)} — try fewer words, or \`subject\` directly`;
 }
 
 /**
@@ -3290,6 +3307,8 @@ function formatSearchResults(
         incomplete: true,
         partialCoverage: true,
       }),
+      // Only subjects were matched against `query` (#492).
+      ...(response._searchInfo.bodiesUnread && { partialCoverage: true }),
       // The page is one Graph did not sort, put in date order locally: not
       // necessarily the newest matches. Either Graph refused the sort (#342)
       // or the search was by recipient, which is sent without one (#435).
@@ -3409,6 +3428,9 @@ function formatSearchResults(
     }
     if (response._searchInfo.searchWindowUnreached) {
       searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo)}`;
+    }
+    if (response._searchInfo.bodiesUnread) {
+      searchNote += `\n\n> **Partial coverage**: ${bodiesUnreadNote(response._searchInfo)}. A match only in a body is not listed.`;
     }
     if (response._partialNarrowing) {
       const examined = response._partialNarrowing.examined;

@@ -4221,7 +4221,7 @@ describe('what a locally narrowed read claims (#486 follow-up)', () => {
   });
 });
 
-describe('a no-match reply says how `query` was really checked (#492)', () => {
+describe('a reply says when `query` was not checked against bodies (#492)', () => {
   const TRIED = '`query` was tried as a Graph `$search`';
   const NOT_READ = 'Message bodies were not searched for `query`';
   const box = (n) =>
@@ -4301,5 +4301,85 @@ describe('a no-match reply says how `query` was really checked (#492)', () => {
       expect(text).not.toContain(TRIED);
       expect(text).toContain(`${NOT_READ}: the Graph \`$search\` failed`);
     });
+  });
+
+  // Mail to empresio is older than the newest 500; "invoice" is in three of
+  // its subjects and in the body of a fourth. Eight more subjects are to me.
+  const subjects = [10, 20, 30, 200, 250, 300, 350, 400, 450, 500, 550];
+  const invoices = Array.from({ length: 600 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: subjects.includes(i) ? 'Invoice' : 'Note',
+      to: [10, 20, 30, 50].includes(i) ? 'x@empresio.com' : 'me@live.com',
+      att: subjects.includes(i) || i === 50,
+    })
+  );
+  const times = (text) => text.split(NOT_READ).length - 1;
+
+  test.each([10, 50])(
+    'the subject step found something, count %i: says bodies were not searched, once',
+    async (count) => {
+      const { ids, text, meta, calls } = await run(
+        { to: 'empresio', query: 'invoice', hasAttachments: true, count },
+        {},
+        invoices
+      );
+
+      expect(calls.some((c) => c.$search)).toBe(false);
+      expect(ids).toEqual(['d30', 'd20', 'd10']);
+      expect(times(text)).toBe(1);
+      expect(text).toContain('use `query` without them');
+      expect(meta.partialCoverage).toBe(true);
+    }
+  );
+
+  test('the same when a failed page held its matches back for a later step', async () => {
+    // Ten of the eleven subject matches are read before the page fails.
+    const { ids, text } = await run(
+      { to: 'empresio', query: 'invoice', count: 50 },
+      {
+        failPage: (_n, p) =>
+          /contains\(subject/.test(p.$filter || '')
+            ? {
+                page: 2,
+                size: 5,
+                error: graphError(503, 'ServiceUnavailable'),
+              }
+            : null,
+      },
+      invoices
+    );
+
+    expect(ids).toEqual(['d30', 'd20']);
+    expect(text).toContain('Partial coverage**: A request to Microsoft Graph');
+    expect(times(text)).toBe(1);
+  });
+
+  test('`$search` failed and the subject step answered: says so too', async () => {
+    const { ids, text } = await run(
+      { query: 'invoice', count: 50 },
+      down,
+      invoices
+    );
+
+    expect(ids).toHaveLength(subjects.length);
+    expect(times(text)).toBe(1);
+    expect(text).toContain('the Graph `$search` failed');
+  });
+
+  test('`$search` answered but the subject step found the match: no such note', async () => {
+    // 280 newer body matches fill the read; the one in the window is older.
+    const { ids, text, calls } = await run(
+      { query: 'invoice', receivedBefore: day(40), count: 50 },
+      {},
+      invoices.map((m, i) =>
+        i >= 300 ? { ...m, body: 'please see invoice attached' } : m
+      )
+    );
+
+    expect(calls.some((c) => c.$search)).toBe(true);
+    expect(ids).toEqual(['d30', 'd20', 'd10']);
+    expect(times(text)).toBe(0);
   });
 });

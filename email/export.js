@@ -504,11 +504,9 @@ async function handleBatchExportEmails(args) {
       emailId: r.emailId,
       filePath: r.filePath,
     }));
-    const disambiguated = manifest.filter((entry) =>
-      /_\d+\.[^.]+$/.test(entry.filePath)
-    );
-    if (disambiguated.length > 0) {
-      resultText += `\n> ${disambiguated.length} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
+    const renamed = successful.filter((r) => r.renamed).length;
+    if (renamed > 0) {
+      resultText += `\n> ${renamed} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
     }
 
     const attachmentsSaved = successful.reduce(
@@ -838,9 +836,10 @@ async function exportSingleForBatch(
       content = JSON.stringify(email, null, 2);
     }
 
+    const base = `${timestamp}_${safeSubject}`;
     const filePath = writeClaimedFile(
       outputDir,
-      `${timestamp}_${safeSubject}`,
+      base,
       extension,
       claimedPaths,
       content,
@@ -863,6 +862,8 @@ async function exportSingleForBatch(
       success: true,
       emailId: emailId,
       filePath: filePath,
+      // The writer adds a suffix when the name it was asked for is taken.
+      renamed: path.basename(filePath) !== `${base}.${extension}`,
       sizeBytes: Buffer.byteLength(content, 'utf8'),
       attachments: attachmentOutcome.saved.length,
       attachmentsSkipped: attachmentOutcome.skipped,

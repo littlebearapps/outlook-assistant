@@ -233,6 +233,9 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
   } else if (method === 'POST' && path.includes('sendMail')) {
     // Simulate a successful email send
     return {};
+  } else if (method === 'POST' && path.includes('getMailTips')) {
+    // Simulate a personal account, which returns no tips
+    return { value: [] };
   }
 
   // If we get here, we don't have a simulation for this endpoint

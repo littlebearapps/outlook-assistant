@@ -471,6 +471,39 @@ describe('send-email when a recipient could not be checked (#432)', () => {
     expect(sendMailCalls()).toHaveLength(1);
   });
 
+  it.each([
+    ['one empty object', [{}]],
+    [
+      'an echo of one recipient with nothing in it',
+      [{ emailAddress: { address: 'a@example.com' } }],
+    ],
+  ])('sends when a personal account answers with %s', async (_label, tips) => {
+    const result = await send(tips);
+
+    expect(result.isError).toBeUndefined();
+    expect(sendMailCalls()).toHaveLength(1);
+  });
+
+  it('refuses when the response has no list of tips', async () => {
+    callGraphAPI.mockResolvedValue({});
+    const result = await handleSendEmail({
+      ...TWO,
+      checkRecipients: true,
+      acknowledgeWarnings: true,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/the recipient check failed/);
+    expect(sendMailCalls()).toHaveLength(0);
+  });
+
+  it('refuses when two aliases come back as one person', async () => {
+    const result = await send([internal('primary@example.com')]);
+
+    expect(result.isError).toBe(true);
+    expect(sendMailCalls()).toHaveLength(0);
+  });
+
   it('sends when Graph answers once for an address given twice', async () => {
     const result = await send([internal('a@example.com')], {
       cc: 'A@example.com',

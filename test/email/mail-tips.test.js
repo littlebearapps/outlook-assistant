@@ -577,6 +577,45 @@ describe('recipients Graph could not check (#432)', () => {
     expect(notChecked(result)).toEqual(['alias@example.com', 'c@example.com']);
   });
 
+  it.each([
+    ['an empty object', [{}]],
+    ['a blank address', [{ emailAddress: { address: '' } }]],
+    [
+      'an echo of only some recipients',
+      [{ emailAddress: { address: 'a@example.com' }, recipientScope: 'none' }],
+    ],
+  ])(
+    'treats %s with no content as an empty answer (a personal account)',
+    async (_label, value) => {
+      const result = await tipsFor(['a@example.com', 'b@example.com'], value);
+
+      expect(result.isError).toBeUndefined();
+      expect(result._meta.issues).toEqual([]);
+      expect(result._meta.allEmpty).toBe(true);
+      expect(result.content[0].text).toContain('M365-only');
+    }
+  );
+
+  it.each([
+    ['no value', {}],
+    ['a value that is not a list', { value: {} }],
+    ['nothing', undefined],
+  ])('fails the check when the response has %s', async (_label, response) => {
+    callGraphAPI.mockResolvedValue(response);
+    const result = await handleGetMailTips({ recipients: ['a@example.com'] });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/no mail tips list/);
+    expect(result.content[0].text).toContain('Next step:');
+  });
+
+  it('answers in test mode, where there are no tips', () => {
+    const { simulateGraphAPIResponse } = require('../../utils/mock-data');
+    expect(simulateGraphAPIResponse('POST', 'me/getMailTips', {}, {})).toEqual({
+      value: [],
+    });
+  });
+
   it('does not count an answer that names no address', async () => {
     const result = await tipsFor(
       ['a@example.com'],

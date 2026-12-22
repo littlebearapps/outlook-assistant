@@ -278,7 +278,18 @@ async function handleGetMailTips(args) {
       requestBody
     );
 
-    const mailTips = response.value || [];
+    // An empty list is a personal account's answer; no list at all is not an
+    // answer, so the check failed (#432).
+    const mailTips = response?.value;
+    if (!Array.isArray(mailTips)) {
+      return toolError(
+        'Error getting mail tips: Microsoft Graph returned no mail tips list, so no recipient was checked.',
+        {
+          nextStep:
+            'Retry the call. If it keeps failing, run `auth` with action=about to check the account.',
+        }
+      );
+    }
 
     if (mailTips.length === 0) {
       return {
@@ -297,7 +308,16 @@ async function handleGetMailTips(args) {
       };
     }
 
-    const missing = missingRecipients(recipientList, mailTips);
+    // F-23: Detect a "fully empty" tips response — every recipient
+    // returned with no actionable fields. Personal Outlook.com
+    // accounts surface this as a successful empty response rather
+    // than a feature-unsupported error, leading to false confidence
+    // when callers see "No issues detected".
+    const allEmpty = mailTips.every((tip) => !hasTipContent(tip));
+
+    // An answer with nothing in it says as little as no answer, so it can't
+    // show that a recipient was left out (#432).
+    const missing = allEmpty ? [] : missingRecipients(recipientList, mailTips);
     const { formatted, warningCount, issues } = formatMailTips([
       ...mailTips,
       ...missing.map((address) => ({
@@ -305,13 +325,6 @@ async function handleGetMailTips(args) {
         missing: true,
       })),
     ]);
-
-    // F-23: Detect a "fully empty" tips response — every recipient
-    // returned with no actionable fields. Personal Outlook.com
-    // accounts surface this as a successful empty response rather
-    // than a feature-unsupported error, leading to false confidence
-    // when callers see "No issues detected".
-    const allEmpty = mailTips.every((tip) => !hasTipContent(tip));
 
     let header = `# Mail Tips\n\n`;
     const notChecked = issues.filter((i) => i.type === 'notChecked').length;

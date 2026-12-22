@@ -26,23 +26,37 @@ function sleep(ms) {
 }
 
 /**
- * Identifies one version of the file. Every save makes a new file, so the
- * inode changes too, whatever the clock's resolution.
+ * File times move in ticks, and a save may get the inode an earlier one freed,
+ * so saves this close together can look the same. The coarsest tick in use is
+ * 2 s (FAT); the rest allows for the clock.
+ */
+const STAMP_UNSURE_MS = 2500;
+
+/**
+ * Identifies one version of the file, or null while it is so new that a later
+ * save could still leave the same stamp: null never counts as unchanged.
  * @param {string} filePath
- * @returns {Promise<string>}
+ * @returns {Promise<string|null>}
  */
 async function fileStamp(filePath) {
-  return stampOf(await fs.promises.stat(filePath, { bigint: true }));
+  const now = Date.now();
+  const stat = await fs.promises.stat(filePath, { bigint: true });
+  const age = now - Number(stat.mtimeNs / 1_000_000n);
+  return age < STAMP_UNSURE_MS ? null : stampOf(stat);
 }
 
 function stampOf(stat) {
   return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
-/** @returns {string|null} The stamp now, or null when there is none to read */
-function stampNow(filePath) {
+/**
+ * @returns {string|null} The stamp and content now (the stamp alone can miss a
+ *   save, see above), or null when there is nothing to read
+ */
+function versionNow(filePath) {
   try {
-    return stampOf(fs.statSync(filePath, { bigint: true }));
+    const stamp = stampOf(fs.statSync(filePath, { bigint: true }));
+    return `${stamp}\n${fs.readFileSync(filePath, 'utf8')}`;
   } catch {
     return null;
   }
@@ -69,7 +83,7 @@ function isOtherSession(tokens, known) {
  * Read the token file. Half-written content (an older server version writes
  * in place) is read again before it counts as unusable.
  * @param {string} filePath
- * @returns {Promise<{tokens?: object, stamp?: string, missing?: true, problem?: string, unreadable?: Error}>}
+ * @returns {Promise<{tokens?: object, stamp?: string|null, missing?: true, problem?: string, unreadable?: Error}>}
  *   the session and its stamp, or `missing`, or `problem` (why it's unusable).
  *   With `unreadable` nothing is known about the content: it may be a newer
  *   session. Otherwise it was read, and holds none.
@@ -188,12 +202,12 @@ function saveSignIn(filePath, tokens) {
 function saveRefresh(filePath, replaces, refreshed) {
   return withTokenFileLock(filePath, async () => {
     for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-      const before = stampNow(filePath);
+      const before = versionNow(filePath);
       const file = await readTokenFile(filePath);
       if (file.missing || isOtherSession(file.tokens, replaces)) return file;
       if (file.unreadable) throw file.unreadable;
       // Where no lock can be made, someone may have saved since: read again.
-      if (stampNow(filePath) === before) {
+      if (versionNow(filePath) === before) {
         writeTokens(filePath, refreshed);
         return null;
       }

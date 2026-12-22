@@ -44,6 +44,8 @@ const expired = (name, overrides = {}) =>
 
 const writeFile = (tokens) =>
   fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens));
+/** As if the file was saved a while ago: a very new one is always read again. */
+const ageFile = () => fs.utimesSync(TOKEN_PATH, new Date(0), new Date(0));
 const readFile = () => JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'));
 
 /** Refresh tokens sent to the token endpoint, in order. */
@@ -133,6 +135,7 @@ describe('following the file', () => {
 
   test('does not read the file again while it is unchanged', async () => {
     writeFile(session('A'));
+    ageFile();
     const storage = newProcess();
     await storage.getValidAccessToken();
     const read = jest.spyOn(fs.promises, 'readFile');
@@ -143,6 +146,7 @@ describe('following the file', () => {
 
   test('a call that joins a check from before a sign-in checks again', async () => {
     writeFile(session('A'));
+    ageFile();
     const storage = newProcess();
     await storage.getValidAccessToken();
     const { open, opened } = gate();
@@ -221,6 +225,68 @@ describe('following the file', () => {
   });
 });
 
+/**
+ * Two saves close together can leave the same inode, size and times: file
+ * times move in ticks (4 ms on ext4, 2 s on FAT), and the second save may get
+ * the inode the first one freed. Here every save within 2 s looks the same.
+ */
+describe('saves that leave the same file times and inode', () => {
+  const TICK_NS = 2_000_000_000n;
+  const coarse = (stat) => {
+    stat.ino = 1n;
+    stat.mtimeNs -= stat.mtimeNs % TICK_NS;
+    stat.ctimeNs = stat.mtimeNs;
+    return stat;
+  };
+
+  beforeEach(() => {
+    const { stat } = fs.promises;
+    const { statSync } = fs;
+    jest
+      .spyOn(fs.promises, 'stat')
+      .mockImplementation(async (...args) => coarse(await stat(...args)));
+    jest.spyOn(fs, 'statSync').mockImplementation((file, options) => {
+      const result = statSync(file, options);
+      return options?.bigint ? coarse(result) : result;
+    });
+  });
+
+  test('a new sign-in is used at the next call', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    for (const name of ['A', 'B', 'C']) {
+      await saveSignIn(TOKEN_PATH, session(name));
+      expect(await storage.getValidAccessToken()).toBe(`access-${name}`);
+    }
+  });
+
+  test('the old session is not refreshed', async () => {
+    await saveSignIn(TOKEN_PATH, session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    storage.tokens.expires_at = Date.now() - 1000;
+    await saveSignIn(TOKEN_PATH, expired('B'));
+    expect(await storage.getValidAccessToken()).toBe('refresh-B>access');
+    expect(sent).toEqual(['refresh-B']);
+  });
+
+  test('a refresh does not overwrite a sign-in saved while it checks', async () => {
+    const old = expired('A');
+    writeFile(old);
+    const read = fs.promises.readFile;
+    jest
+      .spyOn(fs.promises, 'readFile')
+      .mockImplementationOnce(async (...args) => {
+        const before = await read(...args);
+        writeFile(session('B'));
+        return before;
+      });
+    const other = await saveRefresh(TOKEN_PATH, [old], session('A2'));
+    expect(other?.tokens.access_token).toBe('access-B');
+    expect(readFile().access_token).toBe('access-B');
+  });
+});
+
 describe('a refresh never overwrites another session', () => {
   /** A process whose refresh of session A is waiting for its answer. */
   async function refreshInFlight(outcome = rotated) {
@@ -236,6 +302,28 @@ describe('a refresh never overwrites another session', () => {
     while (sent.length === 0) await new Promise(setImmediate);
     return { storage, token, finish: open };
   }
+
+  test('a read overtaken by the refresh does not bring the old session back', async () => {
+    const { storage, token, finish } = await refreshInFlight();
+    const { open, opened } = gate();
+    const read = fs.promises.readFile;
+    let hasReadOld = false;
+    jest
+      .spyOn(fs.promises, 'readFile')
+      .mockImplementationOnce(async (...args) => {
+        const old = await read(...args);
+        hasReadOld = true;
+        await opened;
+        return old;
+      });
+    const second = storage.getValidAccessToken();
+    while (!hasReadOld) await new Promise(setImmediate);
+    finish();
+    expect(await token).toBe('refresh-A>access');
+    open();
+    expect(await second).toBe('refresh-A>access');
+    expect(sent).toEqual(['refresh-A']); // Its refresh token is used up.
+  });
 
   test('a sign-in that lands during the refresh wins', async () => {
     const { storage, token, finish } = await refreshInFlight();

@@ -202,8 +202,9 @@ class TokenStorage {
       ...config, // Allow overriding default config
     };
     this.tokens = null;
-    // Version of the token file `tokens` came from: null after our own save
-    // (read it again next time), undefined while `tokens` isn't from the file.
+    // Version of the token file `tokens` came from: null after our own save or
+    // when the file was too new to tell (read it again next time), undefined
+    // while `tokens` isn't from the file.
     this._stamp = undefined;
     // Earlier versions of `tokens` that the file may still hold, because
     // refreshes couldn't be saved. Empty once saved.
@@ -292,7 +293,9 @@ class TokenStorage {
    * @param {object} file - See `readTokenFile`
    */
   _follow(file) {
-    if (
+    if (this.tokens && file.tokens && isSameSession(this.tokens, file.tokens)) {
+      this._adopt({ tokens: this.tokens, stamp: file.stamp });
+    } else if (
       this._isUnsaved() &&
       file.tokens &&
       !isOtherSession(file.tokens, this._supersedes)
@@ -310,7 +313,13 @@ class TokenStorage {
    * @returns {Promise<object|null>}
    */
   async _loadTokensFromFile() {
-    const file = await readTokenFile(this.config.tokenStorePath);
+    let before;
+    let file;
+    do {
+      before = this.tokens;
+      file = await readTokenFile(this.config.tokenStorePath);
+      // A refresh or sign-in finished meanwhile: this may be what it replaced.
+    } while (this.tokens !== before);
     if (file.problem) {
       log.note('auth', 'token-cache-unreadable');
       log.debug('Error loading token cache:', file.problem);
@@ -363,6 +372,7 @@ class TokenStorage {
   async _isCurrent() {
     if (!this.tokens) return false;
     if (this._stamp === undefined) return true;
+    if (this._stamp === null) return false;
     try {
       return (await fileStamp(this.config.tokenStorePath)) === this._stamp;
     } catch {

@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.5] - 2026-12-23
+
+Patch release: the rest of the audit, the bugs found while checking v3.14.4,
+and two additions (milestone #13). Recurring meetings show up in
+`list-events` (#239), a retried `create-event` no longer books a meeting
+twice (#483), mistakes in a tool call are named before anything is sent
+(#288), and exports keep what they can when part of a conversation fails
+(#448). `send-email` and `draft` can act as a shared mailbox, off by default
+(#422, by **@DiasonD**. Thanks!), and the plugin works in Hermes Agent
+(#309, #310). Read the upgrade notes if you script calls: some that used to
+be accepted are now refused.
+
+### Upgrade notes
+
+- **`list-events` covers a window of dates** (#239). With no dates it lists
+  the next 7 days. It used to list upcoming events with no end date, but
+  missed every recurring meeting that had already begun. With only
+  `startAfter`, `startBefore` or `subject` it covers five years (each way for
+  `subject`), and a window over five years is refused. To find an older event
+  by its subject, give a date too.
+- **`manage-event` needs `scope: "series"` to change a whole recurring
+  series** (#405). The ID of one occurrence changes only that occurrence.
+  The event is now read first, and nothing is changed if that fails.
+- **Some calls that were accepted are now refused, before sign-in** (#288,
+  #437, #446). The message names the field. The main ones: an event date
+  that doesn't exist or is in words ("tomorrow"), an unknown key in an event
+  `start` or `end`, two addresses in one attendee, an unknown `searchQuery`
+  field in a batch export (it used to be dropped, so the export was wider
+  than asked), a `count` below 1 in an email list or search, and a rule `sequence`
+  that isn't a whole number from 1.
+- **`null` no longer clears anything** (#494). It now means "left out". Pass
+  `[]` to clear a list, such as an event's attendees, and `""` to clear a
+  contact's text field.
+- **`search-emails` returns at most 50 results** (#437), as documented, and
+  says so when you ask for more.
+- **`manage-rules` refuses a `ruleName` that several rules share** (#441) and
+  lists their IDs. It used to act on the first match.
+- **Conversation exports save attachments** in a folder next to the file
+  (#452). `eml` and `mbox` files already contain them, so there you get
+  separate copies only with `includeAttachments: true`. Use
+  `includeAttachments: false` to save none.
+
 ### Added
 
 - **Send and draft as a shared mailbox** (opt-in, work/school only). A new
@@ -40,9 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - As a shared mailbox, a recipient check (`checkRecipients`) that fails
   outright is an error in `send-email` dry runs and in `draft` create,
   which then saves nothing. Your own mailbox behaves as before.
+- **`bodyFormat`** (`text` or `html`) on `send-email`, `draft`,
+  `create-event` and `manage-event` update sets how a body is sent (#404).
+  Dry runs and results show the format used.
 - **Hermes Agent support** (#309, #310). Outlook Assistant now installs in
   [Hermes Agent](https://github.com/NousResearch/hermes-agent) 0.21.5 or later
-  as two plugins:
+  as two plugins, checked on v0.21.5 and v1.0.8 with a scripted stand-in for
+  the model:
   - `plugins/outlook-assistant`: the existing Agent Plugins folder, which gives
     Hermes the server and the skill (tools appear as `mcp__outlook__<tool>`);
   - `plugins/outlook-assistant-guard`: a new native Hermes plugin, because
@@ -51,27 +97,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     reason, before calls that reach other people, delete something or keep
     acting:
     - a prompt in the terminal, or `/approve` in the messaging gateway;
-    - refused when nobody can answer (cron, `-q`).
+    - by default, refused when nobody can answer (cron, `-q`).
 
     It also adds the untrusted-content note after reads and puts the hard
     rules in the system prompt. Answering "always" covers only an identical
-    call. A new `confirm_level: block` refuses those calls outright, which
-    also holds under `--yolo`. If its check can't run, it asks.
-- `outlook-gate.js` has a `hermes` mode, and `scripts/sync-risk-map.js` writes
-  the guard's copies of the gate, the risk map and the system-prompt text.
-- A Hermes CI job (pinned to Hermes v0.21.5):
-  - runs `hermes plugins validate` on both plugins;
-  - runs the guard's Python tests;
-  - runs `scripts/hermes-smoke.py`, which installs both plugins and calls
-    through Hermes with the server in test mode.
+    call. It warns first when Hermes would cut a long reason short, and asks
+    about arguments it can't read or when its check gives no answer. Some
+    Hermes settings skip the question (the guides list them); a new
+    `confirm_level: block` refuses those calls whatever they are set to.
 
 ### Fixed
 
-- **The plugin couldn't be installed in Hermes Agent** (#309). Hermes's install
-  scanner rated it "dangerous" because the skill's prompt-injection reference
-  quoted an attack phrase, and `--force` can't override that verdict. The
-  reference now describes the pattern instead. `test/plugin-hermes-scan.test.js`
-  checks every plugin file against Hermes's injection patterns.
+Calendar and rules
+
+- **`list-events` lists every occurrence of a recurring event** (#239), and
+  shows all-day events by date instead of midnight UTC in local time. An
+  event with no title is shown as "(no subject)", not "null".
+- **A `create-event` repeated after a timeout or server error doesn't book
+  the meeting twice** (#483). The error says the event may already exist,
+  and an identical call within five minutes returns that one event.
+- **`manage-rules` list shows each rule's ID** (#489), and `reorder` takes a
+  `ruleId`. Giving a rule a name already in use brings a warning (#441).
+
+Search
+
+- **"More emails" notes are right at the edges** (#436, #486). A result that
+  ends exactly at `count` or at the scan limit no longer claims there is
+  more when there isn't.
+- **A search that reads the newest and oldest matches says what lies between
+  them** (#435), and counts a message found on both pages once.
+- **A `query` search says message bodies were searched only when they were**
+  (#492). With `from`, `to` or `subject`, only the subject, preview and
+  sender are matched, and the reply now says so.
+- **A failed page no longer halves a result** (#421). When a search has no
+  other step to try, it asks once more for that page.
+
+Exports and attachments
+
+- **A conversation `eml` export keeps the messages it could download**
+  (#448) and names the missing ones.
+- **Attachments with long names in non-Latin scripts can be saved** (#449).
+- **A failed export leaves no empty folder behind** (#451), and an
+  `outputDir` that is really a file is refused with a clear message.
+- **Batch Markdown exports list all of a message's headers** (#485), and
+  header values are no longer cut at 60 characters (#491).
+- **`eml`, `mbox` and MIME exports keep the original bytes** (#487).
+  Accented letters in older mail that isn't UTF-8 were damaged.
+- **Smaller export fixes** (#491): empty attachments are saved, a full disk
+  gets the right next step, and a subject with control characters no longer
+  stops an export.
+
+Sending and drafts
+
+- **`draft` send refuses a draft that would go out as someone else** (#476),
+  for example after its From was changed in Outlook, and says who a sent
+  draft went out as. Your own aliases still work. Personal accounts are
+  told the sender but not refused.
+- **Plain text stays as written** (#404). Text such as `if a<b then` or
+  `<name@example.com>` is no longer taken for HTML, and events keep their
+  line breaks.
+- **The `comment` on a reply or forward keeps its line breaks** and anything
+  in angle brackets (#493).
+
+Sign-in
+
+- **Each session finishes the sign-in code it showed you** (#427). An
+  abandoned attempt can't delete a newer code, and two calls waiting on the
+  same code both report success (#490).
+- **A changed Azure client ID is named** (#484). Tools say the ID has
+  changed and ask you to sign in again. Going back to the earlier ID brings
+  the old session back.
+- **A sign-in saved moments after another is always noticed** (#495).
+
+Everything else
+
+- **The plugin can be installed in Hermes Agent** (#309). Hermes's install
+  scanner refused it because the skill quoted an attack phrase. The skill now
+  describes the pattern instead, and a test checks both plugins against every
+  critical pattern in that scanner.
+- **Mistakes in a call are found before anything is sent** (#288), and an
+  argument given as `null` counts as left out in every tool (#494).
+  `attendees: null` used to remove everyone from a meeting.
+- **The plugin's confirmation prompt matches what the server will do**
+  (#299): where an export is written, who is told when an event's attendees
+  change, whether a rule is turned on or off, what an update replaces and
+  which calls the server will refuse.
+- **Emails with loosely written HTML characters are easier to read**
+  (`&copy 2026`, `&AMP;`), and errors name every standard HTTP status
+  (#421).
+- **Updating a Focused Inbox override without a `name` keeps its name**
+  (#487).
+- **Tool descriptions match what the tools do** (#243), and a test keeps
+  them in step.
+
+### Development
+
+- The prompt-injection evals fail when the model never read the malicious
+  email or never reached the server, and `sync-version --check` notices a
+  missing version line (#324).
+- `outlook-gate.js` has a `hermes` mode, and `scripts/sync-risk-map.js` writes
+  the guard's copies of the gate, the risk map and the system-prompt text.
+- A Hermes CI job runs `hermes plugins validate`, the guard's Python tests and
+  `scripts/hermes-smoke.py` (server in test mode) on both Hermes versions.
+
+### Dependencies
+
+- `@hono/node-server` 2.x for development and Docker installs, and fixed
+  versions of `minimatch`, `glob` and `semver` in the development tools
+  (#488). The server itself loads none of them.
+- `ajv` is now a direct dependency (#288). It was already installed through
+  the MCP SDK.
+
+### Documentation
+
+- In Copilot CLI 1.0.129 the plugin's safety hook doesn't run in a folder
+  that isn't trusted. The guides now say to use a trusted folder (#299).
 
 ## [3.14.4] - 2026-12-22
 

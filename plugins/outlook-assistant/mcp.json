@@ -4,7 +4,7 @@
     "outlook": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@littlebearapps/outlook-assistant@3.14.4"],
+      "args": ["-y", "@littlebearapps/outlook-assistant@3.14.5"],
       "env": {
         "OUTLOOK_MAX_EMAILS_PER_SESSION": "10"
       }

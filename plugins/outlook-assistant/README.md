@@ -111,7 +111,7 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 Hermes runs this plugin's server (tools appear as `mcp__outlook__send_email` and so on) and lists its skill, but it doesn't run the safety hook and doesn't pass the server's built-in rules to the model. The [`outlook-assistant-guard`](https://github.com/littlebearapps/outlook-assistant/tree/main/plugins/outlook-assistant-guard) plugin adds them:
 
 - it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something or keep acting;
-- with nobody to answer (cron jobs, `hermes chat -q`), those calls are refused;
+- with nobody to answer (cron jobs, `hermes chat -q`), those calls are refused by default ([some Hermes settings](../outlook-assistant-guard/README.md) allow them, unless `confirm_level` is `block`);
 - it marks other people's content as untrusted, and gives the model the hard rules and a pointer to the skill.
 
 Without the guard you still get the server's own checks (dry runs, the send limit, refusals), but no prompts.

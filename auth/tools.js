@@ -832,16 +832,9 @@ async function handleDeviceCodeComplete() {
 async function handleCheckAuthStatus() {
   log.debug('[CHECK-AUTH-STATUS] Starting authentication status check');
 
-  // Use TokenStorage for accurate status (includes refresh attempt)
-  const TokenStorage = require('./token-storage');
-  const tokenStorage = new TokenStorage({
-    clientId: config.AUTH_CONFIG.clientId,
-    clientSecret: config.AUTH_CONFIG.clientSecret,
-    tokenStorePath: config.AUTH_CONFIG.tokenStorePath,
-    scopes: config.AUTH_CONFIG.scopes,
-    tokenEndpoint: config.AUTH_CONFIG.tokenEndpoint,
-  });
-
+  // The session every tool uses, refreshed if it has expired. A separate
+  // instance could use up a refresh token this one still needs (#424).
+  const { tokenStorage } = require('./index');
   const accessToken = await tokenStorage.getValidAccessToken();
 
   if (!accessToken) {

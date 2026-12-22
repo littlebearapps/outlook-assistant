@@ -18,6 +18,8 @@ process.env.OUTLOOK_CLIENT_ID = 'test-client-id';
 
 const https = require('https');
 const TokenStorage = require('../../auth/token-storage');
+const { tokenStorage: shared } = require('../../auth');
+const { handleCheckAuthStatus } = require('../../auth/tools');
 const { withTokenFileLock, saveSignIn } = require('../../auth/token-file');
 
 const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
@@ -314,6 +316,61 @@ describe('a refresh never overwrites another session', () => {
   });
 });
 
+describe('when the token file cannot be read', () => {
+  /** Reads fail, as for a file another user owns, until `restore`. */
+  function unreadable() {
+    const spy = jest
+      .spyOn(fs.promises, 'readFile')
+      .mockRejectedValue(
+        Object.assign(new Error('permission denied'), { code: 'EACCES' })
+      );
+    return () => spy.mockRestore();
+  }
+
+  test('a refresh leaves it alone: it may hold a newer sign-in', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    await saveSignIn(TOKEN_PATH, session('B'));
+    const restore = unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(sent).toEqual(['refresh-A']);
+    expect(readFile().access_token).toBe('access-B');
+
+    restore();
+    expect(await storage.getValidAccessToken()).toBe('access-B');
+  });
+
+  test('the refresh is saved once it can be read, if nobody signed in', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    const restore = unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+    await storage.getValidAccessToken();
+    expect(readFile().access_token).toBe('access-A');
+    restore();
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+    expect(readFile().access_token).toBe('refresh-A>access');
+  });
+
+  test('a refresh that fails does not lose the session in memory', async () => {
+    writeFile(session('A'));
+    const storage = newProcess();
+    await storage.getValidAccessToken();
+    writeFile(session('A', { note: 'changed' }));
+    unreadable();
+    storage.tokens.expires_at = Date.now() - 1000;
+    answer = () => ({ status: 503, body: {} });
+    expect(await storage.getValidAccessToken()).toBeNull();
+    answer = rotated;
+    expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+});
+
 describe('when the refreshed session cannot be saved', () => {
   /** Session A expires, and nothing can be written until `restore`. */
   async function refreshWithoutSaving(beforeFailure = () => {}) {
@@ -356,6 +413,19 @@ describe('when the refreshed session cannot be saved', () => {
     restore();
     writeFile(readFile());
     expect(await storage.getValidAccessToken()).toBe('refresh-A>access');
+  });
+
+  test('auth action=status uses it, not the used refresh token in the file', async () => {
+    writeFile(expired('A'));
+    shared.forgetCachedSession();
+    jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    });
+    expect(await shared.getValidAccessToken()).toBe('refresh-A>access');
+    const { text } = (await handleCheckAuthStatus()).content[0];
+    expect(text).toMatch(/^Authenticated and ready/);
+    expect(sent).toEqual(['refresh-A']);
+    shared.forgetCachedSession();
   });
 
   test('it is saved at the next call that can', async () => {

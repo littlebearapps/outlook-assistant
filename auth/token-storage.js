@@ -368,10 +368,11 @@ class TokenStorage {
           log.debug('Failed to refresh access token:', refreshError);
           // No answer says nothing about the session, so it is kept (#428).
           if (isOwnError(refreshError)) throw refreshError;
-          // The file holds only an already used refresh token, so keep the
-          // newer one unless Microsoft has rejected it.
+          // Unless Microsoft has rejected it, a session from the file is
+          // kept: the file may be unreadable by now, or hold only an older,
+          // already used refresh token.
           if (
-            this._isUnsaved() &&
+            this._fileSession &&
             refreshError.oauthError !== 'invalid_grant'
           ) {
             return null;

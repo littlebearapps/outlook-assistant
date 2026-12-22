@@ -56,8 +56,10 @@ function isOtherSession(tokens, known) {
  * Read the token file. Half-written content (an older server version writes
  * in place) is read again before it counts as unusable.
  * @param {string} filePath
- * @returns {Promise<{tokens?: object, stamp?: string, missing?: true, problem?: string}>}
- *   the session and its stamp, or `missing`, or `problem` (why it's unusable)
+ * @returns {Promise<{tokens?: object, stamp?: string, missing?: true, problem?: string, unreadable?: Error}>}
+ *   the session and its stamp, or `missing`, or `problem` (why it's unusable).
+ *   With `unreadable` nothing is known about the content: it may be a newer
+ *   session. Otherwise it was read, and holds none.
  */
 async function readTokenFile(filePath) {
   let problem;
@@ -72,7 +74,7 @@ async function readTokenFile(filePath) {
     } catch (error) {
       return error.code === 'ENOENT'
         ? { missing: true }
-        : { problem: error.message };
+        : { problem: error.message, unreadable: error };
     }
     try {
       const tokens = JSON.parse(text);
@@ -148,18 +150,21 @@ function saveSignIn(filePath, tokens) {
 
 /**
  * Save a refreshed session, but only over one it replaces.
- * A file that is damaged rather than changed is replaced.
+ * A file that was read and holds no session (damaged) is replaced; one that
+ * can't be read is left alone.
  * @param {string} filePath
  * @param {object[]} replaces - Sessions it may overwrite: the one it was
  *   refreshed from, and the one the file held then if that is older
  * @param {object} refreshed
  * @returns {Promise<object|null>} null when saved, else what the file holds
  *   instead (see readTokenFile): a newer session, or `missing` (signed out)
+ * @throws {Error} When the file can't be read or written
  */
 function saveRefresh(filePath, replaces, refreshed) {
   return withTokenFileLock(filePath, async () => {
     const file = await readTokenFile(filePath);
     if (file.missing || isOtherSession(file.tokens, replaces)) return file;
+    if (file.unreadable) throw file.unreadable;
     writeTokens(filePath, refreshed);
     return null;
   });

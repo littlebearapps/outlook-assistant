@@ -13,7 +13,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
   ensureOutputDir,
-  confineOutputPath,
+  confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
 const { toolError } = require('../utils/tool-error');
@@ -155,7 +155,7 @@ async function handleDownloadAttachment(args) {
   // must be inside an allowed base; write only to the resolved path.
   let outputDir;
   try {
-    outputDir = confineOutputPath(savePath || os.tmpdir());
+    outputDir = confineOutputDir(savePath || os.tmpdir());
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });

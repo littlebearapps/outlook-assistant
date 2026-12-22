@@ -230,6 +230,8 @@ Every export path (`savePath`, `outputDir`, and the `attachments` tool's `output
 
 The path is resolved first, so `..` and symlinked folders count as wherever they really lead. A `savePath` that is itself a symlink to a file isn't followed: it's refused, with or without `overwrite: true`. Nothing is written to a dotfile or into a dot-directory (a name starting with `.`) below those folders; a dot in the `OUTLOOK_EXPORT_DIR` folder itself (for example `~/.mail-exports`) is fine. Anything else is refused with an error that lists the allowed folders.
 
+An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched.
+
 To export somewhere else, set `OUTLOOK_EXPORT_DIR` to an absolute path (a leading `~` is expanded) in your MCP client's `env` block for the server, then restart the server:
 
 ```json

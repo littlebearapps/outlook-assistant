@@ -27,7 +27,7 @@ const {
   writeClaimedFile,
   ensureOutputDir,
   writeExplicitFile,
-  confineOutputPath,
+  confineOutputDir,
   confineOutputTarget,
   fileExistsError,
   pathEntryExists,
@@ -94,11 +94,11 @@ async function handleExportEmail(args) {
   let targetDir;
   try {
     if (args.outputDir) {
-      targetDir = confineOutputPath(args.outputDir);
+      targetDir = confineOutputDir(args.outputDir);
     } else if (args.savePath && /[\\/]$/.test(args.savePath)) {
       // A trailing separator names a directory even when it doesn't exist
       // yet; resolving the path drops it, so decide here (#301).
-      targetDir = confineOutputPath(args.savePath);
+      targetDir = confineOutputDir(args.savePath);
     } else if (args.savePath) {
       const target = confineOutputTarget(args.savePath);
       const resolved = target.path;
@@ -114,7 +114,7 @@ async function handleExportEmail(args) {
         }
       }
     } else {
-      targetDir = confineOutputPath(os.tmpdir());
+      targetDir = confineOutputDir(os.tmpdir());
     }
   } catch (error) {
     return outputPathError(error);
@@ -326,22 +326,28 @@ async function handleBatchExportEmails(args) {
     return toolError('Output directory is required.');
   }
 
-  // Resolve and check the directory before creating it; write only to the
-  // resolved path.
+  // Resolve and check the directory; write only to the resolved path. It is
+  // created just before the first file is written (#451).
   let outputDir;
   try {
-    outputDir = confineOutputPath(args.outputDir);
+    outputDir = confineOutputDir(args.outputDir);
   } catch (error) {
     return outputPathError(error);
   }
-  ensureOutputDir(outputDir);
+
+  const searching = Object.keys(searchQuery).length > 0;
+  if (emailIds.length === 0 && !searching) {
+    return toolError('No emails to export.', {
+      nextStep: 'Provide emailIds or searchQuery.',
+    });
+  }
 
   try {
     const accessToken = await ensureAuthenticated();
     let idsToExport = [...emailIds];
 
     // If searchQuery provided, fetch matching emails
-    if (Object.keys(searchQuery).length > 0 && emailIds.length === 0) {
+    if (emailIds.length === 0) {
       const searchResults = await searchEmailsForExport(
         accessToken,
         searchQuery,
@@ -359,10 +365,6 @@ async function handleBatchExportEmails(args) {
           ],
         };
       }
-    }
-
-    if (idsToExport.length === 0) {
-      return toolError('No emails to export. Provide emailIds or searchQuery.');
     }
 
     // Limit batch size (per plan: max 100), and say so in the result (#279)
@@ -838,6 +840,7 @@ async function exportSingleForBatch(
     }
 
     const base = `${timestamp}_${safeSubject}`;
+    ensureOutputDir(outputDir);
     const filePath = writeClaimedFile(
       outputDir,
       base,

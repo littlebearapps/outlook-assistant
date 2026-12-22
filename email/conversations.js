@@ -3,7 +3,6 @@
  *
  * Manages email conversation threads - listing, retrieving, and exporting.
  */
-const fs = require('fs');
 const path = require('path');
 const {
   callGraphAPI,
@@ -20,7 +19,7 @@ const {
   writeClaimedFile,
   ensureOutputDir,
   makeClaimedDir,
-  confineOutputPath,
+  confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
 const { clipText } = require('../utils/file-name');
@@ -473,7 +472,7 @@ async function handleExportConversation(args) {
   // the resolved path.
   let resolvedDir;
   try {
-    resolvedDir = confineOutputPath(outputDir);
+    resolvedDir = confineOutputDir(outputDir);
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });
@@ -500,20 +499,18 @@ async function handleExportConversation(args) {
       );
     }
 
-    // Create output directory
-    if (!fs.existsSync(resolvedDir)) {
-      ensureOutputDir(resolvedDir);
-    }
-
     // Generate filename base
     const subject = sanitizeForFilename(messages[0].subject);
     const date = formatDateForFilename(messages[0].receivedDateTime);
     const filenameBase = `${date}_${subject}_conversation`;
 
     // Every file is written exclusively (never overwrites, never follows a
-    // symlink); a name already taken gets a -1, -2, … suffix.
-    const writeExport = (dir, base, extension, content) =>
-      writeClaimedFile(dir, base, extension, null, content, 'utf8');
+    // symlink); a name already taken gets a -1, -2, … suffix. The folder is
+    // created only now that there is something to write (#451).
+    const writeExport = (dir, base, extension, content) => {
+      ensureOutputDir(dir);
+      return writeClaimedFile(dir, base, extension, null, content, 'utf8');
+    };
 
     const exportedFiles = [];
     const exportStats = { messages: messages.length, attachments: 0, bytes: 0 };
@@ -522,7 +519,7 @@ async function handleExportConversation(args) {
       case 'eml': {
         // Export each message as individual .eml file, into a directory this
         // export creates (never an existing one, which could be a symlink).
-        const emlDir = makeClaimedDir(resolvedDir, filenameBase);
+        let emlDir = null;
 
         for (let i = 0; i < messages.length; i++) {
           const msg = messages[i];
@@ -531,6 +528,10 @@ async function handleExportConversation(args) {
             msg.id,
             prefix
           );
+          if (!emlDir) {
+            ensureOutputDir(resolvedDir);
+            emlDir = makeClaimedDir(resolvedDir, filenameBase);
+          }
           const msgDate = formatDateForFilename(msg.receivedDateTime);
           const emlPath = writeExport(
             emlDir,

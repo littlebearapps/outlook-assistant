@@ -36,12 +36,14 @@ const CLEAR_DIR_NEXT_STEP =
 
 /**
  * A refused output path. The message says what was refused and why; nextStep
- * says what to do instead. Handlers turn it into a tool error.
+ * says what to do instead. Handlers turn it into a tool error. It is our own
+ * text (`isOwnError`), so a batch line shows it too.
  */
 class OutputPathError extends Error {
   constructor(message, nextStep) {
     super(message);
     this.name = 'OutputPathError';
+    this.ownMessage = true;
     this.nextStep = nextStep;
   }
 }
@@ -224,6 +226,33 @@ function confineOutputPath(target) {
 }
 
 /**
+ * The refusal for an output folder whose path is taken by something else.
+ * @param {string} dir
+ * @returns {OutputPathError}
+ */
+function notAFolderError(dir) {
+  return new OutputPathError(
+    `Cannot use ${dir} as the output folder: it is not a folder, or part of its path is not. Nothing was written there.`,
+    'Choose another folder; one that does not exist yet is created.'
+  );
+}
+
+/**
+ * confineOutputPath for a path that must be a folder: refuses an existing
+ * file, or a symlink that doesn't lead to a folder (#451). The folder itself
+ * is created later, by ensureOutputDir, once there is something to write.
+ * @param {string} target
+ * @returns {string}
+ * @throws {OutputPathError}
+ */
+function confineOutputDir(target) {
+  const { path: dir, requested } = confineOutputTarget(target);
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) throw notAFolderError(requested);
+  return dir;
+}
+
+/**
  * Whether any segment of a resolved path starts with a dot. With `base`
  * (the allowed directory the path was confined to), only the segments below
  * it count, so a dotted OUTLOOK_EXPORT_DIR doesn't make every file in it
@@ -284,12 +313,20 @@ function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
 
 /**
  * Create `dir` and any missing parents with mode 0700. Directories that
- * already exist keep their mode.
+ * already exist keep their mode. Call it just before writing, not earlier, so
+ * a call that fails leaves no empty folder behind (#451).
  * @param {string} dir
+ * @throws {OutputPathError} When a file is in the way
  */
 function ensureOutputDir(dir) {
   const target = path.resolve(dir);
-  const first = fs.mkdirSync(target, { recursive: true, mode: DIR_MODE });
+  let first;
+  try {
+    first = fs.mkdirSync(target, { recursive: true, mode: DIR_MODE });
+  } catch (error) {
+    if (error.code !== 'EEXIST' && error.code !== 'ENOTDIR') throw error;
+    throw notAFolderError(target);
+  }
   if (!first) return; // Nothing was created
   const below = segmentsBelow(first, target) || [];
   let current = first;
@@ -529,6 +566,7 @@ module.exports = {
   makeClaimedDir,
   writeExplicitFile,
   confineOutputPath,
+  confineOutputDir,
   confineOutputTarget,
   allowedOutputBases,
   fileExistsError,

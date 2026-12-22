@@ -4107,3 +4107,47 @@ describe('both ends of a narrowed search (#435)', () => {
     expect(text).not.toContain(OLD_FOOTER);
   });
 });
+
+describe('what a locally narrowed read claims (#486 follow-up)', () => {
+  test('everything was read, more than `count` matched: no "more beyond them"', async () => {
+    const box = Array.from({ length: 60 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: i % 2 ? 'Invoice' : 'Note',
+        from: i % 5 === 0 ? 'bob@corp.com' : 'alice@example.com',
+      })
+    );
+    const { ids, text, meta } = await run(
+      { from: 'bob@corp.com', query: 'invoice', count: 3 },
+      {},
+      box
+    );
+
+    expect(ids).toEqual(['d55', 'd45', 'd35']);
+    expect(text).toContain('More emails available.');
+    expect(text).not.toContain('Partial coverage');
+    expect(meta.partialCoverage).toBeUndefined();
+  });
+
+  test('an unchecked message past the page is not called a further match', async () => {
+    // Bob's newest 60 are to me and fill `count`; the rest are to others.
+    const box = Array.from({ length: 100 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: 'bob@corp.com',
+        to: i >= 40 ? 'me@live.com' : 'other@corp.com',
+      })
+    );
+    const { ids, text } = await run(
+      { from: 'bob@corp.com', to: 'me@live.com', count: 60 },
+      {},
+      box
+    );
+
+    expect(ids).toHaveLength(60);
+    expect(text).toContain('There may be more emails.');
+    expect(text).not.toContain('More emails available.');
+  });
+});

@@ -2107,8 +2107,8 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
 
 /**
  * Put the narrowed rows on the response: newest first when `sort`, cut to
- * `maxCount`, with `hasMore` and a partial-coverage marker when rows were
- * dropped and Graph had more to read. (#261 follow-up)
+ * `maxCount`, with `hasMore`, and a partial-coverage marker when rows were
+ * dropped and Graph may have more to read. (#261 follow-up)
  */
 function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
   const time = (m) => Date.parse(m.receivedDateTime) || 0;
@@ -2123,7 +2123,9 @@ function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
   if (hasMore) {
     response.hasMore = true;
     if (ordered.length > maxCount) response.moreSeen = true;
-    if (scanned > kept.length) {
+    // Only when Graph may have rows this read didn't reach: with none, `count`
+    // alone left matches out, and every message was checked. (#486)
+    if (more && scanned > kept.length) {
       response._partialNarrowing = {
         examined: scanned,
         capped: scanned >= NARROW_SCAN_LIMIT,

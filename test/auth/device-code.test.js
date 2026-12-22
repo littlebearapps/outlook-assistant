@@ -229,6 +229,41 @@ describe('device-code', () => {
       expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
     });
 
+    it.each([
+      ['lower-case', 'a%2fb%7ec'],
+      ['mixed', 'a%2Fb~c'],
+      ['strict', 'a%2Fb%7Ec'],
+    ])('masks a secret in %s URL encoding', async (_name, encoded) => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: `AADSTS70000: bad code ${encoded}!`,
+      });
+      const error = await pollForToken('id', 'a/b~c', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.message).toBe('AADSTS70000: bad code <redacted>!');
+    });
+
+    it('never garbles the error code', async () => {
+      mockHttpsResponse(400, {
+        error: 'invalid_grant',
+        error_description: 'code grant refused',
+      });
+      const error = await pollForToken('id', 'grant', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(error.oauth.error).toBe('invalid_grant');
+      expect(error.message).toBe('code <redacted> refused');
+    });
+
+    it('masks an error field that is not a code', async () => {
+      mockHttpsResponse(400, { error: 'bad DEVICE-CODE-1' });
+      const error = await pollForToken('id', 'DEVICE-CODE-1', 0.001, 30).catch(
+        (e) => e
+      );
+      expect(util.inspect(error)).not.toContain('DEVICE-CODE-1');
+    });
+
     it('rejects when the connection drops mid-reply', async () => {
       const handlers = {};
       const res = {

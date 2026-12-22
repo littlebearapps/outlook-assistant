@@ -8,6 +8,21 @@ const querystring = require('querystring');
 /** Form fields of a sign-in request that must not be logged or shown. */
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
+/** Matches a secret with any of its characters URL-encoded, in either case. */
+function secretPattern(secret) {
+  const characters = [...secret].map((char) => {
+    if (/[A-Za-z0-9]/.test(char)) return char;
+    const encoded = [...Buffer.from(char)]
+      .map((byte) => {
+        const hex = byte.toString(16).padStart(2, '0');
+        return `%(?:${hex}|${hex.toUpperCase()})`;
+      })
+      .join('');
+    return `(?:${char.replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&')}|${encoded})`;
+  });
+  return new RegExp(characters.join(''), 'g');
+}
+
 /**
  * Replace known secrets in a text, URL-encoded or not.
  * @param {string} text
@@ -18,9 +33,11 @@ function maskSecrets(text, secrets) {
   return secrets
     .flat() // A repeated form field is an array.
     .filter((secret) => typeof secret === 'string' && secret)
-    .flatMap((secret) => [secret, encodeURIComponent(secret)])
     .sort((a, b) => b.length - a.length) // One may contain another.
-    .reduce((masked, secret) => masked.replaceAll(secret, '<redacted>'), text);
+    .reduce(
+      (masked, secret) => masked.replace(secretPattern(secret), '<redacted>'),
+      text
+    );
 }
 
 /**
@@ -51,7 +68,8 @@ function readReply(res, onEnd, onError) {
 
 /**
  * Parse a reply. The error never includes the parser's message, which quotes
- * the body. In an error reply, secrets from the request are masked.
+ * the body. In an error reply, secrets from the request are masked, except in
+ * an OAuth error code (`invalid_grant`), which decides what happens next.
  * @param {string} data
  * @param {number} statusCode
  * @param {string} postData - The form that was sent
@@ -63,9 +81,11 @@ function parseReply(data, statusCode, postData) {
   const failed = statusCode < 200 || statusCode >= 300;
   let body;
   try {
-    body = JSON.parse(data, (_key, value) =>
-      failed && typeof value === 'string' ? maskSecrets(value, secrets) : value
-    );
+    body = JSON.parse(data, (key, value) => {
+      if (!failed || typeof value !== 'string') return value;
+      if (key === 'error' && /^[a-z_]+$/.test(value)) return value;
+      return maskSecrets(value, secrets);
+    });
   } catch {
     // Reported below.
   }

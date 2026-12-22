@@ -138,7 +138,7 @@ const emailTools = [
         deltaToken: {
           type: 'string',
           description:
-            'Token from previous delta call for incremental sync (deltaMode only). The token is authoritative — it encodes its own mailbox and folder, so `folder`/`sharedMailbox` are ignored and a token from a different mailbox is rejected.',
+            'Token from previous delta call for incremental sync (deltaMode only). Pass it exactly as returned: only a Microsoft Graph messages delta link is accepted. The token is authoritative — it encodes its own mailbox and folder, so `folder` is ignored and a token from a different mailbox is rejected; one from a shared mailbox needs the server opt-in setting OUTLOOK_SHARED_MAILBOX.',
         },
         maxResults: {
           type: 'number',

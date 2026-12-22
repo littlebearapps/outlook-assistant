@@ -841,7 +841,8 @@ describe('handleListEmailsDelta', () => {
           receivedDateTime: '2024-01-14T09:00:00Z',
         },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=abc',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
 
     const result = await handleListEmailsDelta({});
@@ -851,7 +852,7 @@ describe('handleListEmailsDelta', () => {
     expect(result._meta.syncType).toBe('initial');
     expect(result._meta.itemCount).toBe(2);
     expect(result._meta.deltaToken).toBe(
-      'https://graph.microsoft.com/delta?token=abc'
+      'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc'
     );
   });
 
@@ -861,11 +862,13 @@ describe('handleListEmailsDelta', () => {
         { id: 'msg-3', subject: 'Updated', receivedDateTime: '2024-01-16' },
         { id: 'msg-4', '@removed': { reason: 'deleted' } },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=def',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=def',
     });
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'https://graph.microsoft.com/delta?token=abc',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
 
     expect(result._meta.syncType).toBe('incremental');
@@ -879,11 +882,13 @@ describe('handleListEmailsDelta', () => {
         { id: 'msg-3', subject: 'New', receivedDateTime: '2024-01-16' },
         { id: 'msg-4', '@removed': { reason: 'deleted' } },
       ],
-      '@odata.deltaLink': 'https://graph.microsoft.com/delta?token=def',
+      '@odata.deltaLink':
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=def',
     });
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'https://graph.microsoft.com/delta?token=abc',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=abc',
     });
     const text = result.content[0].text;
 
@@ -933,7 +938,8 @@ describe('handleListEmailsDelta', () => {
     );
 
     const result = await handleListEmailsDelta({
-      deltaToken: 'expired-token',
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=expired',
     });
 
     expect(result.isError).toBe(true);
@@ -954,7 +960,10 @@ describe('handleListEmailsDelta', () => {
       )
     );
 
-    const result = await handleListEmailsDelta({ deltaToken: 'some-token' });
+    const result = await handleListEmailsDelta({
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/me/messages/delta?$deltatoken=some',
+    });
 
     expect(result.content[0].text).not.toContain('Delta Token Expired');
     expect(result.content[0].text).toMatch(

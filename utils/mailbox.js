@@ -65,6 +65,19 @@ function validateMailboxPrefix(mailbox) {
 }
 
 /**
+ * Refuse when shared-mailbox support is off. For a mailbox that isn't named
+ * by address (an object ID in a delta link); otherwise buildMailboxPrefix.
+ * @throws {Error} If OUTLOOK_SHARED_MAILBOX is not set
+ */
+function assertSharedMailboxEnabled() {
+  if (config.SHARED_MAILBOX_MODE === 'off') {
+    throw ownError(SHARED_MAILBOX_DISABLED_MESSAGE, {
+      nextStep: SHARED_MAILBOX_DISABLED_NEXT_STEP,
+    });
+  }
+}
+
+/**
  * Build the Graph resource prefix for a mailbox. A non-`me` mailbox requires
  * shared-mailbox support to be enabled (OUTLOOK_SHARED_MAILBOX).
  * @param {string|null} [mailbox] - Shared mailbox email address, or null/empty for the signed-in user
@@ -73,15 +86,12 @@ function validateMailboxPrefix(mailbox) {
  */
 function buildMailboxPrefix(mailbox) {
   const prefix = validateMailboxPrefix(mailbox);
-  if (prefix !== 'me' && config.SHARED_MAILBOX_MODE === 'off') {
-    throw ownError(SHARED_MAILBOX_DISABLED_MESSAGE, {
-      nextStep: SHARED_MAILBOX_DISABLED_NEXT_STEP,
-    });
-  }
+  if (prefix !== 'me') assertSharedMailboxEnabled();
   return prefix;
 }
 
 module.exports = {
+  assertSharedMailboxEnabled,
   buildMailboxPrefix,
   validateMailboxPrefix,
   SHARED_MAILBOX_DISABLED_MESSAGE,

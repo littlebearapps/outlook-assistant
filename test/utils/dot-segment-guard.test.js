@@ -174,6 +174,6 @@ describe('tool handlers surface the refusal instead of reaching another resource
         'me/../users/victim@contoso.com/mailFolders/inbox/messages/delta',
     });
     expect(https.request).not.toHaveBeenCalled();
-    expect(textOf(result)).toMatch(/Invalid resource path/);
+    expect(textOf(result)).toMatch(/not a messages delta link/);
   });
 });

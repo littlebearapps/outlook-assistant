@@ -69,6 +69,17 @@ A conversation export includes up to 1000 messages (beyond that the result says 
 
 If some messages of an `eml` export can't be downloaded, for example because one was deleted in the meantime, the files already written are kept. The result says "Partly Exported" and gives the folder, the files, and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. The other conversation formats write one file at the end, so if a message can't be read, no file is written.
 
+### Attachments in a conversation export
+
+Attached files are saved too, unless you pass `includeAttachments: false`. They go into a folder next to the export, `<date>_<subject>_conversation_attachments/`, and each name starts with its message's number in the thread: `3_invoice.pdf` came with message 3. Attachments with the same name don't overwrite each other.
+
+- **`eml` and `mbox` files already contain their attachments**, so no separate copies are made. To get them as well, pass `includeAttachments: true` (for `eml` they go into the same folder as the messages).
+- **Forwarded items and cloud links** aren't files, so they are named in the result instead of saved.
+- **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
+- **Messages with only inline images** count as having no attachments, as Microsoft reports them.
+
+There is no size limit, so a long thread with large attachments can take a while and use a lot of disk space.
+
 ## Batch Export Multiple Emails
 
 Export a list of specific emails:
@@ -185,7 +196,7 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `query` | Shortcut for `searchQuery: { subject: … }` | `messages` |
 | `conversationId` | Thread ID | `conversation` |
 | `order` | `chronological` or `reverse` | `conversation` |
-| `includeAttachments` | Include attachments | `message` (default: true), `messages` (default: false) |
+| `includeAttachments` | Save attachments as separate files | `message` (default: true), `messages` (default: false), `conversation` (default: true, except `eml` and `mbox`, which contain them) |
 | `sharedMailbox` | Shared mailbox to export from (alias `email`) | All |
 | `headersOnly`, `base64`, `maxSize` | Raw MIME options | `mime` |
 
@@ -215,7 +226,7 @@ Two guarantees now hold:
   { "emailId": "AAMk...", "filePath": "/Users/you/Downloads/export/2023-06-15T01-26-00_Another_transfer.json" }
   ```
 
-Attachment files are named `<message tag>_<attachment name>` and are never overwritten either.
+Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`) and are never overwritten either.
 
 - **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0). A long name is shortened to 240 bytes, keeping its extension.
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.

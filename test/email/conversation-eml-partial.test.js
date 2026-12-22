@@ -224,6 +224,20 @@ test('a write failure keeps and reports the earlier files', async () => {
   expect(fs.readdirSync(path.join(outputDir, BASE))).toHaveLength(1);
 });
 
+test('when every write fails no empty folder is left', async () => {
+  mockThread(3);
+  const spy = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+    throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+  });
+
+  const result = await run();
+  spy.mockRestore();
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain('ENOSPC');
+  expect(fs.readdirSync(outputDir)).toEqual([]);
+});
+
 test('a complete export names its folder and says nothing is missing', async () => {
   mockThread(2);
 

@@ -481,6 +481,19 @@ function makeClaimedDir(outputDir, base) {
 }
 
 /**
+ * Remove a folder this export created if nothing ended up in it (every write
+ * failed, e.g. on a full disk). rmdir refuses a folder that has anything in it.
+ * @param {string} dir
+ */
+function removeIfEmpty(dir) {
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    // Not empty, or not removable: leave it.
+  }
+}
+
+/**
  * The refusal for an explicit file path that already exists.
  * @param {string} filePath
  * @returns {OutputPathError}
@@ -564,6 +577,7 @@ module.exports = {
   ensureOutputDir,
   writeClaimedFile,
   makeClaimedDir,
+  removeIfEmpty,
   writeExplicitFile,
   confineOutputPath,
   confineOutputDir,

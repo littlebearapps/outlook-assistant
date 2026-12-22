@@ -892,8 +892,12 @@ async function exportSingleForBatch(
  * Save email attachments to directory
  * @param {string} accessToken
  * @param {string} emailId
- * @param {string} outputDir
+ * @param {string|(() => string)} outputDir - The directory, or a function
+ *   giving it that is called only when there is a file to write
  * @param {string} [prefix] - Mailbox resource prefix (`me` or `users/{email}`)
+ * @param {Set<string>} [claimedPaths] - Paths already claimed by this export
+ * @param {string} [tag] - Start of each file name (default: from a hash of
+ *   the message ID)
  * @returns {Promise<{saved: object[], skipped: string[], error?: string, nextStep?: string[]|null}>}
  *   `skipped` names attachments that aren't files (forwarded items, cloud
  *   links); `error` is set when the list couldn't be read or a file couldn't
@@ -904,7 +908,8 @@ async function saveAttachments(
   emailId,
   outputDir,
   prefix = 'me',
-  claimedPaths
+  claimedPaths,
+  tag = messageTag(emailId)
 ) {
   const saved = [];
   const skipped = [];
@@ -941,16 +946,16 @@ async function saveAttachments(
       continue;
     }
     // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
-    // reduce it to a safe basename. The per-message tag is derived from a
-    // hash of the id, never the raw caller-supplied id, so it can't carry
-    // path characters; uniqueness comes from the exclusive write.
+    // reduce it to a safe basename. The per-message tag is a message number
+    // or a hash of the id, never the raw caller-supplied id, so it can't
+    // carry path characters; uniqueness comes from the exclusive write.
     const safeFilename = safeAttachmentFilename(att.name);
     try {
       const { base, extension } = splitExtension(safeFilename);
       const buffer = Buffer.from(att.contentBytes, 'base64');
       const filePath = writeClaimedFile(
-        outputDir,
-        `${messageTag(emailId)}_${base}`,
+        typeof outputDir === 'function' ? outputDir() : outputDir,
+        `${tag}_${base}`,
         extension,
         claimedPaths,
         buffer
@@ -1084,5 +1089,6 @@ function sanitizeFilename(name) {
 module.exports = {
   handleExportEmail,
   handleBatchExportEmails,
+  saveAttachments,
   EXPORT_FORMATS,
 };

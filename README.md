@@ -90,7 +90,7 @@ Format support varies by `target`:
 | `html` | `.html` | – | – | ✅ |
 | `csv` | `.csv` | ✅ | ✅ | ✅ |
 
-Export individual emails, search results, or entire conversation threads — use `target=messages` with a search query (or the `query` shortcut) to batch-export without manually collecting IDs.
+Export individual emails, search results, or entire conversation threads — use `target=messages` with a search query (or the `query` shortcut) to batch-export without manually collecting IDs. Attachments are saved too when you export one message or a thread; `includeAttachments` turns that on or off.
 
 ## Account Compatibility
 

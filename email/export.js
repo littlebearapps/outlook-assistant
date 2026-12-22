@@ -149,26 +149,15 @@ async function handleExportEmail(args) {
     const claimedPaths = new Set();
 
     // Export based on format
-    let content;
+    const content = await messageContent(
+      accessToken,
+      email,
+      emailId,
+      format,
+      prefix
+    );
     let attachmentsSaved = [];
     let attachmentOutcome = { skipped: [] };
-
-    if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
-      // MIME export - raw RFC822 format
-      content = await callGraphAPIRaw(accessToken, emailId, prefix);
-    } else if (format === EXPORT_FORMATS.MARKDOWN) {
-      // Markdown export using existing formatter
-      content = formatEmailContent(email, VERBOSITY.FULL, {
-        includeHeaders: true,
-        includeAllHeaders: true,
-      });
-    } else if (format === EXPORT_FORMATS.CSV) {
-      // CSV export - email metadata
-      content = formatEmailsAsCSV(email);
-    } else {
-      // JSON export - full email object
-      content = JSON.stringify(email, null, 2);
-    }
 
     // Save main file. Auto-create the directory so callers don't have to
     // pre-mkdir. An explicit file is created exclusively and replaces an
@@ -803,6 +792,33 @@ async function exportWithConcurrency(
 }
 
 /**
+ * The contents of one message's file. Single and batch exports share it, so
+ * a message exports the same either way (#485).
+ * @param {string} accessToken
+ * @param {object} email - The message, with the `export` field preset
+ * @param {string} emailId
+ * @param {string} format
+ * @param {string} prefix - Mailbox resource prefix
+ * @returns {string|Promise<string>} A promise for MIME, which is downloaded
+ */
+function messageContent(accessToken, email, emailId, format, prefix) {
+  switch (format) {
+    case EXPORT_FORMATS.MIME:
+    case EXPORT_FORMATS.EML: // raw RFC 822
+      return callGraphAPIRaw(accessToken, emailId, prefix);
+    case EXPORT_FORMATS.MARKDOWN:
+      return formatEmailContent(email, VERBOSITY.FULL, {
+        includeHeaders: true,
+        includeAllHeaders: true,
+      });
+    case EXPORT_FORMATS.CSV:
+      return formatEmailsAsCSV(email);
+    default: // JSON
+      return JSON.stringify(email, null, 2);
+  }
+}
+
+/**
  * Export single email for batch operation
  */
 async function exportSingleForBatch(
@@ -828,16 +844,13 @@ async function exportSingleForBatch(
     const safeSubject = sanitizeFilename(email.subject || 'no-subject');
     const extension = FORMAT_EXTENSIONS[format];
 
-    let content;
-    if (format === EXPORT_FORMATS.MIME || format === EXPORT_FORMATS.EML) {
-      content = await callGraphAPIRaw(accessToken, emailId, prefix);
-    } else if (format === EXPORT_FORMATS.MARKDOWN) {
-      content = formatEmailContent(email, VERBOSITY.FULL, {
-        includeHeaders: true,
-      });
-    } else {
-      content = JSON.stringify(email, null, 2);
-    }
+    const content = await messageContent(
+      accessToken,
+      email,
+      emailId,
+      format,
+      prefix
+    );
 
     const base = `${timestamp}_${safeSubject}`;
     ensureOutputDir(outputDir);

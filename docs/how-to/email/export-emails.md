@@ -169,6 +169,8 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 | `csv` | Spreadsheet import, bulk metadata analysis | `.csv` |
 | `target: "mime"` | Raw email content, forensics | returned in the response, no file (`format: "mime"` is an alias for `eml`) |
 
+A `markdown` file from `message` or `messages` ends with a table of all the message's headers, with values over 60 characters cut short. For complete header values, use `json` or `eml`. (Before v3.14.5, batch exports listed only the main headers.)
+
 Not every target takes every format:
 
 | Target | Formats |

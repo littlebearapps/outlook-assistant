@@ -950,15 +950,6 @@ describe('fails closed', () => {
     expect(decision(pre('draft', { action: 'purge' }))).toBe('ask');
   });
 
-  test('a missing or non-object tool_input is treated as empty', () => {
-    expect(decision(pre('send-email', undefined))).toBe('ask');
-    expect(
-      decision(
-        preToolUse({ tool_name: `${PREFIX}send-email`, tool_input: 'x' }, {})
-      )
-    ).toBe('ask');
-  });
-
   test('unparseable input asks on PreToolUse and still warns on PostToolUse', () => {
     expect(decision(handle('not json', 'PreToolUse', {}))).toBe('ask');
     expect(
@@ -970,6 +961,138 @@ describe('fails closed', () => {
     expect(
       handle(JSON.stringify({ tool_name: 'Bash' }), 'PreToolUse', {})
     ).toBeNull();
+  });
+});
+
+/**
+ * tool_input that isn't an object (#454). It used to count as no arguments,
+ * so a call fell back to the tool's default action, a read for eight tools,
+ * and `folders` delete passed without asking.
+ */
+describe('tool_input that is not an object (#454)', () => {
+  const MODES = {
+    claude: (tool, rest) => ({ tool_name: `${PREFIX}${tool}`, ...rest }),
+    copilot: (tool, rest) => ({ tool_name: `outlook-${tool}`, ...rest }),
+    cursor: (tool, rest) => ({
+      hook_event_name: 'beforeMCPExecution',
+      mcp_server_name: 'plugin-outlook-assistant-outlook',
+      tool_name: tool,
+      ...rest,
+    }),
+  };
+  /** The hook's reason for asking, or null if it stayed silent. */
+  const askReason = (client, tool, rest, env = {}) => {
+    const out = handle(
+      JSON.stringify(MODES[client](tool, rest)),
+      client === 'cursor' ? 'beforeMCPExecution' : 'PreToolUse',
+      env,
+      client
+    );
+    if (client === 'cursor') {
+      return out.permission === 'ask' ? out.user_message : null;
+    }
+    if (client === 'copilot' && out) expect(out.permissionDecision).toBe('ask');
+    return decision(out) === 'ask' ? reason(out) : null;
+  };
+
+  const MULTI_ACTION = CALLS.filter(([, action]) => action);
+  const READ_BY_DEFAULT = Object.keys(TOOL_RISK).filter((tool) => {
+    const { actions, defaultAction } = TOOL_RISK[tool];
+    return actions?.[defaultAction] === 'read';
+  });
+
+  test('covers the tools whose default action is a read', () => {
+    expect(READ_BY_DEFAULT).toEqual(
+      expect.arrayContaining([
+        'folders',
+        'manage-rules',
+        'manage-contact',
+        'manage-category',
+        'mailbox-settings',
+        'attachments',
+        'manage-focused-inbox',
+      ])
+    );
+  });
+
+  describe.each(Object.keys(MODES))('%s mode', (client) => {
+    test.each(MULTI_ACTION)(
+      '%s %s as a JSON string is judged like the object',
+      (tool, action) => {
+        const input = { action, folderId: 'x', ruleId: 'x', id: 'x' };
+        const asObject = askReason(client, tool, { tool_input: input });
+        const asString = askReason(client, tool, {
+          tool_input: JSON.stringify(input),
+        });
+        expect(asString).toBe(asObject);
+        expect(asString !== null).toBe(
+          HIGH.includes(TOOL_RISK[tool].actions[action])
+        );
+      }
+    );
+
+    test.each([
+      ['an array', [{ action: 'delete' }]],
+      ['a number', 7],
+      ['a boolean', true],
+      ['null', null],
+      ['a string that is not JSON', 'action=delete'],
+      ['a blank string', '  '],
+      ['a JSON array string', '[{"action":"delete"}]'],
+      ['a JSON number string', '7'],
+      ['a JSON null string', 'null'],
+      [
+        'a double-encoded string',
+        JSON.stringify(JSON.stringify({ action: 'delete' })),
+      ],
+    ])('%s asks for every multi-action tool', (_label, toolInput) => {
+      for (const tool of [...READ_BY_DEFAULT, 'draft', 'manage-event']) {
+        expect(askReason(client, tool, { tool_input: toolInput })).toMatch(
+          new RegExp(`arguments of this ${tool} call can't be read`)
+        );
+      }
+    });
+
+    test.each([
+      ['a missing tool_input', {}],
+      ['an empty string', { tool_input: '' }],
+    ])('%s means no arguments', (_label, rest) => {
+      // A read by default stays silent; the rest are judged as they were.
+      for (const tool of [...READ_BY_DEFAULT, 'list-events']) {
+        expect(askReason(client, tool, rest)).toBeNull();
+      }
+      for (const tool of ['send-email', 'draft', 'manage-event']) {
+        expect(askReason(client, tool, rest)).not.toBeNull();
+      }
+    });
+
+    test('confirm level off still asks before nothing', () => {
+      const env = { OUTLOOK_CONFIRM_LEVEL: 'off' };
+      expect(askReason(client, 'folders', { tool_input: [] }, env)).toBeNull();
+    });
+  });
+
+  test("another server's tools stay silent whatever their input", () => {
+    for (const toolInput of ['x', [], null, 7]) {
+      for (const client of ['claude', 'copilot']) {
+        const payload = {
+          tool_name: 'mcp__files__delete',
+          tool_input: toolInput,
+        };
+        expect(
+          handle(JSON.stringify(payload), 'PreToolUse', {}, client)
+        ).toBeNull();
+      }
+      const payload = {
+        hook_event_name: 'beforeMCPExecution',
+        mcp_server_name: 'files',
+        tool_name: 'delete',
+        tool_input: toolInput,
+      };
+      expect(
+        handle(JSON.stringify(payload), 'beforeMCPExecution', {}, 'cursor')
+      ).toEqual({});
+    }
   });
 });
 

@@ -129,10 +129,42 @@ describe('grouped by conversation', () => {
     expect(text).toMatch(/`count` 300 is over the maximum/);
   });
 
-  test('a negative count is refused', async () => {
-    expect((await run({ ...grouped, count: -5 })).isError).toBe(true);
+  test.each([-5, 0.5])('%j is refused before sign-in', async (count) => {
+    const { text, isError } = await run({ ...grouped, count });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/count.*must be at least 1/);
     expect(signIn).not.toHaveBeenCalled();
   });
+
+  test.each([0, '0'])('%j means the default of 20', async (count) => {
+    const { text, isError } = await run({ ...grouped, count });
+    expect(isError).toBeUndefined();
+    const calls = callGraphAPIPaginated.mock.calls.slice();
+    callGraphAPIPaginated.mockClear();
+    expect(text).toBe((await run(grouped)).text);
+    expect(calls).toEqual(callGraphAPIPaginated.mock.calls);
+  });
+});
+
+// These modes never read `count`, so a client's filler 0 must not stop them.
+test.each([
+  ['deltaMode', { deltaMode: true }],
+  ['conversationId', { conversationId: 'C1' }],
+  ['internetMessageId', { internetMessageId: '<a@example.com>' }],
+])('%s ignores count, whatever it is', async (_mode, args) => {
+  const plain = await run(args);
+  expect(plain.isError).toBeUndefined();
+  for (const count of [0, -5, 300]) {
+    expect(await run({ ...args, count })).toEqual(plain);
+  }
+});
+
+test('the schema leaves the range to the description', () => {
+  const { count } = TOOLS.find((t) => t.name === 'search-emails').inputSchema
+    .properties;
+  expect(count).not.toHaveProperty('minimum');
+  expect(count).not.toHaveProperty('maximum');
+  expect(count.description).toMatch(/1 to 50/);
 });
 
 test('a delta sync still clamps its own page size', async () => {

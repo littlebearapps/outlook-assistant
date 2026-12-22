@@ -129,11 +129,12 @@ const emailTools = [
           type: 'boolean',
           description: 'Search across all mail folders',
         },
-        // No `maximum`: a client that checks schemas would refuse a higher
-        // number, which is cut to 50 here (count.js). (#437)
+        // No `minimum` or `maximum`: a client that checks schemas would refuse
+        // the call. count.js cuts a higher number to 50 and refuses less than
+        // 1 for a list or search; a delta sync, conversation or
+        // internetMessageId lookup ignores `count`, filler 0 included. (#437)
         count: {
           type: 'number',
-          minimum: 1,
           description:
             'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
         },
@@ -179,7 +180,9 @@ const emailTools = [
         return handleGetConversation(args);
       }
       if (args.groupByConversation) {
-        return withCount(handleListConversations, args, ['count']);
+        // 0 has always meant the default here.
+        const grouped = { ...args, count: args.count || undefined };
+        return withCount(handleListConversations, grouped, ['count']);
       }
       // `maxResults` sizes delta pages; here it is another name for `count`.
       const countNames = ['count', 'maxResults'];

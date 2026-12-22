@@ -1,7 +1,7 @@
 /**
- * How many results a `search-emails` call returns (#437). The schema refuses
- * a `count` below 1 but publishes no maximum: a higher number is cut to
- * MAX_COUNT and the result says so.
+ * How many results a `search-emails` call returns (#437). The schema gives no
+ * limits, as some modes ignore `count`: a number below 1 is refused here, and
+ * one over MAX_COUNT is cut to it and the result says so.
  */
 const { toolError } = require('../utils/tool-error');
 

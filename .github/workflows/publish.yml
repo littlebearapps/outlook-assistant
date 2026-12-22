@@ -137,7 +137,7 @@ jobs:
         run: |
           # Ask for this exact version: `npm view <pkg> version` reports
           # `latest`, which a prerelease never becomes. The registry can lag
-          # a fresh publish (E404 for a while; about 12 minutes for v3.14.3), so
+          # a fresh publish (E404 for up to about 8 minutes), so
           # wait up to 15 minutes after a publish npm accepted, and 2 minutes
           # after one it refused.
           PUBLISHED=none

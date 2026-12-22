@@ -146,11 +146,13 @@ function decideRelease(previous, current) {
  * condition: using "the tag exists" for all of them made a re-run after a
  * failed Release or dispatch go green without finishing (#455).
  *
- * publish.yml ends by notifying the website, so a successful run for the tag
- * means npm, the MCP Registry and the website are all done. npm having the
- * version wouldn't: the Registry or the website may have failed after it.
+ * publish.yml ends by dispatching notify-website.yml, so a successful run for
+ * the tag means npm and the MCP Registry are done and, for a stable version,
+ * the website was asked to update. npm having the version wouldn't: a later
+ * step may have failed.
  * publish.yml skips what is already published, so dispatching it again after a
- * failed run is safe.
+ * failed run is safe. Nothing here sees notify-website.yml itself fail; to
+ * recover, run `gh workflow run notify-website.yml -f tag=vX`.
  * @param {object} facts
  * @param {string} facts.tag - e.g. v3.14.4
  * @param {string} facts.tagRefs - `git ls-remote --tags origin refs/tags/<tag>`
@@ -217,7 +219,7 @@ function pluginVersion(packageVersion, held) {
     .join('\n');
   throw new Error(
     `package.json is at the prerelease ${packageVersion}, so every plugin file must stay on the last stable version, but they hold:\n` +
-      `${found}\nSet them all to the last released stable version.`
+      `${found}\nSet them all to the last released stable version, then run \`node scripts/sync-version.js\`.`
   );
 }
 

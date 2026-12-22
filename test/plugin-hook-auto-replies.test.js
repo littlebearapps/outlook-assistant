@@ -4,14 +4,17 @@
  * The hook can't require server code, so it restates the schedule rules of
  * settings/schedule.js. It went stale when those rules changed: it said a
  * lone start was ignored after the server had begun to refuse it. Here every
- * combination of arguments goes through both the hook and the real handler's
- * dry run (via the dispatcher, which coerces them), and they must agree.
+ * combination of enabled, start and end goes through both the hook and the
+ * real handler's dry run (via the dispatcher, which coerces them), and they
+ * must agree. The messages and audience are compared with the PATCH a real
+ * call sends, because the preview of a switch-off doesn't list them.
  */
 jest.mock('../utils/graph-api', () => ({
   ...jest.requireActual('../utils/graph-api'),
   callGraphAPI: jest.fn(() => Promise.resolve({ status: 'disabled' })),
 }));
 
+const { callGraphAPI } = require('../utils/graph-api');
 const { createRequestHandler } = require('../request-handler');
 const { TOOLS } = require('../tools');
 const { tokenStorage } = require('../auth');
@@ -65,14 +68,18 @@ async function serverOutcome(args) {
   return /^(off|on now|scheduled)/.exec(status)?.[1] ?? status;
 }
 
-function hookOutcome(args) {
-  const text = preToolUse(
+function hookReason(args) {
+  return preToolUse(
     {
       tool_name: 'mcp__plugin_outlook-assistant_outlook__mailbox-settings',
       tool_input: args,
     },
     {}
   ).hookSpecificOutput.permissionDecisionReason;
+}
+
+function hookOutcome(args) {
+  const text = hookReason(args);
   if (text.includes('will refuse this and change nothing')) return 'refused';
   if (text.includes('The server refuses it if')) return 'scheduled or refused';
   if (text.includes('Turns off')) return 'off';
@@ -124,6 +131,85 @@ test.each([
     'scheduled',
     'unchanged',
   ]);
+});
+
+const MESSAGES = [undefined, null, '', 'Away'];
+const AUDIENCES = [undefined, null, 'none', 'contactsOnly', 'all'];
+const WINDOW = {
+  startDateTime: '2026-03-10T09:00:00Z',
+  endDateTime: '2026-03-15T17:00:00Z',
+};
+
+/** The automaticRepliesSetting a real call PATCHes, or null when refused. */
+async function serverPatch(args) {
+  callGraphAPI.mockClear();
+  await handler({
+    method: 'tools/call',
+    params: { name: 'mailbox-settings', arguments: args },
+  });
+  const patch = callGraphAPI.mock.calls.find((call) => call[1] === 'PATCH');
+  return patch ? patch[3].automaticRepliesSetting : null;
+}
+
+/** What the hook must say a switch-off saves, from the PATCH. */
+function savedWhileOff(patch) {
+  const saved = [];
+  for (const who of ['internal', 'external']) {
+    const message = patch[`${who}ReplyMessage`];
+    if (message) saved.push(`saves a new ${who} reply message`);
+    else if (message !== undefined) {
+      saved.push(`clears the ${who} reply message`);
+    }
+  }
+  if (patch.externalAudience) {
+    saved.push(`sets external senders to ${patch.externalAudience}`);
+  }
+  return saved;
+}
+
+test('the hook names the messages and audience the server saves', async () => {
+  const wrong = [];
+  let switchedOff = 0;
+  for (const enabled of ENABLED) {
+    for (const times of [{}, WINDOW]) {
+      for (const internalReplyMessage of MESSAGES) {
+        for (const externalReplyMessage of MESSAGES) {
+          for (const externalAudience of AUDIENCES) {
+            const args = {
+              action: 'set-auto-replies',
+              enabled,
+              ...times,
+              internalReplyMessage,
+              externalReplyMessage,
+              externalAudience,
+            };
+            const patch = await serverPatch(args);
+            if (!patch) continue;
+            const text = hookReason(args);
+            let agrees;
+            if (patch.status === 'disabled') {
+              switchedOff += 1;
+              const said =
+                text.match(
+                  /(saves a new|clears the) \w+ reply message|sets external senders to \w+/g
+                ) || [];
+              agrees =
+                said.join() === savedWhileOff(patch).join() &&
+                text.includes('It also') === said.length > 0;
+            } else {
+              const audience =
+                patch.externalAudience || 'the current external setting';
+              agrees = text.includes(`(external senders: ${audience})`);
+            }
+            if (!agrees) wrong.push({ args, patch, text });
+          }
+        }
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+  // false and 'false', with no times: every message and audience.
+  expect(switchedOff).toBe(2 * 4 * 4 * 5);
 });
 
 // The clocks go forward at 2 am, so 02:30 is read as 03:30: the later clock

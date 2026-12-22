@@ -291,6 +291,13 @@ function list(items) {
   return `${items.slice(0, MAX_LIST).join(', ')} and ${hidden.length} more (at ${domains.join(', ')})`;
 }
 
+/** "a, b and c", for the hook's own words. */
+function sentenceList(parts) {
+  return [parts.slice(0, -1).join(', '), parts.at(-1)]
+    .filter(Boolean)
+    .join(' and ');
+}
+
 /** "to a, b; cc c; bcc d", or null if there are no recipients. */
 function recipients(input) {
   const parts = [];
@@ -516,9 +523,7 @@ function describeRule(action, input) {
     effects.push('stops later rules running');
   }
 
-  const what = effects.length
-    ? `: it ${[effects.slice(0, -1).join(', '), effects.at(-1)].filter(Boolean).join(' and ')}`
-    : '';
+  const what = effects.length ? `: it ${sentenceList(effects)}` : '';
   return `${subject}, which keeps acting on new mail until removed${what}.`;
 }
 
@@ -571,6 +576,28 @@ function checkWindow(start, end) {
 }
 
 /**
+ * What a call that switches automatic replies off saves as well. The server
+ * keeps any message or audience given (settings/index.js), an empty message
+ * included, and uses them when replies are next on.
+ */
+function savedWhileOff(input) {
+  const saved = [];
+  for (const who of ['internal', 'external']) {
+    const message = input[`${who}ReplyMessage`];
+    if (message === undefined) continue;
+    saved.push(
+      `${message ? 'saves a new' : 'clears the'} ${who} reply message`
+    );
+  }
+  if (input.externalAudience) {
+    saved.push(`sets external senders to ${clean(input.externalAudience)}`);
+  }
+  return saved.length
+    ? ` It also ${sentenceList(saved)}, for when they are next on.`
+    : '';
+}
+
+/**
  * What set-auto-replies does and for how long, decided as the server decides
  * it (settings/schedule.js): blank times count as not given, and a lone time,
  * a time beside `enabled: false`, an unreadable time or a window that doesn't
@@ -589,7 +616,7 @@ function describeAutoReplies(input) {
       ? refused(
           "turning replies off can't be combined with a start or end time"
         )
-      : 'Turns off automatic replies.';
+      : `Turns off automatic replies.${savedWhileOff(input)}`;
   }
   if (present(start) && present(end)) {
     const { refusal, unsure } = checkWindow(start, end);

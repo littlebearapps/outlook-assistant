@@ -780,6 +780,21 @@ describe('reasons', () => {
       'Turns off automatic replies.',
     ],
     [
+      'off and a new message',
+      { enabled: false, internalReplyMessage: 'Away' },
+      'Turns off automatic replies. It also saves a new internal reply message, for when they are next on.',
+    ],
+    [
+      'off, two messages and an audience',
+      {
+        enabled: false,
+        internalReplyMessage: '',
+        externalReplyMessage: 'Away',
+        externalAudience: 'all',
+      },
+      'Turns off automatic replies. It also clears the internal reply message, saves a new external reply message and sets external senders to all, for when they are next on.',
+    ],
+    [
       'off and a schedule',
       { enabled: false, startDateTime: START, endDateTime: END },
       `${REFUSED} turning replies off can't be combined with a start or end time.`,

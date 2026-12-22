@@ -522,25 +522,93 @@ function describeRule(action, input) {
   return `${subject}, which keeps acting on new mail until removed${what}.`;
 }
 
+const ISO_TIME =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):\d{2}(?::\d{2}(?:\.\d{1,9})?)?([Zz]|[+-]\d{2}:\d{2})?$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A schedule time as the server reads it (utils/datetime.js), or null when it
+ * can't. Without a zone it is read in the server's OUTLOOK_DEFAULT_TIMEZONE,
+ * which the hook doesn't know, so `ms` is then only the clock time.
+ */
+function scheduleTime(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const [, date, hour, zone] = ISO_TIME.exec(text) || [];
+  if (!date || date < '1900' || (!zone && hour > '23')) return null;
+  const day = new Date(`${date}T00:00Z`);
+  // An impossible day (30 February) is invalid or rolls over to another one.
+  if (Number.isNaN(day.getTime()) || !day.toISOString().startsWith(date)) {
+    return null;
+  }
+  const ms = Date.parse(zone ? text.toUpperCase() : `${text.toUpperCase()}Z`);
+  return Number.isNaN(ms) ? null : { ms, zoned: Boolean(zone) };
+}
+
+/**
+ * How the server takes a window with both times: `refusal` says why it
+ * refuses it, and `unsure` that only the server can tell. Two times without a
+ * zone can swap order when the clocks change, and one without can't be placed
+ * against one with; neither moves a time by a day.
+ */
+function checkWindow(start, end) {
+  const times = [start, end].map(scheduleTime);
+  if (times.includes(null)) {
+    const unread = times[0] ? end : start;
+    return { refusal: `it can't read ${quoted(unread)} as a date and time` };
+  }
+  const [from, to] = times;
+  const length = to.ms - from.ms;
+  const comparable =
+    (from.zoned && to.zoned) ||
+    Math.abs(length) > DAY_MS ||
+    (from.zoned === to.zoned && length >= 0);
+  if (!comparable) return { unsure: true };
+  return length > 0
+    ? {}
+    : {
+        refusal: `the end (${quoted(end)}) is not after the start (${quoted(start)})`,
+      };
+}
+
 /**
  * What set-auto-replies does and for how long, decided as the server decides
- * it (settings/index.js): `enabled: false` wins, then a window needs both
- * times, and a call with neither only edits the messages or audience.
+ * it (settings/schedule.js): blank times count as not given, and a lone time,
+ * a time beside `enabled: false`, an unreadable time or a window that doesn't
+ * end after it starts is refused. A refusal is stated only when it is
+ * certain: "nothing changes" must never be said of a call that goes through.
+ * test/plugin-hook-auto-replies.test.js compares this with the server.
  */
 function describeAutoReplies(input) {
-  if (falsy(input.enabled)) return 'Turns off automatic replies.';
   const { startDateTime: start, endDateTime: end } = input;
+  const refused = (why) =>
+    `The server will refuse this and change nothing: ${why}.`;
   const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
-  if (start && end) {
-    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.`;
+
+  if (falsy(input.enabled)) {
+    return present(start) || present(end)
+      ? refused(
+          "turning replies off can't be combined with a start or end time"
+        )
+      : 'Turns off automatic replies.';
+  }
+  if (present(start) && present(end)) {
+    const { refusal, unsure } = checkWindow(start, end);
+    if (refusal) return refused(refusal);
+    const note = unsure
+      ? ' The server refuses it if the end turns out not to be after the start in its time zone.'
+      : '';
+    return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.${note}`;
+  }
+  if (present(start)) {
+    return refused(`a start time (${quoted(start)}) needs an end time too`);
+  }
+  if (present(end)) {
+    return refused(`an end time (${quoted(end)}) needs a start time too`);
   }
   if (input.enabled == null) {
     return `Changes the automatic-reply messages or audience without turning replies on or off ${external}. If they are on, people who write to you get the new version.`;
   }
-  let ignored = '';
-  if (start) ignored = ' The start time is ignored without an end time.';
-  if (end) ignored = ' The end time is ignored without a start time.';
-  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.${ignored}`;
+  return `Turns on automatic replies, sent to everyone who writes to you until switched off ${external}.`;
 }
 
 function confirmLevel(env) {

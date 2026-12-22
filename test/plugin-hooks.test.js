@@ -699,17 +699,27 @@ describe('reasons', () => {
   });
 
   // The reason said "until switched off" for every call, a scheduled window
-  // included. Each case follows settings/index.js.
+  // included. Each case follows settings/schedule.js, and
+  // test/plugin-hook-auto-replies.test.js holds the two together.
+  const WINDOW =
+    'Turns on automatic replies from «2026-03-10T09:00» to «2026-03-15T17:00», sent to everyone who writes to you in that time (external senders: the current external setting).';
+  const NO_END =
+    'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting).';
+  const REFUSED = 'The server will refuse this and change nothing:';
+  const MAYBE =
+    ' The server refuses it if the end turns out not to be after the start in its time zone.';
+  const START = '2026-03-10T09:00';
+  const END = '2026-03-15T17:00';
   test.each([
     [
       'a scheduled window',
-      { enabled: true, startDateTime: '2026-03-10', endDateTime: '2026-03-15' },
-      'Turns on automatic replies from «2026-03-10» to «2026-03-15», sent to everyone who writes to you in that time (external senders: the current external setting).',
+      { enabled: true, startDateTime: START, endDateTime: END },
+      WINDOW,
     ],
     [
       'a window without enabled',
-      { startDateTime: '2026-03-10', endDateTime: '2026-03-15' },
-      'Turns on automatic replies from «2026-03-10» to «2026-03-15», sent to everyone who writes to you in that time (external senders: the current external setting).',
+      { startDateTime: START, endDateTime: END },
+      WINDOW,
     ],
     [
       'no end',
@@ -717,14 +727,47 @@ describe('reasons', () => {
       'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: none).',
     ],
     [
-      'an end the server ignores, as there is no start',
-      { enabled: true, endDateTime: '2026-03-15' },
-      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting). The end time is ignored without a start time.',
+      'two empty times',
+      { enabled: true, startDateTime: '', endDateTime: '' },
+      NO_END,
     ],
     [
-      'a start the server ignores, as there is no end',
-      { enabled: true, startDateTime: '2026-03-10', endDateTime: '' },
-      'Turns on automatic replies, sent to everyone who writes to you until switched off (external senders: the current external setting). The start time is ignored without an end time.',
+      'two blank times',
+      { enabled: true, startDateTime: ' ', endDateTime: '\t ' },
+      NO_END,
+    ],
+    [
+      'an end but no start',
+      { enabled: true, endDateTime: END },
+      `${REFUSED} an end time («${END}») needs a start time too.`,
+    ],
+    [
+      'a start but a blank end',
+      { enabled: true, startDateTime: START, endDateTime: ' ' },
+      `${REFUSED} a start time («${START}») needs an end time too.`,
+    ],
+    [
+      'a reversed window',
+      { enabled: true, startDateTime: END, endDateTime: START },
+      `${REFUSED} the end («${START}») is not after the start («${END}»).`,
+    ],
+    [
+      'an empty window written with two offsets',
+      {
+        startDateTime: '2026-03-10T09:00:00Z',
+        endDateTime: '2026-03-10T20:00:00+11:00',
+      },
+      `${REFUSED} the end («2026-03-10T20:00:00+11:00») is not after the start («2026-03-10T09:00:00Z»).`,
+    ],
+    [
+      'a date without a time',
+      { enabled: true, startDateTime: '2026-03-10', endDateTime: END },
+      `${REFUSED} it can't read «2026-03-10» as a date and time.`,
+    ],
+    [
+      'times only the server can compare',
+      { startDateTime: '2026-03-10T09:00', endDateTime: '2026-03-10T08:00Z' },
+      `Turns on automatic replies from «2026-03-10T09:00» to «2026-03-10T08:00Z», sent to everyone who writes to you in that time (external senders: the current external setting).${MAYBE}`,
     ],
     [
       'a message only',
@@ -732,13 +775,19 @@ describe('reasons', () => {
       'Changes the automatic-reply messages or audience without turning replies on or off (external senders: all). If they are on, people who write to you get the new version.',
     ],
     [
-      'off, whatever the dates',
-      {
-        enabled: false,
-        startDateTime: '2026-03-10',
-        endDateTime: '2026-03-15',
-      },
+      'off and blank times',
+      { enabled: false, startDateTime: '', endDateTime: ' ' },
       'Turns off automatic replies.',
+    ],
+    [
+      'off and a schedule',
+      { enabled: false, startDateTime: START, endDateTime: END },
+      `${REFUSED} turning replies off can't be combined with a start or end time.`,
+    ],
+    [
+      'off and one time',
+      { enabled: 'false', endDateTime: END },
+      `${REFUSED} turning replies off can't be combined with a start or end time.`,
     ],
   ])('auto-replies with %s say how long they run', (_label, input, text) => {
     expect(

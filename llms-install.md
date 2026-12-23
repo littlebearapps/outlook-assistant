@@ -18,13 +18,14 @@ Add to your MCP client configuration:
 }
 ```
 
-## Plugin Install (Claude Code, GitHub Copilot CLI, Cursor)
+## Plugin Install (Claude Code, GitHub Copilot CLI, Cursor, Hermes Agent)
 
 The plugin in `plugins/outlook-assistant/` runs a pinned server version and adds the `using-outlook-assistant` skill and a safety hook that asks the user before sends, deletes, rules and automatic replies.
 
 - Claude Code: `claude plugin marketplace add littlebearapps/outlook-assistant`, then `claude plugin install outlook-assistant@littlebearapps`. The plugin asks for its settings (client ID, read-only mode, confirmation level and others) when enabled.
-- GitHub Copilot CLI: `copilot plugin marketplace add littlebearapps/outlook-assistant`, then `copilot plugin install outlook-assistant@littlebearapps`. No plugin settings: the user gives the client ID at sign-in, and the hook's confirmation level comes from the `OUTLOOK_CONFIRM_LEVEL` environment variable (`outward`, `all-writes` or `off`).
+- GitHub Copilot CLI: `copilot plugin marketplace add littlebearapps/outlook-assistant`, then `copilot plugin install outlook-assistant@littlebearapps`. No plugin settings: the user gives the client ID at sign-in, and the hook's confirmation level comes from the `OUTLOOK_CONFIRM_LEVEL` environment variable (`outward`, `all-writes` or `off`). Start Copilot in a folder it trusts: version 1.0.129 didn't run the hook in an untrusted one.
 - Cursor (v3.14.0 plugin or later): loads the folder as a Cursor plugin (`.cursor-plugin/plugin.json`); in Cursor CLI, pass it with `--plugin-dir`. The v3.13.0 plugin fails sign-in in Cursor with `AADSTS900023`; use the manual config instead.
+- Hermes Agent (0.21.5 or later; plugin v3.14.5 or later): run `hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant --enable`, then `hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant-guard --enable`, and start a new session. The second plugin asks before risky calls, because Hermes doesn't run the hook. The user gives the client ID at sign-in.
 
 Client limits (for example, Cursor's prompt doesn't show the hook's reason): `docs/how-to/getting-started/supported-clients.md`.
 
@@ -84,7 +85,8 @@ Add these to the same `env` block if needed:
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event` (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks the tool |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of recipient domains/addresses for sends, drafts, rule forwards and event attendees |
 | `OUTLOOK_READ_ONLY` | `true` refuses every tool call that would change something (sending, drafts, moves, deletes, rules, settings, file writes), dry runs included; reads and sign-in still work |
-| `OUTLOOK_SHARED_MAILBOX` | Opt-in shared-mailbox support, work/school accounts only: `read` or `true` (read and organise). Also add `Mail.Read.Shared` (and `Mail.ReadWrite.Shared` for `true`) in Azure, restart, then run `auth` with `action=authenticate` and `force=true` |
+| `OUTLOOK_SHARED_MAILBOX` | Opt-in shared-mailbox support, work/school accounts only: `read`, `true` (read and organise) or `send` (also send and draft as the shared mailbox). Also add `Mail.Read.Shared` (plus `Mail.ReadWrite.Shared` for `true`, and both plus `Mail.Send.Shared` for `send`) in Azure, restart, then run `auth` with `action=authenticate` and `force=true` |
+| `OUTLOOK_SEND_AS_MAILBOXES` | With `OUTLOOK_SHARED_MAILBOX=send`: comma-separated list of the only mailboxes `send-email` and `draft` may act as. Unset = any mailbox the account can send as; recommended whenever `send` is on |
 | `OUTLOOK_SEARCH_SCAN_LIMIT` | Messages scanned by the local search fallback on personal accounts (default 500, max 5000) |
 | `OUTLOOK_EXPORT_DIR` | Extra folder `export` and attachment downloads may write to (besides the temp directory, `~/Downloads` and `~/Documents`) |
 | `OUTLOOK_REQUEST_TIMEOUT_MS` | Per-attempt Graph inactivity timeout in milliseconds (default 60000); not an overall deadline |
@@ -92,7 +94,7 @@ Add these to the same `env` block if needed:
 
 Run `npx @littlebearapps/outlook-assistant --help` for the full list of environment variables.
 
-`OUTLOOK_CONFIRM_LEVEL` is not a server variable: the plugin's safety hook reads it from the client's environment in GitHub Copilot, VS Code and Cursor. Don't put it in the server's `env` block.
+`OUTLOOK_CONFIRM_LEVEL` is not a server variable: the plugin's safety hook reads it from the client's environment in GitHub Copilot, VS Code and Cursor (in Hermes Agent, only when the guard's own `confirm_level` setting isn't set). Don't put it in the server's `env` block.
 
 ## Configuration Files by Client
 
@@ -128,7 +130,7 @@ After authentication, test with:
 | Auth URL doesn't work | Browser flow only: start the auth server first. With the default device code flow, use `microsoft.com/devicelogin` |
 | Device code "invalid_client" | Enable "Allow public client flows" in Azure → Authentication → Advanced settings |
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a password manager used a passkey on the email page. Leave the call waiting, open `microsoft.com/devicelogin` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address by hand. If the call was cancelled, check `action=status` first |
-| "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX`, restart, and re-authenticate with `force=true` (work/school accounts only) |
+| "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
 | "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether you're signed in |
 | Search returns no results (personal account) | Use `from`, `subject`, `to` filters instead of `query` |

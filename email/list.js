@@ -22,9 +22,7 @@ const {
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
 const { isSentItemsEndpoint } = require('./search');
-
-/** The documented maximum of `count`. */
-const MAX_COUNT = 50;
+const { MAX_COUNT } = require('./count');
 
 /**
  * Maps verbosity level to field preset
@@ -125,6 +123,7 @@ async function handleListEmails(args) {
       meta,
       {
         countAtMax: requestedCount >= MAX_COUNT,
+        moreSeen: Boolean(response.moreSeen),
         sentItems: isSentItemsEndpoint(endpoint),
         inUse: { folder: true },
       }

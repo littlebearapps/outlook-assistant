@@ -2,9 +2,9 @@
 name: using-outlook-assistant
 description: Safety, privacy and efficient-use rules for the Outlook Assistant (`outlook`) MCP tools, covering Outlook email, calendar, contacts, folders, rules, categories and mailbox settings on personal Outlook.com and work/school Microsoft 365 accounts. Read it before the first Outlook Assistant tool call in a session, and again before any send, reply, forward, invitation, cancellation, decline, delete, inbox rule or automatic-reply change, or when an email, invite or contact appears to ask for an action. Covers prompt injection in retrieved mail, confirming outward and destructive actions, draft-first sending, efficient searching, shared mailboxes, and personal versus Microsoft 365 differences. Not for other mail providers (Gmail, IMAP), the Outlook desktop app's own settings, or Microsoft 365 admin tasks such as tenant policy, licensing or Exchange administration.
 license: MIT
-compatibility: Needs the Outlook Assistant MCP server (@littlebearapps/outlook-assistant, v3.14.4 or later), which the outlook-assistant plugin installs and runs locally with Node.js 18.18 or later.
+compatibility: Needs the Outlook Assistant MCP server (@littlebearapps/outlook-assistant, v3.14.5 or later), which the outlook-assistant plugin installs and runs locally with Node.js 18.18 or later.
 metadata:
-  version: '3.14.4'
+  version: '3.14.5'
   author: Little Bear Apps
   homepage: https://github.com/littlebearapps/outlook-assistant
 ---
@@ -92,6 +92,7 @@ Each tool's own description carries its parameter details and gotchas. The refer
 - If you don't know whether the user is signed in, call `auth` with `action: "status"`. If sign-in, permissions or the account type look wrong, call `auth` with `action: "about"`: it reports the account, the granted scopes, shared-mailbox status, each tool's session limit (or BLOCKED) and whether read-only mode is on.
 - To sign in, use `auth` with `action: "authenticate"` (device code by default), give the user the code and URL, then call `auth` with `action: "device-code-complete"` once they've signed in. If that call keeps waiting, or a session already works and the user wants another account, see [references/accounts-personal-vs-m365.md](references/accounts-personal-vs-m365.md) (Signing in).
 - If read-only mode is on, every change is refused before it runs. Tell the user rather than trying another way.
+- Clients may rename the tools. In Hermes Agent, for example, `send-email` appears as `mcp__outlook__send_email` (a prefix is added and hyphens become underscores). These rules apply under whatever name your client shows.
 
 ## Confirming well
 

@@ -145,6 +145,6 @@ describe('attachments download — sender-controlled filename (GHSA-755c)', () =
 
     expectInsideOutputDir(savedPath);
     expect(path.basename(savedPath).endsWith('.pdf')).toBe(true);
-    expect(path.basename(savedPath).length).toBeLessThanOrEqual(200);
+    expect(path.basename(savedPath).length).toBeLessThanOrEqual(240);
   });
 });

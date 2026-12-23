@@ -56,7 +56,9 @@ jest.mock('../../utils/graph-api', () => {
     callGraphAPIPaginated: jest.fn(() => Promise.resolve({ value: [] })),
     callGraphAPIBatch: jest.fn(() => Promise.resolve([])),
     callGraphAPIRaw: jest.fn(() =>
-      Promise.resolve('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      Promise.resolve(
+        Buffer.from('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')
+      )
     ),
   };
 });
@@ -148,7 +150,7 @@ describe('own refusals carry a next step (static)', () => {
     expect(missing).toEqual([]);
   });
 
-  test('every new DraftGuardError(...) passes a *_NEXT_STEP', () => {
+  test('every new DraftGuardError(...) passes a *_NEXT_STEP or *NextStep(...)', () => {
     const source = fs.readFileSync(
       path.join(ROOT, 'email', 'draft.js'),
       'utf8'
@@ -156,7 +158,10 @@ describe('own refusals carry a next step (static)', () => {
     const made = callsOf(source, 'new DraftGuardError(');
     expect(made.length).toBeGreaterThanOrEqual(2);
     for (const call of made) {
-      expect(call).toMatch(/,\s*[A-Z_]+_NEXT_STEP\s*\)$/);
+      // A step that names the shared mailbox is built per call (#422).
+      expect(call).toMatch(
+        /,\s*(?:[A-Z_]+_NEXT_STEP|[a-z]\w*NextStep\(\w*\))\s*\)$/
+      );
     }
   });
 });
@@ -171,7 +176,9 @@ function sampleValue(name, schema) {
     return [sampleValue(name, schema.items || { type: 'string' })];
   }
   if (type === 'object') return {};
-  if (/mail|recipient|^to$|^cc$|^bcc$/i.test(name)) return 'a@example.com';
+  if (/mail|recipient|attendee|^to$|^cc$|^bcc$/i.test(name)) {
+    return 'a@example.com';
+  }
   if (/date|time|start|end|after|before/i.test(name)) {
     return '2026-01-01T09:00:00Z';
   }

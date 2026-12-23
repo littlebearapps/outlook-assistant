@@ -11,6 +11,7 @@
  *     Copilot, VS Code, Cursor): version and the pinned npx launcher
  *   - plugins/outlook-assistant/.cursor-plugin/plugin.json (Cursor): version
  *   - the plugin skill's SKILL.md: frontmatter `metadata.version`
+ *   - plugins/outlook-assistant-guard/plugin.yaml (Hermes Agent guard): version
  *
  * Plugin directories reject unpinned launchers, so the npx argument must
  * always name an exact version.
@@ -36,13 +37,21 @@ const CLAUDE_PLUGIN = `${PLUGIN}/.claude-plugin/plugin.json`;
 const AGENT_PLUGIN = `${PLUGIN}/plugin.json`;
 const CURSOR_PLUGIN = `${PLUGIN}/.cursor-plugin/plugin.json`;
 const AGENT_MCP = `${PLUGIN}/mcp.json`;
-/** Its version lives in a line of YAML frontmatter. */
 const SKILL_MD = `${PLUGIN}/skills/using-outlook-assistant/SKILL.md`;
-const SKILL_VERSION = /^( {2}version: )(['"])([^'"]*)\2$/m;
+/** Its version is a line of the YAML frontmatter; the body doesn't count. */
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?=\r?\n)/;
+const SKILL_VERSION = /^( {2}version: )(['"])([^'"]*)\2$/gm;
+/** The Hermes Agent guard plugin (#310), a folder of its own. */
+const GUARD_YAML = 'plugins/outlook-assistant-guard/plugin.yaml';
+const GUARD_VERSION = /^(version: )(['"])([^'"]*)\2$/gm;
 
 const isLauncher = (arg) => arg === pkg.name || arg.startsWith(`${pkg.name}@`);
 
-/** The version in every place the plugin carries one. */
+/**
+ * The version in every place the plugin carries one.
+ * @throws {Error} When a place has none to update: it would otherwise be
+ *   skipped, which looks the same as being in sync (#324)
+ */
 function heldPluginVersions() {
   const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
   const held = {};
@@ -50,15 +59,35 @@ function heldPluginVersions() {
     held[file] = JSON.parse(read(file)).version;
   }
   for (const file of [CLAUDE_PLUGIN, AGENT_MCP]) {
-    for (const [name, server] of Object.entries(
-      JSON.parse(read(file)).mcpServers
-    )) {
-      held[`${file} (${name} launcher)`] = server.args
-        .find(isLauncher)
-        ?.slice(pkg.name.length + 1);
+    const servers = Object.entries(JSON.parse(read(file)).mcpServers || {});
+    const launchers = servers.map(([name, server]) => [
+      `${file} (${name} launcher)`,
+      server.args?.find(isLauncher),
+    ]);
+    if (!launchers.length || launchers.some(([, arg]) => arg === undefined)) {
+      throw new Error(
+        `${file} has no pinned npx launcher for every MCP server; add \`${pkg.name}@<plugin version>\` to its args`
+      );
+    }
+    for (const [place, arg] of launchers) {
+      held[place] = arg.slice(pkg.name.length + 1);
     }
   }
-  held[SKILL_MD] = SKILL_VERSION.exec(read(SKILL_MD))?.[3];
+  const [frontmatter = ''] = FRONTMATTER.exec(read(SKILL_MD)) || [];
+  const lines = [...frontmatter.matchAll(SKILL_VERSION)];
+  if (lines.length !== 1) {
+    throw new Error(
+      `${SKILL_MD} needs exactly one quoted metadata.version line in its frontmatter, found ${lines.length}; it should read \`  version: '<plugin version>'\` under \`metadata:\``
+    );
+  }
+  held[SKILL_MD] = lines[0][3];
+  const guardLines = [...read(GUARD_YAML).matchAll(GUARD_VERSION)];
+  if (guardLines.length !== 1) {
+    throw new Error(
+      `${GUARD_YAML} needs exactly one quoted version line, found ${guardLines.length}; it should read \`version: '<plugin version>'\``
+    );
+  }
+  held[GUARD_YAML] = guardLines[0][3];
   return held;
 }
 
@@ -99,8 +128,15 @@ const updates = {
 
 const textUpdates = {
   [SKILL_MD]: (text) =>
+    text.replace(FRONTMATTER, (frontmatter) =>
+      frontmatter.replace(
+        SKILL_VERSION,
+        (_match, key, quote) => `${key}${quote}${forPlugin}${quote}`
+      )
+    ),
+  [GUARD_YAML]: (text) =>
     text.replace(
-      SKILL_VERSION,
+      GUARD_VERSION,
       (_match, key, quote) => `${key}${quote}${forPlugin}${quote}`
     ),
 };

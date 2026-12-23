@@ -167,8 +167,11 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
       case 'authorization_declined':
         throw new Error('Authentication was declined by the user.');
       case 'expired_token':
-        throw new Error(
-          'Device code expired. Please restart the authentication process.'
+        throw Object.assign(
+          new Error(
+            'Device code expired. Please restart the authentication process.'
+          ),
+          { code: body.error }
         );
       default: {
         // Attach the raw OAuth payload so callers (e.g. handleDeviceCodeComplete)

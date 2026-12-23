@@ -42,17 +42,17 @@ Every search response carries it. Read it before acting on results:
 - `finalStrategy` names the strategy that answered: `combined-search`, `single-term-*`, `client-side-*`, `boolean-filters-only`, `raw-kql` (a `searchExpression` answered by `$search`), `raw-kql-translated` or `recent-emails`.
 - `recent-emails` means no filter was applied: you are looking at recent mail, not matches.
 - `orderedWithinPage: true` means a `query` was answered by `$search`: results are newest first within what Graph returned, not across the whole mailbox.
-- `partialCoverage: true` (with `narrowedCandidates`) means filters were applied locally to that many messages and Graph had more: other matches may exist. Narrow the search rather than reading the results as complete.
-- `searchWindowUnreached: true` (with `searchResultsRead`) means a `query`'s date window was older than anything `$search` paging returned, so the results are subject matches only. To search bodies in that window, put the date in a `searchExpression` (`invoice AND received<=2025-10-01`).
+- `partialCoverage: true` (with `narrowedCandidates`) means filters were applied locally to that many messages and Graph may have more: other matches may exist. Narrow the search rather than reading the results as complete. Without `narrowedCandidates`, the text gives the reason, for example that message bodies were not searched for `query`.
+- `searchWindowUnreached: true` (with `searchResultsRead`) means nothing `$search` returned fell in a `query`'s date window, which may lie beyond what its paging can reach, so the results are subject matches only. To search bodies in that window, put the date in a `searchExpression` (`invoice AND received<=2025-10-01`).
 - `droppedFilters` lists filters that could not be honoured. It should be empty. If it isn't, the results are broader than asked: narrow again (tighter dates, a different filter) rather than acting on them.
 - `incomplete: true` means a request to Microsoft Graph failed part-way, or Graph rejected the `searchExpression` (the text gives its reason). "No match" is then not proof of absence; run the search again, or correct the expression.
-- `sortRefused: true` means Graph refused to sort the search, so the results are in date order but, when more are available, may be the oldest matches and not the newest. Set `receivedAfter`/`receivedBefore` around the dates you want; don't page back from the oldest date shown.
+- `unsorted: true` means Graph did not sort the search (it refused to, and `sortRefused` is `true` as well, or it was a `to` search on Microsoft 365). The results are in date order but, when there may be more, they may be the oldest matches and not the newest. Set `receivedAfter`/`receivedBefore` around the dates you want; don't page back from the oldest date shown.
 - `truncated: true` (with `candidatesScanned` and `scanLimit`) means a local scan stopped before the end. "No match" is then not proof of absence; narrow the date window and search again.
 - `kqlTranslatedTo` shows how a `searchExpression` was rewritten as filters after `$search` rejected it or found nothing.
 
 ## Paging: use date windows
 
-There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50. When a result says more are available, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, add `from` or `subject` so the window is applied server-side.
+There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50 (a higher number is cut to 50, and 0 is refused). When a result says there may be more, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, add `from` or `subject` so the window is applied server-side.
 
 ## Verbosity and body length
 

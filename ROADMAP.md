@@ -1,44 +1,41 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-22, with v3.14.4 live). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-23, with v3.14.5 live). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## v3.15.0 — Structured outputs, paging & Hermes
+## Left over from v3.14.5
 
-Machine-readable results and real paging, Hermes Agent support, and the v3.14.0 follow-ups. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
+The Hermes Agent plugins (#309, #310) shipped in v3.14.5. What's left on these three needs a person or the published release, so the issues stay open.
+
+- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
+- **#309** feat(plugin): Hermes Agent support, stage 1: scanner-safe skill text and plugin-catalog listing — the plugin installs from this repository; the Hermes plugin catalogue entry and a run with a real model are still to do.
+- **#310** feat(plugin): Hermes Agent support, stage 2: native approval guard plugin (outlook-assistant-guard) — still to do: a run with a real model, an approval card in a messaging app, and the catalogue entry.
+
+## v3.15.0 — Structured outputs & paging
+
+Machine-readable results and real paging. The bug fixes and Hermes Agent support first planned here shipped in v3.14.5. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
 
 - **#285** feat: outputSchema + structuredContent on all tools — the structured and text halves must each stand alone, because clients surface them differently. Write tools may slip to #406 (v3.16.0).
-- **#239** fix(calendar): list-events misses upcoming occurrences of recurring meetings — moves `list-events` to `calendarView`.
-- **#405** feat(calendar): series guard on manage-event for recurring meetings — split from #125 to land with #239.
-- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — depends on #261 (v3.14.2), #239 and #285.
+- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — depends on #285; `list-events` already reads dated windows (#239, v3.14.5).
 - **#339** feat(search): push the date window into the $search expression instead of paging for it
 - **#371** perf(search): a `query` with no match reads 12 pages (8–19 s) — with #339.
 - **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
-- **#288** fix: input validation gaps — the silently dropped date window moved to #402 (v3.14.3).
 - **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
-- **#476** fix(draft): send doesn't check or report the draft's From address
-- **#421** chore: info-level notes from the v3.14.3 live tests (entities, Retry-After, status names)
-- **#404** fix(email): explicit text/html body type; stop guessing from tags — the bug half of #358.
-- **#243** fix(docs): tool descriptions contradict implemented behaviour — adds a description↔schema test.
-- **#93** docs: audit and improve all tool descriptions — umbrella issue; closes once #243's test lands.
-- **#324** test(evals): skill-evals grading can pass vacuously; sync-version --check misses a missing metadata.version — fixed before the Hermes work relies on the evals.
-- **#309** feat(plugin): Hermes Agent support, stage 1: scanner-safe skill text and plugin-catalog listing
-- **#310** feat(plugin): Hermes Agent support, stage 2: native approval guard plugin (outlook-assistant-guard)
-- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — still open: a focused review of the hook's prompt text against the server's argument handling, and hand checks in VS Code with Copilot (Local agent), the Cursor desktop app, Claude Desktop, Gemini CLI, MCP Inspector and a local model.
+- **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
 - **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
-- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — moved from v3.14.2, which shipped after a personal-account test only (needs a Microsoft 365 Business Basic trial). Not a release gate.
+- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant. Not a release gate.
 
 ## v3.16.0 — Calendar, tasks & contacts
 
 The next feature minor after v3.15.0. New scopes are opt-in and reported by `auth action=about`; nothing changes for existing sign-ins.
 
-- **#125** feat: recurring calendar events (create-event recurrence support) — creation only; the read side (#239) and the series guard (#405) land in v3.15.0.
+- **#125** feat: recurring calendar events (create-event recurrence support) — creation only; the read side (#239) and the series guard (#405) shipped in v3.14.5.
 - **#127** feat: contact structured email fields (primary/secondary/tertiary)
 - **#89** feat: add manage-tasks tool for Microsoft To Do — behind an opt-in scope.
 - **#245** perf(email): use $batch for bulk flag/read/category updates
 - **#358** feat(email): rich-text formatting (bodyFormat markdown/html, sanitising, clear-formatting) — adds `markdown` to the `bodyFormat` from #404.
-- **#337** feat(auth): opt-in `Place.Read.All` for `find-meeting-rooms` — may close in v3.15.0 as docs-only, depending on #334.
+- **#337** feat(auth): opt-in `Place.Read.All` for `find-meeting-rooms` — may close as docs-only, depending on #334.
 - **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2) — only if they slip from v3.15.0.
 
 ## v4.0.0 — MCP 2026-07-28 & server-side confirmation
@@ -66,6 +63,16 @@ Later backlog, after the v4.0.0 SDK move and tool split. Larger or Microsoft 365
 
 ## Recently shipped
 
+- **v3.14.5** (Dec 2026) — **Audit fixes, shared-mailbox sending & Hermes**
+  (milestone #13). `list-events` shows recurring meetings and works in dated
+  windows (#239); a whole series changes only with `scope: "series"` (#405);
+  a retried `create-event` doesn't book twice (#483); mistakes in a call are
+  refused by name before anything is sent (#288); `bodyFormat` sets text or
+  HTML (#404); conversation exports keep what they could download (#448) and
+  save attachments (#452). `send-email` and `draft` can act as a shared
+  mailbox, off by default (PR #422 by @DiasonD), and the plugin supports
+  Hermes Agent (#309, #310). **Upgrade note:** some calls that used to be
+  accepted are now refused; see the changelog.
 - **v3.14.4** (Dec 2026) — **Audit fixes** (milestone #12, 27 issues). Signing in
   again takes effect at once and is never overwritten by an older session
   (#424, #430); test mode is fully separate from your account (#425); a

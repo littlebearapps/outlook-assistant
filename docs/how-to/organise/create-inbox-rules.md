@@ -18,6 +18,8 @@ params:
   action: "list"
 ```
 
+Each line shows the rule's sequence, name, whether it's disabled, and its ID. Pass that ID as `ruleId` to `update`, `reorder` or `delete`.
+
 For full details on conditions, actions, and exceptions:
 
 ```
@@ -208,6 +210,19 @@ params:
   ruleName: "GitHub Notifications"
 ```
 
+## Rules That Share a Name
+
+Exchange allows several rules with the same name. If `ruleName` matches more than one rule, `update`, `reorder` and `delete` change nothing and list each match with its ID, sequence and whether it's enabled. Call again with the `ruleId` of the one you mean:
+
+```
+tool: manage-rules
+params:
+  action: "delete"
+  ruleId: "AQAAAJ5dZqA="
+```
+
+Names match exactly, including upper and lower case. Creating a rule with a name that's already taken, or renaming one to it, still works, but the result (and the dry run) warns you and gives the other rule's ID.
+
 ## Available Conditions
 
 All string conditions accept comma-separated values for OR logic.
@@ -260,13 +275,13 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 | Parameter | Used with | Description |
 |-----------|-----------|-------------|
 | `action` | All | `list`, `create`, `update`, `reorder`, `delete` |
-| `includeDetails` | `list` | Show conditions, actions, exceptions |
+| `includeDetails` | `list` | Also show conditions, actions, exceptions |
 | `name` | `create`, `update` | Rule name (required for create, rename for update) |
 | `dryRun` | `create`, `update` | Preview without committing |
 | `isEnabled` | `create`, `update` | Enable/disable (default on `create`: true; `update` leaves it as it is) |
-| `sequence` | `create`, `update`, `reorder` | Execution order (lower = first) |
-| `ruleName` | `update`, `reorder`, `delete` | Identify rule by name |
-| `ruleId` | `update`, `delete` | Identify rule by ID |
+| `sequence` | `create`, `update`, `reorder` | Execution order: a whole number from 1 (lower = first) |
+| `ruleName` | `update`, `reorder`, `delete` | Identify rule by its exact name (refused if several rules share it) |
+| `ruleId` | `update`, `reorder`, `delete` | Identify rule by ID (used if `ruleName` is given too) |
 | All conditions | `create`, `update` | See tables above |
 | All actions | `create`, `update` | See tables above |
 | All exceptions | `create`, `update` | See tables above |

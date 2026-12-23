@@ -257,14 +257,15 @@ function releaseSlot() {
 }
 
 /**
- * Perform a single HTTPS request (no retries). The body is read as UTF-8.
+ * Perform a single HTTPS request (no retries). The body is kept as the bytes
+ * received; `text` reads them as UTF-8, which JSON and error bodies are.
  * @param {object} options
  * @param {string} options.url
  * @param {string} options.method
  * @param {object} options.headers
  * @param {string|null} [options.body] - Serialised request body
  * @param {number} options.timeoutMs - Socket idle timeout
- * @returns {Promise<{status: number, headers: object, text: string}>}
+ * @returns {Promise<{status: number, headers: object, bytes: Buffer, text: string}>}
  * @throws {Error} Network errors (with `.code`); timeouts have code `ETIMEDOUT`
  */
 function sendOnce({ url, method, headers, body = null, timeoutMs }) {
@@ -290,10 +291,14 @@ function sendOnce({ url, method, headers, body = null, timeoutMs }) {
         res.on('end', () => {
           if (settled) return;
           settled = true;
+          const bytes = Buffer.concat(chunks);
           resolve({
             status: res.statusCode,
             headers: res.headers || {},
-            text: Buffer.concat(chunks).toString('utf8'),
+            bytes,
+            get text() {
+              return bytes.toString('utf8');
+            },
           });
         });
       }
@@ -323,9 +328,9 @@ const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_CAP_MS = 30000;
 const MAX_RETRY_AFTER_SECONDS = 60;
-// Least wait after a Retry-After of zero, a negative number or a past date:
-// a "retry now" must not send the retries within milliseconds (review).
-const ZERO_RETRY_AFTER_FLOOR_MS = 1000;
+// Least wait after any Retry-After: zero, a past date or a fraction of a second
+// must not send the retries within milliseconds (review, #421).
+const RETRY_AFTER_FLOOR_MS = 1000;
 // POST (sendMail, /send, …) must finish well inside an MCP client's ~60 s
 // request timeout: if the client gives up while we sleep and the send later
 // succeeds, the model may send again. So a POST only waits out a short 429.
@@ -431,9 +436,9 @@ async function sendWithRetry(request) {
       // A zero, negative or past Retry-After keeps the normal backoff, at
       // least 1 s, so a "retry now" never sends every attempt at once (P10).
       if (retryAfter > 0) {
-        delayMs = Math.ceil(retryAfter * 1000);
+        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, Math.ceil(retryAfter * 1000));
       } else if (retryAfter === 0) {
-        delayMs = Math.max(ZERO_RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
+        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
       } else {
         delayMs = backoffDelayMs(retry);
       }
@@ -484,6 +489,43 @@ async function requestWithRetry(request) {
     log.debug(`[GRAPH-API] ${method} ${request.url} failed:`, error);
     throw error;
   }
+}
+
+/**
+ * The error for a response outside 2xx. Callers classify failures by its
+ * `status`, `graphCode`, `retryAfter` and `afterServerError`, never by the
+ * message text, which quotes the response.
+ * @param {{status: number, headers?: object, text: string, afterServerError?: boolean}} response
+ * @param {string} what - Start of the message, e.g. "API call failed"
+ * @returns {Error} 'UNAUTHORIZED' for a 401 (token expired or invalid)
+ */
+function httpFailure(response, what) {
+  const { status } = response;
+  const failure = new Error(
+    status === 401
+      ? 'UNAUTHORIZED'
+      : // Truncated to avoid leaking sensitive data in error messages
+        `${what} with status ${status}: ${response.text.substring(0, 200)}`
+  );
+  failure.status = status;
+  if (response.afterServerError) failure.afterServerError = true;
+  if (status === 401) return failure;
+
+  // The wait Graph asked for when it was too long to retry (#419): a
+  // number, never header text.
+  const retryAfter = parseRetryAfterSeconds(response.headers || {});
+  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
+  try {
+    // Tool errors show the code (failureLabel), so only a plain code
+    // shape is kept: anything else is body text by another name (#408).
+    const code = JSON.parse(response.text)?.error?.code;
+    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
+      failure.graphCode = code;
+    }
+  } catch {
+    // Not Graph's JSON error shape: the status is all there is.
+  }
+  return failure;
 }
 
 /**
@@ -571,35 +613,7 @@ async function callGraphAPI(
       });
     }
   }
-  if (response.status === 401) {
-    // Token expired or invalid
-    throw Object.assign(new Error('UNAUTHORIZED'), {
-      status: 401,
-      ...(response.afterServerError && { afterServerError: true }),
-    });
-  }
-  // Truncate response to avoid leaking sensitive data in error messages
-  const failure = new Error(
-    `API call failed with status ${response.status}: ${response.text.substring(0, 200)}`
-  );
-  // Callers classify failures by these, not by the message text.
-  failure.status = response.status;
-  if (response.afterServerError) failure.afterServerError = true;
-  // The wait Graph asked for when it was too long to retry (#419): a
-  // number, never header text.
-  const retryAfter = parseRetryAfterSeconds(response.headers || {});
-  if (retryAfter !== null) failure.retryAfter = Math.ceil(retryAfter);
-  try {
-    // Tool errors show the code (failureLabel), so only a plain code
-    // shape is kept: anything else is body text by another name (#408).
-    const code = JSON.parse(response.text)?.error?.code;
-    if (typeof code === 'string' && GRAPH_CODE_RE.test(code)) {
-      failure.graphCode = code;
-    }
-  } catch {
-    // Not Graph's JSON error shape: the status is all there is.
-  }
-  throw failure;
+  throw httpFailure(response, 'API call failed');
 }
 
 /**
@@ -610,16 +624,21 @@ async function callGraphAPI(
  * Graph repeated a nextLink). `@odata.count` is set only when every item was
  * returned, so a page size is never presented as a total. `@odata.nextLink`
  * is kept only when it continues exactly after the returned items.
+ *
+ * `hasMore` means there may be more: Graph links on from any exactly full
+ * page, and the page behind that link can be empty (#486). `moreSeen` is set
+ * only when an item past maxCount was read, so more certainly exist.
  * @param {string} accessToken - The access token for authentication
  * @param {string} method - HTTP method (GET only for pagination)
  * @param {string} path - API endpoint path
  * @param {object} queryParams - Initial query parameters
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
- * @returns {Promise<{value: Array<object>, hasMore: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
+ * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
- *   later page fails, the error carries `partial: {value, pages}`: the items
- *   of the pages that answered before it, so a caller can keep them (#413 R1)
+ *   later page fails, the error carries `partial: {value, pages, nextLink}`:
+ *   the items of the pages that answered before it, so a caller can keep them
+ *   (#413 R1), and the link of the page that failed (#421)
  */
 async function callGraphAPIPaginated(
   accessToken,
@@ -656,8 +675,8 @@ async function callGraphAPIPaginated(
       }
       nextLink = response['@odata.nextLink'];
 
-      // Stop at the desired count; more remain if items were trimmed or
-      // there is another page.
+      // Stop at the desired count; more remain if items were trimmed, and
+      // may if there is another page.
       if (maxCount > 0 && allItems.length >= maxCount) {
         hasMore = allItems.length > maxCount || Boolean(nextLink);
         if (allItems.length > maxCount) nextLink = undefined;
@@ -679,13 +698,18 @@ async function callGraphAPIPaginated(
     return {
       value: finalItems,
       hasMore,
+      ...(allItems.length > finalItems.length && { moreSeen: true }),
       ...(!hasMore && { '@odata.count': finalItems.length }),
       ...(hasMore && nextLink && { '@odata.nextLink': nextLink }),
     };
   } catch (error) {
     log.debug('Error during pagination:', error);
     if (pagesRead > 0 && error && typeof error === 'object') {
-      error.partial = { value: allItems, pages: pagesRead };
+      error.partial = {
+        value: allItems,
+        pages: pagesRead,
+        nextLink: currentUrl,
+      };
     }
     throw error;
   }
@@ -746,21 +770,24 @@ async function callGraphAPIBatch(accessToken, requests) {
 }
 
 /**
- * Calls Graph API to get raw MIME content (for email export)
+ * Calls Graph API to get raw MIME content (for email export), as the bytes
+ * Graph sent: a message may hold 8-bit text in any charset (#487).
  * In test mode (USE_TEST_MODE=true), returns mock MIME content instead of calling the real API.
  * @param {string} accessToken - The access token for authentication
  * @param {string} emailId - The email ID to export
  * @param {string} [mailboxPrefix] - Resource prefix (`me` or `users/{email}`) for shared mailboxes. Defaults to `me`.
- * @returns {Promise<string>} - Raw MIME content as string
+ * @returns {Promise<Buffer>} - Raw MIME content
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
  * @throws {Error} If the HTTP status is outside 2xx or a network error occurs
  */
 async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   // Test mode: return mock MIME content
   if (config.USE_TEST_MODE) {
-    return mockData.getMockMimeContent
-      ? mockData.getMockMimeContent(emailId)
-      : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`;
+    return Buffer.from(
+      mockData.getMockMimeContent
+        ? mockData.getMockMimeContent(emailId)
+        : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+    );
   }
 
   // `$value` is sent as it is, so this path isn't built by buildGraphUrl.
@@ -789,14 +816,9 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   }
 
   if (response.status >= 200 && response.status < 300) {
-    return response.text;
+    return response.bytes;
   }
-  if (response.status === 401) {
-    throw new Error('UNAUTHORIZED');
-  }
-  throw new Error(
-    `MIME export failed with status ${response.status}: ${response.text.substring(0, 200)}`
-  );
+  throw httpFailure(response, 'MIME export failed');
 }
 
 module.exports = {

@@ -11,6 +11,7 @@ const {
   formatRuleDryRunPreview,
 } = require('../utils/safety');
 const { getInboxRules } = require('./list');
+const { findRule, duplicateNameWarning } = require('./lookup');
 const {
   buildConditions,
   buildActions,
@@ -31,6 +32,7 @@ const EXCEPTIONS_REPLACED = 'Exceptions replaced (not merged).';
 const RULE_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the rule as sent: check each condition and action value (addresses, folder, categories), preview it with dryRun: true, then retry.';
 const {
+  sequenceRefusal,
   readBackRules,
   pickStoredSequence,
   renumberNote,
@@ -54,9 +56,8 @@ async function handleUpdateRule(args) {
     );
   }
 
-  if (sequence !== undefined && (isNaN(sequence) || sequence < 1)) {
-    return toolError('Sequence must be a positive number greater than zero.');
-  }
+  const sequenceError = sequenceRefusal(sequence);
+  if (sequenceError) return sequenceError;
 
   // Refuse the whole update if the allowlist blocks any forwarding (#273)
   const recipientError = checkRuleRecipients(args, {
@@ -84,33 +85,26 @@ async function handleUpdateRule(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Resolve rule ID
-    let resolvedId = ruleId;
-    let currentRule = null;
-
     const rules = await getInboxRules(accessToken);
-
-    if (resolvedId) {
-      currentRule = rules.find((r) => r.id === resolvedId);
-    } else {
-      currentRule = rules.find((r) => r.displayName === ruleName);
-      if (currentRule) resolvedId = currentRule.id;
-    }
-
-    if (!currentRule) {
-      return toolError(`Rule "${ruleName || ruleId}" not found.`, {
-        nextStep:
-          'Run `manage-rules` action=list to see the rules, their exact names and IDs.',
-      });
-    }
+    const found = findRule(rules, { ruleId, ruleName });
+    if (found.error) return found.error;
+    const currentRule = found.rule;
+    const resolvedId = currentRule.id;
 
     // Build PATCH payload — only include fields the user provided
     const patch = {};
     const allWarnings = [];
 
-    if (name) patch.displayName = name;
+    if (name) {
+      patch.displayName = name;
+      const duplicate = duplicateNameWarning(rules, name, resolvedId);
+      // Keeping a name it already has isn't news.
+      if (duplicate && name !== currentRule.displayName) {
+        allWarnings.push(duplicate);
+      }
+    }
     if (isEnabled !== undefined) patch.isEnabled = isEnabled;
-    if (sequence) patch.sequence = Math.max(1, Math.floor(sequence));
+    if (sequence) patch.sequence = sequence;
 
     // Build conditions if any condition param was provided
     const { conditions, warnings: condWarnings } = buildConditions(args);

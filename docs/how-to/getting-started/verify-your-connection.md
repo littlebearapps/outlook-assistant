@@ -79,12 +79,12 @@ It never shows the tokens themselves, so it's safe to paste into a bug report.
 
 ## Check the Plugin's Safety Hook
 
-This applies only if you installed the plugin (Claude Code, GitHub Copilot or Cursor). The hook stays quiet for reads, so a working connection doesn't show whether it's running. To check it without changing anything:
+This applies only if you installed the plugin (Claude Code, GitHub Copilot or Cursor), or both plugins in Hermes Agent. The hook stays quiet for reads, so a working connection doesn't show whether it's running. To check it without changing anything:
 
 1. Ask your AI assistant to send a short test email to yourself.
 2. When the prompt appears, **decline it**.
 
-In Claude Code and Copilot CLI, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject 'Test'. It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in Claude Code or Copilot, the hook isn't running: check that the plugin is enabled. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
+In Claude Code, Copilot CLI and Hermes Agent, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject 'Test'. It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in those three, the hook isn't running: check that the plugin is enabled (in Hermes Agent, `outlook-assistant-guard`) and, in Copilot CLI, that you started it in a trusted folder. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
 
 If you use a manual MCP configuration rather than the plugin, there's no hook; your client's own approval prompts and the server's checks apply.
 
@@ -102,7 +102,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Token file exists but auth reports failure | Corrupted token file | Delete `~/.outlook-assistant-tokens.json` and re-authenticate |
 | Auth server says "Microsoft Graph API credentials are not set" (a "Configuration Error" page) | Auth server does not have env vars | Create a `.env` file in the directory you start it from, or export `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` in your shell — see [Connect guide](connect-outlook-to-claude.md#authenticate-for-the-first-time) |
 | Device code "invalid_client" | Public client flows not enabled | Enable "Allow public client flows" in Azure Portal > App registrations > Authentication > Advanced settings |
-| "No pending device code flow" | Called `device-code-complete` before `authenticate`, or server restarted (pre-v3.7.2). Also shown when an earlier, cancelled call has already finished the sign-in | Check `action: status` first: you may already be signed in. If not, call `auth` with `action: authenticate`. In v3.7.2+, device code state persists across server restarts. |
+| "No pending device code flow" | Called `device-code-complete` before `authenticate`, or server restarted (pre-v3.7.2). Also shown when an earlier, cancelled call has already finished the sign-in and the server has restarted since (before v3.14.5, without a restart too) | Check `action: status` first: you may already be signed in. If not, call `auth` with `action: authenticate`. In v3.7.2+, device code state persists across server restarts. |
 | "wrongplace" page after device code sign-in, or one telling you to close the browser and try again | Usually sign-in completed and Microsoft had nowhere to redirect you. It can also mean a password manager filled in a passkey on the email page and skipped the later steps, so sign-in didn't finish | Close the tab and call `device-code-complete`. If it keeps waiting, leave it running, open `microsoft.com/devicelogin` again, enter the same code (it lasts about 15 minutes) and type your email address yourself |
 | Device code sign-in redirects to localhost | Cached browser session interfering with device code flow | Use a **private/incognito browser window** for `microsoft.com/devicelogin` |
 | `device-code-complete` hangs silently | The tool is polling Microsoft (not a permission prompt) — sign-in may not have completed | Leave it waiting, open `microsoft.com/devicelogin` in a private window and enter the same code again. If you already pressed Escape, the server may still be polling: once you've signed in, call `auth` with `action: status`. If it says you're not signed in, get a new code |
@@ -123,6 +123,7 @@ Rarely. Access tokens expire after about 1 hour, but the MCP server automaticall
 
 - You have not used Outlook Assistant for more than 90 days
 - You changed your Microsoft account password
+- You switched to a different client ID (another Azure app registration)
 - Your client secret expired (browser flow only): create a new one, update `OUTLOOK_CLIENT_SECRET`, then sign in again
 - An admin revoked your app's consent
 

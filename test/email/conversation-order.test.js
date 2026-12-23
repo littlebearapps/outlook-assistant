@@ -188,16 +188,58 @@ describe('fetch limits', () => {
       )
     );
 
-  test('get-conversation stops at 100 messages and says it was truncated', async () => {
-    let calls = 0;
-    callGraphAPI.mockImplementation(() => {
-      const start = calls * 100;
-      calls += 1;
+  /**
+   * A thread of `count` messages paged as Graph does it: `$top` per page, and
+   * a next link after every full page, even when nothing is left (#486).
+   */
+  function mockThread(count) {
+    let top;
+    callGraphAPI.mockImplementation((_token, _method, url, _data, params) => {
+      top = params.$top || top;
+      const start = Number(/skip=(\d+)/.exec(url)?.[1] || 0);
+      const value = page(start, Math.max(0, Math.min(top, count - start)));
       return {
-        value: page(start, 100),
-        '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/messages?$skip=${start + 100}`,
+        value,
+        ...(value.length === top && {
+          '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/messages?$skip=${start + top}`,
+        }),
       };
     });
+  }
+
+  // requests: never more than before #486 (100 to a page).
+  test.each([
+    ['get', 99, 1, false],
+    ['get', 100, 1, false],
+    ['get', 101, 1, true],
+    ['export', 100, 1, false],
+    ['export', 999, 10, false],
+    ['export', 1000, 10, false],
+    ['export', 1001, 10, true],
+  ])(
+    '%s of a thread of %i messages: %i request(s), truncated %s (#486)',
+    async (kind, count, requests, truncated) => {
+      mockThread(count);
+
+      const result =
+        kind === 'get'
+          ? await handleGetConversation({ conversationId: 'c1' })
+          : await handleExportConversation({
+              conversationId: 'c1',
+              format: 'json',
+              outputDir,
+            });
+
+      const limit = kind === 'get' ? 100 : 1000;
+      expect(result._meta.truncated).toBe(truncated);
+      expect(result._meta.messageCount).toBe(Math.min(count, limit));
+      expect(result.content[0].text.includes('truncated')).toBe(truncated);
+      expect(callGraphAPI).toHaveBeenCalledTimes(requests);
+    }
+  );
+
+  test('get-conversation stops at 100 messages and says it was truncated', async () => {
+    mockThread(5000);
 
     const result = await handleGetConversation({ conversationId: 'c1' });
 
@@ -228,15 +270,7 @@ describe('fetch limits', () => {
   });
 
   test('export reports truncation in its text and _meta', async () => {
-    let calls = 0;
-    callGraphAPI.mockImplementation(() => {
-      const start = calls * 100;
-      calls += 1;
-      return {
-        value: page(start, 100),
-        '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/messages?$skip=${start + 100}`,
-      };
-    });
+    mockThread(5000);
 
     const result = await handleExportConversation({
       conversationId: 'c1',

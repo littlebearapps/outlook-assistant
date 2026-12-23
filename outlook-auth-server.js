@@ -369,6 +369,8 @@ function exchangeCodeForTokens(code) {
             ...requireAccessToken(reply),
             // Easier to check than expires_in
             expires_at: Date.now() + reply.expires_in * 1000,
+            // The only app that can renew them (#484)
+            client_id: AUTH_CONFIG.clientId,
           };
           await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
           console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);

@@ -10,7 +10,7 @@ Connect your Microsoft 365 or Outlook.com account so your AI assistant can searc
 
 ## Install Outlook Assistant
 
-If you use the plugin in Claude Code, GitHub Copilot or Cursor (see [Install the Plugin](#install-the-plugin-claude-code-github-copilot-cursor)), skip this step: the plugin runs a pinned version of the server with `npx`.
+If you use the plugin in Claude Code, GitHub Copilot, Cursor or Hermes Agent (see [Install the Plugin](#install-the-plugin-claude-code-github-copilot-cursor)), skip this step: the plugin runs a pinned version of the server with `npx`.
 
 Otherwise, install the package globally:
 
@@ -49,9 +49,10 @@ Follow the full walkthrough in the [Azure Setup Guide](../../guides/azure-setup.
 **Optional** (work/school accounts only):
    - `Mail.Read.Shared` — shared mailbox read access
    - `Mail.ReadWrite.Shared` — shared mailbox writes (move/categorise/flag/mark-read)
+   - `Mail.Send.Shared` — send and draft as a shared mailbox (`OUTLOOK_SHARED_MAILBOX=send` only)
    - `Place.Read.All` — full meeting room list (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337))
 
-   The two `.Shared` scopes are only requested when you opt in with `OUTLOOK_SHARED_MAILBOX` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
+   The three `.Shared` scopes are only requested when you opt in with `OUTLOOK_SHARED_MAILBOX` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
 
 > **Common mistake**: If you create a client secret, copy its **Value**, not the Secret ID. Using the wrong one causes `AADSTS7000215` errors.
 
@@ -61,7 +62,7 @@ Which install suits you, and what each client supports, is summarised in [Suppor
 
 ### Install the Plugin (Claude Code, GitHub Copilot, Cursor)
 
-The plugin runs the server and adds two safety layers the server can't provide on its own: the `using-outlook-assistant` skill, which teaches your assistant the safety rules, and a hook that asks you before anything that reaches other people, deletes something or keeps acting.
+The plugin runs the server and adds two safety layers the server can't provide on its own: the `using-outlook-assistant` skill, which teaches your assistant the safety rules, and a hook that asks you before anything that reaches other people, deletes something, keeps acting or exports email to a file.
 
 - **Claude Code:**
 
@@ -79,9 +80,18 @@ The plugin runs the server and adds two safety layers the server can't provide o
   copilot plugin install outlook-assistant@littlebearapps
   ```
 
-  VS Code's Copilot agent reads the same plugin; that hasn't been checked by hand yet.
+  Start Copilot in a folder it trusts: version 1.0.129 didn't run the hook in an untrusted one. VS Code's Copilot agent reads the same plugin; that hasn't been checked by hand yet.
 
 - **Cursor** (v3.14.0 or later): Cursor loads `plugins/outlook-assistant` as a Cursor plugin. In Cursor CLI, pass it with `--plugin-dir`. The v3.13.0 plugin can't sign in from Cursor (`AADSTS900023`); use the manual `.cursor/mcp.json` from the [README](../../../README.md#3-configure-your-mcp-client) instead.
+
+- **Hermes Agent** (0.21.5 or later; plugin v3.14.5 or later): install two plugins, the server and skill, then the safety checks:
+
+  ```bash
+  hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant --enable
+  hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistant-guard --enable
+  ```
+
+  Start a new session afterwards, and give your client ID when you sign in. The guard has its own `confirm_level` setting: see [Hermes Agent](supported-clients.md#hermes-agent).
 
 Copilot and Cursor have no plugin settings, so give your client ID when you sign in (see [Clients That Can't Set Environment Variables](#clients-that-cant-set-environment-variables)), and set the hook's confirmation level with the `OUTLOOK_CONFIRM_LEVEL` environment variable.
 
@@ -146,7 +156,7 @@ If your client supports Agent Skills, you can also copy the skill folder, `plugi
 
 ### Clients That Can't Set Environment Variables
 
-Some clients, such as the GitHub Copilot and Cursor plugins, install the server with a fixed configuration and give you nowhere to enter `OUTLOOK_CLIENT_ID`. In that case, give the client ID to your AI assistant when you sign in:
+Some clients, such as the GitHub Copilot, Cursor and Hermes Agent plugins, install the server with a fixed configuration and give you nowhere to enter `OUTLOOK_CLIENT_ID`. In that case, give the client ID to your AI assistant when you sign in:
 
 > "Connect to my Outlook account. My Azure Application (client) ID is 00000000-0000-0000-0000-000000000000"
 

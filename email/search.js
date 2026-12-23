@@ -34,9 +34,10 @@ const {
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId } = require('../folder/resolve');
+const { MAX_COUNT } = require('./count');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
-const { readScanLimit } = require('../utils/scan-limit');
+const { readScanLimit, pageSizePastLimit } = require('../utils/scan-limit');
 const { AsyncLocalStorage } = require('async_hooks');
 
 /** A 404 on every search request: the folder (or an ID in it) is stale. */
@@ -200,6 +201,44 @@ async function graphPage(...args) {
   }
 }
 
+/**
+ * Finish a read a failed page cut short below `count`, for a search with no
+ * later step to find the rest (#421): ask for that page once more, by its own
+ * link, so nothing already read is read again. Not after a failure the client
+ * had already retried (429, 503, 504, a timeout), which another request would
+ * only add to, nor one that won't pass (a 4xx). A second failure keeps the
+ * rows read; a 401 or 403 is thrown, as from any request.
+ * @param {string} accessToken
+ * @param {object} response - From `graphPage`
+ * @param {number} maxCount - Requested result count
+ * @returns {Promise<object>} The finished read, or `response` as it was
+ */
+async function finishRead(accessToken, response, maxCount) {
+  const failure = response._pageFailure;
+  const link = failure?.partial?.nextLink;
+  const left = maxCount - response.value.length;
+  if (!link || left <= 0) return response;
+  if (!isOutrightFailure(failure) || wasRetried(failure)) return response;
+
+  let rest;
+  try {
+    rest = await graphPage(accessToken, 'GET', link, {}, left);
+  } catch (error) {
+    const kind = classifyFailure(error);
+    if (kind === 'auth' || kind === 'forbidden') throw error;
+    log.debug(`The failed page failed again: ${error.message}`);
+    return response;
+  }
+  const tally = graphTally.getStore();
+  if (tally?.pageFailure === failure) delete tally.pageFailure;
+  const value = [...response.value, ...(rest.value || [])];
+  return {
+    ...rest,
+    value,
+    ...(rest['@odata.count'] !== undefined && { '@odata.count': value.length }),
+  };
+}
+
 // Upper bound on how many recent messages the client-side fallback scans
 // before giving up. Deliberately DECOUPLED from the requested result count so
 // that broadening the scope (searchAllFolders → me/messages) doesn't shrink
@@ -220,11 +259,6 @@ const CLIENT_SCAN_LIMIT = readScanLimit().limit;
  */
 async function handleSearchEmails(args) {
   const folder = args.folder || 'inbox';
-
-  // Validate count
-  if (args.count !== undefined && args.count < 1) {
-    return toolError('count must be at least 1.');
-  }
 
   // F-17: accept `maxResults` as an alias for `count` in non-delta mode.
   // The schema declares both, but `maxResults` was only consumed by
@@ -661,8 +695,19 @@ async function progressiveSearch(
     result = scan;
   } else if (scan) {
     const merged = newestFirstUnique([...response.value, ...scan.value]);
+    const answered = new Set(response.value.map((m) => m.id));
     response.value = merged.slice(0, maxCount);
+    // Rows only an unsorted read found are in the list: newer matches may lie
+    // between them and the rest, so it is marked as that read was. (#435)
+    if (
+      scan._unsortedPage &&
+      !response._unsortedPage &&
+      response.value.some((m) => !answered.has(m.id))
+    ) {
+      response._unsortedPage = scan._unsortedPage;
+    }
     if (merged.length > maxCount || scan.hasMore) response.hasMore = true;
+    if (merged.length > maxCount || scan.moreSeen) response.moreSeen = true;
   }
   // A held-back read that was not a local scan (a single-term read a failed
   // page cut short) has no scan coverage to report.
@@ -684,6 +729,11 @@ async function progressiveSearch(
   // and a later step answered: say so on whatever that step returned. (#261)
   if (scanState.searchWindowUnreached && result?._searchInfo) {
     result._searchInfo.searchWindowUnreached = scanState.searchWindowUnreached;
+  }
+  // The `query` step reads subjects only, so what it found can leave out a
+  // message with the words in its body, unless `$search` read bodies. (#492)
+  if (scanState.subjectStepFound && !scanState.searchAnswered) {
+    result._searchInfo.bodiesUnread = true;
   }
   // A step failed without answering and a later one answered: its results
   // are a fallback's, so mark them rather than present them as complete.
@@ -753,6 +803,8 @@ function holdBack(scanState, result, searchAttempts) {
     ...result,
     value: newestFirstUnique([...(result.value || []), ...held]),
     ...((prev?.hasMore || result.hasMore) && { hasMore: true }),
+    ...(!result._unsortedPage &&
+      prev?._unsortedPage && { _unsortedPage: prev._unsortedPage }),
     _searchInfo: {
       ...result._searchInfo,
       ...(keepScan && {
@@ -849,11 +901,9 @@ async function runSearchLadder(
         $search: kqlForSearch,
       };
 
-      const response = await graphPage(
+      const response = await finishRead(
         accessToken,
-        'GET',
-        endpoint,
-        kqlParams,
+        await graphPage(accessToken, 'GET', endpoint, kqlParams, maxCount),
         maxCount
       );
       log.debug(
@@ -1026,6 +1076,12 @@ async function runSearchLadder(
         log.debug('Combined search failed outright; sending it once more');
         response = await sendCombined();
       }
+      // Only an answered `$search` read message bodies (#492).
+      if (params.$search) scanState.searchAnswered = true;
+      // With `to` the filter goes out without a sort (buildSearchParams). (#435)
+      if (params.$filter && !params.$orderby) {
+        orderUnsortedPage(response, 'recipient');
+      }
       const narrowCtx = {
         accessToken,
         pageSize,
@@ -1053,6 +1109,9 @@ async function runSearchLadder(
         const done = fromFilter && finishOrHold(fromFilter);
         if (done) return done;
       } else if (response.value && response.value.length > 0) {
+        if (nextStepRepeatsCombined(searchTerms)) {
+          response = await finishRead(accessToken, response, maxCount);
+        }
         log.debug(
           `Combined search successful: found ${response.value.length} results`
         );
@@ -1140,8 +1199,8 @@ async function runSearchLadder(
       // Sorted, with `receivedDateTime` leading, so the newest matches come
       // back: unsorted, Graph returns the oldest first. The recipient lambda
       // stays unsorted (unverified where Graph accepts it). If Graph refuses
-      // the sort, the unsorted request this step always sent is retried, and
-      // its page is put in date order locally. (#331)
+      // the sort, the unsorted request this step always sent is retried.
+      // Either way an unsorted page is put in date order locally. (#331, #435)
       const termClause = simplifiedParams.$filter;
       addBooleanFilters(simplifiedParams, filterTerms);
       const sortedParams =
@@ -1212,7 +1271,9 @@ async function runSearchLadder(
         let { matched } = narrowedPage;
         const firstRead = response.value.length;
         let examined = firstRead;
+        let secondRead = false;
         let bothEnds = false;
+        let allRead = false;
         // The sorted page is the newest matches, and the other terms are
         // matched locally, so it can miss a match that sits in old mail.
         // When Graph had more than this page, also read the unsorted page
@@ -1220,11 +1281,10 @@ async function runSearchLadder(
         // from either end: one more request for the other end of the range.
         // Not when the unsorted shape is what answered (that page already is
         // the oldest matches), nor when the newest page fills `count`.
-        const oldestOnly = Boolean(response._unsortedPage);
         if (
           secondaryApplied.length > 0 &&
           sortedParams &&
-          !oldestOnly &&
+          !response._unsortedPage &&
           matched.length < maxCount &&
           hadMore(response)
         ) {
@@ -1246,6 +1306,9 @@ async function runSearchLadder(
               );
               rows = oldest.value || [];
               bothEnds = true;
+              // Not for `query`: its filter covers subjects only, so every
+              // message it matched is not every match (#435).
+              allRead = term !== 'query' && pagesOverlap(response.value, rows);
             } catch (ascError) {
               if (classifyFailure(ascError) !== 'refusal') throw ascError;
               log.debug('Ascending sort refused, reading the unsorted page');
@@ -1259,7 +1322,8 @@ async function runSearchLadder(
               rows = unsorted.value || [];
               bothEnds = isOlderPage(rows, response.value);
             }
-            examined += rows.length;
+            secondRead = true;
+            examined = newestFirstUnique([...response.value, ...rows]).length;
             const again = applySecondarySearchTerms(rows, searchTerms, term);
             matched = newestFirstUnique([...matched, ...again.matched]);
           } catch (oldestError) {
@@ -1276,17 +1340,25 @@ async function runSearchLadder(
             `Search with ${term} successful: found ${matched.length} results${narrowing}`
           );
           narrowResponse(response, matched.slice(0, maxCount));
-          if (bothEnds) {
+          if (term === 'query') scanState.subjectStepFound = true;
+          if (matched.length > maxCount) response.moreSeen = true;
+          if (allRead) {
+            // Between them the two pages held every message the filter
+            // matched, so only `count` can leave a match out (#435).
+            delete response._partialNarrowing;
+            delete response['@odata.nextLink'];
+            response.hasMore = matched.length > maxCount;
+          } else if (bothEnds) {
             // Whatever lies between the two pages was not read.
             response.hasMore = true;
             response._partialNarrowing = { examined, bothEnds: true };
-          } else if (examined > firstRead) {
+          } else if (secondRead) {
             // A second page was read, but not provably the oldest. Not when
             // only the first read was narrowed: a read a failed page cut
             // short (#413) carries no `hasMore`, so its only note is the
             // failure's, not "more were available" (eighth live pass, R2).
             response.hasMore = true;
-            response._partialNarrowing = { examined };
+            response._partialNarrowing = { examined, mayHaveGap: true };
           }
           response._searchInfo = {
             attemptsCount: searchAttempts.length,
@@ -1311,9 +1383,9 @@ async function runSearchLadder(
         recordNarrowingMiss(
           scanState,
           examined,
-          hadMore(response),
+          hadMore(response) && !allRead,
           bothEnds,
-          oldestOnly
+          response._unsortedPage
         );
         log.debug(
           `Search with ${term} found ${response.value.length} results, but none also satisfied ${secondaryApplied.join(', ')} — continuing`
@@ -1421,13 +1493,16 @@ async function runSearchLadder(
       ).$filter;
       filterOnlyParams.$orderby = 'receivedDateTime desc';
 
-      const response = await graphPage(
+      let response = await graphPage(
         accessToken,
         'GET',
         endpoint,
         filterOnlyParams,
         maxCount
       );
+      if (!hasSearchTerms) {
+        response = await finishRead(accessToken, response, maxCount);
+      }
       log.debug(
         `Boolean filter search found ${response.value?.length || 0} results`
       );
@@ -1473,7 +1548,14 @@ async function runSearchLadder(
           // Graph returns this page in its own order, so it is put in date
           // order here, as the single-term steps do. (#342)
           const response = orderUnsortedPage(
-            await graphPage(accessToken, 'GET', endpoint, retryParams, maxCount)
+            await graphPage(
+              accessToken,
+              'GET',
+              endpoint,
+              retryParams,
+              maxCount
+            ),
+            'refused'
           );
           const { matched, secondaryApplied } = applySecondarySearchTerms(
             response.value || [],
@@ -1503,7 +1585,7 @@ async function runSearchLadder(
             response.value.length,
             hadMore(response),
             false,
-            true
+            response._unsortedPage
           );
           log.debug(
             `Boolean filter retry found ${response.value.length} results, but none satisfied ${secondaryApplied.join(', ')} — continuing`
@@ -1540,6 +1622,8 @@ async function runSearchLadder(
         originalTerms: searchTerms,
         filterTerms: filterTerms,
         noResults: true,
+        // Whether `query` really went through `$search` (#492).
+        ...(scanState.searchAnswered && { searchAnswered: true }),
         // The terms a local scan actually matched; a scan that failed is
         // left out (#413).
         locallyMatched: scanState.locallyMatched || [],
@@ -1558,13 +1642,22 @@ async function runSearchLadder(
         // A local narrowing pass that matched nothing looked only at the page
         // the winning filter returned, so say how much that was (#229). Not
         // after a scan that read everything in scope and matched every
-        // filter exactly: that settles it.
+        // filter exactly: that settles it. Nor after one that read everything
+        // when `from`, `to` or `subject` is given: the pass matched `query`
+        // against the same fields, so the scan covered that page and the rest.
+        // `query` alone keeps it: its pass is `$search`, which reads bodies
+        // (#435).
         ...(scanState.narrowedCandidates !== undefined &&
-          !scanState.scanExact && {
+          !scanState.scanExact &&
+          !(
+            scanState.scanComplete &&
+            (searchTerms.from || searchTerms.to || searchTerms.subject)
+          ) && {
             narrowedCandidates: scanState.narrowedCandidates,
             ...(scanState.narrowedBothEnds && { narrowedBothEnds: true }),
             ...(scanState.narrowedOldestOnly &&
               !scanState.narrowedBothEnds && { narrowedOldestOnly: true }),
+            ...(scanState.narrowedUnsorted && { narrowedUnsorted: true }),
             ...(scanState.narrowedCapped && { narrowedCapped: true }),
           }),
         // A step failed without answering (a 5xx, a timeout), so nothing
@@ -1622,11 +1715,6 @@ async function runSearchLadder(
 }
 
 /**
- * Run `sorted` (a date-first `$filter` with `$orderby`); if Graph refuses the
- * sort, run `unsorted` and order that page newest first locally.
- * @param {object|null} sorted - Sorted params, or null to go straight to unsorted
- */
-/**
  * Whether every row of `page` is older than every row of `newest`, i.e. the
  * page really is the other end of a newest-first read (#377).
  * @param {Array} page
@@ -1638,6 +1726,21 @@ function isOlderPage(page, newest) {
   const time = (m) => Date.parse(m.receivedDateTime) || 0;
   const oldestOfNewest = Math.min(...newest.map(time));
   return page.every((m) => time(m) < oldestOfNewest);
+}
+
+/**
+ * Whether a newest-first page and an oldest-first page of the same filter
+ * meet, so that together they hold every message it matches (#435). Only when
+ * the oldest page reaches past the newest one's end: messages received at the
+ * same moment could be split between the two and one of them missed.
+ * @param {Array} newest
+ * @param {Array} oldest
+ * @returns {boolean}
+ */
+function pagesOverlap(newest, oldest) {
+  if (!newest?.length || !oldest?.length) return false;
+  const time = (m) => Date.parse(m.receivedDateTime) || 0;
+  return Math.min(...newest.map(time)) < Math.max(...oldest.map(time));
 }
 
 /**
@@ -1653,6 +1756,13 @@ function requestKey(params) {
   );
 }
 
+/**
+ * Run `sorted` (a date-first `$filter` with `$orderby`); if Graph refuses the
+ * sort, or there is no sorted form, run `unsorted` and order that page newest
+ * first locally.
+ * @param {object|null} sorted - Sorted params, or null (a `to` filter) to go
+ *   straight to unsorted
+ */
 async function fetchSortedOrUnsorted(
   accessToken,
   endpoint,
@@ -1675,19 +1785,22 @@ async function fetchSortedOrUnsorted(
     unsorted,
     maxCount
   );
-  return sorted ? orderUnsortedPage(response) : response;
+  return orderUnsortedPage(response, sorted ? 'refused' : 'recipient');
 }
 
 /**
  * Put the page Graph returned for an unsorted request in date order, newest
  * first, and mark it: it is whichever matches Graph chose to return (usually
  * its oldest), not the newest, and the advice in the result has to say so.
+ * @param {object} response - The Graph response, changed in place
+ * @param {'refused'|'recipient'} why - Graph refused the sort, or the filter
+ *   was the recipient lambda, which is sent without one (#435)
  */
-function orderUnsortedPage(response) {
+function orderUnsortedPage(response, why) {
   if (Array.isArray(response?.value)) {
     const time = (m) => Date.parse(m.receivedDateTime) || 0;
     response.value = [...response.value].sort((a, b) => time(b) - time(a));
-    response._unsortedPage = true;
+    response._unsortedPage = why;
   }
   return response;
 }
@@ -1950,6 +2063,8 @@ function narrowResponse(response, matched) {
   const examined = (response.value || []).length;
   const dropped = examined !== matched.length;
   response.value = matched;
+  // An item read past the page was not checked against the other filters.
+  delete response.moreSeen;
   if (dropped) {
     const more = Boolean(response.hasMore || response['@odata.nextLink']);
     delete response['@odata.count'];
@@ -1967,9 +2082,6 @@ function narrowResponse(response, matched) {
 
 /** Page size a narrowing search requests, so a window costs few requests. */
 const NARROW_PAGE_SIZE = 50;
-
-/** The most results one search-emails call returns. */
-const MAX_COUNT = 50;
 
 /**
  * Most messages a narrowing search reads (five full pages) before it stops
@@ -2047,8 +2159,8 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
 
 /**
  * Put the narrowed rows on the response: newest first when `sort`, cut to
- * `maxCount`, with `hasMore` and a partial-coverage marker when rows were
- * dropped and Graph had more to read. (#261 follow-up)
+ * `maxCount`, with `hasMore`, and a partial-coverage marker when rows were
+ * dropped and Graph may have more to read. (#261 follow-up)
  */
 function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
   const time = (m) => Date.parse(m.receivedDateTime) || 0;
@@ -2058,10 +2170,14 @@ function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
   delete response['@odata.count'];
   delete response['@odata.nextLink'];
   delete response.hasMore;
+  delete response.moreSeen;
   delete response._partialNarrowing;
   if (hasMore) {
     response.hasMore = true;
-    if (scanned > kept.length) {
+    if (ordered.length > maxCount) response.moreSeen = true;
+    // Only when Graph may have rows this read didn't reach: with none, `count`
+    // alone left matches out, and every message was checked. (#486)
+    if (more && scanned > kept.length) {
       response._partialNarrowing = {
         examined: scanned,
         capped: scanned >= NARROW_SCAN_LIMIT,
@@ -2125,10 +2241,10 @@ function newestFirstUnique(messages) {
  */
 function unreadBeyond(collected) {
   if (collected.crossed) return false;
-  return Boolean(collected.more || collected.scanned >= NARROW_SCAN_LIMIT);
+  return Boolean(collected.more);
 }
 
-/** Whether Graph had rows beyond the page it returned. */
+/** Whether Graph may have rows beyond the page it returned (#486). */
 function hadMore(response) {
   return Boolean(response?.hasMore || response?.['@odata.nextLink']);
 }
@@ -2142,7 +2258,8 @@ function hadMore(response) {
  * @param {number} examined - How many rows the narrowing pass saw
  * @param {boolean} [more] - Whether Graph had rows beyond those examined
  * @param {boolean} [bothEnds] - The newest and the oldest pages were both read
- * @param {boolean} [oldestOnly] - The page read was Graph's unsorted one
+ * @param {'refused'|'recipient'} [unsorted] - The page read was an unsorted
+ *   one, and why (orderUnsortedPage)
  * @param {boolean} [capped] - The read stopped at NARROW_SCAN_LIMIT, which no
  *   `count` raises (#368)
  */
@@ -2151,7 +2268,7 @@ function recordNarrowingMiss(
   examined,
   more = true,
   bothEnds = false,
-  oldestOnly = false,
+  unsorted = undefined,
   capped = false
 ) {
   // With no further page, the pass saw every message the server-side filter
@@ -2161,7 +2278,9 @@ function recordNarrowingMiss(
   // between them, which changes the advice.
   if (bothEnds) scanState.narrowedBothEnds = true;
   // Graph refused the sort, so the page read was its oldest matches.
-  if (oldestOnly) scanState.narrowedOldestOnly = true;
+  if (unsorted === 'refused') scanState.narrowedOldestOnly = true;
+  // Not asked to sort: the page is whichever matches Graph chose. (#435)
+  if (unsorted === 'recipient') scanState.narrowedUnsorted = true;
   if (capped) scanState.narrowedCapped = true;
   scanState.narrowedCandidates = Math.max(
     scanState.narrowedCandidates || 0,
@@ -2261,7 +2380,7 @@ async function narrowSearchPage(response, ctx) {
         collected.scanned,
         unreadBeyond(collected),
         false,
-        false,
+        undefined,
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
@@ -2330,7 +2449,7 @@ async function narrowStructuredPage(response, ctx) {
         collected.scanned,
         unreadBeyond(collected),
         false,
-        false,
+        response._unsortedPage,
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
@@ -2340,7 +2459,12 @@ async function narrowStructuredPage(response, ctx) {
     return null;
   }
 
-  finishNarrowed(response, collected, ctx.maxCount, false);
+  finishNarrowed(
+    response,
+    collected,
+    ctx.maxCount,
+    Boolean(response._unsortedPage)
+  );
   log.debug(
     `Combined search successful: ${collected.kept.length} of ${collected.scanned} matched query`
   );
@@ -2365,6 +2489,10 @@ async function narrowStructuredPage(response, ctx) {
  * count (see CLIENT_SCAN_LIMIT). Returns scan metadata so callers can surface
  * whether coverage was truncated. (#169 V37-F-2)
  *
+ * One message more than the limit is asked for, and dropped: only that message
+ * proves older mail went unchecked. Neither a full budget nor a nextLink does
+ * (#436): Graph links on from any full page, even the last (#486).
+ *
  * @param {string} accessToken - Access token
  * @param {string} endpoint - API endpoint
  * @param {number} scanLimit - Max messages to scan
@@ -2377,8 +2505,9 @@ async function fetchRecentCandidates(
   filterTerms = {}
 ) {
   const searchFields = getEmailFields('search');
+  const readTo = scanLimit + 1;
   const params = {
-    $top: Math.min(50, scanLimit),
+    $top: pageSizePastLimit(scanLimit, 50),
     $select: searchFields,
     $orderby: 'receivedDateTime desc',
   };
@@ -2406,7 +2535,7 @@ async function fetchRecentCandidates(
         'GET',
         endpoint,
         windowed,
-        scanLimit
+        readTo
       );
       windowRead = true;
     } catch (error) {
@@ -2418,19 +2547,20 @@ async function fetchRecentCandidates(
     }
   }
   response =
-    response ||
-    (await graphPage(accessToken, 'GET', endpoint, params, scanLimit));
-  const messages = response.value || [];
+    response || (await graphPage(accessToken, 'GET', endpoint, params, readTo));
+  const read = response.value || [];
+  const truncated = read.length > scanLimit;
+  const messages = read.slice(0, scanLimit);
   return {
     messages,
     candidatesScanned: messages.length,
-    // Filled the scan budget → older unscanned messages may also match.
-    truncated: messages.length >= scanLimit,
+    // A message past the scan budget exists → older ones may also match.
+    truncated,
     // A later page failed: the pages before it were read (#413 R1).
     stoppedBy: response._pageFailure || null,
     // Graph had more but the read stopped short of the budget (a repeated
     // nextLink): the scan did not reach the end either.
-    cutShort: messages.length < scanLimit && hadMore(response),
+    cutShort: !truncated && hadMore(response),
     // The date window went to Graph, so every row read is inside it.
     windowRead,
   };
@@ -2571,7 +2701,7 @@ async function runClientSideFallback(
   );
   return {
     value: matched.slice(0, maxCount),
-    ...(matched.length > maxCount && { hasMore: true }),
+    ...(matched.length > maxCount && { hasMore: true, moreSeen: true }),
     _searchInfo: {
       attemptsCount: searchAttempts.length,
       strategies: searchAttempts,
@@ -2870,7 +3000,36 @@ function searchWindowNote(searchInfo) {
     bounds.length > 0
       ? ` To search bodies there, put the condition in a \`searchExpression\`, e.g. \`<words> AND ${bounds.join(' AND ')}\`.`
       : '';
-  return `Graph \`$search\` returned its ${read} newest results and none fell inside the date window or passed the other filters, so the window lies beyond what \`$search\` paging can reach. Anything listed here comes from a filter-based fallback that matches \`query\` against the subject, newest first; a message that matches only in its body is not included.${example}`;
+  return `Graph \`$search\` returned its ${read} newest results and none fell inside the date window or passed the other filters, so the window may lie beyond what \`$search\` paging can reach. Anything listed here comes from a filter-based fallback that matches \`query\` against the subject, newest first; a message that matches only in its body is not included.${example}`;
+}
+
+/**
+ * Why no message body was searched for `query`: only a `$search` that answered
+ * reads them, and beside `from`, `to` or `subject` none is sent. (#492)
+ * @param {object} searchInfo - The `_searchInfo` block
+ * @returns {string} - Without a full stop
+ */
+function bodiesUnreadNote(searchInfo) {
+  const { from, to, subject } = searchInfo.originalTerms || {};
+  const unread = 'Message bodies were not searched for `query`';
+  return from || to || subject
+    ? `${unread}: beside \`from\`, \`to\` or \`subject\` it is matched against the subject, preview and sender only — to search bodies, use \`query\` without them`
+    : `${unread}: the Graph \`$search\` failed, which leaves the subject, preview and sender`;
+}
+
+/**
+ * What `query` was matched against when nothing was found. (#492)
+ * @param {object} searchInfo - The no-results `_searchInfo` block
+ * @returns {string}
+ */
+function queryNote(searchInfo) {
+  if (searchInfo.searchAnswered) {
+    return '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly';
+  }
+  const { from, to, subject } = searchInfo.originalTerms || {};
+  return from || to || subject
+    ? `${bodiesUnreadNote(searchInfo)}; otherwise try fewer words`
+    : `${bodiesUnreadNote(searchInfo)} — try fewer words, or \`subject\` directly`;
 }
 
 /**
@@ -3040,6 +3199,12 @@ function buildNoResultsSuggestions(
     let narrowedNote;
     if (searchInfo.narrowedBothEnds) {
       narrowedNote = `The other filters were applied locally to ${examined} the server-side filter returned, the newest and the oldest, so a match between them would not have been seen — set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
+    } else if (searchInfo.narrowedUnsorted) {
+      // A local scan then read the newest mail, so what is left is neither.
+      const missed = searchInfo.candidatesScanned
+        ? 'beyond both that page and the local scan'
+        : 'beyond that page, newer or older,';
+      narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, in no set order (Graph does not sort a search by recipient), so a match ${missed} would not have been seen — ${raise}set \`receivedAfter\` and \`receivedBefore\` around the dates you expect`;
     } else if (searchInfo.narrowedOldestOnly) {
       narrowedNote = `The other filters were applied locally to the ${examined} the server-side filter returned, oldest first (Graph refused to sort them), so a newer match beyond that page would not have been seen — ${raise}set \`receivedAfter\``;
     }
@@ -3070,9 +3235,7 @@ function buildNoResultsSuggestions(
   }
 
   if (filters.query) {
-    suggestions.push(
-      '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly'
-    );
+    suggestions.push(queryNote(searchInfo));
   }
 
   if (filters.subject) {
@@ -3179,9 +3342,13 @@ function formatSearchResults(
         incomplete: true,
         partialCoverage: true,
       }),
-      // Graph refused the sort, so the page is its unsorted one, put in date
-      // order locally: not necessarily the newest matches. (#342)
-      ...(response._unsortedPage && { sortRefused: true }),
+      // Only subjects were matched against `query` (#492).
+      ...(response._searchInfo.bodiesUnread && { partialCoverage: true }),
+      // The page is one Graph did not sort, put in date order locally: not
+      // necessarily the newest matches. Either Graph refused the sort (#342)
+      // or the search was by recipient, which is sent without one (#435).
+      ...(response._unsortedPage && { unsorted: true }),
+      ...(response._unsortedPage === 'refused' && { sortRefused: true }),
       // `$search` never reached the date window; a fallback step answered.
       ...(response._searchInfo.searchWindowUnreached && {
         partialCoverage: true,
@@ -3297,6 +3464,9 @@ function formatSearchResults(
     if (response._searchInfo.searchWindowUnreached) {
       searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo)}`;
     }
+    if (response._searchInfo.bodiesUnread) {
+      searchNote += `\n\n> **Partial coverage**: ${bodiesUnreadNote(response._searchInfo)}. A match only in a body is not listed.`;
+    }
     if (response._partialNarrowing) {
       const examined = response._partialNarrowing.examined;
       let next = 'Raise `count` (up to 50) to read further.';
@@ -3308,7 +3478,7 @@ function formatSearchResults(
       }
       searchNote += response._partialNarrowing.bothEnds
         ? `\n\n> **Partial coverage**: these were filtered locally from ${examined} messages matching the server-side filter, the newest and the oldest. Other matches may exist between the two; set \`receivedAfter\` and \`receivedBefore\` around the dates you expect.`
-        : `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and more were available beyond them, so other matches may exist. ${next}`;
+        : `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and there may be more beyond them, so other matches may exist. ${next}`;
     }
     if (response._searchInfo.scanCutShort && !response._searchInfo.truncated) {
       // Graph stopped returning pages before the scan's limit (N3).
@@ -3338,6 +3508,11 @@ function formatSearchResults(
     {
       countAtMax,
       readCapped: Boolean(response._partialNarrowing?.capped),
+      moreSeen: Boolean(response.moreSeen),
+      mayHaveGap: Boolean(
+        response._partialNarrowing?.bothEnds ||
+        response._partialNarrowing?.mayHaveGap
+      ),
       sentItems,
       inUse,
     }

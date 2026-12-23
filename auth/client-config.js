@@ -41,6 +41,16 @@ function isValidClientId(id) {
 }
 
 /**
+ * Whether two client IDs name the same app registration.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function isSameClientId(a, b) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
  * Read the whole config file. Never throws.
  * @returns {object} - Parsed object, or {} when missing/unreadable/not an object
  */
@@ -135,6 +145,7 @@ module.exports = {
   CONFIG_FILE_NAME,
   getConfigPath,
   isValidClientId,
+  isSameClientId,
   loadSavedClientId,
   saveClientId,
   getEnvClientId,

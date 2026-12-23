@@ -20,18 +20,16 @@ const { graphFailureError } = require('../utils/graph-failure');
 const RULE_GONE_NEXT_STEP =
   'The rule may have been deleted or renamed: run manage-rules action=list for current names and IDs, then retry.';
 const {
+  sequenceRefusal,
   pickStoredSequence,
   describeSequence,
   readBackRules,
   renumberNote,
   describeUnlistedSequence,
 } = require('./sequence');
+const { findRule } = require('./lookup');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
-
-/** Next step for a rule that isn't there (#376). */
-const LIST_RULES_STEP =
-  'Run `manage-rules` action=list to see the rules, their exact names and IDs.';
 
 /**
  * Delete rule handler
@@ -71,18 +69,9 @@ async function handleDeleteRule(args) {
     }
     let rule = { id: ruleId };
     if (rules) {
-      rule = ruleId
-        ? rules.find((r) => r.id === ruleId)
-        : rules.find((r) => r.displayName === ruleName);
-    }
-    if (!rule) {
-      return ruleId
-        ? toolError(`Rule with ID "${ruleId}" not found.`, {
-            nextStep: LIST_RULES_STEP,
-          })
-        : toolError(`Rule with name "${ruleName}" not found.`, {
-            nextStep: LIST_RULES_STEP,
-          });
+      const found = findRule(rules, { ruleId, ruleName });
+      if (found.error) return found.error;
+      rule = found.rule;
     }
     const resolvedId = rule.id;
     const deletedLabel = rule.displayName
@@ -124,19 +113,14 @@ async function handleDeleteRule(args) {
  * @returns {object} - MCP response
  */
 async function handleEditRuleSequence(args) {
-  const { ruleName, sequence } = args;
+  const { ruleName, ruleId, sequence } = args;
 
-  if (!ruleName) {
-    return toolError(
-      'Rule name is required. Please specify the exact name of an existing rule.'
-    );
+  if (!ruleName && !ruleId) {
+    return toolError('Either ruleName or ruleId is required.');
   }
 
-  if (!sequence || isNaN(sequence) || sequence < 1) {
-    return toolError(
-      'A positive sequence number is required. Lower numbers run first (higher priority).'
-    );
-  }
+  const sequenceError = sequenceRefusal(sequence, { required: true });
+  if (sequenceError) return sequenceError;
 
   // A blocked or used-up limit refuses before any Graph read (#376).
   const limitError = peekRateLimit('manage-rules');
@@ -146,12 +130,8 @@ async function handleEditRuleSequence(args) {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
 
-    const rule = rules.find((r) => r.displayName === ruleName);
-    if (!rule) {
-      return toolError(`Rule with name "${ruleName}" not found.`, {
-        nextStep: LIST_RULES_STEP,
-      });
-    }
+    const { rule, error: lookupError } = findRule(rules, { ruleId, ruleName });
+    if (lookupError) return lookupError;
 
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');
@@ -188,8 +168,8 @@ async function handleEditRuleSequence(args) {
       ? describeSequence(stored, sequence)
       : describeUnlistedSequence(stored, sequence);
     const summary = number
-      ? `Successfully updated the sequence of rule "${ruleName}" to ${number}.${note}`
-      : `Updated the sequence of rule "${ruleName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
+      ? `Successfully updated the sequence of rule "${rule.displayName}" to ${number}.${note}`
+      : `Updated the sequence of rule "${rule.displayName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [
@@ -212,7 +192,7 @@ const rulesTools = [
   {
     name: 'manage-rules',
     description:
-      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (12, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, delete) and optional `except*` exceptions. action=`update` patches fields by `ruleId` or `ruleName`. action=`reorder` changes priority via `sequence` (lower runs first). action=`delete` removes a rule. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
+      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
     ...toolMetadata('manage-rules', 'Inbox Rules'),
     inputSchema: {
       type: 'object',
@@ -251,10 +231,12 @@ const rulesTools = [
           description:
             'Enable/disable rule (action=create default: true, action=update)',
         },
+        // No `minimum`: list and delete ignore it, so a filler 0 is harmless
+        // there. sequenceRefusal checks it for the actions that use it (#446).
         sequence: {
-          type: 'number',
+          type: 'integer',
           description:
-            'Execution order, lower = higher priority (action=create default: auto, action=reorder required)',
+            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=reorder required)',
         },
 
         // --- Conditions (comma-separated strings become OR arrays) ---
@@ -403,11 +385,13 @@ const rulesTools = [
         // === Update + Reorder + Delete params ===
         ruleName: {
           type: 'string',
-          description: 'Name of existing rule (action=update/reorder/delete)',
+          description:
+            'Exact name of existing rule (action=update/reorder/delete). Refused if several rules share it; the refusal lists their IDs.',
         },
         ruleId: {
           type: 'string',
-          description: 'ID of existing rule (action=update/delete)',
+          description:
+            'ID of existing rule (action=update/reorder/delete). Takes precedence over `ruleName`.',
         },
       },
       additionalProperties: false,

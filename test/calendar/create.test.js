@@ -242,7 +242,7 @@ describe('handleCreateEvent', () => {
     );
 
     const result = await handleCreateEvent({
-      subject: 'Test Event',
+      subject: `Test Event ${status}`,
       start: '2024-03-10T10:00:00',
       end: '2024-03-10T11:00:00',
     });

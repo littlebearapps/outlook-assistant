@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 
 const ENTRY = path.join(__dirname, '..', '..', 'outlook-auth-server.js');
+const CLIENT_ID = '11111111-2222-3333-4444-555555555555';
 const SECRET = 'super-secret-client-value';
 const ADDRESS = 'jane.doe@example.com';
 
@@ -117,7 +118,7 @@ beforeAll(async () => {
     env: {
       ...process.env,
       HOME: home,
-      OUTLOOK_CLIENT_ID: '11111111-2222-3333-4444-555555555555',
+      OUTLOOK_CLIENT_ID: CLIENT_ID,
       OUTLOOK_CLIENT_SECRET: SECRET,
     },
   });
@@ -184,9 +185,12 @@ test('a completed sign-in saves the tokens with mode 0600 (#429)', async () => {
   const state = new URL(auth.headers.location).searchParams.get('state');
   const res = await get(`/auth/callback?code=auth-code&state=${state}`);
   expect(res.statusCode).toBe(200);
-  expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).access_token).toBe(
-    'stub-access'
-  );
+  expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8'))).toMatchObject({
+    access_token: 'stub-access',
+    client_id: CLIENT_ID, // Which app the tokens belong to (#484)
+  });
+  await pause(100);
+  expect(output).not.toContain(CLIENT_ID);
   if (process.platform !== 'win32') {
     expect(fs.statSync(tokenPath).mode & 0o777).toBe(0o600);
   }

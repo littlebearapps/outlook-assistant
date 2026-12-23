@@ -22,7 +22,7 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
+Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 
@@ -96,6 +96,24 @@ Delete removes the event from your calendar. It isn't always silent: if you orga
 
 Microsoft Graph doesn't document a guaranteed recovery path for a deleted event, so don't count on getting it back.
 
+## Recurring Events
+
+`list-events` lists each occurrence of a recurring event with its own ID, plus the series ID.
+
+- **One occurrence**: pass that occurrence's ID. Only that one is changed, declined, cancelled or deleted.
+- **The whole series**: pass the series ID with `scope: "series"`:
+
+```
+tool: manage-event
+params:
+  action: "cancel"
+  eventId: "AAMkAGR...(the series ID)"
+  scope: "series"
+  comment: "This meeting is finishing up. Thanks, everyone."
+```
+
+A series ID without `scope: "series"` is refused, and nothing is changed or sent, because the call would affect every occurrence. `scope: "series"` on a single event or on one occurrence is refused too: it never turns one occurrence into the whole series. To check this, the event is read before every action. If that read fails, or your AI client cancels the call while it runs, nothing is sent and the error says nothing was changed. The result of a finished call says whether it applied to one occurrence or the whole series. A `dryRun` gives the same refusals.
+
 ## Preview Before You Update, Decline, Cancel or Delete
 
 Add `dryRun: true` to any action to see what it would do without changing or sending anything:
@@ -109,14 +127,14 @@ params:
   dryRun: true
 ```
 
-The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` It says exactly who would be emailed:
+The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. It says exactly who would be emailed:
 
 - **cancel**: "Cancels 'Team sync' on 3 Apr 2026, 9:00 am GMT+11:00 and emails a cancellation to 6 attendees (2 external)", followed by your message and the attendee list
 - **decline**: the organiser who would get your response (and whether they're external), or that nobody is told when `sendResponse: false`
 - **delete**: whether attendees get a cancellation (only for a meeting you organised that has attendees and isn't already cancelled), or that nobody is emailed
 - **update**: for a meeting you organise, the attendees who would be emailed an update (with the external count); with `attendees`, who would be added (sent an invitation) and who removed (sent a cancellation). If you change only `attendees`, Graph emails just those people, not the rest (unless a removed address is a distribution list, when it emails everyone). Rooms and resources count as recipients too. It says plainly when nobody is emailed: the event has no attendees, you aren't the organiser (only your copy changes), or you changed only your own `categories`, `reminderMinutesBeforeStart` or `showAs`. The PATCH body that would be sent follows
 
-"External" means an address whose domain differs from your own signed-in address. The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise. A cancel or decline preview says when the event is already cancelled. If the event no longer exists, or Microsoft Graph refuses to show it, the preview is an error, like the real call: take a current ID from `list-events`.
+"External" means an address whose domain differs from your own signed-in address. The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise. A cancel or decline preview says when the event is already cancelled. If the event no longer exists or can't be read, the preview is an error, like the real call: follow the next step it gives.
 
 ## Update vs Decline vs Cancel vs Delete
 
@@ -133,9 +151,11 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 |-----------|-------------|----------|
 | `action` | `update`, `decline`, `cancel`, or `delete` | Yes |
 | `eventId` | The event ID (from `list-events`) | Yes |
+| `scope` | `series` acts on every occurrence; needs the series ID | Only for a whole recurring series |
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
 | `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only) |
 | `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
 
 > **Note**: `manage-event` is marked as destructive and open-world at the tool level, because every action can email other people: a decline goes to the organiser, a cancel or delete to the attendees, and an organiser's update to the attendees. Clients that honour MCP annotations ask for confirmation before any action — including `update`. Use `dryRun: true` to preview any action first.
@@ -145,7 +165,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 - Use `list-events` first to find the event ID
 - Always include a `comment` when declining or cancelling — it's courteous and helps the organiser
 - Delete isn't silent for meetings you organised with attendees — they're sent a cancellation. Use `cancel` with a `comment` when you want to say why
-- On `update`, the `attendees` field is a full replacement — pass everyone who should be on the event (not just the additions). Passing `attendees: []` clears the list. Existing attendees keep their type (required, optional or resource) unless you pass `{email, type}` to change it.
+- On `update`, the `attendees` field is a full replacement — pass everyone who should be on the event (not just the additions). Passing `attendees: []` clears the list; `null` counts as left out and changes nobody. Existing attendees keep their type (required, optional or resource) unless you pass `{email, type}` to change it.
 
 ## Related
 

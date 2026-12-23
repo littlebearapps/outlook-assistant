@@ -204,6 +204,13 @@ describe('schema-coerce', () => {
         ).toThrow(/JSON-encoded array — pass "x{40}…,b,c,…"/);
       });
 
+      test('a number is that text; a boolean is left for the validator (#288)', () => {
+        expect(coerceValue(2026, { type: 'string' }, 'name')).toBe('2026');
+        expect(coerceValue(false, { type: 'string' }, 'comment')).toBe(false);
+        expect(coerceValue(0, { type: 'string' }, 'comment')).toBe(0);
+        expect(coerceValue('0', { type: 'string' }, 'comment')).toBe('0');
+      });
+
       test('rejects array passed to string-typed param with helpful hint', () => {
         expect(() =>
           coerceValue(['a@example.com'], { type: 'string' }, 'to')
@@ -262,6 +269,58 @@ describe('schema-coerce', () => {
           '[unclosed'
         );
       });
+    });
+  });
+
+  describe('nested values (#288)', () => {
+    const time = {
+      oneOf: [
+        { type: 'string' },
+        {
+          type: 'object',
+          properties: {
+            dateTime: { type: 'string' },
+            minutes: { type: 'number' },
+          },
+        },
+      ],
+    };
+
+    test('a JSON object sent as text becomes the object', () => {
+      const schema = { type: 'object', properties: { n: { type: 'number' } } };
+      expect(coerceValue('{"n":"5"}', schema, 'searchQuery')).toEqual({ n: 5 });
+      expect(() => coerceValue('n=5', schema, 'searchQuery')).toThrow(
+        /searchQuery: expected object, got string/
+      );
+    });
+
+    test('a union coerces inside the branch the value is for', () => {
+      expect(coerceValue('2026-01-01', time, 'start')).toBe('2026-01-01');
+      expect(coerceValue('{"minutes":"5"}', time, 'start')).toEqual({
+        minutes: 5,
+      });
+      expect(coerceValue({ minutes: '5' }, time, 'start')).toEqual({
+        minutes: 5,
+      });
+      expect(coerceValue(20260101, time, 'start')).toBe('20260101');
+      // Text that only looks like JSON stays text, and a value no branch
+      // takes is left for the validator to refuse.
+      expect(coerceValue('{soon}', time, 'start')).toBe('{soon}');
+      expect(coerceValue('["a"]', time, 'start')).toBe('["a"]');
+      expect(coerceValue(['a'], time, 'start')).toEqual(['a']);
+      expect(coerceValue(true, time, 'start')).toBe(true);
+    });
+
+    test('list items take the case their enum uses', () => {
+      const days = {
+        type: 'array',
+        items: { type: 'string', enum: ['monday', 'friday'] },
+      };
+      expect(coerceValue(['Monday', 'FRIDAY', 'mon'], days, 'd')).toEqual([
+        'monday',
+        'friday',
+        'mon',
+      ]);
     });
   });
 

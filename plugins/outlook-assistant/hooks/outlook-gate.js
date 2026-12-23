@@ -3,8 +3,9 @@
  * Outlook Assistant safety hook (#283), for Claude Code (hooks/hooks.json),
  * GitHub Copilot CLI and VS Code (com.github.copilot/hooks/hooks.json, with
  * `copilot` as the second argument) and Cursor (hooks/hooks-cursor.json via
- * .cursor-plugin/plugin.json, with `cursor`): the second argument picks how
- * tool names are read and how the answer is written.
+ * .cursor-plugin/plugin.json, with `cursor`) and Hermes Agent (run by the
+ * native outlook-assistant-guard plugin, with `hermes`): the second argument
+ * picks how tool names are read and how the answer is written.
  *
  * PreToolUse: classifies each Outlook Assistant tool call with risk-map.json
  * (generated from the server's utils/risk-classes.js) and asks the user before
@@ -31,6 +32,7 @@
  *
  * No dependencies, so the plugin runs it with plain `node`.
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const { domainToASCII } = require('url');
 const path = require('path');
@@ -43,6 +45,7 @@ const path = require('path');
 const TOOL_PREFIXES = {
   claude: 'mcp__plugin_outlook-assistant_outlook__',
   copilot: 'outlook-',
+  hermes: 'mcp__outlook__',
 };
 
 const CONFIRM_LEVELS = {
@@ -79,6 +82,8 @@ const MAX_LIST = 10;
  */
 const MAX_ID = 512;
 const MAX_ADDRESS = 320;
+/** The longest domain DNS allows. */
+const MAX_DOMAIN = 253;
 
 let riskMapCache;
 function loadRiskMap() {
@@ -94,11 +99,12 @@ function loadRiskMap() {
  * The Outlook Assistant tool a client tool name refers to, or null if the
  * call belongs to some other tool or server.
  * @param {string} toolName
- * @param {string} [client] - `claude` (default) or `copilot`
+ * @param {string} [client] - `claude` (default), `copilot` or `hermes`
  * @returns {string|null}
  */
 function outlookTool(toolName, client = 'claude') {
   if (typeof toolName !== 'string') return null;
+  if (client === 'hermes') return hermesTool(toolName);
   if (client !== 'copilot') {
     const prefix = TOOL_PREFIXES.claude;
     return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : null;
@@ -117,6 +123,24 @@ function outlookTool(toolName, client = 'claude') {
   if (!/outlook/i.test(toolName)) return null;
   const known = Object.keys(riskMap)
     .filter((tool) => new RegExp(`[-_./:]${tool}$`).test(toolName))
+    .sort((a, b) => b.length - a.length);
+  return known[0] ?? toolName;
+}
+
+/**
+ * Hermes Agent names MCP tools `mcp__<server>__<tool>`, with every character
+ * outside [A-Za-z0-9_] turned into `_` (verified with Hermes v0.21.5), so
+ * `send-email` arrives as `mcp__outlook__send_email`. The server part is
+ * whatever the user's config or the plugin's mcp.json calls it, so, as in
+ * Copilot mode, any name mentioning Outlook is ours: a known tool at the end
+ * of it is classified, and anything else is unknown, which asks.
+ * @param {string} toolName
+ * @returns {string|null}
+ */
+function hermesTool(toolName) {
+  if (!/outlook/i.test(toolName)) return null;
+  const known = Object.keys(loadRiskMap())
+    .filter((tool) => toolName.endsWith(`__${tool.replace(/-/g, '_')}`))
     .sort((a, b) => b.length - a.length);
   return known[0] ?? toolName;
 }
@@ -142,9 +166,9 @@ function classify(riskMap, tool, input) {
     : undefined;
 }
 
-/** Whether `dryRun: true` on this call returns a preview and changes nothing. */
+/** Whether a dry run of this call returns a preview and changes nothing. */
 function isGenuineDryRun(riskMap, tool, input) {
-  if (input.dryRun !== true) return false;
+  if (!truthy(input.dryRun)) return false;
   const supported = riskMap[tool]?.dryRun;
   if (supported === true) return true;
   return (
@@ -204,14 +228,25 @@ function cleanAddress(value) {
   const domains = [
     ...new Set(
       [...text.matchAll(/[@\uff20\ufe6b]([^\s,;<>()'"@\uff20\ufe6b]+)/gu)].map(
-        (m) =>
-          domainToASCII(m[1].toLowerCase()) || `${m[1].toLowerCase()} (invalid)`
+        (m) => cleanDomain(m[1])
       )
     ),
   ];
   const at = domains.length ? `; addresses at ${domains.join(', ')}` : '';
   return `${wrap(clip(text))} (not a plain address${at})`;
 }
+
+/** A plain domain, or the start and end of a long one; else quoted. */
+function cleanDomain(value) {
+  const text = value.toLowerCase();
+  const ascii = domainToASCII(text);
+  return PLAIN_DOMAIN.test(ascii)
+    ? whole(ascii, MAX_DOMAIN)
+    : `${wrap(clip(text))} (invalid)`;
+}
+
+/** Letters, digits and hyphens, with at least one dot. */
+const PLAIN_DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 /** A plain email address: no spaces, quotes, angle brackets or separators. */
 const PLAIN_ADDRESS =
@@ -238,24 +273,23 @@ function whole(value, max) {
   return `${text.slice(0, half)}...${text.slice(-half)}`;
 }
 
-/** A value the server would treat as set: not null and not blank. */
+/** A value the server treats as set where it trims: not empty, 0 or blank. */
 function present(value) {
-  return value != null && String(value).trim() !== '';
+  return Boolean(value) && String(value).trim() !== '';
 }
 
-/** The domain of a cleaned address, lower-cased. */
-function domainOf(address) {
-  const at = address.lastIndexOf('@');
-  return at < 0 ? address.toLowerCase() : address.slice(at + 1).toLowerCase();
+/** Whether a text argument is given: the server ignores null, 0 and false. */
+function given(value) {
+  return value != null && value !== 0 && value !== false;
 }
 
 /**
- * Addresses from a comma-separated string or an array, split exactly as the
+ * The items of a comma-separated string or an array, split exactly as the
  * server splits them (email/send.js, utils/safety.js), so the prompt lists
  * the recipients the server will use.
  */
-function addresses(value) {
-  if (value == null || value === '') return [];
+function listItems(value) {
+  if (!value) return [];
   let items = Array.isArray(value) ? value : null;
   if (!items) {
     // An array sent as a JSON string is parsed by the server
@@ -276,19 +310,41 @@ function addresses(value) {
       item && typeof item === 'object' ? (item.email ?? item.address) : item
     )
     .filter((item) => item != null && String(item).trim() !== '')
-    .map(cleanAddress);
+    .map((item) => String(item).trim());
 }
 
 /**
- * "a, b, c" or, for a long list, "a, b, c, d, e and 4 more (at x.com,
- * evil.example)": the domains of the addresses left out are always named,
- * so an extra recipient can't hide at the end of a long list.
+ * The attendees of an event. One given as the JSON text of an object is read
+ * as that object, as the server reads it (utils/schema-coerce.js).
+ */
+function attendees(value) {
+  return listItems(value).flatMap((item) => {
+    if (!item.startsWith('{')) return [item];
+    try {
+      return listItems([JSON.parse(item)]);
+    } catch {
+      return [item];
+    }
+  });
+}
+
+/**
+ * Addresses for the prompt: "a, b, c" or, for a long list, "a, b, c, d, e
+ * and 4 more (at x.com, evil.example)". The domains of the ones left out are
+ * always named, so an extra recipient can't hide at the end of a long list,
+ * and one that isn't a plain address is shown as it would be earlier on.
+ * @param {string[]} items - as given, from `listItems` or `attendees`
  */
 function list(items) {
-  if (items.length <= MAX_LIST) return items.join(', ');
+  const shown = items.slice(0, MAX_LIST).map(cleanAddress).join(', ');
   const hidden = items.slice(MAX_LIST);
-  const domains = [...new Set(hidden.map(domainOf))];
-  return `${items.slice(0, MAX_LIST).join(', ')} and ${hidden.length} more (at ${domains.join(', ')})`;
+  if (!hidden.length) return shown;
+  const places = hidden.map((item) =>
+    PLAIN_ADDRESS.test(oneLine(item))
+      ? cleanDomain(item.split('@')[1])
+      : cleanAddress(item)
+  );
+  return `${shown} and ${hidden.length} more (at ${[...new Set(places)].join(', ')})`;
 }
 
 /** "a, b and c", for the hook's own words. */
@@ -306,7 +362,7 @@ function recipients(input) {
     ['cc', 'cc'],
     ['bcc', 'bcc'],
   ]) {
-    const found = addresses(input[field]);
+    const found = listItems(input[field]);
     if (found.length) parts.push(`${label} ${list(found)}`);
   }
   return parts.length ? parts.join('; ') : null;
@@ -322,13 +378,29 @@ function quoted(value, fallback) {
 }
 
 /**
- * "the draft 'AAMk…'" or "the draft": a noun named by the first of `fields`
- * the call sets.
+ * "the draft «AAMk…»" or "the draft": a noun named by the first of `fields`
+ * the call sets. The server uses that one even if it is only spaces, and as
+ * it stands, so spaces the prompt can't show are mentioned: rules «A  B» and
+ * «A B» are two rules. Folders (`trims`) are the exception: there the server
+ * trims, and skips a blank.
  */
-function named(noun, input, fields) {
-  const field = fields.find((f) => present(input[f]));
-  if (!field) return `the ${noun}`;
-  return `the ${noun} ${wrap(idText(input[field]))}`;
+function named(noun, input, fields, { trims = false } = {}) {
+  const value = fields.map((f) => input[f]).find(trims ? present : Boolean);
+  if (!value) return `the ${noun}`;
+  const text = trims ? String(value).trim() : String(value);
+  const spaces =
+    text === text.replace(/\s+/g, ' ').trim() ? '' : ' (with extra spaces)';
+  return `the ${noun} ${wrap(idText(text))}${spaces}`;
+}
+
+/**
+ * What a manage-event call names: "the event «E1»", or with `scope` every
+ * occurrence of the series (the server refuses `scope` on any other ID).
+ */
+function eventTarget(input) {
+  return present(input.scope)
+    ? `every occurrence of ${named('recurring series', input, EVENT_ID)}`
+    : named('event', input, EVENT_ID);
 }
 
 // Identifier fields in the order the server prefers them, so a call that
@@ -337,9 +409,65 @@ const EVENT_ID = ['eventId', 'id']; // calendar/index.js: eventId, then id
 const RULE_ID = ['ruleId', 'ruleName']; // rules/update.js, rules/index.js
 const FOLDER_ID = ['folderId', 'folderName']; // folder/resolve.js: id first
 const CATEGORY_ID = ['id', 'categoryId']; // categories/index.js
+const MOVE_TARGET = ['targetFolderId', 'targetFolder']; // folder/resolve.js
 const RULE_NEW_NAME = ['name', 'displayName'];
 
-/** Tools whose `sharedMailbox` (alias `email`) picks the mailbox. */
+/** What a manage-event update can change (calendar/update.js). */
+const EVENT_FIELDS = [
+  'subject',
+  'start',
+  'end',
+  'attendees',
+  'body',
+  'location',
+  'isOnlineMeeting',
+  'sensitivity',
+  'showAs',
+  'importance',
+  'categories',
+  'reminderMinutesBeforeStart',
+];
+/** Those where false or 0 is a value, not a text field left out. */
+const EVENT_VALUES = new Set(['isOnlineMeeting', 'reminderMinutesBeforeStart']);
+/** Your own view of the event: no update is sent (calendar/preview.js). */
+const PERSONAL_FIELDS = new Set([
+  'categories',
+  'reminderMinutesBeforeStart',
+  'showAs',
+]);
+
+// Rule arguments that set a condition or an exception (rules/rule-builder.js).
+// The flags count only when true.
+const RULE_CONDITIONS = [
+  'fromAddresses',
+  'containsSubject',
+  'bodyContains',
+  'bodyOrSubjectContains',
+  'senderContains',
+  'recipientContains',
+  'sentToAddresses',
+  'importance',
+  'sensitivity',
+];
+const RULE_CONDITION_FLAGS = [
+  'hasAttachments',
+  'sentToMe',
+  'sentOnlyToMe',
+  'sentCcMe',
+  'isAutomaticReply',
+];
+const RULE_EXCEPTIONS = [
+  'exceptFromAddresses',
+  'exceptSubjectContains',
+  'exceptSenderContains',
+  'exceptBodyContains',
+];
+const RULE_EXCEPTION_FLAGS = ['exceptHasAttachments'];
+
+/** Most emails one export writes (email/export.js). */
+const MAX_EXPORT = 100;
+
+/** Tools whose `sharedMailbox` (alias `email`, except on send tools) picks the mailbox. */
 const SHARED_MAILBOX_TOOLS = new Set([
   'search-emails',
   'read-email',
@@ -348,7 +476,12 @@ const SHARED_MAILBOX_TOOLS = new Set([
   'apply-category',
   'export',
   'folders',
+  'send-email',
+  'draft',
 ]);
+
+/** Tools that send or draft as the mailbox: no `email` alias there. */
+const SEND_TOOLS = new Set(['send-email', 'draft']);
 
 /** Folder names and aliases the server resolves to Deleted Items. */
 const DELETED_ITEMS = new Set([
@@ -364,12 +497,16 @@ function count(n, noun) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
-function mailbox(tool, input) {
+/** " in the shared mailbox x@y" (or " as …" with `as`), or '' for your own. */
+function mailbox(tool, input, as = 'in') {
   if (!SHARED_MAILBOX_TOOLS.has(tool)) return '';
-  // The server takes `sharedMailbox || email` (utils/mailbox.js callers).
-  const shared = input.sharedMailbox || input.email;
+  // The server takes `sharedMailbox || email`, but send-email and draft
+  // take `sharedMailbox` only (`resolveSendMailbox`, #422).
+  const shared = SEND_TOOLS.has(tool)
+    ? input.sharedMailbox
+    : input.sharedMailbox || input.email;
   return typeof shared === 'string' && shared.includes('@')
-    ? ` in the shared mailbox ${cleanAddress(shared)}`
+    ? ` ${as} the shared mailbox ${cleanAddress(shared)}`
     : '';
 }
 
@@ -382,80 +519,71 @@ function mailbox(tool, input) {
  * @returns {string}
  */
 function describe(tool, action, input) {
+  // Left unsaid, these would read as sending as yourself. The server refuses
+  // them all, blank and `me` included (`resolveSendMailbox`).
+  const { sharedMailbox } = input;
+  if (
+    SEND_TOOLS.has(tool) &&
+    sharedMailbox !== undefined &&
+    !(typeof sharedMailbox === 'string' && sharedMailbox.includes('@'))
+  ) {
+    const value =
+      typeof sharedMailbox === 'string'
+        ? sharedMailbox.trim()
+        : JSON.stringify(sharedMailbox);
+    return refusal(
+      `sharedMailbox is ${quoted(value, 'blank')}, not a shared mailbox's address`
+    );
+  }
   switch (`${tool}:${action ?? ''}`) {
     case 'send-email:': {
       const to = recipients(input) ?? 'to the recipients given';
-      return `Sends an email ${to}, subject ${quoted(input.subject, '(none)')}. It can't be unsent.`;
+      const copy = falsy(input.saveToSentItems)
+        ? ', and it asks for no copy in Sent Items'
+        : '';
+      return `Sends an email${mailbox(tool, input, 'as')} ${to}, subject ${quoted(input.subject, '(none)')}. It can't be unsent${copy}.`;
     }
     case 'draft:send':
-      return `Sends ${named('draft', input, ['id'])} to everyone on it. It can't be unsent.`;
+      return `Sends ${named('draft', input, ['id'])}${mailbox(tool, input, 'as')} to everyone on it. It can't be unsent.`;
     case 'draft:delete':
-      return `Deletes ${named('draft', input, ['id'])}.`;
+      return `Deletes ${named('draft', input, ['id'])}${mailbox(tool, input)}.`;
     case 'create-event:': {
-      const invited = addresses(input.attendees);
-      const when = input.start ? ` at ${clean(input.start)}` : '';
+      const invited = attendees(input.attendees);
+      const when = input.start ? ` at ${eventTime(input.start)}` : '';
       return invited.length
         ? `Creates the event ${quoted(input.subject, '(no subject)')}${when} and sends invitations to ${list(invited)} (${invited.length}).`
         : `Creates the event ${quoted(input.subject, '(no subject)')}${when} on your calendar.`;
     }
-    case 'manage-event:update': {
-      const changed = Object.keys(input)
-        .filter((k) => !['action', 'eventId', 'id', 'dryRun'].includes(k))
-        .map(clean);
-      const invited = addresses(input.attendees);
-      const to = invited.length
-        ? ` and sets its attendees to ${list(invited)}, who are sent the update`
-        : '. If you organise it, attendees are sent the update';
-      return `Updates ${named('event', input, EVENT_ID)} (${changed.join(', ') || 'no fields'})${to}.`;
-    }
+    case 'manage-event:update':
+      return describeEventUpdate(input);
     case 'manage-event:decline':
       return falsy(input.sendResponse)
-        ? `Declines ${named('event', input, EVENT_ID)} without notifying the organiser.`
-        : `Declines ${named('event', input, EVENT_ID)} and emails the organiser.`;
+        ? `Declines ${eventTarget(input)} without notifying the organiser.`
+        : `Declines ${eventTarget(input)} and emails the organiser.`;
     case 'manage-event:cancel':
-      return `Cancels ${named('event', input, EVENT_ID)} and emails a cancellation to every attendee.`;
+      return `Cancels ${eventTarget(input)} and emails a cancellation to every attendee.`;
     case 'manage-event:delete':
-      return `Deletes ${named('event', input, EVENT_ID)} from your calendar. If you organise it and it has attendees, they're emailed a cancellation.`;
+      return `Deletes ${eventTarget(input)} from your calendar. If you organise it and it has attendees, they're emailed a cancellation.`;
     case 'manage-rules:create':
     case 'manage-rules:update': {
       return describeRule(action, input);
     }
     case 'manage-rules:reorder':
-      return `Moves ${named('inbox rule', input, ['ruleName'])} to position ${clean(input.sequence ?? '?')}, which changes which rules act on new mail.`;
+      return `Moves ${named('inbox rule', input, RULE_ID)} to position ${position(input.sequence)}, which changes which rules act on new mail.`;
     case 'manage-rules:delete':
       return `Deletes ${named('inbox rule', input, RULE_ID)}. It can't be restored.`;
     case 'mailbox-settings:set-auto-replies':
       return describeAutoReplies(input);
     case 'folders:delete':
-      return `Deletes ${named('folder', input, FOLDER_ID)}${mailbox(tool, input)} with every email and subfolder in it. Deleted folders may not be recoverable.`;
+      return `Deletes ${named('folder', input, FOLDER_ID, { trims: true })}${mailbox(tool, input)} with every email and subfolder in it. Deleted folders may not be recoverable.`;
     case 'folders:move':
-      return `Moves ${count(addresses(input.emailIds).length, 'email')} to ${named('folder', input, ['targetFolderId', 'targetFolder']).replace(/^the folder$/, 'another folder')}${mailbox(tool, input)}.`;
+      return `Moves ${count(listItems(input.emailIds).length, 'email')} to ${named('folder', input, MOVE_TARGET, { trims: true }).replace(/^the folder$/, 'another folder')}${mailbox(tool, input)}.`;
     case 'manage-contact:delete':
       return `Deletes ${named('contact', input, ['id'])}.`;
     case 'manage-category:delete':
       return `Deletes ${named('category', input, CATEGORY_ID)} from your category list.`;
-    case 'export:': {
-      const target = input.target ?? 'message';
-      let what;
-      if (target === 'messages') {
-        what = count(addresses(input.emailIds).length, 'email');
-      } else if (target === 'conversation') {
-        what = 'a conversation';
-      } else {
-        what = named('email', input, ['id']);
-      }
-      // target=message writes to savePath (else outputDir); the others write
-      // to outputDir only (email/export.js).
-      let where = input.outputDir;
-      if (target === 'message' && present(input.savePath)) {
-        where = input.savePath;
-      }
-      const place = where ? ` to ${quoted(where)}` : ' to your temp folder';
-      const replace = truthy(input.overwrite)
-        ? ', replacing any file already there'
-        : '';
-      return `Writes ${what}${mailbox(tool, input)}${place} on this computer${replace}.`;
-    }
+    case 'export:':
+      return describeExport(input);
     case 'manage-focused-inbox:delete':
       return `Removes the Focused Inbox override for ${quoted(input.emailAddress, 'a sender')}.`;
     default: {
@@ -463,6 +591,79 @@ function describe(tool, action, input) {
       return `Runs ${call}${mailbox(tool, input)}, which changes your mailbox.`;
     }
   }
+}
+
+/** A start time: bare if it is only digits and signs, otherwise quoted. */
+function eventTime(start) {
+  const text = oneLine(start.dateTime ?? start);
+  return /^[\dT:.Z+-]+$/i.test(text) ? clean(text) : quoted(text);
+}
+
+/** A rule position as the server reads it; anything it refuses is quoted. */
+function position(value) {
+  const number = Number(value);
+  return number >= 1 ? String(Math.floor(number)) : quoted(value, '?');
+}
+
+/** What a manage-event update changes, and who is emailed if you organise it. */
+function describeEventUpdate(input) {
+  const fields = EVENT_FIELDS.filter((field) =>
+    EVENT_VALUES.has(field) ? input[field] != null : given(input[field])
+  );
+  const what = `Updates ${eventTarget(input)} (${fields.join(', ') || 'no fields'})`;
+  if (fields.includes('attendees')) {
+    const invited = attendees(input.attendees);
+    if (!invited.length) {
+      return `${what} and removes every attendee. If you organise it, they are sent a cancellation.`;
+    }
+    const others = fields.length > 1 ? ', and the rest the update' : '';
+    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.`;
+  }
+  if (fields.length && fields.every((field) => PERSONAL_FIELDS.has(field))) {
+    return `${what}. Only your own settings change, so attendees aren't sent an update.`;
+  }
+  return `${what}. If you organise it, attendees are sent the update.`;
+}
+
+/** What an export writes, and where (email/export.js). */
+function describeExport(input) {
+  const target = input.target || 'message';
+  const from = mailbox('export', input);
+  const { outputDir } = input;
+  if (target === 'mime') {
+    return `Reads the raw source of ${named('email', input, ['id'])}${from}. It writes no file.`;
+  }
+
+  let what = named('email', input, ['id']);
+  let savePath = null;
+  if (target === 'messages') {
+    if (!outputDir) return refusal('several emails need an outputDir');
+    const ids = new Set(listItems(input.emailIds)).size;
+    what = count(ids, 'email');
+    if (ids > MAX_EXPORT) what = `the first ${MAX_EXPORT} of ${what}`;
+  } else if (target === 'conversation') {
+    what = named('conversation', input, ['conversationId']);
+  } else if (!outputDir) {
+    // Only a single message goes to savePath, and outputDir comes first.
+    ({ savePath } = input);
+  }
+
+  const where = outputDir || savePath;
+  const place = where ? quoted(where) : 'your temp folder';
+  // A path ending in a slash is a folder, where nothing is ever replaced.
+  const replace =
+    savePath && !/[\\/]$/.test(savePath) && truthy(input.overwrite)
+      ? ', replacing any file already there'
+      : '';
+  return `Writes ${what}${from} to ${place} on this computer${replace}.`;
+}
+
+/**
+ * The reason for a call the server is certain to refuse. Never use it for a
+ * call that might go through.
+ */
+function refusal(why) {
+  return `The server will refuse this and change nothing: ${why}.`;
 }
 
 /** Whether a folder name, alias, path or ID means Deleted Items (or a folder in it). */
@@ -486,22 +687,11 @@ function movesToDeletedItems(tool, action, input) {
   );
 }
 
-/** What an inbox rule create or update does, including where mail goes. */
-function describeRule(action, input) {
-  let subject;
-  if (action === 'create') {
-    subject = `Creates ${named('inbox rule', input, RULE_NEW_NAME)}`;
-  } else {
-    subject = `Changes ${named('inbox rule', input, RULE_ID)}`;
-    const rename = RULE_NEW_NAME.find(
-      (f) => input[f] != null && input[f] !== ''
-    );
-    if (rename) subject += ` (renaming it to ${quoted(input[rename])})`;
-  }
-
+/** What a rule does to matching mail, in the hook's words. */
+function ruleEffects(input) {
   const effects = [];
-  const forwards = addresses(input.forwardTo);
-  const redirects = addresses(input.redirectTo);
+  const forwards = listItems(input.forwardTo);
+  const redirects = listItems(input.redirectTo);
   if (forwards.length) {
     effects.push(`forwards matching mail to ${list(forwards)}`);
   }
@@ -513,18 +703,70 @@ function describeRule(action, input) {
     ['copyToFolder', 'copies'],
   ]) {
     const folder = input[field];
-    if (folder == null || folder === '') continue;
+    if (!folder) continue;
     const note = isDeletedItems(folder) ? ' (Deleted Items)' : '';
     effects.push(`${verb} matching mail to ${quoted(folder)}${note}`);
+  }
+  const { markImportance: importance } = input;
+  if (importance) {
+    const known = ['low', 'normal', 'high'].includes(importance);
+    effects.push(
+      `marks matching mail as ${known ? importance : quoted(importance)} importance`
+    );
+  }
+  const categories = listItems(input.assignCategories);
+  if (categories.length) {
+    const noun = categories.length === 1 ? 'category' : 'categories';
+    effects.push(
+      `adds the ${noun} ${quoted(categories.join(', '))} to matching mail`
+    );
   }
   if (truthy(input.markAsRead)) effects.push('marks matching mail as read');
   if (truthy(input.deleteMessage)) effects.push('deletes matching mail');
   if (truthy(input.stopProcessingRules)) {
     effects.push('stops later rules running');
   }
+  return effects;
+}
 
-  const what = effects.length ? `: it ${sentenceList(effects)}` : '';
-  return `${subject}, which keeps acting on new mail until removed${what}.`;
+/**
+ * What an inbox rule create or update does, including where mail goes,
+ * whether the rule is on, and what an update replaces: the server swaps the
+ * rule's conditions, exceptions or actions whole, never adds to them.
+ */
+function describeRule(action, input) {
+  const effects = ruleEffects(input);
+  const does = effects.length ? `: it ${sentenceList(effects)}` : '';
+  const off = falsy(input.isEnabled);
+  const order = input.sequence
+    ? ` It is placed at position ${position(input.sequence)}.`
+    : '';
+
+  if (action === 'create') {
+    const rule = `Creates ${named('inbox rule', input, RULE_NEW_NAME)}`;
+    return off
+      ? `${rule}, turned off. Once on, it keeps acting on new mail until removed${does}.${order}`
+      : `${rule}, which keeps acting on new mail until removed${does}.${order}`;
+  }
+
+  let rule = `Changes ${named('inbox rule', input, RULE_ID)}`;
+  const rename = RULE_NEW_NAME.map((f) => input[f]).find(Boolean);
+  if (rename) rule += ` (renaming it to ${quoted(rename)})`;
+  if (truthy(input.isEnabled)) rule += ' and turns it on';
+
+  const anySet = (fields, flags) =>
+    fields.some((f) => input[f]) || flags.some((f) => truthy(input[f]));
+  const replaced = [
+    anySet(RULE_CONDITIONS, RULE_CONDITION_FLAGS) && 'conditions',
+    anySet(RULE_EXCEPTIONS, RULE_EXCEPTION_FLAGS) && 'exceptions',
+    effects.length > 0 && 'actions',
+  ].filter(Boolean);
+  const replaces = replaced.length
+    ? ` This replaces all of the rule's current ${sentenceList(replaced)}.`
+    : '';
+  return off
+    ? `${rule} and turns it off, so it stops acting on new mail. While on, it keeps acting until removed${does}.${replaces}${order}`
+    : `${rule}, which keeps acting on new mail until removed${does}.${replaces}${order}`;
 }
 
 const ISO_TIME =
@@ -550,7 +792,7 @@ function scheduleTime(value) {
 }
 
 /**
- * How the server takes a window with both times: `refusal` says why it
+ * How the server takes a window with both times: `problem` says why it
  * refuses it, and `unsure` that only the server can tell. Two times without a
  * zone can swap order when the clocks change, and one without can't be placed
  * against one with; neither moves a time by a day.
@@ -559,7 +801,7 @@ function checkWindow(start, end) {
   const times = [start, end].map(scheduleTime);
   if (times.includes(null)) {
     const unread = times[0] ? end : start;
-    return { refusal: `it can't read ${quoted(unread)} as a date and time` };
+    return { problem: `it can't read ${quoted(unread)} as a date and time` };
   }
   const [from, to] = times;
   const length = to.ms - from.ms;
@@ -571,9 +813,12 @@ function checkWindow(start, end) {
   return length > 0
     ? {}
     : {
-        refusal: `the end (${quoted(end)}) is not after the start (${quoted(start)})`,
+        problem: `the end (${quoted(end)}) is not after the start (${quoted(start)})`,
       };
 }
+
+/** Values of `externalAudience`; anything else is quoted. */
+const AUDIENCES = new Set(['none', 'contactsOnly', 'all']);
 
 /**
  * Which reply messages a set-auto-replies call saves. The server keeps any
@@ -582,7 +827,7 @@ function checkWindow(start, end) {
  */
 function savedMessages(input) {
   return ['internal', 'external']
-    .filter((who) => input[`${who}ReplyMessage`] !== undefined)
+    .filter((who) => given(input[`${who}ReplyMessage`]))
     .map(
       (who) =>
         `${input[`${who}ReplyMessage`] ? 'saves a new' : 'clears the'} ${who} reply message`
@@ -599,38 +844,39 @@ function savedMessages(input) {
  */
 function describeAutoReplies(input) {
   const { startDateTime: start, endDateTime: end } = input;
-  const refused = (why) =>
-    `The server will refuse this and change nothing: ${why}.`;
   const saved = savedMessages(input);
   const alsoSaves = saved.length ? ` It also ${sentenceList(saved)}.` : '';
-  const external = `(external senders: ${clean(input.externalAudience ?? 'the current external setting')})`;
+  const audience = AUDIENCES.has(input.externalAudience)
+    ? input.externalAudience
+    : quoted(input.externalAudience || '', 'the current external setting');
+  const external = `(external senders: ${audience})`;
 
   if (falsy(input.enabled)) {
     if (present(start) || present(end)) {
-      return refused(
+      return refusal(
         "turning replies off can't be combined with a start or end time"
       );
     }
     if (input.externalAudience) {
-      saved.push(`sets external senders to ${clean(input.externalAudience)}`);
+      saved.push(`sets external senders to ${audience}`);
     }
     return saved.length
       ? `Turns off automatic replies. It also ${sentenceList(saved)}, for when they are next on.`
       : 'Turns off automatic replies.';
   }
   if (present(start) && present(end)) {
-    const { refusal, unsure } = checkWindow(start, end);
-    if (refusal) return refused(refusal);
+    const { problem, unsure } = checkWindow(start, end);
+    if (problem) return refusal(problem);
     const note = unsure
       ? ' The server refuses the call if the end turns out not to be after the start in its time zone.'
       : '';
     return `Turns on automatic replies from ${quoted(start)} to ${quoted(end)}, sent to everyone who writes to you in that time ${external}.${note}${alsoSaves}`;
   }
   if (present(start)) {
-    return refused(`a start time (${quoted(start)}) needs an end time too`);
+    return refusal(`a start time (${quoted(start)}) needs an end time too`);
   }
   if (present(end)) {
-    return refused(`an end time (${quoted(end)}) needs a start time too`);
+    return refusal(`an end time (${quoted(end)}) needs a start time too`);
   }
   if (input.enabled == null) {
     const saves = saved.length ? ` It ${sentenceList(saved)}.` : '';
@@ -672,12 +918,34 @@ function ask(reason, client = 'claude') {
 }
 
 /**
+ * A copy without null fields, or objects holding only nulls: a copy of
+ * utils/without-nulls.js, which the hook can't require.
+ */
+function withoutNulls(value) {
+  if (Array.isArray(value)) return value.map(withoutNulls);
+  if (value === null || typeof value !== 'object') return value;
+  const kept = [];
+  for (const [name, field] of Object.entries(value)) {
+    if (field === null) continue;
+    const rest = withoutNulls(field);
+    const emptied =
+      !Array.isArray(field) &&
+      typeof field === 'object' &&
+      Object.keys(field).length > 0 &&
+      Object.keys(rest).length === 0;
+    if (!emptied) kept.push([name, rest]);
+  }
+  return Object.fromEntries(kept);
+}
+
+/**
  * The call's arguments as an object, or null if they can't be read, which
  * asks (#454): treating them as empty would check the tool's default action,
  * often a read, instead of the action the call runs. A JSON string is parsed
  * once (Cursor sends one). A missing, null or empty tool_input means no
  * arguments, as it does to the server (utils/schema-coerce.js), and is how a
- * client may report a plain read such as `folders` list.
+ * client may report a plain read such as `folders` list. A null argument is
+ * dropped, as the server drops it (utils/without-nulls.js).
  * @param {*} toolInput
  * @returns {object|null}
  */
@@ -691,7 +959,26 @@ function readInput(toolInput) {
     }
   }
   if (input == null) return {};
-  return typeof input === 'object' && !Array.isArray(input) ? input : null;
+  if (typeof input !== 'object' || Array.isArray(input)) return null;
+  return withoutNulls(input);
+}
+
+/**
+ * The arguments without 0 and false given for free text, which the server
+ * takes as left out (utils/schema-coerce.js): `folderId: 0` must not hide the
+ * `folderName` it deletes. `text` in the map never lists an argument that
+ * decides whether to ask (`action`, `dryRun`), nor `sharedMailbox` on a send
+ * tool, which the server refuses.
+ * @param {object} input
+ * @param {{text?: string[]}} [entry] - the tool's entry in the risk map
+ */
+function withoutFiller(input, entry) {
+  const text = new Set(entry?.text);
+  return Object.fromEntries(
+    Object.entries(input).filter(
+      ([name, value]) => !(text.has(name) && (value === 0 || value === false))
+    )
+  );
 }
 
 /**
@@ -706,8 +993,8 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (!tool) return null;
   const level = confirmLevel(env);
   if (level === 'off') return null;
-  const input = readInput(payload.tool_input);
-  if (!input) {
+  const args = readInput(payload.tool_input);
+  if (!args) {
     return ask(
       `the arguments of this ${clean(tool)} call can't be read, so it can't be checked. Review it before allowing.`,
       client
@@ -715,12 +1002,13 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   }
 
   const riskMap = loadRiskMap();
-  const riskClass = classify(riskMap, tool, input);
   const entry = riskMap[tool];
+  const input = withoutFiller(args, entry);
+  const riskClass = classify(riskMap, tool, input);
   const action = entry ? effectiveAction(entry, input) : input.action;
   if (riskClass === undefined) {
     const call = action
-      ? `${clean(tool)} action=${clean(action)}`
+      ? `${clean(tool)} action=${quoted(action)}`
       : clean(tool);
     return ask(
       `${call} isn't in this plugin's risk map, so it can't be checked. Allow it only if you know what it does.`,
@@ -731,11 +1019,15 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (isGenuineDryRun(riskMap, tool, input)) return null;
 
   const asks = CONFIRM_LEVELS[level];
-  if (asks.has(riskClass)) return ask(describe(tool, action, input), client);
-  if (movesToDeletedItems(tool, action, input)) {
-    return ask(describe(tool, action, input), client);
+  if (!asks.has(riskClass) && !movesToDeletedItems(tool, action, input)) {
+    return null;
   }
-  return null;
+  // The server refuses a dry run it has no preview for (request-handler.js).
+  if (truthy(input.dryRun)) {
+    const call = action ? `${tool} action=${action}` : tool;
+    return ask(refusal(`${call} has no dryRun preview`), client);
+  }
+  return ask(describe(tool, action, input), client);
 }
 
 /**
@@ -814,18 +1106,100 @@ function handleCursor(payload, event, env) {
 }
 
 /**
+ * JSON with object keys sorted at every level, so the same call always
+ * gives the same text whatever order its arguments arrived in.
+ * @param {*} value
+ * @returns {string}
+ */
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Hermes's `approve`, built from the Claude-style output: Hermes sends the
+ * call to its human approval gate (a prompt in the terminal, an /approve card
+ * in the messaging gateway) and blocks it when nobody can answer (cron, -q).
+ * `rule_key` is what "always" remembers. Without one Hermes keys on the tool
+ * name, so a single "always" would approve every later call of that tool.
+ * The reason can't be the key either: it clips long recipient lists and
+ * leaves out the body. So the key is a hash of the whole call (tool name and
+ * every argument), and "always" re-approves only an identical call.
+ * @param {object} output - from ask()
+ * @param {string} tool - for a readable key
+ * @param {string} call - what the key stands for; a random value makes it
+ *   unique, so "always" never matches again
+ */
+function hermesApprove(output, tool, call) {
+  const message = output.hookSpecificOutput.permissionDecisionReason;
+  const digest = crypto
+    .createHash('sha256')
+    .update(call)
+    .digest('hex')
+    .slice(0, 16);
+  const name = String(tool)
+    .replace(/[^A-Za-z0-9_-]/g, '_')
+    .slice(0, 64);
+  return { action: 'approve', message, rule_key: `outlook:${name}:${digest}` };
+}
+
+/**
+ * Handle one Hermes call. The guard plugin passes `{tool_name, tool_input}`
+ * and takes `{}` as no opinion. Silence is a failure there, so a node that
+ * exits without running this can't pass for one. After a call it appends
+ * `note` to the result the model sees (Hermes discards post_tool_call answers).
+ * @param {object} payload
+ * @param {string} event - `PreToolUse` or `PostToolUse`
+ * @param {object} env
+ * @returns {object}
+ */
+function handleHermes(payload, event, env) {
+  if (event === 'PostToolUse') {
+    return postToolUse(payload, 'hermes') ? { note: UNTRUSTED_NOTE } : {};
+  }
+  const output = preToolUse(payload, env, 'hermes');
+  if (!output) return {};
+  return hermesApprove(
+    output,
+    outlookTool(payload.tool_name, 'hermes'),
+    canonicalJson([payload.tool_name, payload.tool_input ?? {}])
+  );
+}
+
+/**
  * Handle one hook call. Never throws: on any error a PreToolUse call gets
  * `ask` and a PostToolUse call gets the untrusted-content note.
  * @param {string} raw - stdin
  * @param {string} [eventArg] - event name from the command line
  * @param {object} [env]
- * @param {string} [client] - `claude` (default), `copilot` or `cursor`,
- *   from the command line
+ * @param {string} [client] - `claude` (default), `copilot`, `cursor` or
+ *   `hermes`, from the command line
  * @returns {object|null}
  */
 function handle(raw, eventArg, env = process.env, client = 'claude') {
   let payload;
   let event = eventArg;
+  if (client === 'hermes') {
+    try {
+      payload = JSON.parse(raw);
+      return handleHermes(payload, payload.hook_event_name ?? eventArg, env);
+    } catch (err) {
+      if (eventArg === 'PostToolUse') return { note: UNTRUSTED_NOTE };
+      return hermesApprove(
+        ask(
+          `the safety hook couldn't check this call (${clean(err.message)}). Review it before allowing.`
+        ),
+        'unchecked',
+        crypto.randomUUID()
+      );
+    }
+  }
   if (client === 'cursor') {
     try {
       payload = JSON.parse(raw);

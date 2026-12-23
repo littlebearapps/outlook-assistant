@@ -108,7 +108,9 @@ describe('param-name aliases', () => {
     // (the actual cancel will fail due to mocked auth, but we just check
     // the alias passes the dispatcher gate).
     const { callGraphAPI } = require('../../utils/graph-api');
-    callGraphAPI.mockResolvedValueOnce({});
+    callGraphAPI
+      .mockResolvedValueOnce({ type: 'singleInstance' })
+      .mockResolvedValueOnce({});
     const withId = await tool.handler({ action: 'cancel', id: 'event-123' });
     expect(withId.content[0].text).not.toMatch(/missing/);
   });

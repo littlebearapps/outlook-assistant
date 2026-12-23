@@ -1,0 +1,272 @@
+{
+  "$comment": "Generated from utils/risk-classes.js and the tool schemas by scripts/sync-risk-map.js. Do not edit by hand.",
+  "tools": {
+    "auth": {
+      "actions": {
+        "status": "read",
+        "authenticate": "reversible",
+        "device-code-complete": "reversible",
+        "about": "read"
+      },
+      "defaultAction": "status",
+      "text": ["clientId"]
+    },
+    "list-events": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": ["startAfter", "startBefore", "subject"]
+    },
+    "create-event": {
+      "default": "outward",
+      "dryRun": true,
+      "text": ["subject", "start", "end", "body"]
+    },
+    "manage-event": {
+      "actions": {
+        "update": "outward",
+        "decline": "outward",
+        "cancel": "outward",
+        "delete": "outward"
+      },
+      "dryRun": ["update", "decline", "cancel", "delete"],
+      "text": [
+        "eventId",
+        "id",
+        "comment",
+        "subject",
+        "start",
+        "end",
+        "body",
+        "location"
+      ]
+    },
+    "search-emails": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": [
+        "internetMessageId",
+        "conversationId",
+        "query",
+        "searchExpression",
+        "kqlQuery",
+        "folder",
+        "sharedMailbox",
+        "email",
+        "from",
+        "to",
+        "subject",
+        "receivedAfter",
+        "receivedBefore",
+        "deltaToken"
+      ]
+    },
+    "read-email": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": ["id", "sharedMailbox", "email"]
+    },
+    "send-email": {
+      "default": "outward",
+      "dryRun": true,
+      "text": ["to", "cc", "bcc", "subject", "body"]
+    },
+    "draft": {
+      "actions": {
+        "create": "reversible",
+        "update": "reversible",
+        "send": "outward",
+        "delete": "destructive",
+        "reply": "reversible",
+        "reply-all": "reversible",
+        "forward": "reversible"
+      },
+      "untrustedContent": true,
+      "dryRun": ["create"],
+      "text": ["id", "to", "cc", "bcc", "subject", "body", "comment"]
+    },
+    "update-email": {
+      "actions": {
+        "mark-read": "reversible",
+        "mark-unread": "reversible",
+        "flag": "reversible",
+        "unflag": "reversible",
+        "complete": "reversible"
+      },
+      "text": ["id", "dueDateTime", "startDateTime", "sharedMailbox", "email"]
+    },
+    "attachments": {
+      "actions": { "list": "read", "view": "read", "download": "reversible" },
+      "defaultAction": "list",
+      "untrustedContent": true,
+      "text": [
+        "messageId",
+        "attachmentId",
+        "sharedMailbox",
+        "email",
+        "outputDir",
+        "savePath"
+      ]
+    },
+    "export": {
+      "default": "destructive",
+      "untrustedContent": true,
+      "text": [
+        "id",
+        "savePath",
+        "query",
+        "outputDir",
+        "conversationId",
+        "sharedMailbox",
+        "email"
+      ]
+    },
+    "get-mail-tips": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": ["recipients", "tipTypes"]
+    },
+    "folders": {
+      "actions": {
+        "list": "read",
+        "create": "reversible",
+        "move": "reversible",
+        "stats": "read",
+        "delete": "destructive"
+      },
+      "defaultAction": "list",
+      "dryRun": ["delete"],
+      "text": [
+        "sharedMailbox",
+        "email",
+        "name",
+        "parentFolder",
+        "parentFolderId",
+        "emailIds",
+        "targetFolder",
+        "targetFolderId",
+        "sourceFolder",
+        "folder",
+        "folderId",
+        "folderName"
+      ]
+    },
+    "manage-rules": {
+      "actions": {
+        "list": "read",
+        "create": "persistent",
+        "update": "persistent",
+        "reorder": "persistent",
+        "delete": "destructive"
+      },
+      "defaultAction": "list",
+      "dryRun": ["create", "update"],
+      "text": [
+        "name",
+        "displayName",
+        "fromAddresses",
+        "containsSubject",
+        "bodyContains",
+        "bodyOrSubjectContains",
+        "senderContains",
+        "recipientContains",
+        "sentToAddresses",
+        "moveToFolder",
+        "copyToFolder",
+        "forwardTo",
+        "redirectTo",
+        "assignCategories",
+        "exceptFromAddresses",
+        "exceptSubjectContains",
+        "exceptSenderContains",
+        "exceptBodyContains",
+        "ruleName",
+        "ruleId"
+      ]
+    },
+    "manage-contact": {
+      "actions": {
+        "list": "read",
+        "list-folders": "read",
+        "search": "read",
+        "get": "read",
+        "create": "reversible",
+        "update": "reversible",
+        "delete": "destructive"
+      },
+      "defaultAction": "list",
+      "dryRun": ["delete"],
+      "text": [
+        "folder",
+        "folderName",
+        "query",
+        "id",
+        "displayName",
+        "firstName",
+        "lastName",
+        "email",
+        "mobilePhone",
+        "companyName",
+        "jobTitle",
+        "notes"
+      ]
+    },
+    "search-people": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": ["query"]
+    },
+    "manage-category": {
+      "actions": {
+        "list": "read",
+        "create": "reversible",
+        "update": "reversible",
+        "set": "reversible",
+        "delete": "destructive"
+      },
+      "defaultAction": "list",
+      "text": ["displayName", "id", "categoryId"]
+    },
+    "apply-category": {
+      "actions": {
+        "set": "reversible",
+        "add": "reversible",
+        "remove": "reversible"
+      },
+      "defaultAction": "set",
+      "text": ["messageId", "sharedMailbox", "email"]
+    },
+    "manage-focused-inbox": {
+      "actions": {
+        "list": "read",
+        "set": "reversible",
+        "delete": "destructive"
+      },
+      "defaultAction": "list",
+      "text": ["emailAddress", "name"]
+    },
+    "mailbox-settings": {
+      "actions": {
+        "get": "read",
+        "set-auto-replies": "persistent",
+        "set-working-hours": "reversible"
+      },
+      "defaultAction": "get",
+      "dryRun": ["set-auto-replies"],
+      "text": [
+        "startDateTime",
+        "endDateTime",
+        "internalReplyMessage",
+        "externalReplyMessage",
+        "startTime",
+        "endTime",
+        "timeZone"
+      ]
+    },
+    "access-shared-mailbox": {
+      "default": "read",
+      "untrustedContent": true,
+      "text": ["sharedMailbox", "email", "folder", "folderId"]
+    },
+    "find-meeting-rooms": { "default": "read", "text": ["query", "building"] }
+  }
+}

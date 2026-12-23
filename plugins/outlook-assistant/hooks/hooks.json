@@ -1,5 +1,5 @@
 {
-  "description": "Outlook Assistant safety hook: asks before anything that reaches other people, deletes or keeps acting, and marks retrieved content as untrusted.",
+  "description": "Outlook Assistant safety hook: asks before anything that reaches other people, deletes, keeps acting or exports email to a file, and marks retrieved content as untrusted.",
   "hooks": {
     "PreToolUse": [
       {

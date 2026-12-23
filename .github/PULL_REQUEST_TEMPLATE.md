@@ -22,7 +22,7 @@ Brief description of changes.
 - [ ] Rules
 - [ ] Advanced
 - [ ] Utils / Config
-- [ ] Plugin (skill, safety hook or manifests)
+- [ ] Plugin (skill, safety hook, Hermes guard or manifests)
 - [ ] Documentation
 
 ## Checklist

@@ -11,7 +11,8 @@
  * It also enforces `additionalProperties: false`, top-level enum
  * constraints, and `required`. Anything that fails coercion or
  * validation gets surfaced as an MCP error response before the
- * handler is invoked.
+ * handler is invoked. What is left (nested values, ranges, formats) is
+ * checked afterwards by `utils/validate-args.js` (#288).
  *
  * Tracks GH #160 (param-shape mismatches) and #162 (unknown-action
  * fallthrough — enums caught here instead of in switch defaults).
@@ -51,13 +52,80 @@ function commaStringHint(values) {
   return `"${shown.join(',')}${more}" instead of ${given}`;
 }
 
+/** The object in a JSON object sent as text, or undefined. */
+function parseJsonObject(value) {
+  if (typeof value !== 'string' || !value.trim().startsWith('{')) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(value);
+  } catch (_e) {
+    return undefined;
+  }
+}
+
+/**
+ * Coerce a value that may take one of several types (`oneOf`), as the branch
+ * its own type names. Text stays text unless it is a JSON object and a
+ * branch takes one; a value no branch takes is left to the validator.
+ */
+function coerceUnion(value, branches, path) {
+  const branchFor = (v) => branches.find((s) => s.type === describeType(v));
+  const object = branches.some((s) => s.type === 'object')
+    ? parseJsonObject(value)
+    : undefined;
+  if (object) return coerceValue(object, branchFor(object), path);
+  if (typeof value === 'string') return value;
+  const branch =
+    branchFor(value) ||
+    (typeof value === 'number' && branches.find((s) => s.type === 'string'));
+  return branch ? coerceValue(value, branch, path) : value;
+}
+
+/**
+ * Whether a field takes free text, blank included: no fixed choices, no
+ * `minLength`. scripts/sync-risk-map.js lists these for the plugin's hook.
+ */
+function takesFreeText(schema) {
+  return (schema.oneOf || [schema]).some(
+    (s) => s.type === 'string' && !s.enum && !s.minLength
+  );
+}
+
+/**
+ * Coerce one named field. `false` or 0 for free text is a client's filler for
+ * "nothing" (`comment: 0`), never those words, so it becomes null, which the
+ * dispatcher drops (#494). A field with fixed choices still refuses it, and
+ * so does one that can't be blank (`minLength`).
+ */
+function coerceField(value, schema, path) {
+  return (value === false || value === 0) && takesFreeText(schema)
+    ? null
+    : coerceValue(value, schema, path);
+}
+
+/** A list item in the case its enum uses: `Monday` for `monday`. */
+function matchEnumCase(value, schema) {
+  if (typeof value !== 'string' || !Array.isArray(schema.enum)) return value;
+  const lower = value.toLowerCase();
+  return (
+    schema.enum.find(
+      (v) => typeof v === 'string' && v.toLowerCase() === lower
+    ) ?? value
+  );
+}
+
 /**
  * Coerce a single value against a JSON schema fragment. Mutates nothing.
  * Throws CoercionError on type mismatch that can't be resolved.
  */
 function coerceValue(value, schema, path) {
   if (value === undefined || value === null) return value;
-  if (!schema || !schema.type) return value;
+  if (!schema) return value;
+  if (Array.isArray(schema.oneOf)) {
+    return coerceUnion(value, schema.oneOf, path);
+  }
+  if (!schema.type) return value;
 
   const type = schema.type;
 
@@ -79,7 +147,10 @@ function coerceValue(value, schema, path) {
     }
     if (schema.items) {
       return arr.map((item, i) =>
-        coerceValue(item, schema.items, `${path}[${i}]`)
+        matchEnumCase(
+          coerceValue(item, schema.items, `${path}[${i}]`),
+          schema.items
+        )
       );
     }
     return arr;
@@ -117,6 +188,7 @@ function coerceValue(value, schema, path) {
   }
 
   if (type === 'object') {
+    value = parseJsonObject(value) ?? value;
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       throw new CoercionError(
         `${path}: expected object, got ${describeType(value)}`
@@ -126,7 +198,7 @@ function coerceValue(value, schema, path) {
     const result = { ...value };
     for (const [key, propSchema] of Object.entries(schema.properties)) {
       if (key in value) {
-        result[key] = coerceValue(value[key], propSchema, `${path}.${key}`);
+        result[key] = coerceField(value[key], propSchema, `${path}.${key}`);
       }
     }
     return result;
@@ -167,6 +239,9 @@ function coerceValue(value, schema, path) {
         }
       }
     }
+    // A number is that text: a folder named 2026, a search for it. A boolean
+    // and 0 are left for the validator, which refuses them in a list.
+    if (typeof value === 'number' && value !== 0) return String(value);
     return value;
   }
 
@@ -198,8 +273,11 @@ function coerceArgsAgainstSchema(args, inputSchema) {
       const validList = [...known].sort().join(', ');
       errors.push(
         `Unknown parameter${unknown.length > 1 ? 's' : ''}: ${unknown
-          .map((k) => `'${k}'`)
-          .join(', ')}. Valid parameters: ${validList}.`
+          .slice(0, 5)
+          .map((k) => `'${truncate(k, 40)}'`)
+          .join(
+            ', '
+          )}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''}. Valid parameters: ${validList}.`
       );
     }
   }
@@ -209,7 +287,7 @@ function coerceArgsAgainstSchema(args, inputSchema) {
   for (const [key, propSchema] of Object.entries(inputSchema.properties)) {
     if (!(key in safeArgs)) continue;
     try {
-      coerced[key] = coerceValue(safeArgs[key], propSchema, key);
+      coerced[key] = coerceField(safeArgs[key], propSchema, key);
     } catch (e) {
       if (e instanceof CoercionError) {
         errors.push(e.message);
@@ -241,7 +319,7 @@ function coerceArgsAgainstSchema(args, inputSchema) {
     if (v === undefined || v === null) continue;
     if (!propSchema.enum.includes(v)) {
       errors.push(
-        `Parameter '${key}': value '${v}' not in allowed values [${propSchema.enum
+        `Parameter '${key}': value '${truncate(v, 40)}' not in allowed values [${propSchema.enum
           .map((x) => `'${x}'`)
           .join(', ')}].`
       );
@@ -269,4 +347,7 @@ module.exports = {
   coerceArgsAgainstSchema,
   coerceValue,
   CoercionError,
+  describeType,
+  takesFreeText,
+  truncate,
 };

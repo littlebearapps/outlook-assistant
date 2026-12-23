@@ -20,7 +20,7 @@ params:
   end: "2026-03-02T09:30:00"
 ```
 
-Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne).
+Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne). A date in words ("tomorrow") or one that doesn't exist, such as 30 February, is refused before anything is sent.
 
 ## Add Attendees
 
@@ -51,6 +51,8 @@ params:
     - { email: "boardroom@company.com", type: "resource" }
 ```
 
+Give each attendee their own entry: one holding several addresses, or no address, is refused before anything is sent.
+
 ### Preview the invitations first
 
 Invitations go out as soon as the event is saved. Pass `dryRun: true` to see who would be invited without creating anything:
@@ -72,6 +74,18 @@ The preview starts with `DRY RUN — nothing was changed.` and lists each attend
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every attendee, rooms included, must be on it. One address that isn't allowed refuses the whole event: nothing is created and nobody is invited, and the error lists the blocked addresses. A `dryRun` reports the same refusal. Each attendee must be a single plain email address. The same check applies to the attendee list you set with `manage-event` action=`update`. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist) for what the allowlist does and doesn't cover.
 
 `create-event` also counts towards the session rate limit when one is set (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`); previews don't count, and neither does a call that is refused, fails at sign-in or is rejected by Microsoft Graph. A timeout or server error does count, because the event may have been created. A limit of `0` blocks `create-event` entirely (unset means no limit).
+
+### If a create fails partway
+
+A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it lists only your next 10 events), and only call `create-event` again if the event isn't there.
+
+If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
+
+The same applies when your AI client gives up waiting and cancels the call: if the event was booked after that, an identical call within five minutes returns it. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
+
+To book two identical events on purpose, call `create-event` twice, one after the other. Once a create has succeeded or been refused, the next identical call is a new event. Two identical calls running at the same moment count as one.
+
+A repeat counts towards the session limit like any other create, so it's refused if the limit is used up.
 
 ## Add a Description
 
@@ -106,7 +120,8 @@ params:
 | `start` | Start time (ISO 8601) | Yes |
 | `end` | End time (ISO 8601) | Yes |
 | `attendees` | Email addresses (required attendees) or `{email, type}` objects (`type`: `required`, `optional` or `resource`) | No |
-| `body` | Event description or agenda | No |
+| `body` | Event description or agenda (plain text or HTML) | No |
+| `bodyFormat` | `text` (line breaks and `<` kept as written) or `html`; guessed from `body` when left out | No |
 | `dryRun` | Preview who would be invited (with an external count) without creating the event | No |
 
 ## Timezone Handling
@@ -115,17 +130,18 @@ Times are interpreted using the server's configured timezone (default: `Australi
 
 - **Local time** — omit the `Z` suffix: `2026-03-10T10:00:00` → interpreted as your configured timezone
 - **UTC time** — include the `Z` suffix: `2026-03-10T10:00:00Z` → always UTC, converted to your timezone
+- **Another timezone** — pass an object: `start: { dateTime: "2026-03-10T10:00:00", timeZone: "Europe/Paris" }`
 
 > **Common pitfall**: If your times include the `Z` (Zulu/UTC) suffix but you intended local time, events will be created at the wrong time. For example, `2026-03-10T10:00:00Z` in Melbourne (UTC+11) would create an event at 9pm, not 10am.
 
 ## Tips
 
 - Use plain language — your AI assistant will convert your request into the right parameters and times
-- The body field supports plain text — add agendas, links, or preparation notes
-- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find the last occurrence of a meeting you're rescheduling
+- The body takes plain text, with its line breaks kept, or HTML. Add agendas, links or preparation notes. See [Plain Text or HTML](../email/send-email-safely.md#plain-text-or-html)
+- Check your calendar first with `list-events` to avoid double-booking, or use its `subject` filter to find a meeting you're rescheduling
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first
-- Each `create-event` call sends Microsoft Graph a unique `transactionId`, so if a throttled request is retried, Graph recognises the repeat and doesn't create (or send invitations for) a second copy. A separate, repeated `create-event` call is a new event, so check `list-events` before retrying one that seemed to fail
+- If `create-event` times out or fails with a server error, the event may already exist: check `list-events` before trying again. See [If a create fails partway](#if-a-create-fails-partway)
 - For finding available rooms, see [Find Meeting Rooms](../advanced/find-meeting-rooms.md)
 
 ## Related

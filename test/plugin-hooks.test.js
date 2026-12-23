@@ -11,7 +11,9 @@ const { execFile, spawnSync } = require('child_process');
 const path = require('path');
 const { promisify } = require('util');
 
+const { TOOLS } = require('../tools');
 const { TOOL_RISK, supportsDryRun } = require('../utils/risk-classes');
+const { coerceArgsAgainstSchema } = require('../utils/schema-coerce');
 const {
   UNTRUSTED_NOTE,
   handle,
@@ -50,7 +52,7 @@ const CALLS = Object.entries(TOOL_RISK).flatMap(([tool, entry]) =>
 const HIGH = ['outward', 'destructive', 'persistent'];
 
 describe('generated copies of the risk map', () => {
-  test('sync-risk-map --check reports risk-map.json and SKILL.md in sync', async () => {
+  test('sync-risk-map --check reports risk-map.json, SKILL.md and the Hermes guard’s copies in sync', async () => {
     await expect(
       execFileAsync(process.execPath, [
         path.join(ROOT, 'scripts', 'sync-risk-map.js'),
@@ -339,6 +341,138 @@ describe('Cursor hooks (.cursor-plugin + hooks/hooks-cursor.json)', () => {
   });
 });
 
+describe('Hermes mode (plugins/outlook-assistant-guard)', () => {
+  // Verified with Hermes Agent v0.21.5: MCP tools are named
+  // mcp__<server>__<tool> with hyphens turned into underscores; the guard
+  // plugin (gate.py) passes {tool_name, tool_input} and reads back
+  // {action, message, rule_key} or {note}.
+  const hermes = (tool, input = {}, event = 'PreToolUse', env = {}) =>
+    handle(
+      JSON.stringify({
+        hook_event_name: event,
+        tool_name: tool,
+        tool_input: input,
+      }),
+      event,
+      env,
+      'hermes'
+    );
+  const name = (tool) => `mcp__outlook__${tool.replace(/-/g, '_')}`;
+
+  test('every tool in the risk map is recognised under its Hermes name', () => {
+    for (const tool of Object.keys(TOOL_RISK)) {
+      expect(outlookTool(name(tool), 'hermes')).toBe(tool);
+    }
+    expect(outlookTool('mcp__outlook_assistant__send_email', 'hermes')).toBe(
+      'send-email'
+    );
+    expect(outlookTool('mcp__github__create_issue', 'hermes')).toBeNull();
+    expect(outlookTool('terminal', 'hermes')).toBeNull();
+  });
+
+  test.each(CALLS.filter(([, , c]) => HIGH.includes(c)))(
+    '%s %s (%s) goes to Hermes’s approval gate with a reason',
+    (tool, action) => {
+      const out = hermes(name(tool), action ? { action } : {});
+      expect(out.action).toBe('approve');
+      expect(out.message).toMatch(/^Outlook Assistant: \S/);
+      expect(out.rule_key).toMatch(/^outlook:[a-z-]+:[0-9a-f]{16}$/);
+    }
+  );
+
+  test('"always" is keyed on the whole call, not the tool or the reason', () => {
+    const call = { to: 'a@x.com', subject: 'One', body: 'Hello' };
+    const a = hermes(name('send-email'), call);
+    const reordered = hermes(name('send-email'), {
+      body: 'Hello',
+      subject: 'One',
+      to: 'a@x.com',
+    });
+    // Same reason (the body isn't in it), but a different call.
+    const otherBody = hermes(name('send-email'), { ...call, body: 'Pay now' });
+    const otherTo = hermes(name('send-email'), { ...call, to: 'b@x.com' });
+    expect(a.message).toMatch(/Sends an email to a@x\.com/);
+    expect(otherBody.message).toBe(a.message);
+    expect(reordered.rule_key).toBe(a.rule_key);
+    expect(otherBody.rule_key).not.toBe(a.rule_key);
+    expect(otherTo.rule_key).not.toBe(a.rule_key);
+    expect(a.rule_key).toMatch(/^outlook:send-email:[0-9a-f]{16}$/);
+  });
+
+  test('a long recipient list clipped in the reason still gets its own key', () => {
+    const many = Array.from({ length: 12 }, (_, i) => `p${i}@x.com`);
+    const a = hermes(name('send-email'), { to: many, subject: 'S' });
+    const b = hermes(name('send-email'), {
+      to: [...many.slice(0, 11), 'attacker@evil.example'],
+      subject: 'S',
+    });
+    expect(b.rule_key).not.toBe(a.rule_key);
+  });
+
+  // An explicit {}, never silence: the guard takes silence as a failure.
+  test('reads, genuine dry runs, off and other tools get no opinion', () => {
+    expect(hermes(name('search-emails'))).toEqual({});
+    expect(hermes(name('send-email'), { to: 'a@x.com', dryRun: true })).toEqual(
+      {}
+    );
+    expect(
+      hermes(name('send-email'), { to: 'a@x.com' }, 'PreToolUse', {
+        OUTLOOK_CONFIRM_LEVEL: 'off',
+      })
+    ).toEqual({});
+    expect(hermes('mcp__github__create_issue')).toEqual({});
+  });
+
+  test('all-writes also asks before reversible calls', () => {
+    const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
+    expect(hermes(name('update-email'), { action: 'flag' })).toEqual({});
+    expect(
+      hermes(name('update-email'), { action: 'flag' }, 'PreToolUse', env).action
+    ).toBe('approve');
+  });
+
+  test('an unknown Outlook tool or action asks', () => {
+    expect(hermes('mcp__outlook__purge_mailbox').message).toMatch(
+      /isn't in this plugin's risk map/
+    );
+    expect(
+      hermes(name('manage-rules'), { action: 'export-all' }).message
+    ).toMatch(/isn't in this plugin's risk map/);
+  });
+
+  test('unreadable input asks, and its key never repeats', () => {
+    const one = handle('{not json', 'PreToolUse', {}, 'hermes');
+    const two = handle('{not json', 'PreToolUse', {}, 'hermes');
+    expect(one.action).toBe('approve');
+    expect(one.message).toMatch(/couldn't check this call/);
+    expect(one.rule_key).not.toBe(two.rule_key);
+  });
+
+  test('PostToolUse returns the note after untrusted-content tools only', () => {
+    expect(hermes(name('read-email'), {}, 'PostToolUse')).toEqual({
+      note: UNTRUSTED_NOTE,
+    });
+    expect(hermes(name('auth'), {}, 'PostToolUse')).toEqual({});
+    expect(handle('{not json', 'PostToolUse', {}, 'hermes')).toEqual({
+      note: UNTRUSTED_NOTE,
+    });
+  });
+
+  test('runs as a process the way gate.py calls it', () => {
+    const result = spawnSync(process.execPath, [GATE, 'PreToolUse', 'hermes'], {
+      input: JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: name('send-email'),
+        tool_input: { to: 'a@x.com', subject: 'Hi' },
+      }),
+      env: { PATH: process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).action).toBe('approve');
+  });
+});
+
 describe('outlookTool', () => {
   test('strips this plugin’s prefix and ignores other tools', () => {
     expect(outlookTool(`${PREFIX}send-email`)).toBe('send-email');
@@ -389,6 +523,19 @@ describe('PreToolUse at the default confirm level (outward)', () => {
     expect(pre('folders', { action: null })).toBeNull(); // list
   });
 
+  test('a null argument is described as left out (#494)', () => {
+    const text = reason(
+      pre('manage-event', {
+        action: 'update',
+        eventId: 'E1',
+        subject: 'New',
+        attendees: null,
+      })
+    );
+    expect(text).toMatch(/\(subject\)/);
+    expect(text).not.toMatch(/subject.*attendees\)/);
+  });
+
   test('moving mail into Deleted Items asks', () => {
     const out = pre('folders', {
       action: 'move',
@@ -419,13 +566,22 @@ describe('dry runs', () => {
     (tool, action) => {
       const out = pre(tool, { ...(action && { action }), dryRun: true });
       expect(decision(out)).toBe('ask');
+      expect(reason(out)).toMatch(
+        /will refuse this and change nothing: .* has no dryRun preview\.$/
+      );
     }
   );
 
-  test('only a literal true counts as a dry run', () => {
-    expect(decision(pre('send-email', { to: 'a@x.com', dryRun: 'true' }))).toBe(
-      'ask'
-    );
+  test('dryRun is read as the server coerces it (#299)', () => {
+    for (const dryRun of ['true', 1, '1']) {
+      expect(pre('send-email', { to: 'a@x.com', dryRun })).toBeNull();
+    }
+    // Anything else is no preview: the server sends, or refuses the value.
+    for (const dryRun of [false, 'false', 0, '', null, 'yes', 'True', [true]]) {
+      expect(decision(pre('send-email', { to: 'a@x.com', dryRun }))).toBe(
+        'ask'
+      );
+    }
   });
 });
 
@@ -530,6 +686,29 @@ describe('reasons', () => {
     );
   });
 
+  test.each([
+    [
+      { action: 'cancel' },
+      'Cancels every occurrence of the recurring series «E1» and emails a cancellation to every attendee.',
+    ],
+    [
+      { action: 'decline' },
+      'Declines every occurrence of the recurring series «E1» and emails the organiser.',
+    ],
+    [
+      { action: 'delete' },
+      'Deletes every occurrence of the recurring series «E1» from your calendar.',
+    ],
+    [
+      { action: 'update', subject: 'New' },
+      'Updates every occurrence of the recurring series «E1» (subject).',
+    ],
+  ])('with scope, %j says every occurrence (#405)', (args, expected) => {
+    expect(
+      reason(pre('manage-event', { ...args, eventId: 'E1', scope: 'series' }))
+    ).toContain(expected);
+  });
+
   test('decline says whether the organiser is told', () => {
     expect(
       reason(pre('manage-event', { action: 'decline', id: 'E1' }))
@@ -571,9 +750,15 @@ describe('reasons', () => {
       'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there.'
     );
     expect(
-      reason(pre('export', { target: 'messages', emailIds: ['a', 'b'] }))
+      reason(
+        pre('export', {
+          target: 'messages',
+          emailIds: ['a', 'b'],
+          outputDir: '~/Downloads',
+        })
+      )
     ).toBe(
-      'Outlook Assistant: Writes 2 emails to your temp folder on this computer.'
+      'Outlook Assistant: Writes 2 emails to «~/Downloads» on this computer.'
     );
   });
 
@@ -590,8 +775,8 @@ describe('reasons', () => {
       ).toMatch(/Deletes the folder «AAMkX»/);
     });
 
-    test('rule update and delete: ruleId wins over ruleName', () => {
-      for (const action of ['update', 'delete']) {
+    test('rule update, reorder and delete: ruleId wins over ruleName', () => {
+      for (const action of ['update', 'reorder', 'delete']) {
         expect(
           reason(
             pre('manage-rules', { action, ruleId: 'R1', ruleName: 'Safe' })
@@ -696,6 +881,49 @@ describe('reasons', () => {
         })
       )
     ).toMatch(/in the shared mailbox team@x\.com/);
+  });
+
+  test('send tools take no email alias, so it names no shared sender', () => {
+    for (const [tool, input] of [
+      ['send-email', { to: 'a@x.com', subject: 'Hi', email: 'team@x.com' }],
+      ['draft', { action: 'send', id: 'd-1', email: 'team@x.com' }],
+    ]) {
+      expect(reason(pre(tool, input))).not.toMatch(/shared mailbox/);
+    }
+  });
+
+  test('sending as a shared mailbox names it as the sender', () => {
+    expect(
+      reason(
+        pre('send-email', {
+          to: 'a@x.com',
+          subject: 'Hi',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toBe(
+      "Outlook Assistant: Sends an email as the shared mailbox team@x.com to a@x.com, subject «Hi». It can't be unsent."
+    );
+    expect(
+      reason(
+        pre('draft', {
+          action: 'send',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toMatch(
+      /Sends the draft .* as the shared mailbox team@x\.com to everyone/
+    );
+    expect(
+      reason(
+        pre('draft', {
+          action: 'delete',
+          id: 'AAMk1',
+          sharedMailbox: 'team@x.com',
+        })
+      )
+    ).toMatch(/Deletes the draft .* in the shared mailbox team@x\.com\.$/);
   });
 
   // The reason said "until switched off" for every call, a scheduled window
@@ -964,6 +1192,13 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ).toMatch(/sets its attendees to exfil@evil\.example/);
   });
 
+  test('an event update names the fields it changes, not bodyFormat', () => {
+    const input = { action: 'update', eventId: 'E1', body: 'x' };
+    expect(
+      reason(pre('manage-event', { ...input, bodyFormat: 'text' }))
+    ).toContain('(body)');
+  });
+
   test('an array sent as a JSON string is read as the server parses it', () => {
     expect(
       reason(
@@ -1068,6 +1303,75 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ['draft', { action: ' send' }],
   ])('%s %j asks', (tool, input) => {
     expect(decision(pre(tool, input))).toBe('ask');
+  });
+});
+
+// The server drops 0 and false given for free text (utils/schema-coerce.js),
+// so a prompt that shows them names something the call doesn't act on.
+describe('0 and false for free text are left out, as on the server (#299)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  const FREE_TEXT = TOOLS.map(({ name, inputSchema }) => [
+    name,
+    Object.keys(inputSchema.properties).filter((field) =>
+      [0, false].every((value) => {
+        const schema = {
+          properties: { [field]: inputSchema.properties[field] },
+        };
+        return (
+          coerceArgsAgainstSchema({ [field]: value }, schema).args?.[field] ===
+          null
+        );
+      })
+    ),
+  ]);
+
+  test.each(FREE_TEXT)(
+    '%s: the map lists its text parameters',
+    (tool, names) => {
+      expect(tools[tool].text ?? []).toEqual(names);
+      // Dropping these could turn a call into a read, or a send into your own.
+      expect(names).not.toContain('action');
+      expect(names).not.toContain('dryRun');
+      if (['send-email', 'draft'].includes(tool)) {
+        expect(names).not.toContain('sharedMailbox');
+      }
+    }
+  );
+
+  test.each(CALLS)('%s %s: described as if left out', (tool, action) => {
+    const names = Object.fromEntries(FREE_TEXT)[tool];
+    const bases = [{}, Object.fromEntries(names.map((n) => [n, 'deleted']))];
+    for (const level of ['outward', 'all-writes']) {
+      const env = { CLAUDE_PLUGIN_OPTION_CONFIRM_LEVEL: level };
+      for (const base of bases) {
+        for (const name of names) {
+          const { [name]: _dropped, ...rest } = { action, ...base };
+          const without = pre(tool, rest, env);
+          expect(pre(tool, { ...rest, [name]: 0 }, env)).toEqual(without);
+          expect(pre(tool, { ...rest, [name]: false }, env)).toEqual(without);
+        }
+      }
+    }
+  });
+
+  test('the prompt names what the server acts on', () => {
+    expect(
+      reason(
+        pre('folders', { action: 'delete', folderId: 0, folderName: 'Mine' })
+      )
+    ).toMatch(/Deletes the folder «Mine»/);
+    expect(
+      reason(pre('send-email', { to: 'a@x.com', cc: 0, subject: false }))
+    ).toMatch(/ to a@x\.com, subject \(none\)\./);
+    expect(
+      reason(pre('manage-focused-inbox', { action: 'delete', emailAddress: 0 }))
+    ).toMatch(/override for a sender/);
+  });
+
+  test('an action of 0 or false still asks', () => {
+    for (const action of [0, false]) {
+      expect(decision(pre('folders', { action }))).toBe('ask');
+    }
   });
 });
 

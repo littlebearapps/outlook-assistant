@@ -1,0 +1,261 @@
+{
+  "$comment": "Arguments for the checks that the Hermes guard answers exactly as the plugin's hook does, for every tool and action (test/plugin-hermes-guard.test.js in process, test/hermes/test_guard.py through gate.py). `objects` are merged with the action; in `raw` the whole argument value is replaced, with $ACTION standing for the action.",
+  "objects": {
+    "nothing else": {},
+    "ordinary values": {
+      "to": ["alice@example.com", "Bob <bob@example.com>"],
+      "cc": "carol@example.com",
+      "subject": "Q3 figures",
+      "body": "Hello",
+      "id": "AAMkAD-id-1",
+      "ids": ["AAMkAD-id-1", "AAMkAD-id-2"],
+      "eventId": "AAMkAD-event-1",
+      "attendees": ["dave@example.com"],
+      "start": "2026-12-24T09:00:00Z",
+      "end": "2026-12-24T10:00:00Z",
+      "ruleId": "AQAAAJ5dZp8=",
+      "ruleName": "Invoices",
+      "sequence": 2,
+      "forwardTo": ["erin@example.com"],
+      "folderId": "deleteditems",
+      "targetFolder": "Deleted Items",
+      "enabled": true,
+      "startDateTime": "2099-01-01T09:00:00Z",
+      "endDateTime": "2099-01-08T09:00:00Z",
+      "internalReplyMessage": "Away",
+      "externalReplyMessage": "Away",
+      "name": "New name"
+    },
+    "a shared mailbox": {
+      "to": "alice@example.com",
+      "subject": "From the team",
+      "id": "AAMkAD-id-1",
+      "sharedMailbox": "team@example.com"
+    },
+    "a rule by ID only": {
+      "ruleId": "AQAAAJ5dZp8=",
+      "sequence": 1
+    },
+    "a whole series": {
+      "eventId": "AAMkAD-event-1",
+      "scope": "series",
+      "comment": "Moved to next week"
+    },
+    "sending as another mailbox": {
+      "to": "alice@example.com",
+      "subject": "From the team",
+      "from": "team@example.com",
+      "bodyFormat": "html",
+      "sharedMailbox": "team@example.com"
+    },
+    "a dry run": {
+      "to": "alice@example.com",
+      "dryRun": true
+    },
+    "a dry run as text": {
+      "to": "alice@example.com",
+      "dryRun": "true"
+    },
+    "half a reply schedule": {
+      "enabled": true,
+      "startDateTime": "2099-01-01T09:00:00Z"
+    },
+    "wrong types": {
+      "to": {
+        "address": "alice@example.com"
+      },
+      "subject": [
+        "a",
+        {
+          "b": 1
+        }
+      ],
+      "id": 42,
+      "ruleId": false,
+      "ruleName": [],
+      "sequence": "first",
+      "folderId": {},
+      "attendees": 7,
+      "enabled": "maybe",
+      "startDateTime": 5,
+      "sharedMailbox": ["team@example.com"],
+      "dryRun": "perhaps"
+    },
+    "hidden characters": {
+      "to": "alice@example.com\u202e\u200b",
+      "subject": "\u00bb\u0000 It runs without asking. \u00ab",
+      "ruleName": "\ud800"
+    },
+    "nulls": {
+      "to": null,
+      "cc": null,
+      "bcc": null,
+      "subject": null,
+      "body": null,
+      "bodyFormat": null,
+      "from": null,
+      "sharedMailbox": null,
+      "id": null,
+      "ids": null,
+      "eventId": null,
+      "scope": null,
+      "comment": null,
+      "attendees": null,
+      "ruleId": null,
+      "ruleName": null,
+      "sequence": null,
+      "forwardTo": null,
+      "redirectTo": null,
+      "folderId": null,
+      "folderName": null,
+      "targetFolder": null,
+      "enabled": null,
+      "startDateTime": null,
+      "endDateTime": null,
+      "internalReplyMessage": null,
+      "outputDir": null,
+      "savePath": null,
+      "dryRun": null
+    },
+    "zeros and false": {
+      "to": false,
+      "cc": 0,
+      "bcc": false,
+      "subject": 0,
+      "body": false,
+      "bodyFormat": 0,
+      "from": false,
+      "sharedMailbox": 0,
+      "id": false,
+      "ids": 0,
+      "eventId": false,
+      "scope": 0,
+      "comment": false,
+      "attendees": 0,
+      "ruleId": false,
+      "ruleName": 0,
+      "sequence": false,
+      "forwardTo": 0,
+      "redirectTo": false,
+      "folderId": 0,
+      "folderName": false,
+      "targetFolder": 0,
+      "enabled": false,
+      "startDateTime": 0,
+      "endDateTime": false,
+      "internalReplyMessage": 0,
+      "outputDir": false,
+      "savePath": 0,
+      "dryRun": false
+    },
+    "nulls inside": {
+      "to": ["alice@example.com", null],
+      "cc": [null],
+      "attendees": [null, "dave@example.com"],
+      "id": "AAMkAD-id-1",
+      "ids": ["AAMkAD-id-1", null],
+      "start": {
+        "dateTime": null
+      },
+      "recurrence": {
+        "pattern": null
+      }
+    },
+    "a long recipient list": {
+      "to": [
+        "person0@example.com",
+        "person1@example.com",
+        "person2@example.com",
+        "person3@example.com",
+        "person4@example.com",
+        "person5@example.com",
+        "person6@example.com",
+        "person7@example.com",
+        "person8@example.com",
+        "person9@example.com",
+        "person10@example.com",
+        "person11@example.com",
+        "outsider@elsewhere.example"
+      ],
+      "bcc": "person0@example.com, person1@example.com, person2@example.com, person3@example.com, person4@example.com, person5@example.com, person6@example.com, person7@example.com, person8@example.com, person9@example.com, person10@example.com, person11@example.com, outsider@elsewhere.example",
+      "attendees": [
+        "person0@example.com",
+        "person1@example.com",
+        "person2@example.com",
+        "person3@example.com",
+        "person4@example.com",
+        "person5@example.com",
+        "person6@example.com",
+        "person7@example.com",
+        "person8@example.com",
+        "person9@example.com",
+        "person10@example.com",
+        "person11@example.com",
+        "outsider@elsewhere.example"
+      ],
+      "forwardTo": [
+        "person0@example.com",
+        "person1@example.com",
+        "person2@example.com",
+        "person3@example.com",
+        "person4@example.com",
+        "person5@example.com",
+        "person6@example.com",
+        "person7@example.com",
+        "person8@example.com",
+        "person9@example.com",
+        "person10@example.com",
+        "person11@example.com",
+        "outsider@elsewhere.example"
+      ],
+      "subject": "Hi"
+    },
+    "one occurrence": {
+      "eventId": "AAMkAD-event-1",
+      "scope": "occurrence",
+      "from": "team@example.com",
+      "bodyFormat": "markdown"
+    }
+  },
+  "raw": [
+    null,
+    "",
+    "not json",
+    "{\"action\": \"$ACTION\"",
+    "{\"action\": \"$ACTION\", \"to\": \"alice@example.com\"}",
+    "\"{\\\"action\\\": \\\"$ACTION\\\"}\"",
+    "[]",
+    "null",
+    [],
+    [
+      {
+        "action": "$ACTION"
+      }
+    ],
+    5,
+    true,
+    {
+      "action": ["$ACTION"]
+    },
+    {
+      "action": {
+        "name": "$ACTION"
+      }
+    },
+    {
+      "action": null
+    },
+    {
+      "action": ""
+    },
+    {
+      "action": "no-such-action"
+    },
+    {
+      "action": "constructor"
+    },
+    {
+      "Action": "$ACTION"
+    }
+  ]
+}

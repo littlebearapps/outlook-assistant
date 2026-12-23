@@ -4,6 +4,7 @@
  * Retrieves raw MIME/EML content from emails for archival, forensics,
  * and forwarding to other systems.
  */
+const { isUtf8 } = require('buffer');
 const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -12,6 +13,7 @@ const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
+const { decodeWindows1252 } = require('../utils/windows-1252');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -27,6 +29,59 @@ function utf8Prefix(text, maxBytes) {
   // Step back over continuation bytes (10xxxxxx) to a character start.
   while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
   return bytes.subarray(0, end).toString('utf8');
+}
+
+const CHARSET = /\bcharset\s*=\s*["']?([\w.:+-]+)/i;
+
+/**
+ * What decodes a charset by name; windows-1252 when it can't be used. Latin-1
+ * and ASCII labels mean windows-1252 too, as in browsers.
+ * @param {string} [charset]
+ * @returns {(bytes: Buffer) => string}
+ */
+function decoderFor(charset) {
+  // A UTF-16 label on 8-bit lines is a mistake: decoding by it would garble.
+  if (charset && !/^utf-?16/i.test(charset)) {
+    try {
+      const decoder = new TextDecoder(charset, { ignoreBOM: true });
+      if (decoder.encoding !== 'windows-1252') {
+        return (bytes) => decoder.decode(bytes);
+      }
+    } catch {
+      // Not a charset this runtime knows.
+    }
+  }
+  return decodeWindows1252;
+}
+
+/**
+ * A raw message as text, for showing only (#487): files and base64 use the
+ * bytes. A message may hold 8-bit text in any charset, and each part its own,
+ * so a line that isn't UTF-8 is read in the charset last declared above it
+ * (before any, the first one in the message). Never throws.
+ * @param {Buffer} bytes
+ * @returns {string}
+ */
+function decodeMime(bytes) {
+  if (isUtf8(bytes)) return bytes.toString('utf8');
+  let decode = decoderFor(CHARSET.exec(bytes.toString('latin1'))?.[1]);
+  const lines = [];
+  let start = 0;
+  while (start < bytes.length) {
+    const newline = bytes.indexOf(0x0a, start);
+    const end = newline === -1 ? bytes.length : newline + 1;
+    const line = bytes.subarray(start, end);
+    if (isUtf8(line)) {
+      const text = line.toString('utf8');
+      const declared = CHARSET.exec(text);
+      if (declared) decode = decoderFor(declared[1]);
+      lines.push(text);
+    } else {
+      lines.push(decode(line));
+    }
+    start = end;
+  }
+  return lines.join('');
 }
 
 /**
@@ -87,11 +142,12 @@ function formatBytes(bytes) {
 
 /**
  * Get MIME content size info
- * @param {string} mimeContent - Raw MIME content
+ * @param {Buffer} raw - The message as received
+ * @param {string} mimeContent - The same, as text
  * @returns {object} - Size information
  */
-function getMimeStats(mimeContent) {
-  const bytes = Buffer.byteLength(mimeContent, 'utf8');
+function getMimeStats(raw, mimeContent) {
+  const bytes = raw.length;
   const lines = mimeContent.split(/\r?\n/).length;
 
   return {
@@ -140,15 +196,16 @@ async function handleGetMimeContent(args) {
 
     try {
       // Fetch raw MIME content
-      const mimeContent = await callGraphAPIRaw(accessToken, emailId, prefix);
+      const raw = await callGraphAPIRaw(accessToken, emailId, prefix);
 
-      if (!mimeContent) {
+      if (!raw?.length) {
         return toolError(
           `Failed to retrieve MIME content for email ${emailId}.`
         );
       }
 
-      const stats = getMimeStats(mimeContent);
+      const mimeContent = decodeMime(raw);
+      const stats = getMimeStats(raw, mimeContent);
       const parsed = parseMimeHeaders(mimeContent);
 
       // Check size limit
@@ -210,7 +267,7 @@ async function handleGetMimeContent(args) {
       if (headersOnly) {
         content = parsed.headerSection;
       } else if (returnBase64) {
-        content = Buffer.from(mimeContent, 'utf8').toString('base64');
+        content = raw.toString('base64');
       } else {
         content = mimeContent;
       }
@@ -231,6 +288,16 @@ async function handleGetMimeContent(args) {
       if (parsed.headers['Content-Type']) {
         output.push(
           `**Content-Type**: ${parsed.headers['Content-Type'].split(';')[0]}`
+        );
+      }
+
+      // Only what is shown below counts: with headersOnly, not the body.
+      const shown = headersOnly
+        ? raw.subarray(0, Math.max(0, raw.indexOf('\r\n\r\n')))
+        : raw;
+      if (!returnBase64 && !isUtf8(shown)) {
+        output.push(
+          '**Note**: part of this message is not UTF-8, so some characters below may differ from the original. `base64: true` returns the exact bytes.'
         );
       }
 
@@ -287,6 +354,7 @@ async function handleGetMimeContent(args) {
 module.exports = {
   handleGetMimeContent,
   utf8Prefix,
+  decodeMime,
   parseMimeHeaders,
   getMimeStats,
 };

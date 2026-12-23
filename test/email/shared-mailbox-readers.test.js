@@ -183,7 +183,7 @@ describe('export (target=message) shared-mailbox routing', () => {
 
   test('mime/eml export routes raw MIME fetch to the shared mailbox', async () => {
     callGraphAPI.mockResolvedValue(emailMeta);
-    callGraphAPIRaw.mockResolvedValue('MIME-Version: 1.0\n\nbody');
+    callGraphAPIRaw.mockResolvedValue(Buffer.from('MIME-Version: 1.0\n\nbody'));
     await handleExportEmail({
       id: ID,
       format: 'eml',
@@ -202,13 +202,17 @@ describe('export (target=message) shared-mailbox routing', () => {
 
 describe('export (target=mime) shared-mailbox routing', () => {
   test('routes raw MIME fetch to /users/{mailbox}', async () => {
-    callGraphAPIRaw.mockResolvedValue('MIME-Version: 1.0\r\n\r\nbody');
+    callGraphAPIRaw.mockResolvedValue(
+      Buffer.from('MIME-Version: 1.0\r\n\r\nbody')
+    );
     await handleGetMimeContent({ id: ID, sharedMailbox: MAILBOX });
     expect(callGraphAPIRaw).toHaveBeenCalledWith(TOKEN, ID, `users/${MAILBOX}`);
   });
 
   test('defaults to /me when no mailbox supplied', async () => {
-    callGraphAPIRaw.mockResolvedValue('MIME-Version: 1.0\r\n\r\nbody');
+    callGraphAPIRaw.mockResolvedValue(
+      Buffer.from('MIME-Version: 1.0\r\n\r\nbody')
+    );
     await handleGetMimeContent({ id: ID });
     expect(callGraphAPIRaw).toHaveBeenCalledWith(TOKEN, ID, 'me');
   });

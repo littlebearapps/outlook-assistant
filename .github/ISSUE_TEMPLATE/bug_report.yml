@@ -86,6 +86,7 @@ body:
         - GitHub Copilot (VS Code)
         - Copilot CLI
         - Cursor
+        - Hermes Agent
         - Codex CLI
         - Gemini CLI
         - Other
@@ -107,7 +108,7 @@ body:
         - Folder
         - Rules
         - Advanced
-        - Plugin (skill or safety hook)
+        - Plugin (skill, safety hook or Hermes guard)
         - Other / Unknown
     validations:
       required: false

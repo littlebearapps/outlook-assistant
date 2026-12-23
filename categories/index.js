@@ -709,12 +709,14 @@ async function handleSetFocusedInboxOverride(args) {
       };
     }
 
-    // Create or update override
+    // Create or update override. An update sends a name only when the caller
+    // gave one: Graph then keeps the stored name (#487).
+    const senderName = name || (existing ? undefined : emailAddress);
     const overrideData = {
       classifyAs: classification,
       senderEmailAddress: {
         address: emailAddress,
-        name: name || emailAddress,
+        ...(senderName && { name: senderName }),
       },
     };
 
@@ -737,6 +739,11 @@ async function handleSetFocusedInboxOverride(args) {
       );
     }
 
+    const shownName =
+      response.senderEmailAddress?.name ||
+      name ||
+      existing?.senderEmailAddress.name ||
+      emailAddress;
     const actionWord = existing ? 'Updated' : 'Created';
     const destination =
       classification === 'focused' ? 'Focused inbox' : 'Other';
@@ -745,7 +752,7 @@ async function handleSetFocusedInboxOverride(args) {
       content: [
         {
           type: 'text',
-          text: `${actionWord} override!\n\nEmails from **${response.senderEmailAddress.name || emailAddress}** <${emailAddress}> will always go to **${destination}**.`,
+          text: `${actionWord} override!\n\nEmails from **${shownName}** <${emailAddress}> will always go to **${destination}**.`,
         },
       ],
       _meta: {
@@ -904,7 +911,8 @@ const categoriesTools = [
         },
         name: {
           type: 'string',
-          description: 'Sender display name (action=set)',
+          description:
+            'Sender display name (action=set). Left out when updating an existing override, its stored name is kept.',
         },
         classifyAs: {
           type: 'string',

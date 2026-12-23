@@ -154,6 +154,8 @@ describe('TokenStorage', () => {
       const mockFileTokens = { access_token: 'concurrent_load_token' };
       const readSpy = jest.spyOn(fs, 'readFile');
       fsSync.writeFileSync(tokenStorePath, JSON.stringify(mockFileTokens));
+      // Saved a while ago: a very new file is always read again.
+      fsSync.utimesSync(tokenStorePath, new Date(0), new Date(0));
 
       const promise1 = tokenStorage.getTokens();
       const promise2 = tokenStorage.getTokens();

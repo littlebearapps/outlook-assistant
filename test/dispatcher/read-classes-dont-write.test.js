@@ -47,7 +47,9 @@ function sampleValue(name, schema, booleans) {
     return [sampleValue(name, schema.items || { type: 'string' }, booleans)];
   }
   if (type === 'object') return {};
-  if (/mail|recipient|^to$|^cc$|^bcc$/i.test(name)) return 'a@example.com';
+  if (/mail|recipient|attendee|^to$|^cc$|^bcc$/i.test(name)) {
+    return 'a@example.com';
+  }
   if (/date|time|start|end|after|before/i.test(name)) {
     return '2026-01-01T09:00:00';
   }
@@ -105,7 +107,7 @@ beforeEach(() => {
     for (const r of requests || []) recordGraph(r.method, r.url);
     return Promise.resolve([]);
   });
-  graph.callGraphAPIRaw.mockResolvedValue('');
+  graph.callGraphAPIRaw.mockResolvedValue(Buffer.from(''));
   for (const fn of ['writeFileSync', 'mkdirSync', 'openSync', 'renameSync']) {
     jest.spyOn(fs, fn).mockImplementation((p) => {
       writes.push(`fs.${fn} ${p}`);
@@ -168,7 +170,8 @@ test('a local file write is caught by the recorder', async () => {
     },
     id: 1,
   });
-  expect(writes).toEqual(
-    expect.arrayContaining([expect.stringMatching(/^fs\.writeFileSync /)])
-  );
+  // The stub creates no file, so the writer stops at this first step.
+  expect(writes).toEqual([
+    expect.stringMatching(/^fs\.openSync .*never-written\.json$/),
+  ]);
 });

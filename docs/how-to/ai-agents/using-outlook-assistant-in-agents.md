@@ -19,10 +19,10 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Mark read/unread, flag | `update-email` | `action`, `id` or `ids` |
 | List/download attachments | `attachments` | `messageId`, `action` |
 | Export emails to files | `export` | `target`, `format`, `outputDir` |
-| List upcoming calendar events | `list-events` | `count` |
-| Find past or named events | `list-events` | `startAfter`, `startBefore` (ISO 8601 with `Z` or ±hh:mm), `subject` |
+| List the next calendar events | `list-events` | `count` |
+| Find events by date or name | `list-events` | `startAfter`, `startBefore` (ISO 8601 with `Z` or ±hh:mm), `subject` |
 | Create calendar event | `create-event` | `subject`, `start`, `end` |
-| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId` |
+| Update/decline/cancel/delete event | `manage-event` | `action`, `eventId`, `scope: "series"` for a whole recurring series |
 | Manage mail folders | `folders` | `action` |
 | Manage inbox rules | `manage-rules` | `action` |
 | Find people | `search-people` | `query` |
@@ -118,23 +118,30 @@ Common error patterns:
 | `… (404 …)`, for example `(404 ErrorItemNotFound)` | The ID is wrong, or the item was moved or deleted | Search for the item again |
 | `… (429 …)` | Graph throttling, still failing after the automatic retries | Wait as long as the "Next step" says, then retry with a smaller batch |
 | `Microsoft's sign-in service …, so the access token could not be renewed.` | The sign-in service was unreachable, slow or having problems | The user is still signed in, so don't re-authenticate. Wait a minute, then retry |
+| `The Azure Application (client) ID has changed since the last sign-in …` | The configured client ID isn't the one the user signed in with | Ask the user: sign in again with `auth` `action: authenticate`, or go back to the earlier ID if the change was a mistake |
 | ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
 | `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off | Inform the user; never reach the same people another way (draft send, rule, invitation) |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
 | `Rule refused` or `Rule update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules`) | A `forwardTo`/`redirectTo` address isn't on the allowlist, so the whole rule was refused | Inform the user; remove the blocked address only if they ask |
 | `Event refused` / `Event update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee …` | An attendee isn't on the allowlist, so nothing was created or changed | Inform the user; remove the attendee only if they ask |
-| `Draft not sent: …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
+| `Draft not sent: it is addressed to …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
+| `Draft not sent: its From is …` (or `its Sender is …`, or `it is from …, not …`) (`draft`) | The draft would go out as someone other than the signed-in account, or than the `sharedMailbox` named | Show it to the user and let them decide; the "Next step" says how to correct it |
+| `… The event may already exist, with its invitations sent …` (`create-event`) | A timeout or server error, which can come after Graph created the event | Check `list-events` around its date first. If it isn't there, repeat the call with exactly the same details within the time the message gives |
 | `dryRun is not supported for …; nothing was changed.` | `dryRun: true` on a call that can't preview | Nothing ran. Confirm the change with the user, then call without `dryRun` |
 | `File already exists: …` or `Refusing to write to …` (`export`, `attachments`) | The file exists and `overwrite` wasn't passed, or the path is relative or outside the allowed folders (temp, `~/Downloads`, `~/Documents`, `OUTLOOK_EXPORT_DIR`) | Nothing was written. Pick a new name or allowed folder; pass `overwrite: true` only if the user asked to replace that file |
 | `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
 | `Outlook Assistant is in read-only mode (OUTLOOK_READ_ONLY)` | The server is in read-only mode | Inform the user; don't retry or try another tool |
-| `Invalid startAfter` / `Invalid startBefore` (`list-events`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
+| `Invalid arguments for tool '…'` followed by a field name, such as `attendees[1].email` | That argument has the wrong type, an unknown field, or a value out of range | Correct the named field and call again; nothing reached Graph |
+| `startAfter: expected an ISO 8601 date-time …` (`list-events`, also `startBefore`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
 | `` `receivedAfter` is not a valid date `` (`search-emails`, `export` `searchQuery`) | Not an ISO 8601 date or date-time, or a day that doesn't exist (`2026-02-30`) | Resend as `2026-02-28`, `2026-02-28T09:30:00Z` or `2026-02-28T09:30:00+10:00`; nothing reached Graph |
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
+| `Sending and drafting as a shared mailbox is turned off …` or `Sending or drafting as … is not allowed: …` | `OUTLOOK_SHARED_MAILBOX` isn't `send`, or the mailbox isn't in `OUTLOOK_SEND_AS_MAILBOXES` | Inform the user; don't send from their own account or another mailbox instead unless they ask |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
 | `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |
+
+Passing `null` for an argument is the same as leaving it out. To clear a list that supports it, such as `attendees` or `categories` on `manage-event` update or `emails` on `manage-contact` update, pass `[]`. To clear a contact's `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`.
 
 ## Common Agent Workflows
 
@@ -201,7 +208,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 - Use `searchExpression` (formerly `kqlQuery`) for boolean searches (`AND`/`OR`/`NOT`, `received>=…`), standard params for simple filters — since v3.14.2 KQL works on personal accounts too; structured filters match substrings and cover every folder
 - After any search, check `_meta.searchMetadata`: `finalStrategy` names the rung that answered, and `droppedFilters` lists any filter that could not be honoured. Treat a non-empty `droppedFilters` as "these results are broader than I asked for" and narrow again rather than acting on them
 - Batch operations (`ids`, `messageIds`, `emailIds`) reduce API calls
-- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. Sending and drafting always use the signed-in user's own mailbox
+- IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. `send-email` and `draft` use the user's own mailbox unless you pass `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`)
 
 ## Related
 

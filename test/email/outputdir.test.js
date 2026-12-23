@@ -96,7 +96,7 @@ describe('export single message — F-27 outputDir honoured', () => {
       from: { emailAddress: { address: 'sender@example.com' } },
       hasAttachments: false,
     });
-    callGraphAPIRaw.mockResolvedValueOnce('Subject: Test\n\nbody');
+    callGraphAPIRaw.mockResolvedValueOnce(Buffer.from('Subject: Test\n\nbody'));
 
     const target = path.join(scratchDir, 'exports');
     const result = await handleExportEmail({

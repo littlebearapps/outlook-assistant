@@ -4,6 +4,7 @@
  * Provides rate limiting, recipient allowlists, and content safety markers
  * to protect against unintended destructive actions.
  */
+const { bodyFormatLabel } = require('./body-format');
 const { toolError } = require('./tool-error');
 const { nothingWritten } = require('./graph-failure');
 
@@ -282,9 +283,11 @@ function checkRecipientAllowlist(recipients) {
 /**
  * Format a dry-run preview for send-email
  * @param {object} emailObject - The composed Graph API email object
+ * @param {{format: string, guessed: boolean}} [bodyFormat] - From
+ *   `bodyFormatOf`, when there is a body
  * @returns {object} - MCP response with preview
  */
-function formatDryRunPreview(emailObject) {
+function formatDryRunPreview(emailObject, bodyFormat) {
   const msg = emailObject.message;
   const to = (msg.toRecipients || [])
     .map((r) => r.emailAddress?.address)
@@ -297,12 +300,13 @@ function formatDryRunPreview(emailObject) {
     .join(', ');
 
   let preview = `Email NOT sent.\n\n`;
+  if (msg.from) preview += `From: ${msg.from.emailAddress.address}\n`;
   preview += `To: ${to}\n`;
   if (cc) preview += `CC: ${cc}\n`;
   if (bcc) preview += `BCC: ${bcc}\n`;
   preview += `Subject: ${msg.subject}\n`;
   preview += `Importance: ${msg.importance || 'normal'}\n`;
-  preview += `Content-Type: ${msg.body?.contentType || 'text'}\n`;
+  preview += `Content-Type: ${bodyFormat ? bodyFormatLabel(bodyFormat) : 'text'}\n`;
   // A draft is never "saved to Sent", so its preview leaves this out.
   if (!emailObject.isDraft) {
     preview += `Save to Sent: ${emailObject.saveToSentItems !== false}\n`;

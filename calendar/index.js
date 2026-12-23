@@ -8,11 +8,14 @@ const handleCancelEvent = require('./cancel');
 const handleDeleteEvent = require('./delete');
 const handleUpdateEvent = require('./update');
 const { ATTENDEE_TYPES } = require('./attendees');
+const {
+  BODY_FORMATS,
+  BODY_FORMAT_DESCRIPTION,
+} = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
-// One attendee: an email string, or {email, type} (#249). schema-coerce
-// doesn't validate inside array items, so calendar/attendees.js re-checks.
+// One attendee: an email string, or {email, type} (#249).
 const ATTENDEE_ITEM_SCHEMA = {
   oneOf: [
     { type: 'string' },
@@ -28,12 +31,28 @@ const ATTENDEE_ITEM_SCHEMA = {
   ],
 };
 
+// A start or end: ISO 8601 text, or Graph's {dateTime, timeZone}.
+const EVENT_TIME_SCHEMA = {
+  oneOf: [
+    { type: 'string' },
+    {
+      type: 'object',
+      properties: {
+        dateTime: { type: 'string' },
+        timeZone: { type: 'string' },
+      },
+      required: ['dateTime'],
+      additionalProperties: false,
+    },
+  ],
+};
+
 // Calendar tool definitions (consolidated: 5 → 3)
 const calendarTools = [
   {
     name: 'list-events',
     description:
-      'List calendar events for the signed-in user (read-only). By default returns upcoming events (start ≥ now). Optional `startAfter`, `startBefore` and `subject` filters find past, current or specifically-named events; supplying any of them replaces the default "now" lower bound and the filters are AND-ed together. Results are oldest first, except when the search only looks backwards (`startBefore` without `startAfter`, or `subject` alone), where they are newest first. Each event shows its subject, location, start/end, a body preview and its id. Use `count` (default 10, max 100) to control page size. Each start/end is returned as a canonical UTC ISO-8601 instant (e.g. `2026-04-02T22:00:00.000Z`) followed by a labelled local rendering in the configured display timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`) — the UTC value is authoritative, so consumers never have to guess the zone.',
+      'List calendar events for the signed-in user (read-only). Recurring events are listed as separate occurrences, each with its own `id` and its series ID. With no dates: the next year, soonest first. `startAfter` and `startBefore` set the window (at most five years). One of them alone covers five years: forward from `startAfter`, or back from `startBefore`, newest first. `subject` alone covers five years ahead, then five years back. Events already under way when the window opens are included. The result names the window searched and says when there may be more events. All-day events also show their dates. Each event shows subject, location, start/end, body preview and id. `count` defaults to 10 (max 100). Each start/end is a UTC ISO-8601 instant (e.g. `2026-04-02T22:00:00.000Z`), which is authoritative, then a labelled local time in the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`).',
     ...toolMetadata('list-events', 'List Calendar Events'),
     inputSchema: {
       type: 'object',
@@ -46,18 +65,18 @@ const calendarTools = [
           type: 'string',
           format: 'date-time',
           description:
-            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Only return events whose start is on or after this time. Replaces the default "now" lower bound when supplied. Example: "2026-01-01T00:00:00Z" or "2026-01-01T09:00:00+10:00".',
+            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Start of the window: events under way at this time or starting after it. Without `startBefore`, the window is five years long. Example: "2026-01-01T00:00:00Z" or "2026-01-01T09:00:00+10:00".',
         },
         startBefore: {
           type: 'string',
           format: 'date-time',
           description:
-            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). Only return events whose start is strictly before this time. Combine with `startAfter` to bound a window; on its own, results are newest first. Example: "2026-02-01T00:00:00Z".',
+            'Optional ISO 8601 datetime with `Z` or a ±hh:mm offset (required). End of the window: only events starting before this time. Without `startAfter`, the window is the five years before it, newest first. Example: "2026-02-01T00:00:00Z".',
         },
         subject: {
           type: 'string',
           description:
-            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). Useful for finding past or current events by name; on its own, results are newest first.',
+            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers five years ahead (soonest first), then five years back (newest first) if `count` leaves room.',
           maxLength: 255,
         },
       },
@@ -69,7 +88,7 @@ const calendarTools = [
   {
     name: 'create-event',
     description:
-      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id`, `webLink`, and (if attendees are present) an auto-generated online-meeting URL — attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses every create.",
+      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id` and `webLink`. Attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses every create.",
     ...toolMetadata('create-event', 'Create Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -79,12 +98,14 @@ const calendarTools = [
           description: 'The subject of the event',
         },
         start: {
-          type: 'string',
-          description: 'The start time of the event in ISO 8601 format',
+          ...EVENT_TIME_SCHEMA,
+          description:
+            'The start time of the event as ISO 8601 string or {dateTime, timeZone} object',
         },
         end: {
-          type: 'string',
-          description: 'The end time of the event in ISO 8601 format',
+          ...EVENT_TIME_SCHEMA,
+          description:
+            'The end time of the event as ISO 8601 string or {dateTime, timeZone} object',
         },
         attendees: {
           type: 'array',
@@ -94,7 +115,12 @@ const calendarTools = [
         },
         body: {
           type: 'string',
-          description: 'Optional body content for the event',
+          description: 'Optional body content for the event (text or HTML)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: BODY_FORMAT_DESCRIPTION,
         },
         dryRun: {
           type: 'boolean',
@@ -110,7 +136,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      "Manage an existing calendar event. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` edits fields via PATCH (subject, start, end, attendees, body, location, isOnlineMeeting, sensitivity, showAs, importance, categories, reminderMinutesBeforeStart); only fields you pass change. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. Returns the updated event on update; a confirmation otherwise. There is no `accept` action: accept invitations in the Outlook UI, as Graph's accept verb is unreliable.",
+      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -129,6 +155,12 @@ const calendarTools = [
           description:
             'Alias for `eventId` (canonical per the v3.7.3 alias pass).',
         },
+        scope: {
+          type: 'string',
+          enum: ['series'],
+          description:
+            'Pass "series" to act on every occurrence of a recurring event, with the series ID as `eventId`. Leave it out for a single event or one occurrence, where it is refused.',
+        },
         comment: {
           type: 'string',
           description:
@@ -144,34 +176,12 @@ const calendarTools = [
           description: 'New subject (action=update only)',
         },
         start: {
-          oneOf: [
-            { type: 'string' },
-            {
-              type: 'object',
-              properties: {
-                dateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-              },
-              required: ['dateTime'],
-              additionalProperties: false,
-            },
-          ],
+          ...EVENT_TIME_SCHEMA,
           description:
             'New start time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
         },
         end: {
-          oneOf: [
-            { type: 'string' },
-            {
-              type: 'object',
-              properties: {
-                dateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-              },
-              required: ['dateTime'],
-              additionalProperties: false,
-            },
-          ],
+          ...EVENT_TIME_SCHEMA,
           description:
             'New end time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
         },
@@ -183,7 +193,13 @@ const calendarTools = [
         },
         body: {
           type: 'string',
-          description: 'New body content (action=update only)',
+          description:
+            'New body content, text or HTML; replaces the whole body (action=update only)',
+        },
+        bodyFormat: {
+          type: 'string',
+          enum: BODY_FORMATS,
+          description: `${BODY_FORMAT_DESCRIPTION} Refused on update without \`body\` (action=update only).`,
         },
         location: {
           type: 'string',
@@ -235,7 +251,7 @@ const calendarTools = [
       additionalProperties: false,
       required: ['action'],
     },
-    handler: async (args) => {
+    handler: async (args, call) => {
       // F-37: accept `id` as alias for `eventId` so callers don't have
       // to remember which tool uses which name. Both work; eventId
       // remains the canonical Graph param.
@@ -251,13 +267,13 @@ const calendarTools = [
       args = normalised;
       switch (args.action) {
         case 'update':
-          return handleUpdateEvent(args);
+          return handleUpdateEvent(args, call);
         case 'decline':
-          return handleDeclineEvent(args);
+          return handleDeclineEvent(args, call);
         case 'cancel':
-          return handleCancelEvent(args);
+          return handleCancelEvent(args, call);
         case 'delete':
-          return handleDeleteEvent(args);
+          return handleDeleteEvent(args, call);
         default:
           return toolError(
             "Invalid action. Use 'update', 'decline', 'cancel', or 'delete'."

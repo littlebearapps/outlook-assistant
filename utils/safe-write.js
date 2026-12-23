@@ -19,6 +19,10 @@
  * A symlink as the last component of a caller path is not followed unless it
  * leads to a directory, so a link to a file is refused, not written through.
  *
+ * Each function here that creates, renames or removes something first checks
+ * that the folder is the one that was confined (assertInPlace), and a new file
+ * is checked once more before anything is written to it (assertOpenedInPlace).
+ *
  * Files are created with mode 0600 and directories the server creates with
  * 0700, set explicitly so the umask can't widen or narrow them; existing
  * directories keep their mode, and a replaced file keeps the mode it had.
@@ -28,6 +32,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { ownError } = require('./graph-failure');
+const { fitFileName } = require('./file-name');
 
 /** Our own write refusals are shown to the caller as they are (#408). */
 const CLEAR_DIR_NEXT_STEP =
@@ -35,12 +40,14 @@ const CLEAR_DIR_NEXT_STEP =
 
 /**
  * A refused output path. The message says what was refused and why; nextStep
- * says what to do instead. Handlers turn it into a tool error.
+ * says what to do instead. Handlers turn it into a tool error. It is our own
+ * text (`isOwnError`), so a batch line shows it too.
  */
 class OutputPathError extends Error {
   constructor(message, nextStep) {
     super(message);
     this.name = 'OutputPathError';
+    this.ownMessage = true;
     this.nextStep = nextStep;
   }
 }
@@ -223,6 +230,33 @@ function confineOutputPath(target) {
 }
 
 /**
+ * The refusal for an output folder whose path is taken by something else.
+ * @param {string} dir
+ * @returns {OutputPathError}
+ */
+function notAFolderError(dir) {
+  return new OutputPathError(
+    `Cannot use ${dir} as the output folder: it is not a folder, or part of its path is not. Nothing was written there.`,
+    'Choose another folder; one that does not exist yet is created.'
+  );
+}
+
+/**
+ * confineOutputPath for a path that must be a folder: refuses an existing
+ * file, or a symlink that doesn't lead to a folder (#451). The folder itself
+ * is created later, by ensureOutputDir, once there is something to write.
+ * @param {string} target
+ * @returns {string}
+ * @throws {OutputPathError}
+ */
+function confineOutputDir(target) {
+  const { path: dir, requested } = confineOutputTarget(target);
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) throw notAFolderError(requested);
+  return dir;
+}
+
+/**
  * Whether any segment of a resolved path starts with a dot. With `base`
  * (the allowed directory the path was confined to), only the segments below
  * it count, so a dotted OUTLOOK_EXPORT_DIR doesn't make every file in it
@@ -236,6 +270,90 @@ function hasDotSegment(resolved, base) {
   const segments =
     (base && segmentsBelow(base, resolved)) || resolved.split(path.sep);
   return segments.some((segment) => segment.startsWith('.'));
+}
+
+/**
+ * Whether `folder`, a path that was resolved earlier, still is where it says:
+ * neither it nor a folder above it has become a link since.
+ * @param {string} folder - Absolute path without links, e.g. from
+ *   confineOutputDir
+ * @returns {boolean}
+ * @throws {Error} When it isn't there, e.g. ENOENT
+ */
+function isInPlace(folder) {
+  try {
+    if (fs.realpathSync.native(folder) === folder) return true;
+  } catch {
+    // Windows can't name the real path on a volume without a drive letter.
+    // lstat below still throws if the folder is gone.
+  }
+  // Or the system only spells it differently: letter case on macOS and
+  // Windows, or a Windows short name. Either way no part of it may be a link.
+  let current = folder;
+  while (path.dirname(current) !== current) {
+    if (fs.lstatSync(current).isSymbolicLink()) return false;
+    current = path.dirname(current);
+  }
+  return true;
+}
+
+/**
+ * Refuse to go on when a confined folder leads somewhere else by now.
+ * @param {string} folder
+ * @throws {OutputPathError}
+ */
+function assertInPlace(folder) {
+  if (!isInPlace(folder)) throw folderChangedError(folder);
+}
+
+/**
+ * @param {string} folder
+ * @returns {OutputPathError}
+ */
+function folderChangedError(folder) {
+  return new OutputPathError(
+    `Refusing to write to ${folder}: the folder changed after the export or download started (it, or a folder above it, was moved or became a link).`,
+    'Check where that folder leads now, then retry, or choose another output folder.'
+  );
+}
+
+/**
+ * File IDs that mean "none": some filesystems don't have them. Node reads IDs
+ * as signed 64-bit numbers, so all ones is -1n.
+ */
+const NO_FILE_ID = new Set([0n, -1n, 0xffffffffffffffffn]);
+
+/**
+ * Whether the entry at `filePath` is the file open as `fd`.
+ * @param {number} fd
+ * @param {string} filePath
+ * @returns {boolean|null} null when the filesystem can't tell
+ */
+function isOpenFile(fd, filePath) {
+  const opened = fs.fstatSync(fd, { bigint: true });
+  const entry = fs.lstatSync(filePath, {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+  if (!entry) return false;
+  if (NO_FILE_ID.has(opened.ino) || NO_FILE_ID.has(entry.ino)) return null;
+  if (opened.ino !== entry.ino) return false;
+  // Windows can report the volume differently for a path and an open file.
+  return process.platform === 'win32' || opened.dev === entry.dev;
+}
+
+/**
+ * Check a file that was just created, while it is still empty: it must be the
+ * one at `filePath`, and its folder must be in place. From here on what is
+ * written goes to this file, wherever the path leads later.
+ * @param {number} fd
+ * @param {string} filePath
+ * @throws {OutputPathError}
+ */
+function assertOpenedInPlace(fd, filePath) {
+  const folder = path.dirname(filePath);
+  assertInPlace(folder);
+  if (isOpenFile(fd, filePath) === false) throw folderChangedError(folder);
 }
 
 const MAX_ATTEMPTS = 1000;
@@ -261,42 +379,123 @@ function forceMode(chmod) {
 
 /**
  * Create `filePath` exclusively (`wx`: fails on any existing entry,
- * including a symlink), set its mode, and write `data`. If the write fails
- * part-way, the file this call created is removed before rethrowing.
+ * including a symlink), set its mode, and write `data`. Its folder is checked
+ * before and after the file is created. If anything fails after that, the file
+ * this call created is emptied and removed before rethrowing.
  * @param {string} filePath
  * @param {string|Buffer} data
  * @param {string} [encoding]
  * @param {number} [mode]
  */
 function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
+  assertInPlace(path.dirname(filePath));
   const fd = fs.openSync(filePath, 'wx', mode);
   try {
+    assertOpenedInPlace(fd, filePath);
     forceMode(() => fs.fchmodSync(fd, mode));
     fs.writeFileSync(fd, data, { encoding });
   } catch (error) {
-    fs.closeSync(fd);
-    removePartialFile(filePath);
+    discardOpenFile(fd, filePath);
     throw error;
   }
   fs.closeSync(fd);
 }
 
 /**
- * Create `dir` and any missing parents with mode 0700. Directories that
- * already exist keep their mode.
+ * Create `dir` and any missing parents with mode 0700, outermost first.
+ * Directories that already exist keep their mode. If one can't be made, those
+ * this call made are removed again. Call it just before writing, not earlier,
+ * so a call that fails leaves no empty folder behind (#451): use writeInDir,
+ * or pass the returned list to removeCreatedDirs when nothing was written.
  * @param {string} dir
+ * @returns {string[]} The directories this call created, outermost first
+ * @throws {OutputPathError} When a file is in the way
  */
 function ensureOutputDir(dir) {
   const target = path.resolve(dir);
-  const first = fs.mkdirSync(target, { recursive: true, mode: DIR_MODE });
-  if (!first) return; // Nothing was created
-  const below = segmentsBelow(first, target) || [];
-  let current = first;
-  forceMode(() => fs.chmodSync(current, DIR_MODE));
-  for (const segment of below) {
-    current = path.join(current, segment);
-    const created = current;
-    forceMode(() => fs.chmodSync(created, DIR_MODE));
+  const missing = [];
+  let current = target;
+  while (!fs.existsSync(current) && path.dirname(current) !== current) {
+    missing.unshift(current);
+    current = path.dirname(current);
+  }
+  if (!fs.statSync(current).isDirectory()) throw notAFolderError(target);
+  assertInPlace(current);
+
+  const created = [];
+  try {
+    for (const folder of missing) {
+      if (makeDir(folder)) created.push(folder);
+    }
+  } catch (error) {
+    removeCreatedDirs(created);
+    if (error.code !== 'EEXIST' && error.code !== 'ENOTDIR') throw error;
+    throw notAFolderError(target);
+  }
+  return created;
+}
+
+/**
+ * Create one directory with mode 0700, in a folder that is in place, and
+ * check it is where it should be.
+ * @param {string} folder
+ * @returns {boolean} False when another process made it in the meantime, so
+ *   it isn't ours to remove
+ * @throws {OutputPathError}
+ */
+function makeDir(folder) {
+  assertInPlace(path.dirname(folder));
+  try {
+    fs.mkdirSync(folder, { mode: DIR_MODE });
+  } catch (error) {
+    const stat = fs.statSync(folder, { throwIfNoEntry: false });
+    if (error.code !== 'EEXIST' || !stat?.isDirectory()) throw error;
+    assertInPlace(folder);
+    return false;
+  }
+  assertInPlace(folder);
+  forceDirMode(folder);
+  return true;
+}
+
+/**
+ * Give a directory this call made mode 0700, if the umask narrowed it. Only
+ * then: chmod takes a path, so it is better not called at all.
+ * @param {string} folder
+ */
+function forceDirMode(folder) {
+  forceMode(() => {
+    if ((fs.lstatSync(folder).mode & 0o777) !== DIR_MODE) {
+      fs.chmodSync(folder, DIR_MODE);
+    }
+  });
+}
+
+/**
+ * Remove the directories one call created, innermost first. One that has
+ * anything in it stays, and so do those above it.
+ * @param {string[]} created - ensureOutputDir's result
+ */
+function removeCreatedDirs(created) {
+  for (const folder of [...created].reverse()) removeIfEmpty(folder);
+}
+
+/**
+ * Run `write` with `dir` in place, creating it if need be. If `write` throws,
+ * the directories created for it are removed again (#451). Synchronous, so
+ * messages of a batch written at the same time can't get in between.
+ * @template T
+ * @param {string} dir
+ * @param {() => T} write
+ * @returns {T}
+ */
+function writeInDir(dir, write) {
+  const created = ensureOutputDir(dir);
+  try {
+    return write();
+  } catch (error) {
+    removeCreatedDirs(created);
+    throw error;
   }
 }
 
@@ -318,6 +517,8 @@ function pathEntryExists(candidate) {
 /**
  * Build `<base>[-N][.ext]` inside `root`, refusing anything that would land
  * outside it. Names are built from sanitised parts, but confine defensively.
+ * Every server-chosen name comes through here, so a long one is shortened
+ * here, with its prefix and suffix counted (#449).
  * @param {string} root - Resolved target directory
  * @param {string} base - Name without extension
  * @param {string} ext - Extension with its leading dot, or ''
@@ -325,7 +526,7 @@ function pathEntryExists(candidate) {
  * @returns {string}
  */
 function candidatePath(root, base, ext, suffix) {
-  const name = suffix === 0 ? `${base}${ext}` : `${base}-${suffix}${ext}`;
+  const name = fitFileName(base, ext, suffix === 0 ? '' : `-${suffix}`);
   const candidate = path.join(root, name);
   if (path.dirname(candidate) !== root) {
     throw ownError('Refusing to write file outside outputDir.', {
@@ -368,6 +569,30 @@ function claimUniquePath(outputDir, base, extension, claimed) {
   throw ownError(`Too many files named ${base}${ext} in ${root}`, {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
+}
+
+/**
+ * Close a file this call created and could not finish, and remove it (e.g.
+ * ENOSPC, EIO). It is emptied first: that works on the open file even when
+ * its path leads elsewhere by now, and then only the entry stays. The entry
+ * is removed only if it is this file.
+ * @param {number} fd
+ * @param {string} filePath
+ */
+function discardOpenFile(fd, filePath) {
+  let ours = false;
+  try {
+    fs.ftruncateSync(fd, 0);
+  } catch {
+    // Best effort: the caller reports the original error.
+  }
+  try {
+    ours = isOpenFile(fd, filePath) ?? isInPlace(path.dirname(filePath));
+  } catch {
+    // Can't tell: leave it.
+  }
+  fs.closeSync(fd);
+  if (ours) removePartialFile(filePath);
 }
 
 /**
@@ -427,17 +652,34 @@ function makeClaimedDir(outputDir, base) {
   const root = path.resolve(outputDir);
   for (let suffix = 0; suffix < MAX_ATTEMPTS; suffix++) {
     const candidate = candidatePath(root, base, '', suffix);
+    assertInPlace(root);
     try {
       fs.mkdirSync(candidate, { mode: DIR_MODE });
-      forceMode(() => fs.chmodSync(candidate, DIR_MODE));
-      return candidate;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
+      continue;
     }
+    assertInPlace(candidate);
+    forceDirMode(candidate);
+    return candidate;
   }
   throw ownError(`Too many directories named ${base} in ${root}`, {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
+}
+
+/**
+ * Remove a folder this export created if nothing ended up in it (every write
+ * failed, e.g. on a full disk). rmdir refuses a folder that has anything in it.
+ * One that is no longer in place is left alone.
+ * @param {string} dir
+ */
+function removeIfEmpty(dir) {
+  try {
+    if (isInPlace(dir)) fs.rmdirSync(dir);
+  } catch {
+    // Not empty, or not removable: leave it.
+  }
 }
 
 /**
@@ -473,9 +715,8 @@ function writeExplicitFile(
   { overwrite = false, encoding, displayPath = filePath, base } = {}
 ) {
   const dir = path.dirname(filePath);
-  ensureOutputDir(dir);
   try {
-    writeNewFile(filePath, data, encoding);
+    writeInDir(dir, () => writeNewFile(filePath, data, encoding));
     return { path: filePath, replaced: false };
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
@@ -502,11 +743,15 @@ function writeExplicitFile(
 
   const temp = path.join(
     dir,
-    `.${path.basename(filePath)}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    fitFileName(
+      `.${path.basename(filePath)}`,
+      `.${crypto.randomBytes(6).toString('hex')}.tmp`
+    )
   );
   try {
     // The replacement keeps the mode the file had.
     writeNewFile(temp, data, encoding, stat.mode & 0o777);
+    assertInPlace(dir);
     fs.renameSync(temp, filePath);
   } catch (error) {
     removePartialFile(temp);
@@ -519,10 +764,14 @@ module.exports = {
   FILE_MODE,
   DIR_MODE,
   ensureOutputDir,
+  removeCreatedDirs,
+  writeInDir,
   writeClaimedFile,
   makeClaimedDir,
+  removeIfEmpty,
   writeExplicitFile,
   confineOutputPath,
+  confineOutputDir,
   confineOutputTarget,
   allowedOutputBases,
   fileExistsError,

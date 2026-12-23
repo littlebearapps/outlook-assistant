@@ -495,6 +495,8 @@ describe('callGraphAPIPaginated', () => {
     // Items were dropped, so 2 is not a total (#279).
     expect(result['@odata.count']).toBeUndefined();
     expect(result.hasMore).toBe(true);
+    // The third item was read, so there really is more (#486).
+    expect(result.moreSeen).toBe(true);
   });
 
   it('reports more available when it stops at maxCount on a nextLink (#279)', async () => {
@@ -517,6 +519,8 @@ describe('callGraphAPIPaginated', () => {
     // The page ended exactly at maxCount, so the link continues it exactly.
     expect(result['@odata.nextLink']).toBe(next);
     expect(result['@odata.count']).toBeUndefined();
+    // Graph links on from any full page, so the link proves nothing (#486).
+    expect(result.moreSeen).toBeUndefined();
     expect(https.request).toHaveBeenCalledTimes(1);
   });
 
@@ -563,6 +567,7 @@ describe('callGraphAPIPaginated', () => {
     // First page, then the repeated link once; never a third request.
     expect(https.request).toHaveBeenCalledTimes(2);
     expect(result.hasMore).toBe(true);
+    expect(result.moreSeen).toBeUndefined();
     expect(result['@odata.count']).toBeUndefined();
   });
 
@@ -637,6 +642,7 @@ describe('callGraphAPIPaginated', () => {
     expect(error.partial).toEqual({
       value: [{ id: '1' }, { id: '2' }],
       pages: 1,
+      nextLink: 'https://graph.microsoft.com/v1.0/me/messages?$skip=2',
     });
     console.error.mockRestore();
   });
@@ -686,7 +692,7 @@ describe('callGraphAPIRaw', () => {
 
       const result = await callGraphAPIRaw('test_access_token_abc', 'msg-123');
 
-      expect(result).toBe('MIME-Version: 1.0\n\nMock content');
+      expect(result.toString()).toBe('MIME-Version: 1.0\n\nMock content');
       expect(mockData.getMockMimeContent).toHaveBeenCalledWith('msg-123');
 
       mockData.getMockMimeContent = original;
@@ -699,22 +705,22 @@ describe('callGraphAPIRaw', () => {
 
       const result = await callGraphAPIRaw('test_access_token_abc', 'msg-456');
 
-      expect(result).toContain('MIME-Version: 1.0');
-      expect(result).toContain('msg-456');
+      expect(result.toString()).toContain('MIME-Version: 1.0');
+      expect(result.toString()).toContain('msg-456');
 
       mockData.getMockMimeContent = original;
     });
   });
 
   describe('real API call', () => {
-    it('should return raw MIME string on success', async () => {
+    it('should return the raw MIME bytes on success', async () => {
       const mimeContent =
         'MIME-Version: 1.0\nContent-Type: text/plain\n\nHello';
       mockHttpsRequest(200, mimeContent);
 
       const result = await callGraphAPIRaw('token', 'email-123');
 
-      expect(result).toBe(mimeContent);
+      expect(result).toEqual(Buffer.from(mimeContent));
     });
 
     it('should build correct URL with encoded email ID', async () => {

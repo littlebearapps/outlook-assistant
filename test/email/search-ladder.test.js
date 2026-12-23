@@ -648,7 +648,7 @@ describe('when Graph refuses the sort', () => {
 describe('a page from an unsorted request (#342)', () => {
   const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
   const NEW_FOOTER =
-    '_More emails available. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see the rest, raise `count` (up to 50) or set `receivedAfter`/`receivedBefore` around the dates you want._';
+    '_There may be more emails. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see any others, raise `count` (up to 50) or set `receivedAfter`/`receivedBefore` around the dates you want._';
   const newestFirst = (ids) =>
     [...ids].sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
   const sortRefused = failWhen(
@@ -701,7 +701,13 @@ describe('a page from an unsorted request (#342)', () => {
     );
 
     expect(meta.sortRefused).toBe(true);
-    expect(text).toContain(NEW_FOOTER);
+    // The scan it was merged with matched more than ten: more were seen (#486).
+    expect(text).toContain(
+      NEW_FOOTER.replace(
+        'There may be more emails.',
+        'More emails available.'
+      ).replace('any others', 'the rest')
+    );
     expect(text).not.toContain(OLD_FOOTER);
   });
 
@@ -714,7 +720,7 @@ describe('a page from an unsorted request (#342)', () => {
     expect(ids).toEqual(['d309', 'd306', 'd303', 'd300', 'd30']);
     expect(result._meta.hasMore).toBe(false);
     expect(meta.sortRefused).toBe(true);
-    expect(text).not.toContain('More emails');
+    expect(text).not.toMatch(/more emails/i);
   });
 
   test('boolean step: the unsorted retry is put in date order, and says so', async () => {
@@ -773,11 +779,301 @@ describe('a page from an unsorted request (#342)', () => {
       expect(ids).toEqual(newestFirst(ids));
       expect(meta.sortRefused).toBeUndefined();
       expect(text).toContain(
-        '_More emails available. To see them, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore` (for older mail, set `receivedBefore` to the oldest date shown)._'
+        '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore` (for older mail, set `receivedBefore` to the oldest date shown)._'
       );
       expect(calls).toHaveLength(1);
     }
   );
+});
+
+// #435: where Graph accepts the recipient filter (Microsoft 365), `to` goes out
+// without a sort, so the page is Graph's choice of matches. Only the fake Graph
+// can show it here: personal accounts refuse the filter, and the order a real
+// tenant returns has not been measured (#334).
+describe('a `to` search Graph answers itself is unsorted, and says so (#435)', () => {
+  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  const footer = (raise, rest = 'any others') =>
+    `A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
+  const RAISE = 'raise `count` (up to 50) or ';
+  const M365 = { lambdaOk: true };
+  const isLambda = (p) => /toRecipients\/any/.test(p.$filter || '');
+  /** d`from` down to d`to`, every `step` days. */
+  const down = (from, to, step = 1) =>
+    Array.from(
+      { length: Math.floor((from - to) / step) + 1 },
+      (_, i) => `d${from - i * step}`
+    );
+  const newestFirst = (ids) =>
+    [...ids].sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
+
+  /** In date order, marked, with honest advice. */
+  function expectUnsorted({ result, text, meta, ids }, raise = RAISE, rest) {
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(newestFirst(ids));
+    expect(meta.unsorted).toBe(true);
+    // Graph was never asked to sort, so it refused nothing.
+    expect(meta.sortRefused).toBeUndefined();
+    expect(text).not.toContain('refused to sort');
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).toContain(footer(raise, rest));
+    expect(text).not.toContain(OLD_FOOTER);
+  }
+
+  test('the issue: 61 matches, count 10, no advice that would skip the 51 newer ones', async () => {
+    const out = await run({ to: 'empresio', count: 10 }, M365);
+
+    expectUnsorted(out);
+    expect(out.ids).toEqual(down(109, 100));
+    expect(out.meta.finalStrategy).toBe('combined-search');
+    expect(out.calls).toHaveLength(1);
+  });
+
+  test('count 50: no advice to raise count', async () => {
+    const out = await run({ to: 'empresio', count: 50 }, M365);
+
+    expectUnsorted(out, '');
+    expect(out.ids).toEqual(down(149, 100));
+  });
+
+  test('a tenant that returns the newest first gets the same careful wording', async () => {
+    const out = await run(
+      { to: 'empresio', count: 10 },
+      { ...M365, unsortedNewest: true }
+    );
+
+    expectUnsorted(out);
+    expect(out.ids).toEqual(down(160, 151));
+  });
+
+  test.each([
+    [{ subject: 'invoice' }, down(129, 102, 3)],
+    [{ from: 'bob@corp.com' }, down(145, 100, 5)],
+    [{ unreadOnly: true }, null],
+    [{ receivedAfter: day(120) }, down(129, 120)],
+  ])('to with %j: in date order and marked', async (extra, expected) => {
+    const args = { to: 'empresio', count: expected ? 10 : 3, ...extra };
+    const out = await run(args, M365);
+
+    expectUnsorted(out);
+    if (expected) expect(out.ids).toEqual(expected);
+  });
+
+  test('every match fits: newest first, and nothing more is claimed', async () => {
+    const { ids, text, result, meta } = await run(
+      { to: 'empresio', receivedAfter: day(150), count: 25 },
+      M365
+    );
+
+    expect(ids).toEqual(down(160, 150));
+    expect(result._meta.hasMore).toBe(false);
+    expect(meta.unsorted).toBe(true);
+    expect(text).not.toContain('may not be the newest');
+  });
+
+  test('a read of several short pages is put in order as a whole', async () => {
+    // Two matches to a page: the client follows the links itself.
+    const inner = makeGraph(BOX, M365);
+    callGraphAPIPaginated.mockImplementation(async (t, m, e, p, max) => {
+      const value = [];
+      let page = await inner(t, m, e, { ...p, $top: 2 }, 2);
+      value.push(...page.value);
+      while (page['@odata.nextLink'] && value.length < max) {
+        page = await inner(t, m, page['@odata.nextLink'], {}, 2);
+        value.push(...page.value);
+      }
+      return { ...page, value };
+    });
+    const result = await handleSearchEmails({
+      searchAllFolders: true,
+      to: 'empresio',
+      count: 10,
+    });
+    const text = result.content[0].text;
+    const ids = [...text.matchAll(/ID: `?(d\d+)/g)].map((x) => x[1]);
+
+    expect(ids).toEqual(down(109, 100));
+    expect(text).toContain(footer(RAISE));
+  });
+
+  test('to + query, matched locally: ordered over every page read, not page by page', async () => {
+    // Bob is every fifth message, so ten to a page of 50 and all 13 need two.
+    const out = await run({ to: 'empresio', query: 'bob', count: 12 }, M365);
+
+    // The thirteenth match was read, so there really is more (#486).
+    expectUnsorted(out, RAISE, 'the rest');
+    expect(out.meta.finalStrategy).toBe('combined-search');
+    expect(out.ids).toEqual(down(160, 105, 5));
+  });
+
+  test('to + query stopped at the read cap: order and marker kept, no "raise `count`"', async () => {
+    const out = await run({ to: 'me@live.com', query: 'bob', count: 50 }, M365);
+
+    expectUnsorted(out, '');
+  });
+
+  test('to + subject, nothing found and no local scan: not called "newest first"', async () => {
+    // The combined filter and the scan fail; `to` alone answers, unsorted.
+    const { text, result } = await run(
+      { to: 'me@live.com', subject: 'zzqq', count: 10 },
+      {
+        ...M365,
+        fail: (n, p) =>
+          n === 0 || isScan(p) ? graphError(400, 'InefficientFilter') : null,
+      }
+    );
+
+    expect(result._meta.returned).toBe(0);
+    expect(text).not.toContain('newest first');
+    expect(text).not.toContain('refused to sort');
+    expect(text).toContain(
+      'in no set order (Graph does not sort a search by recipient), so a match beyond that page, newer or older, would not have been seen — raise `count`, or set `receivedAfter` and `receivedBefore` around the dates you expect'
+    );
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('to + query after a complete scan: nothing left to warn about', async () => {
+    // 60 messages, all to the recipient: the scan reads every one.
+    const all = Array.from({ length: 60 }, (_, i) =>
+      msg({ id: `d${i}`, date: day(i), to: 'x@empresio.com' })
+    );
+    const { text } = await run(
+      { to: 'empresio', query: 'zebra', count: 10 },
+      M365,
+      all
+    );
+
+    expect(text).toContain('all 60 messages were checked');
+    expect(text).not.toContain('would not have been seen');
+    expect(text).not.toContain('part of the mailbox (see below)');
+    // `query` was not checked against the bodies: that is still said.
+    expect(text).toContain('a match only in a message body may still exist');
+  });
+
+  test('to + query after a scan that stopped at its limit: newer mail was read, so not "newer or older"', async () => {
+    const { text } = await run(
+      { to: 'me@live.com', query: 'zzqq', count: 10 },
+      M365
+    );
+
+    expect(text).toContain('the scan stopped at its limit of 500');
+    expect(text).not.toContain('newer or older');
+    expect(text).toContain(
+      'in no set order (Graph does not sort a search by recipient), so a match beyond both that page and the local scan would not have been seen'
+    );
+  });
+
+  test('rows held back twice, the first of them unsorted: still marked', async () => {
+    // Bob wrote to the recipient on these days; 130 and 135 are never read.
+    const hits = [100, 105, 110, 130, 135, 600, 650, 690];
+    const box = Array.from({ length: 700 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: hits.includes(i) || i >= 695 ? 'bob@corp.com' : 'a@example.com',
+        to: hits.includes(i) ? 'x@empresio.com' : 'me@live.com',
+      })
+    );
+    const cut = (size) => ({ page: 1, size, error: graphError(500, 'X') });
+    const out = await run(
+      { from: 'bob@corp.com', to: 'empresio', count: 8 },
+      {
+        ...M365,
+        // `to` alone is refused; both reads before it stop part-way.
+        fail: (_n, p) =>
+          isLambda(p) && !/from\//.test(p.$filter)
+            ? graphError(400, 'InefficientFilter')
+            : null,
+        failPage: (_n, p) => {
+          if (isLambda(p)) return cut(3);
+          return /from\//.test(p.$filter || '') ? cut(6) : null;
+        },
+      },
+      box
+    );
+
+    expect(out.ids).toEqual(['d690', 'd650', 'd600', 'd110', 'd105', 'd100']);
+    expect(out.meta.unsorted).toBe(true);
+  });
+
+  test('the single-term `to` step: the same order, marker and footer', async () => {
+    // The combined filter is refused, so `to` alone is sent.
+    const out = await run(
+      { to: 'empresio', subject: 'invoice', count: 3 },
+      {
+        ...M365,
+        fail: (n) => (n === 0 ? graphError(400, 'InefficientFilter') : null),
+      }
+    );
+
+    expectUnsorted({ ...out, meta: { ...out.meta } });
+    expect(out.meta.finalStrategy).toBe('single-term-to');
+    expect(out.calls.filter(isLambda)).toHaveLength(2);
+  });
+
+  test('a translated searchExpression: the same', async () => {
+    const out = await run({ searchExpression: 'to:empresio', count: 10 }, M365);
+
+    expectUnsorted(out);
+    expect(out.meta.finalStrategy).toBe('raw-kql-translated');
+    expect(out.ids).toEqual(down(109, 100));
+  });
+
+  test('unsorted rows merged with a sorted scan: the gap between them is not skipped', async () => {
+    // Both `to` requests stop after their first 20 rows (days 100–119); the
+    // scan of the window's newest 500 then finds days 141–160.
+    const out = await run(
+      { to: 'empresio', receivedBefore: day(640), count: 30 },
+      {
+        ...M365,
+        failPage: (_n, p) =>
+          isLambda(p)
+            ? { page: 1, size: 20, error: graphError(500, 'X') }
+            : null,
+      }
+    );
+
+    expect(out.meta.finalStrategy).toBe('client-side-to');
+    expect(out.ids).toEqual([...down(160, 141), ...down(119, 110)]);
+    // Forty matches were read, so there really are more than 30 (#486).
+    expectUnsorted(out, RAISE, 'the rest');
+  });
+
+  test('control: unsorted rows that the merge drops leave the sorted result unmarked', async () => {
+    // The scan alone fills `count` with newer matches.
+    const { ids, meta, text } = await run(
+      { to: 'me@live.com', count: 30 },
+      {
+        ...M365,
+        failPage: (_n, p) =>
+          isLambda(p)
+            ? { page: 1, size: 20, error: graphError(500, 'X') }
+            : null,
+      }
+    );
+
+    expect(ids).toEqual(down(2999, 2970));
+    expect(meta.unsorted).toBeUndefined();
+    expect(text).toContain(OLD_FOOTER);
+  });
+
+  test('control: a refused sort is still reported as one', async () => {
+    const { meta, text } = await run(
+      { subject: 'invoice', count: 10 },
+      { noSort: true }
+    );
+
+    expect(meta.sortRefused).toBe(true);
+    expect(meta.unsorted).toBe(true);
+    expect(text).toContain('Graph refused to sort this search');
+  });
+
+  test('control: a personal account’s local scan is sorted, so it is not marked', async () => {
+    const { meta, text } = await run({ to: 'me@live.com', count: 10 });
+
+    expect(meta.finalStrategy).toBe('client-side-to');
+    expect(meta.unsorted).toBeUndefined();
+    expect(text).toContain(OLD_FOOTER);
+  });
 });
 
 describe('the oldest page is read only when it can add something', () => {
@@ -1559,9 +1855,9 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
       expect(result.isError).toBeUndefined();
       expect(ids).toEqual(['d2999', 'd2998', 'd2997', 'd2996', 'd2995']);
       expect(meta.incomplete).toBe(true);
-      expect(meta.candidatesScanned).toBe(50);
+      expect(meta.candidatesScanned).toBe(51);
       expect(text).toContain(
-        `> **Partial coverage**: A request to Microsoft Graph failed (${label}) after 50 messages had been scanned locally, so these results may be incomplete. Run the search again.`
+        `> **Partial coverage**: A request to Microsoft Graph failed (${label}) after 51 messages had been scanned locally, so these results may be incomplete. Run the search again.`
       );
       expect(text).not.toContain('no request to Microsoft Graph succeeded');
       expect(text).not.toContain('All folders were');
@@ -1579,7 +1875,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(meta.incomplete).toBe(true);
     expect(text).toBe(
-      `${LEAD_500} No emails found in the part of "all folders" that was checked (filters: to).\n\n**Suggestions:**\n- \`to\` was matched locally after the server-side filter came back empty — 100 recent messages examined before a failed request stopped the scan\n- Run the search again`
+      `${LEAD_500} No emails found in the part of "all folders" that was checked (filters: to).\n\n**Suggestions:**\n- \`to\` was matched locally after the server-side filter came back empty — 102 recent messages examined before a failed request stopped the scan\n- Run the search again`
     );
   });
 
@@ -1592,7 +1888,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(ids).toEqual(['d160', 'd159', 'd158', 'd157', 'd156']);
     expect(meta.incomplete).toBe(true);
-    expect(text).toContain('after 50 messages had been scanned locally');
+    expect(text).toContain('after 51 messages had been scanned locally');
   });
 
   test('a long 429 on a later page: the results say how long to wait', async () => {
@@ -1603,7 +1899,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
 
     expect(result.isError).toBeUndefined();
     expect(text).toContain(
-      '> **Partial coverage**: A request to Microsoft Graph failed (429 TooManyRequests) after 50 messages had been scanned locally, so these results may be incomplete. Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
+      '> **Partial coverage**: A request to Microsoft Graph failed (429 TooManyRequests) after 51 messages had been scanned locally, so these results may be incomplete. Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again.'
     );
     expect(text).not.toContain('Run the search again.');
   });
@@ -1619,7 +1915,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
       /^Search incomplete: a request to Microsoft Graph failed \(429 TooManyRequests\)/
     );
     expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
-      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      '- `to` was matched locally after the server-side filter came back empty — 51 recent messages examined before a failed request stopped the scan',
       '- Microsoft Graph asked to wait 120 seconds (about 2 minutes), so wait at least that long, then run the search again',
     ]);
   });
@@ -1639,14 +1935,14 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
   test('a server-side step reading two pages (count over 50): the first page is kept', async () => {
     const { result, text, meta } = await run(
       { subject: 'invoice', count: 100 },
-      failPageWhen(isSubject, 1, graphError(500, 'InternalServerError'))
+      failPageWhen(isSubject, 1, graphError(503, 'ServiceUnavailable'))
     );
 
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(50);
     expect(meta.incomplete).toBe(true);
     expect(text).toContain(
-      '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.'
+      '> **Partial coverage**: A request to Microsoft Graph failed (503 ServiceUnavailable), so these results may be incomplete. Run the search again.'
     );
   });
 
@@ -1688,7 +1984,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result._meta.returned).toBe(5);
     expect(meta.incomplete).toBe(true);
     expect(text).toContain(
-      `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest) after 50 messages had been scanned locally, so these results may be incomplete. ${REFUSED_PAGE}.`
+      `> **Partial coverage**: A request to Microsoft Graph failed (400 BadRequest) after 51 messages had been scanned locally, so these results may be incomplete. ${REFUSED_PAGE}.`
     );
     expect(text).not.toContain('Run the search again');
   });
@@ -1702,7 +1998,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(result.isError).toBeUndefined();
     expect(text).toMatch(/^Search incomplete: .*\(400 BadRequest\)/);
     expect(text.split('**Suggestions:**\n')[1].split('\n')).toEqual([
-      '- `to` was matched locally after the server-side filter came back empty — 50 recent messages examined before a failed request stopped the scan',
+      '- `to` was matched locally after the server-side filter came back empty — 51 recent messages examined before a failed request stopped the scan',
       `- ${REFUSED_PAGE}`,
     ]);
   });
@@ -1711,7 +2007,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
     expect(text.match(/Partial coverage/g)).toHaveLength(1);
     expect(text).toContain('A request to Microsoft Graph failed');
     expect(text).not.toContain('Raise `count`');
-    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('there may be more beyond them');
     expect(text).not.toContain('between the two');
   };
 
@@ -1836,10 +2132,10 @@ describe('a read a failure cut short reads as the failure only (#413 eighth pass
   );
   const failureNoteOnly = (text) => {
     expect(text).toContain('A request to Microsoft Graph failed');
-    expect(text).not.toContain('more were available beyond them');
+    expect(text).not.toContain('there may be more beyond them');
     expect(text).not.toContain('Raise `count`');
     expect(text).not.toContain('between the two');
-    expect(text).not.toContain('More emails available');
+    expect(text).not.toMatch(/more emails/i);
   };
 
   test.each([
@@ -2694,7 +2990,7 @@ describe('a windowed scan that a failure or Graph stopped: no date-only re-read 
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 40), hasMore: true };
       }
       return out;
@@ -2738,7 +3034,7 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
     callGraphAPIPaginated.mockImplementation(async (...a) => {
       const p = a[3] || {};
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) >= 50) {
         return { value: out.value.slice(0, keep), hasMore: true };
       }
       return out;
@@ -2798,18 +3094,18 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
 
 // #413 tenth pass, O2: S1r skipped the date-only read after any stopped
 // windowed scan. With `count` above the rows the scan read (100 against one
-// 50-row page), that read was the only one of rows 51..count, so mail there
+// 51-row page), that read was the only one of rows 52..count, so mail there
 // was lost. It now runs unless the scan already read `count` rows; the
 // failure note stays, with no advice to raise `count`.
 describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', () => {
-  // 300 messages, one a day; the recipient only on days 200–249, which are
-  // rows 51–100 newest first.
+  // 300 messages, one a day; the recipient only on days 200–248, which are
+  // rows 52–100 newest first (the scan reads 51 to a page, #436).
   const BOX300 = Array.from({ length: 300 }, (_, i) =>
     msg({
       id: `d${i}`,
       date: day(i),
       subject: `Note ${i}`,
-      to: i >= 200 && i <= 249 ? 'target@empresio.com' : 'me@live.com',
+      to: i >= 200 && i <= 248 ? 'target@empresio.com' : 'me@live.com',
     })
   );
   const isDateOnly = (p) =>
@@ -2827,7 +3123,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
   const NOTE_500 =
     '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError), so these results may be incomplete. Run the search again.';
 
-  test('count 100, a 500 on the scan’s second page: rows 51–100 are still read', async () => {
+  test('count 100, a 500 on the scan’s second page: rows 52–100 are still read', async () => {
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       failScanPage2(graphError(500, 'InternalServerError')),
@@ -2836,9 +3132,9 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
 
     expect(result.isError).toBeUndefined();
     expect(calls.filter(isDateOnly)).toHaveLength(2); // the scan, the re-read
-    expect(ids).toHaveLength(50);
-    expect(ids[0]).toBe('d249');
-    expect(ids[49]).toBe('d200');
+    expect(ids).toHaveLength(49);
+    expect(ids[0]).toBe('d248');
+    expect(ids[48]).toBe('d200');
     expect(text).toContain(NOTE_500);
     expect(text).not.toMatch(/raise `count`/i);
   });
@@ -2866,7 +3162,7 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 20), hasMore: true };
       }
       return out;
@@ -2880,13 +3176,13 @@ describe('a stopped windowed scan that read fewer than `count` rows (#413 O2)', 
     const text = result.content[0].text;
 
     expect(result.isError).toBeUndefined();
-    // The scan's 50-row read, then the date-only read of 30.
-    expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([50, 30]);
+    // The scan's 51-row read, then the date-only read of 30.
+    expect(calls.filter(isDateOnly).map((p) => p.$top)).toEqual([51, 30]);
     expect(text).toContain('where Graph stopped returning pages');
     expect(text).not.toMatch(/raise `count`/i);
   });
 
-  test('control: count 50, the scan read 50 rows, so nothing is re-read', async () => {
+  test('control: count 50, the scan read 51 rows, so nothing is re-read', async () => {
     const { calls } = await run(
       { to: 'nobody-at-all', receivedAfter: day(0), count: 50 },
       failScanPage2(graphError(500, 'InternalServerError')),
@@ -2927,8 +3223,8 @@ describe('a failed scan page with too few matches: the date/boolean step still r
   const NOTE_500 =
     '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)';
 
-  test('count 100: the step finds rows 51–100, merged with page 1’s matches', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+  test('count 100: the step finds rows 52–100, merged with page 1’s matches', async () => {
+    const targets = [...range(295, 299), ...range(200, 248)];
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       scanPage2(),
@@ -2936,7 +3232,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     );
 
     expect(result.isError).toBeUndefined();
-    expect(ids).toEqual(desc(targets)); // 55, no duplicates, newest first
+    expect(ids).toEqual(desc(targets)); // 54, no duplicates, newest first
     expect(text).toContain(NOTE_500);
     expect(result._meta.searchMetadata.incomplete).toBe(true);
     expect(calls).toHaveLength(3); // lambda, scan, date-only step
@@ -2986,7 +3282,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       scanPage2({ fail: (n) => (n >= 2 ? err500() : null) }),
-      box([...range(295, 299), ...range(200, 249)])
+      box([...range(295, 299), ...range(200, 248)])
     );
 
     expect(result.isError).toBeUndefined();
@@ -2999,7 +3295,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
     const { result, text, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
       { fail: () => err500() },
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBe(true);
@@ -3016,7 +3312,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
       const p = a[3] || {};
       calls.push(p);
       const out = await inner(...a);
-      if (isScan(p) && Number(p.$top) === 50) {
+      if (isScan(p) && Number(p.$top) === 51) {
         return { value: out.value.slice(0, 20), hasMore: true };
       }
       return out;
@@ -3039,7 +3335,7 @@ describe('a failed scan page with too few matches: the date/boolean step still r
   });
 
   test('a refused window (the scan read recent mail): the date-only read runs, merged', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+    const targets = [...range(295, 299), ...range(200, 248)];
     const refused = graphError(400, 'InefficientFilter');
     const { result, text, ids, calls } = await run(
       { to: 'empresio', receivedAfter: day(0), count: 100 },
@@ -3126,17 +3422,17 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
     const { result, text, ids, calls } = await run(
       ARGS,
       firstScanPage2(),
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBeUndefined();
     expect(scanCalls(calls)).toHaveLength(2);
-    expect(ids).toEqual(desc(range(200, 249)));
+    expect(ids).toEqual(desc(range(200, 248)));
     expect(text).toContain('Partial coverage');
   });
 
   test('matches kept from the `to` scan are merged once, newest first', async () => {
-    const targets = [...range(295, 299), ...range(200, 249)];
+    const targets = [...range(295, 299), ...range(200, 248)];
     const { result, ids } = await run(ARGS, firstScanPage2(), box(targets));
 
     expect(result.isError).toBeUndefined();
@@ -3155,7 +3451,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
           return null;
         },
       }),
-      box([...range(295, 299), ...range(200, 249)])
+      box([...range(295, 299), ...range(200, 248)])
     );
 
     expect(result.isError).toBeUndefined();
@@ -3168,7 +3464,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
     const { result, text, calls } = await run(
       ARGS,
       { fail: () => err500() },
-      box(range(200, 249))
+      box(range(200, 248))
     );
 
     expect(result.isError).toBe(true);
@@ -3180,7 +3476,7 @@ describe('to + query after a stopped `to` scan: the `query` scan reads again (#4
   });
 
   test('control: a `to` scan that read everything is not read again', async () => {
-    const { calls } = await run(ARGS, {}, box(range(200, 249)));
+    const { calls } = await run(ARGS, {}, box(range(200, 248)));
 
     expect(scanCalls(calls)).toHaveLength(1);
   });
@@ -3607,7 +3903,7 @@ describe('a combined read cut short is not held when the next step repeats it (#
     ['one `subject`', { subject: 'invoice', receivedAfter: day(2000) }],
     ['one `from`, no window', { from: 'bob' }],
   ])(
-    '%s, count 100: the 50 rows read, the failure note, no resend',
+    '%s, count 100: the 50 rows read and the failure note, after one more request',
     async (_n, args) => {
       const { result, text, calls } = await run(
         { ...args, count: 100 },
@@ -3621,7 +3917,8 @@ describe('a combined read cut short is not held when the next step repeats it (#
         '> **Partial coverage**: A request to Microsoft Graph failed (500 InternalServerError)'
       );
       expect(text).not.toContain('could not be applied');
-      expect(calls).toHaveLength(1);
+      // The failed page once more (#421), then nothing
+      expect(calls.map((c) => c.endpoint)).toEqual(['me/messages', 'NEXT']);
     }
   );
 
@@ -3634,5 +3931,608 @@ describe('a combined read cut short is not held when the next step repeats it (#
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBeGreaterThan(0);
     expect(calls.length).toBeGreaterThan(1);
+  });
+});
+
+// #486: Graph sends a next-page link from any exactly full page, and the page
+// behind it can be empty. A claim that rests on an unread link says "may".
+describe('a full page is not proof of more (#486)', () => {
+  test.each([
+    ['a listing', { count: 10 }],
+    ['from', { from: 'alice', count: 10 }],
+    ['subject', { subject: 'note', count: 10 }],
+    ['searchExpression', { searchExpression: 'note', count: 10 }],
+  ])('%s that holds exactly `count` messages', async (_name, args) => {
+    const ten = Array.from({ length: 10 }, (_, i) =>
+      msg({ id: `d${i}`, date: day(i), subject: `Note ${i}` })
+    );
+    const { ids, text, calls } = await run(args, {}, ten);
+
+    expect(ids).toHaveLength(10);
+    expect(text).toContain('There may be more emails');
+    expect(text).not.toContain('More emails available');
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a local scan that matched more than `count`: more, and said so', async () => {
+    const small = BOX.slice(0, 60);
+    const { text, result } = await run(
+      { to: 'me@live.com', count: 5 },
+      {},
+      small
+    );
+
+    expect(result._meta.hasMore).toBe(true);
+    expect(text).toContain('More emails available. To see them,');
+  });
+
+  test('rows narrowed locally from a full page: "may be more beyond them"', async () => {
+    // `query` is matched locally in the messages from Bob.
+    const { text } = await run({
+      from: 'bob@corp.com',
+      query: 'nothing',
+      count: 50,
+    });
+
+    expect(text).toContain('Graph returned, and there may be more beyond them');
+    expect(text).not.toContain('more were available');
+  });
+
+  test('`$search` read to its limit: the window may lie beyond it', async () => {
+    const { text, meta } = await run({
+      query: 'nothing',
+      receivedBefore: day(100),
+      count: 10,
+    });
+
+    expect(meta.searchWindowUnreached).toBe(true);
+    expect(text).toContain(
+      'so the window may lie beyond what `$search` paging can reach'
+    );
+  });
+});
+
+// The newest and the oldest page of one filter, narrowed locally by another
+// (#435 follow-up). Bob's messages, `n` of them, one a day.
+describe('both ends of a narrowed search (#435)', () => {
+  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  const bobs = (n, hits, more = {}) =>
+    Array.from({ length: n }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: 'bob@corp.com',
+        fromName: 'Bob',
+        to: hits.includes(i) ? 'x@empresio.com' : 'me@live.com',
+        ...more,
+      })
+    );
+  const ARGS = { from: 'bob@corp.com', to: 'empresio', count: 10 };
+
+  test.each([10, 15, 18])(
+    '%i messages: the pages overlap, so all were read and nothing more is claimed',
+    async (n) => {
+      const { ids, text, meta, result } = await run(
+        ARGS,
+        {},
+        bobs(n, [0, 8, n - 1])
+      );
+
+      expect(ids).toEqual([`d${n - 1}`, 'd8', 'd0']);
+      expect(meta.finalStrategy).toBe('single-term-from');
+      expect(text).not.toContain('Partial coverage');
+      expect(text).not.toMatch(/more emails/i);
+      expect(meta.partialCoverage).toBeUndefined();
+      expect(result._meta.hasMore).toBe(false);
+    }
+  );
+
+  test('the pages overlap and none match: no "match between them"', async () => {
+    const { text } = await run(
+      { from: 'bob@corp.com', query: 'zzqq', count: 10 },
+      {},
+      bobs(15, [])
+    );
+
+    expect(text).toContain('No emails found');
+    expect(text).not.toContain('applied locally to');
+  });
+
+  test('more matches in the overlap than `count`: more, but not unread mail', async () => {
+    // Pages of eight: four matches in the newest, five in the oldest.
+    const { ids, text } = await run(
+      { ...ARGS, count: 8 },
+      {},
+      bobs(14, [0, 1, 2, 3, 4, 10, 11, 12, 13])
+    );
+
+    expect(ids).toHaveLength(8);
+    expect(text).toContain('More emails available.');
+    expect(text).not.toContain('Partial coverage');
+  });
+
+  test('pages that only touch: another message of that moment could be missed', async () => {
+    const { text } = await run(ARGS, {}, bobs(19, [0, 18]));
+
+    expect(text).toContain('from 19 messages');
+    expect(text).toContain('may exist between the two');
+  });
+
+  test('messages received at the same moment prove no overlap, and are counted once', async () => {
+    const { text } = await run(
+      ARGS,
+      {},
+      bobs(12, [0, 1], { date: day(5) }).map((m) => ({
+        ...m,
+        receivedDateTime: day(5),
+      }))
+    );
+
+    expect(text).toContain('may exist between the two');
+    expect(text).not.toContain('from 20 messages');
+  });
+
+  test('a gap between the pages: no advice to page back past it', async () => {
+    const { ids, text, meta } = await run(ARGS, {}, bobs(60, [0, 5, 30, 55]));
+
+    expect(ids).toEqual(['d55', 'd5', 'd0']);
+    expect(text).toContain('from 20 messages matching the server-side filter');
+    expect(text).toContain('may exist between the two');
+    expect(meta.partialCoverage).toBe(true);
+    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).toContain(
+      '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`._'
+    );
+  });
+
+  test('the same at count 50', async () => {
+    const { ids, text } = await run(
+      { ...ARGS, count: 50 },
+      {},
+      bobs(300, [0, 5, 150, 290])
+    );
+
+    expect(ids).toEqual(['d290', 'd5', 'd0']);
+    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).toContain('so narrow the search to see any: add ');
+  });
+
+  test('a second page that is not provably the oldest: no such advice either', async () => {
+    const { text } = await run(
+      ARGS,
+      { noAsc: true, unsortedNewest: true },
+      bobs(60, [0, 5, 30, 55])
+    );
+
+    expect(text).toContain('There may be more emails');
+    expect(text).not.toContain(OLD_FOOTER);
+  });
+
+  test('a subject-only `query` page holding every subject match is still partial', async () => {
+    // Mail to empresio is older than the newest 500, so the scan misses it.
+    // Eleven subjects say "invoice", so the newest and oldest ten overlap,
+    // but d50 says it only in its body, which that step never reads.
+    const subjects = [10, 20, 30, 40, 200, 250, 300, 350, 400, 450, 500];
+    const box = Array.from({ length: 600 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: subjects.includes(i) ? 'Invoice' : 'Note',
+        to: [10, 20, 30, 50].includes(i) ? 'x@empresio.com' : 'me@live.com',
+        att: subjects.includes(i) || i === 50,
+      })
+    );
+    box[50].body = 'please see invoice attached';
+    const { ids, text, meta, result } = await run(
+      { to: 'empresio', query: 'invoice', hasAttachments: true, count: 10 },
+      {},
+      box
+    );
+
+    expect(ids).toEqual(['d30', 'd20', 'd10']);
+    expect(meta.finalStrategy).toBe('single-term-query');
+    expect(text).toContain('Partial coverage');
+    expect(meta.partialCoverage).toBe(true);
+    expect(result._meta.hasMore).toBe(true);
+  });
+});
+
+describe('a complete scan settles what a narrowed page left open (#435)', () => {
+  const SEE_BELOW = 'part of the mailbox (see below)';
+  const box = Array.from({ length: 300 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: 'Report',
+      from: 'bob@corp.com',
+      to: i % 2 ? 'x@empresio.com' : 'me@live.com',
+    })
+  );
+
+  test.each([
+    [{ to: 'empresio', from: 'bob@corp.com', query: 'zebra' }],
+    [{ from: 'bob@corp.com', query: 'zebra' }],
+    [{ subject: 'report', query: 'zebra' }],
+  ])('%j: no "would not have been seen"', async (args) => {
+    const { text } = await run({ ...args, count: 10 }, {}, box);
+
+    expect(text).toContain('No emails found');
+    expect(text).toMatch(/all 300 messages were checked/);
+    expect(text).not.toContain('would not have been seen');
+    expect(text).not.toContain(SEE_BELOW);
+    // The scan did not read bodies, so nothing is claimed absent.
+    expect(text).not.toContain(DEFINITIVE);
+  });
+
+  test('`query` alone keeps it: `$search` read bodies, the scan did not', async () => {
+    // Every body says "zebra" and none is unread; the read stops at 250.
+    const bodies = box.map((m) => ({ ...m, body: 'a zebra' }));
+    const { text } = await run(
+      { query: 'zebra', unreadOnly: true, count: 10 },
+      {},
+      bodies
+    );
+
+    expect(text).toMatch(/all 300 messages were checked/);
+    expect(text).toContain('would not have been seen');
+  });
+});
+
+describe('what a locally narrowed read claims (#486 follow-up)', () => {
+  test('everything was read, more than `count` matched: no "more beyond them"', async () => {
+    const box = Array.from({ length: 60 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: i % 2 ? 'Invoice' : 'Note',
+        from: i % 5 === 0 ? 'bob@corp.com' : 'alice@example.com',
+      })
+    );
+    const { ids, text, meta } = await run(
+      { from: 'bob@corp.com', query: 'invoice', count: 3 },
+      {},
+      box
+    );
+
+    expect(ids).toEqual(['d55', 'd45', 'd35']);
+    expect(text).toContain('More emails available.');
+    expect(text).not.toContain('Partial coverage');
+    expect(meta.partialCoverage).toBeUndefined();
+  });
+
+  test('an unchecked message past the page is not called a further match', async () => {
+    // Bob's newest 60 are to me and fill `count`; the rest are to others.
+    const box = Array.from({ length: 100 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        from: 'bob@corp.com',
+        to: i >= 40 ? 'me@live.com' : 'other@corp.com',
+      })
+    );
+    const { ids, text } = await run(
+      { from: 'bob@corp.com', to: 'me@live.com', count: 60 },
+      {},
+      box
+    );
+
+    expect(ids).toHaveLength(60);
+    expect(text).toContain('There may be more emails.');
+    expect(text).not.toContain('More emails available.');
+  });
+});
+
+describe('a reply says when `query` was not checked against bodies (#492)', () => {
+  const TRIED = '`query` was tried as a Graph `$search`';
+  const NOT_READ = 'Message bodies were not searched for `query`';
+  const box = (n) =>
+    Array.from({ length: n }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        subject: 'Report',
+        from: 'bob@corp.com',
+        to: i % 2 ? 'x@empresio.com' : 'me@live.com',
+      })
+    );
+  const FROM = { from: 'bob@corp.com' };
+  const refused = failWhen(
+    (p) => p.$search,
+    graphError(400, 'ErrorInvalidRequest')
+  );
+  const down = failWhen(
+    (p) => p.$search,
+    graphError(503, 'ServiceUnavailable')
+  );
+
+  describe.each([40, 700])('%i messages', (n) => {
+    test.each([
+      [FROM],
+      [{ to: 'empresio' }],
+      [{ subject: 'report' }],
+      [{ ...FROM, to: 'empresio' }],
+      [{ ...FROM, unreadOnly: true }],
+      [{ subject: 'report', receivedAfter: day(5) }],
+    ])('`query` with %j: no `$search` sent, none claimed', async (args) => {
+      for (const opts of [{}, { lambdaOk: true }]) {
+        const { text, calls } = await run(
+          { query: 'zebra', count: 10, ...args },
+          opts,
+          box(n)
+        );
+
+        expect(calls.some((c) => c.$search)).toBe(false);
+        expect(text).toContain('No emails found');
+        expect(text).not.toContain(TRIED);
+        expect(text).toContain(NOT_READ);
+        expect(text).toContain('use `query` without them');
+      }
+    });
+
+    test.each([[{}], [{ unreadOnly: true }], [{ receivedAfter: day(5) }]])(
+      '`query` with %j: `$search` answered, and is named',
+      async (args) => {
+        const { text, calls } = await run(
+          { query: 'zebra', count: 10, ...args },
+          {},
+          box(n)
+        );
+
+        expect(calls.some((c) => c.$search)).toBe(true);
+        expect(
+          calls.some((c) => /contains\(subject, 'zebra'/.test(c.$filter))
+        ).toBe(true);
+        expect(text).toContain(TRIED);
+        expect(text).not.toContain(NOT_READ);
+      }
+    );
+
+    test.each([
+      ['refused', refused],
+      ['down', down],
+    ])('`$search` sent but %s: bodies were not searched', async (_, opts) => {
+      const { text, calls } = await run(
+        { query: 'zebra', count: 10 },
+        opts,
+        box(n)
+      );
+
+      expect(calls.some((c) => c.$search)).toBe(true);
+      expect(text).toContain('No emails found');
+      expect(text).not.toContain(TRIED);
+      expect(text).toContain(`${NOT_READ}: the Graph \`$search\` failed`);
+    });
+  });
+
+  // Mail to empresio is older than the newest 500; "invoice" is in three of
+  // its subjects and in the body of a fourth. Eight more subjects are to me.
+  const subjects = [10, 20, 30, 200, 250, 300, 350, 400, 450, 500, 550];
+  const invoices = Array.from({ length: 600 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: subjects.includes(i) ? 'Invoice' : 'Note',
+      to: [10, 20, 30, 50].includes(i) ? 'x@empresio.com' : 'me@live.com',
+      att: subjects.includes(i) || i === 50,
+    })
+  );
+  const times = (text) => text.split(NOT_READ).length - 1;
+
+  test.each([10, 50])(
+    'the subject step found something, count %i: says bodies were not searched, once',
+    async (count) => {
+      const { ids, text, meta, calls } = await run(
+        { to: 'empresio', query: 'invoice', hasAttachments: true, count },
+        {},
+        invoices
+      );
+
+      expect(calls.some((c) => c.$search)).toBe(false);
+      expect(ids).toEqual(['d30', 'd20', 'd10']);
+      expect(times(text)).toBe(1);
+      expect(text).toContain('use `query` without them');
+      expect(meta.partialCoverage).toBe(true);
+    }
+  );
+
+  test('the same when a failed page held its matches back for a later step', async () => {
+    // Ten of the eleven subject matches are read before the page fails.
+    const { ids, text } = await run(
+      { to: 'empresio', query: 'invoice', count: 50 },
+      {
+        failPage: (_n, p) =>
+          /contains\(subject/.test(p.$filter || '')
+            ? {
+                page: 2,
+                size: 5,
+                error: graphError(503, 'ServiceUnavailable'),
+              }
+            : null,
+      },
+      invoices
+    );
+
+    expect(ids).toEqual(['d30', 'd20']);
+    expect(text).toContain('Partial coverage**: A request to Microsoft Graph');
+    expect(times(text)).toBe(1);
+  });
+
+  test('`$search` failed and the subject step answered: says so too', async () => {
+    const { ids, text } = await run(
+      { query: 'invoice', count: 50 },
+      down,
+      invoices
+    );
+
+    expect(ids).toHaveLength(subjects.length);
+    expect(times(text)).toBe(1);
+    expect(text).toContain('the Graph `$search` failed');
+  });
+
+  test('`$search` answered but the subject step found the match: no such note', async () => {
+    // 280 newer body matches fill the read; the one in the window is older.
+    const { ids, text, calls } = await run(
+      { query: 'invoice', receivedBefore: day(40), count: 50 },
+      {},
+      invoices.map((m, i) =>
+        i >= 300 ? { ...m, body: 'please see invoice attached' } : m
+      )
+    );
+
+    expect(calls.some((c) => c.$search)).toBe(true);
+    expect(ids).toEqual(['d30', 'd20', 'd10']);
+    expect(times(text)).toBe(0);
+  });
+});
+
+// #421: with one step there is no later one to fetch what a failed page left
+// unread, so v3.14.3 returned 50 of 100 after a single blip. The failed page
+// is asked for once more, by its own link: the pages read aren't read again.
+describe('a one-step search asks once more for a page that failed (#421)', () => {
+  const err = (status) => graphError(status, `Code${status}`);
+  /** Page 2 of the first read fails with `error`; `then` handles the rest. */
+  const failPage2 = (error, then = () => null) => ({
+    failPage: (n) => (n === 0 ? { page: 1, error } : null),
+    fail: (n) => (n > 0 ? then(n) : null),
+  });
+  const ONE_STEP = [
+    ['one `from`', { from: 'bob' }],
+    ['one `subject`', { subject: 'invoice' }],
+    ['a date window alone', { receivedAfter: day(2000) }],
+    ['`unreadOnly` alone', { unreadOnly: true }],
+    ['no filter', {}],
+    ['a `searchExpression`', { searchExpression: 'invoice' }],
+  ];
+  const endpoints = (calls) => calls.map((c) => c.endpoint);
+
+  test.each(ONE_STEP)(
+    '%s: the full 100, as with no failure',
+    async (_n, args) => {
+      const control = await run({ ...args, count: 100 });
+      expect(control.ids).toHaveLength(100);
+
+      for (const error of [err(500), err(502), err(408)]) {
+        const { ids, text, meta, result, calls } = await run(
+          { ...args, count: 100 },
+          failPage2(error)
+        );
+        expect(ids).toEqual(control.ids);
+        expect(meta.incomplete).toBeUndefined();
+        expect(text).toBe(control.text);
+        expect(result._meta.hasMore).toBe(control.result._meta.hasMore);
+        expect(endpoints(calls)).toEqual(['me/messages', 'NEXT']);
+      }
+    }
+  );
+
+  test('the last page: everything read, so nothing says there is more', async () => {
+    const box = BOX.slice(0, 70);
+    const control = await run({ count: 100 }, {}, box);
+    const { ids, text, result } = await run(
+      { count: 100 },
+      failPage2(err(500)),
+      box
+    );
+
+    expect(ids).toHaveLength(70);
+    expect(text).toBe(control.text);
+    expect(result._meta).toEqual(control.result._meta);
+  });
+
+  // The client has already retried these, waits included, or Graph has said
+  // no: another request can only add to an outage.
+  const dropped = Object.assign(new Error('Network error during API call: x'), {
+    code: 'ETIMEDOUT',
+  });
+  test.each([
+    ['503', err(503)],
+    ['504', err(504)],
+    ['a short 429', Object.assign(err(429), { status: 429, retryAfter: 5 })],
+    ['a long 429', Object.assign(err(429), { status: 429, retryAfter: 300 })],
+    ['a timeout', dropped],
+    ['a 400', err(400)],
+    ['a 410', err(410)],
+  ])('%s: no more requests, the rows read are kept', async (_n, error) => {
+    for (const [, args] of ONE_STEP) {
+      const { result, meta, calls } = await run(
+        { ...args, count: 100 },
+        failPage2(error)
+      );
+      expect(result._meta.returned).toBe(50);
+      expect(meta.incomplete).toBe(true);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    ['401', Object.assign(new Error('UNAUTHORIZED'), { status: 401 })],
+    ['403', err(403)],
+  ])(
+    'a %s on the failed page: an error, no more requests',
+    async (_n, error) => {
+      const { result, calls } = await run(
+        { from: 'bob', count: 100 },
+        failPage2(error)
+      );
+      expect(result.isError).toBe(true);
+      expect(calls).toHaveLength(1);
+    }
+  );
+
+  test('a 401 on the second try: the sign-in error', async () => {
+    const { result, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () =>
+        Object.assign(new Error('UNAUTHORIZED'), { status: 401 })
+      )
+    );
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('Graph refuses the second try: the rows read are kept', async () => {
+    const { result, meta, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () => graphError(400, 'InefficientFilter'))
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result._meta.returned).toBe(50);
+    expect(meta.incomplete).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a long 429 on the second try: the rows read, with its wait', async () => {
+    const { result, text, calls } = await run(
+      { from: 'bob', count: 100 },
+      failPage2(err(500), () =>
+        Object.assign(err(429), { status: 429, retryAfter: 300 })
+      )
+    );
+    expect(result._meta.returned).toBe(50);
+    expect(text).toContain('asked to wait 300 seconds');
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a second try cut short too: both reads’ rows, still partial', async () => {
+    // Pages of 20, so page 2 fails first, then the page after it
+    const { ids, meta, calls } = await run(
+      { from: 'bob', count: 100 },
+      {
+        failPage: (n) =>
+          n < 2 ? { page: 1, size: 20, error: err(500) } : null,
+      }
+    );
+    const control = await run({ from: 'bob', count: 100 });
+    expect(ids).toEqual(control.ids.slice(0, 40));
+    expect(meta.incomplete).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a read that already holds `count` is not continued', async () => {
+    const { calls } = await run(
+      { from: 'bob', count: 50 },
+      failPage2(err(500))
+    );
+    expect(calls).toHaveLength(1);
   });
 });

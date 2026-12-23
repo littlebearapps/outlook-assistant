@@ -12,8 +12,8 @@ const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
-  ensureOutputDir,
-  confineOutputPath,
+  writeInDir,
+  confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
 const { toolError } = require('../utils/tool-error');
@@ -36,14 +36,13 @@ function attachmentFailedError(error, args, what) {
 }
 const { log } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
-
-const MAX_FILENAME_LENGTH = 200;
+const { fitFileName } = require('../utils/file-name');
 
 /**
  * Reduce a sender-controlled attachment name to a safe basename.
  * Strips any directory part (either separator), control and reserved
- * characters, and leading dots, then caps the length while keeping the
- * extension. Falls back to "attachment" when nothing usable remains.
+ * characters, and leading dots, then caps the length in bytes (#449) while
+ * keeping the extension. Falls back to "attachment" when nothing usable remains.
  * @param {string} name - Attachment name from Graph metadata
  * @returns {string} - Filename safe to join onto an output directory
  */
@@ -58,10 +57,26 @@ function safeAttachmentFilename(name) {
     .replace(/^\.+/, '');
 
   if (!base) return 'attachment';
-  if (base.length <= MAX_FILENAME_LENGTH) return base;
+  const ext = path.extname(base);
+  return fitFileName(base.slice(0, base.length - ext.length), ext);
+}
 
-  const ext = path.extname(base).slice(0, 20);
-  return base.slice(0, MAX_FILENAME_LENGTH - ext.length) + ext;
+/**
+ * The contents of a file attachment. An empty file is a file like any other
+ * (#491): Graph sends its content as '', with a `size` of a few hundred bytes
+ * of overhead, so `size` can't tell.
+ * @param {object} att - Attachment from Graph
+ * @returns {Buffer|null} null when Graph sent no content for it
+ */
+function attachmentBytes(att) {
+  return typeof att.contentBytes === 'string'
+    ? Buffer.from(att.contentBytes, 'base64')
+    : null;
+}
+
+/** Whether an attachment is a file, not a forwarded item or a cloud link. */
+function isFileAttachment(att) {
+  return att['@odata.type'] === '#microsoft.graph.fileAttachment';
 }
 
 /**
@@ -158,7 +173,7 @@ async function handleDownloadAttachment(args) {
   // must be inside an allowed base; write only to the resolved path.
   let outputDir;
   try {
-    outputDir = confineOutputPath(savePath || os.tmpdir());
+    outputDir = confineOutputDir(savePath || os.tmpdir());
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });
@@ -187,28 +202,25 @@ async function handleDownloadAttachment(args) {
     const contentType = metadata.contentType || 'application/octet-stream';
 
     // For file attachments, the content is base64 encoded in contentBytes
-    if (metadata['@odata.type'] === '#microsoft.graph.fileAttachment') {
-      const contentBytes = metadata.contentBytes;
+    if (isFileAttachment(metadata)) {
+      const buffer = attachmentBytes(metadata);
 
-      if (!contentBytes) {
+      if (!buffer) {
         return toolError('Error: No content found in attachment');
       }
 
-      // Auto-create the target directory.
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
-      ensureOutputDir(outputDir);
-
-      // Decode base64 and save to file
-      const buffer = Buffer.from(contentBytes, 'base64');
       const safeName = safeAttachmentFilename(filename);
       const ext = path.extname(safeName);
-      const outputPath = writeClaimedFile(
-        outputDir,
-        safeName.slice(0, safeName.length - ext.length),
-        ext.slice(1),
-        null,
-        buffer
+      const outputPath = writeInDir(outputDir, () =>
+        writeClaimedFile(
+          outputDir,
+          safeName.slice(0, safeName.length - ext.length),
+          ext.slice(1),
+          null,
+          buffer
+        )
       );
 
       const sizeKB = (buffer.length / 1024).toFixed(1);
@@ -282,7 +294,7 @@ async function handleGetAttachmentContent(args) {
     const sizeKB = (sizeBytes / 1024).toFixed(1);
 
     // For file attachments, return metadata and indicate content is available
-    if (response['@odata.type'] === '#microsoft.graph.fileAttachment') {
+    if (isFileAttachment(response)) {
       // Check if it's a text-based file we can display
       const textTypes = [
         'text/',
@@ -292,10 +304,20 @@ async function handleGetAttachmentContent(args) {
       ];
       const isText = textTypes.some((t) => contentType.startsWith(t));
 
-      if (isText && response.contentBytes) {
-        const content = Buffer.from(response.contentBytes, 'base64').toString(
-          'utf-8'
-        );
+      const bytes = attachmentBytes(response);
+      if (bytes?.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
+            },
+          ],
+        };
+      }
+
+      if (isText && bytes) {
+        const content = bytes.toString('utf-8');
         return {
           content: [
             {
@@ -341,4 +363,6 @@ module.exports = {
   // Shared with email/export.js so exported attachments get the same
   // GHSA-755c-c45g-69rv filename hardening.
   safeAttachmentFilename,
+  attachmentBytes,
+  isFileAttachment,
 };

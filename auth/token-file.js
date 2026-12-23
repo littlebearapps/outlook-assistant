@@ -6,6 +6,7 @@
  * still holds the session it started from.
  */
 const fs = require('fs');
+const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
 
 /** Tries to read a file that may be half-written, and the wait between. */
@@ -25,23 +26,37 @@ function sleep(ms) {
 }
 
 /**
- * Identifies one version of the file. Every save makes a new file, so the
- * inode changes too, whatever the clock's resolution.
+ * File times move in ticks, and a save may get the inode an earlier one freed,
+ * so saves this close together can look the same. The coarsest tick in use is
+ * 2 s (FAT); the rest allows for the clock.
+ */
+const STAMP_UNSURE_MS = 2500;
+
+/**
+ * Identifies one version of the file, or null while it is so new that a later
+ * save could still leave the same stamp: null never counts as unchanged.
  * @param {string} filePath
- * @returns {Promise<string>}
+ * @returns {Promise<string|null>}
  */
 async function fileStamp(filePath) {
-  return stampOf(await fs.promises.stat(filePath, { bigint: true }));
+  const now = Date.now();
+  const stat = await fs.promises.stat(filePath, { bigint: true });
+  const age = now - Number(stat.mtimeNs / 1_000_000n);
+  return age < STAMP_UNSURE_MS ? null : stampOf(stat);
 }
 
 function stampOf(stat) {
   return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 
-/** @returns {string|null} The stamp now, or null when there is none to read */
-function stampNow(filePath) {
+/**
+ * @returns {string|null} The stamp and content now (the stamp alone can miss a
+ *   save, see above), or null when there is nothing to read
+ */
+function versionNow(filePath) {
   try {
-    return stampOf(fs.statSync(filePath, { bigint: true }));
+    const stamp = stampOf(fs.statSync(filePath, { bigint: true }));
+    return `${stamp}\n${fs.readFileSync(filePath, 'utf8')}`;
   } catch {
     return null;
   }
@@ -68,7 +83,7 @@ function isOtherSession(tokens, known) {
  * Read the token file. Half-written content (an older server version writes
  * in place) is read again before it counts as unusable.
  * @param {string} filePath
- * @returns {Promise<{tokens?: object, stamp?: string, missing?: true, problem?: string, unreadable?: Error}>}
+ * @returns {Promise<{tokens?: object, stamp?: string|null, missing?: true, problem?: string, unreadable?: Error}>}
  *   the session and its stamp, or `missing`, or `problem` (why it's unusable).
  *   With `unreadable` nothing is known about the content: it may be a newer
  *   session. Otherwise it was read, and holds none.
@@ -98,6 +113,18 @@ async function readTokenFile(filePath) {
     }
   }
   return { problem };
+}
+
+/**
+ * Release a lock. What it protected is done by now, so a failure must not undo
+ * that; a lock that stays behind is taken over once it is stale.
+ */
+function removeLock(lockPath) {
+  try {
+    fs.rmSync(lockPath, { force: true });
+  } catch (error) {
+    log.debug('Could not remove a lock file:', error.code);
+  }
 }
 
 /** Remove a lock left behind by a crash. */
@@ -131,10 +158,10 @@ async function takeLock(lockPath) {
 }
 
 /**
- * Run `fn` while no other process saves the token file. Never hold it across
- * a network request.
+ * Run `fn` while no other process saves the token file, or another file they
+ * share (`auth/pending-code.js`). Never hold it across a network request.
  * @template T
- * @param {string} filePath - The token file
+ * @param {string} filePath - The shared file
  * @param {() => T|Promise<T>} fn
  * @returns {Promise<T>}
  */
@@ -144,7 +171,7 @@ async function withTokenFileLock(filePath, fn) {
   try {
     return await fn();
   } finally {
-    if (locked) fs.rmSync(lockPath, { force: true });
+    if (locked) removeLock(lockPath);
   }
 }
 
@@ -175,12 +202,12 @@ function saveSignIn(filePath, tokens) {
 function saveRefresh(filePath, replaces, refreshed) {
   return withTokenFileLock(filePath, async () => {
     for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-      const before = stampNow(filePath);
+      const before = versionNow(filePath);
       const file = await readTokenFile(filePath);
       if (file.missing || isOtherSession(file.tokens, replaces)) return file;
       if (file.unreadable) throw file.unreadable;
       // Where no lock can be made, someone may have saved since: read again.
-      if (stampNow(filePath) === before) {
+      if (versionNow(filePath) === before) {
         writeTokens(filePath, refreshed);
         return null;
       }

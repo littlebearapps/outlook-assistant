@@ -55,11 +55,12 @@ At sign-in this server requests the following Microsoft Graph delegated permissi
 
 Opt-in, work/school accounts only:
 
-- `Mail.Read.Shared` — shared mailbox reads, requested only when `OUTLOOK_SHARED_MAILBOX=read` or `true`
-- `Mail.ReadWrite.Shared` — shared mailbox organising, requested only when `OUTLOOK_SHARED_MAILBOX=true`
+- `Mail.Read.Shared` — shared mailbox reads, requested only when `OUTLOOK_SHARED_MAILBOX=read`, `true` or `send`
+- `Mail.ReadWrite.Shared` — shared mailbox organising and drafts, requested only when `OUTLOOK_SHARED_MAILBOX=true` or `send`
+- `Mail.Send.Shared` — sending as a shared mailbox, requested only when `OUTLOOK_SHARED_MAILBOX=send`
 - `Place.Read.All` — meeting room search; not requested by default, add it in Azure with admin consent if you need `find-meeting-rooms`
 
-`Mail.Send.Shared` is never requested. Token refresh asks only for the scopes
+No other mode requests `Mail.Send.Shared`. Token refresh asks only for the scopes
 recorded as granted at sign-in, plus `offline_access`, so a refresh never
 widens access.
 
@@ -106,17 +107,18 @@ When a client connects, the server sends instructions for the model in its `init
 
 The marketplace plugin (`plugins/outlook-assistant/`) adds two client-side layers on top of the server's own checks:
 
-- **The `using-outlook-assistant` skill** gives the model the hard rules, the risk class of every tool and action, and a reference for each surface (sending, calendar, rules and settings, prompt injection, privacy and more). Claude Code, GitHub Copilot and Cursor load it from the plugin; other clients that support Agent Skills can use a copy of `plugins/outlook-assistant/skills/using-outlook-assistant/`.
-- **The safety hook** (`hooks/outlook-gate.js`) asks you before any call that reaches other people, deletes something or keeps acting, with a plain-English reason built from the call's arguments. Reads, reversible changes and genuine dry runs pass silently, and a tool or action it can't classify asks. After tools that return other people's content, it reminds the model that the content is data, not instructions. The confirmation level (`outward` by default, `all-writes` or `off`) is the **Confirmation level** plugin setting in Claude Code, and the `OUTLOOK_CONFIRM_LEVEL` environment variable in other clients.
+- **The `using-outlook-assistant` skill** gives the model the hard rules, the risk class of every tool and action, and a reference for each surface (sending, calendar, rules and settings, prompt injection, privacy and more). Claude Code, GitHub Copilot and Cursor load it from the plugin. Hermes Agent lists it only on request, so the guard plugin below points the model to it. Other clients that support Agent Skills can use a copy of `plugins/outlook-assistant/skills/using-outlook-assistant/`.
+- **The safety hook** (`hooks/outlook-gate.js`) asks you before any call that reaches other people, deletes something, keeps acting or exports email to a file, with a plain-English reason built from the call's arguments. Reads, reversible changes and genuine dry runs pass silently, and a tool or action it can't classify asks. After tools that return other people's content, it reminds the model that the content is data, not instructions. The confirmation level (`outward` by default, `all-writes` or `off`) is the **Confirmation level** plugin setting in Claude Code, and the `OUTLOOK_CONFIRM_LEVEL` environment variable in other clients. Hermes Agent runs no plugin hooks: there a second plugin, `outlook-assistant-guard`, makes the same check, with its own `confirm_level` setting.
 
 The hook depends on the client running it:
 
 | Client | Hook file | Limits |
 |--------|-----------|--------|
 | Claude Code | `hooks/hooks.json` | The hook's ask overrides allow rules. If Claude Code is set to skip permission prompts, it may auto-approve the ask (`send-email` and `create-event` still ask); the plugin README has an opt-in `permissions.ask` snippet. In headless `-p` runs an ask becomes a deny |
-| GitHub Copilot CLI | `com.github.copilot/hooks/hooks.json` | Asks with the reason (a deny in `-p` runs). A hook that times out lets the call through; the hook allows 30 seconds, far more than it needs. Copilot cloud agent treats an ask as a deny |
+| GitHub Copilot CLI | `com.github.copilot/hooks/hooks.json` | Asks with the reason (a deny in `-p` runs). A hook that times out lets the call through; the hook allows 30 seconds, far more than it needs. In version 1.0.129 the hook didn't run in a folder that wasn't trusted, and nothing said so: use a trusted folder. Copilot cloud agent treats an ask as a deny |
 | VS Code with Copilot (Local agent) | `com.github.copilot/hooks/hooks.json` | Not yet checked by hand. According to VS Code's source, it shows the reason in its confirmation dialog, even for auto-approved tools. A timeout lets the call through |
 | Cursor | `hooks/hooks-cursor.json` | Fails closed: a crash or timeout blocks the call. Cursor shows its own generic "Run this MCP tool?" prompt without the hook's reason, and an `Mcp(...)` allow rule, `--force` or Run Everything mode runs the call without asking, so don't allowlist Outlook's send, rule or delete tools. Checked in Cursor CLI; the desktop app hasn't been checked yet |
+| Hermes Agent (0.21.5 or later) | `plugins/outlook-assistant-guard` (installed separately) | Asks through Hermes's approval gate with the reason; by default refuses when nobody can answer (cron, `-q`). If the check can't run, it asks. `--yolo`, approvals turned off and Hermes's own "approve" settings skip the prompt, unless `confirm_level` is `block`, which refuses these calls outright. Only servers with "outlook" in their name are checked. If the guard isn't installed or fails to load, the Outlook tools run without it. Checked with a scripted stand-in for the model; the messaging approval card hasn't been checked by hand |
 | Codex CLI, Gemini CLI, Claude Desktop, other MCP clients | None (manual MCP config) | No hook: the server's checks, annotations and instructions still apply |
 
 Results per client are in the [cross-client matrix](docs/cross-client-matrix.md).
@@ -146,6 +148,14 @@ Example configuration:
 OUTLOOK_MAX_EMAILS_PER_SESSION=5
 OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 ```
+
+### Other Calls the Server Refuses
+
+- **Mistakes in a call:** arguments are checked against the tool's published schema, nested fields included, before sign-in. The refusal names the field.
+- **A whole recurring series:** `manage-event` reads the event first and refuses a series ID unless the call passes `scope: "series"`. If the event can't be read, nothing is changed.
+- **A draft from someone else:** `draft` send refuses a draft whose From or Sender isn't you (or the shared mailbox the call names), or when your own addresses can't be read. On personal accounts it only says who the draft went out as, because Microsoft Graph doesn't list their aliases.
+- **Sending as a shared mailbox:** `send-email` and `draft` refuse `sharedMailbox` before any request unless `OUTLOOK_SHARED_MAILBOX=send`. Set `OUTLOOK_SEND_AS_MAILBOXES` to a comma-separated list to refuse every mailbox not on it, dry runs included; unset, any mailbox you hold "Send As" or "Send on Behalf" on can be used. The recipient allowlist, session limits and dry runs apply as they do to your own mail.
+- **A rule name that several rules share:** `manage-rules` update, reorder and delete refuse it and list the rules' IDs.
 
 ### Input and File Hardening
 
@@ -180,7 +190,8 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - Shared-mailbox addresses must be printable-ASCII email addresses, and
   shared-mailbox access is off unless `OUTLOOK_SHARED_MAILBOX` is set. While
   it is off, every call for another mailbox, `access-shared-mailbox`
-  included, is refused before any request to Microsoft Graph.
+  included, is refused before any request to Microsoft Graph. `read` and
+  `true` never allow sending or drafting as one; only `send` does.
 
 ### Logging
 
@@ -198,7 +209,7 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 These controls are not a substitute for careful oversight:
 
 - Annotations depend on the AI client respecting them — not all clients support MCP annotations, and a client set to auto-approve tools (or running in a mode that bypasses prompts) won't ask before sending or deleting
-- The safety hook runs only where the plugin is installed (Claude Code, GitHub Copilot, Cursor), and each of those clients can run a call without the hook's prompt in some modes (see the table above). Read-only mode, the allowlist, rate limits and mail-tips refusals are enforced by the server in every client
+- The safety hook runs only where the plugin is installed (Claude Code, GitHub Copilot, Cursor, and Hermes Agent with the guard plugin), and each of those clients can run a call without the hook's prompt in some modes (see the table above). Read-only mode, the allowlist, rate limits and mail-tips refusals are enforced by the server in every client
 - Rate limits reset when the MCP server restarts (a tool blocked by a limit of `0` stays blocked until the setting changes)
 - The recipient allowlist applies to `send-email` (to, cc, bcc), `draft` (create, update, forward, reply, reply-all, and the draft's current recipients on send), `manage-rules` forward/redirect targets (a rule with a blocked target is refused whole), `create-event` attendees, and the attendee list set by `manage-event` update. With an allowlist set, a recipient that isn't a single plain email address (for example `a@other.test;b@example.com` or `Name <b@example.com>`) is refused
 - The allowlist does **not** cover: cancellation messages from `manage-event` cancel (or deleting a meeting you organised), responses sent by `manage-event` decline, updates sent to attendees already on an event when you change other fields with `manage-event` update, automatic replies set with `mailbox-settings` (including replies to external senders), or anything done outside Outlook Assistant

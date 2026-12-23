@@ -128,7 +128,9 @@ function sampleValue(name, schema) {
     return [sampleValue(name, schema.items || { type: 'string' })];
   }
   if (type === 'object') return {};
-  if (/mail|recipient|^to$|^cc$|^bcc$/i.test(name)) return 'a@example.com';
+  if (/mail|recipient|attendee|^to$|^cc$|^bcc$/i.test(name)) {
+    return 'a@example.com';
+  }
   if (/date|time|start|end|after|before/i.test(name)) {
     return '2026-01-01T09:00:00';
   }
@@ -186,7 +188,9 @@ test('$batch, paging, MIME and full URLs use mock data whatever the token', asyn
     { id: '1', method: 'GET', url: '/me/messages' },
   ]);
   expect(batched.status).toBe(200);
-  expect(await graph.callGraphAPIRaw(token, 'x')).toContain('MIME-Version');
+  expect(String(await graph.callGraphAPIRaw(token, 'x'))).toContain(
+    'MIME-Version'
+  );
   expectIsolated();
 });
 

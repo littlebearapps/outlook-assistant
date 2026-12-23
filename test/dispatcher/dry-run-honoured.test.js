@@ -38,6 +38,7 @@ const READ_POSTS = [/getMailTips$/];
 
 const EVENT = {
   id: 'e1',
+  type: 'singleInstance',
   subject: 'Planning',
   isOrganizer: true,
   responseRequested: true,
@@ -149,6 +150,8 @@ function respond(method, path) {
   const p = String(path);
   if (recordGraph(method, path)) return { ...MESSAGE, id: 'new' };
   if (/getMailTips$/.test(p)) return { value: [] };
+  // Draft send compares the draft's From with the signed-in account (#476)
+  if (p === 'me') return { id: 'u1', mail: 'me@example.com' };
   if (/messageRules\/r1/.test(p)) return RULE;
   if (/messageRules/.test(p)) return { value: [RULE] };
   if (/events\//.test(p)) return EVENT;
@@ -187,7 +190,7 @@ beforeEach(() => {
     for (const r of requests || []) recordGraph(r.method, r.url);
     return Promise.resolve([]);
   });
-  graph.callGraphAPIRaw.mockResolvedValue('');
+  graph.callGraphAPIRaw.mockResolvedValue(Buffer.from(''));
   for (const fn of ['writeFileSync', 'mkdirSync', 'openSync', 'renameSync']) {
     jest.spyOn(fs, fn).mockImplementation((p) => {
       writes.push(`fs.${fn} ${p}`);

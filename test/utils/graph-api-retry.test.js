@@ -533,6 +533,7 @@ describe('Retry-After parsing', () => {
   it.each([
     ['"0"', '0'],
     ['a negative number', '-5'],
+    ['a fraction of a second (#421)', '0.2'],
     ['an HTTP date in the past', httpDate(-30)],
   ])('%s waits at least 1 s, then the normal backoff', async (_n, value) => {
     jest.setSystemTime(NOW);
@@ -740,7 +741,7 @@ describe('callGraphAPIRaw retries', () => {
     await jest.advanceTimersByTimeAsync(1000);
 
     expect(https.request).toHaveBeenCalledTimes(2);
-    expect(state.value).toBe('MIME-Version: 1.0\r\n\r\nhi');
+    expect(state.value.toString()).toBe('MIME-Version: 1.0\r\n\r\nhi');
     for (const call of https.request.mock.calls) {
       expect(call[1].method).toBe('GET');
       expect(call[1].headers.Accept).toBe('message/rfc822');

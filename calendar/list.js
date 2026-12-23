@@ -25,8 +25,12 @@ const MAX_SUBJECT_LENGTH = 255;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The window with no arguments: now to this many days ahead. */
-const DEFAULT_WINDOW_DAYS = 7;
+/**
+ * The window with no arguments, in calendar years from now. Shorter ones hid
+ * the next event in a quiet week; longer ones can fill `count` with repeats
+ * of one yearly event (#239).
+ */
+const DEFAULT_WINDOW_YEARS = 1;
 
 /** The widest search, in calendar years; a longer one is refused. */
 const MAX_YEARS = 5;
@@ -107,7 +111,7 @@ function addYears(ms, years) {
 /**
  * Decide which windows of the calendar view to read, and in what order.
  *
- * - no arguments: the next 7 days, soonest first;
+ * - no arguments: the next year, soonest first;
  * - `startAfter` and `startBefore`: that window, soonest first;
  * - `startAfter` alone: five years on from it, soonest first;
  * - `startBefore` alone: five years back from it, newest first;
@@ -195,12 +199,12 @@ function planReads({ startAfter, startBefore, subject }, now) {
     reads: [
       {
         from: now,
-        to: now + DEFAULT_WINDOW_DAYS * DAY_MS,
+        to: addYears(now, DEFAULT_WINDOW_YEARS),
         orderBy: SOONEST_FIRST,
       },
     ],
     order: 'soonest first',
-    note: `With no dates, this covers the next ${DEFAULT_WINDOW_DAYS} days. Pass \`startAfter\` and \`startBefore\` for other dates.`,
+    note: 'With no dates, this covers the next year. Pass `startAfter` and `startBefore` for other dates.',
   };
 }
 

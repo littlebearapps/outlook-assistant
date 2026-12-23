@@ -65,7 +65,7 @@ Outlook Assistant connects AI assistants to your Microsoft Outlook account throu
 | Module | Tools | What You Can Do |
 |--------|------:|-----------------|
 | **Email** | 8 | `search-emails` (list/search/delta/conversations), `read-email` (content + forensic headers), `send-email` (with dry-run + mail tips), `draft` (create/update/send/delete/reply/reply-all/forward), `update-email` (read status, flags), `attachments`, `export`, `get-mail-tips` |
-| **Calendar** | 3 | `list-events` (next 7 days by default, recurring meetings included; `startAfter`/`startBefore`/`subject` filters), `create-event`, `manage-event` (update/decline/cancel/delete) |
+| **Calendar** | 3 | `list-events` (your next events by default, up to a year ahead, recurring meetings included; `startAfter`/`startBefore`/`subject` filters), `create-event`, `manage-event` (update/decline/cancel/delete) |
 | **Contacts** | 2 | `manage-contact` (list/list-folders/search/get/create/update/delete; `list` takes a folder by ID or `folderName`), `search-people` |
 | **Categories** | 3 | `manage-category` (CRUD), `apply-category`, `manage-focused-inbox` |
 | **Settings** | 1 | `mailbox-settings` (get/set auto-replies/set working hours) |
@@ -666,7 +666,7 @@ Full documentation: [docs/](docs/README.md)
 - **Meeting room search**: Work/school accounts only. The full room list (building, floor, capacity) needs `Place.Read.All` with admin consent, which the server doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)); without it, `find-meeting-rooms` falls back to the beta `findRooms` call (names and addresses, first 100 rooms) and says so.
 - **Export default path**: Exports and attachment downloads save to the system temp directory by default (a batch `export` with `target=messages` needs an `outputDir`). Use `outputDir` (or `savePath`) with an absolute path (or one starting with `~/`) inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`; relative paths and other folders are refused. An existing `savePath` file is replaced only with `overwrite: true`.
 - **Recurring events**: `manage-event` acts on one occurrence when given its ID. A series ID is refused unless you pass `scope: "series"`.
-- **`list-events` covers a window of dates**: the next 7 days unless you pass `startAfter`/`startBefore`, at most five years at a time, and five years when you pass only one of them. `subject` alone covers five years either side of today. The result names the window.
+- **`list-events` covers a window of dates**: the next year unless you pass `startAfter`/`startBefore`, at most five years at a time, and five years when you pass only one of them. `subject` alone covers five years either side of today. The result names the window.
 - **`list-events` date filters**: `startAfter`/`startBefore` must include `Z` or a ±hh:mm offset; zone-less and date-only values are rejected rather than guessed.
 
 ## Contributing

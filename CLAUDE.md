@@ -119,7 +119,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `folder/resolve.js` | Path-aware folder resolver (ID, well-known alias, `Parent/Child` path, bare name), mailbox-aware |
 | `rules/sequence.js` | Checks a requested sequence, and reads the stored one back from the rule list after a write (#372); Exchange renumbers rules |
 | `contacts/folders.js` | `manage-contact` `list-folders` walk (5 levels, 250 folders) and `folderName` → ID resolution (#250) |
-| `calendar/list.js` | `list-events` windows (`planReads`) over `calendarView`: 7 days by default, five years for a one-sided or `subject` search. A subject filter needs `subject ne null and …`, or Graph answers 500 when the window holds an untitled event (#239) |
+| `calendar/list.js` | `list-events` windows (`planReads`) over `calendarView`: one year by default, five years for a one-sided or `subject` search. A subject filter needs `subject ne null and …`, or Graph answers 500 when the window holds an untitled event (#239) |
 | `calendar/series.js` | Whether an ID is one occurrence or a whole series, for the `scope` guard and the wording (#405) |
 | `calendar/pending-creates.js` | Creates whose outcome is unknown, so a repeat reuses the `transactionId` (#483) |
 | `calendar/preview.js` | `dryRun` previews for `create-event` and `manage-event` update/cancel/decline/delete (attendees, external count; update adds who is added/removed) |

@@ -22,11 +22,11 @@ be accepted are now refused.
 ### Upgrade notes
 
 - **`list-events` covers a window of dates** (#239). With no dates it lists
-  the next 7 days. It used to list upcoming events with no end date, but
-  missed every recurring meeting that had already begun. With only
-  `startAfter`, `startBefore` or `subject` it covers five years (each way for
-  `subject`), and a window over five years is refused. To find an older event
-  by its subject, give a date too.
+  your next events (`count`, default 10) up to a year ahead. It used to have
+  no end date, but missed every recurring meeting that had already begun.
+  With only `startAfter`, `startBefore` or `subject` it covers five years
+  (each way for `subject`), and a window over five years is refused. To find
+  an older event by its subject, give a date too.
 - **`manage-event` needs `scope: "series"` to change a whole recurring
   series** (#405). The ID of one occurrence changes only that occurrence.
   The event is now read first, and nothing is changed if that fails.

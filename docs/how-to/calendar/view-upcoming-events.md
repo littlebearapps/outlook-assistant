@@ -10,19 +10,19 @@ Check what's coming up on your calendar, look back at what already happened, or 
 
 ## List Your Next Events
 
-> "What's on my calendar this week?"
+> "What are my next meetings?"
 
 ```
 tool: list-events
 ```
 
-With no parameters, this covers the next 7 days: up to 10 events, soonest first. A recurring meeting is listed once for each time it happens. An event already under way is included.
+With no parameters, this shows your next 10 events, soonest first, looking up to a year ahead. A recurring meeting is listed once for each time it happens. An event already under way is included.
 
 Every result says which dates it searched, so an empty answer means "nothing between these two times", not "nothing in your calendar".
 
 ## See More Events
 
-> "Show me everything in the next 7 days"
+> "Show me my next 30 events"
 
 ```
 tool: list-events
@@ -30,7 +30,7 @@ params:
   count: 30
 ```
 
-Maximum is 100 events per request. This still covers only the next 7 days. To look further ahead, add dates:
+Maximum is 100 events per request. For a set period, such as this week or the next month, add dates:
 
 ```
 tool: list-events
@@ -92,7 +92,7 @@ Pass `startAfter` or `startBefore` to look further than five years either way.
 
 | You pass | Dates searched | Order |
 |----------|----------------|-------|
-| Nothing | The next 7 days | Soonest first |
+| Nothing | The next year | Soonest first |
 | `startAfter` and `startBefore` | That window (up to five years) | Soonest first |
 | `startAfter` only | Five years from it | Soonest first |
 | `startBefore` only | The five years before it | Newest first |
@@ -124,7 +124,7 @@ Each event shows:
 |-----------|-------------|---------|
 | `count` | Number of events to return (max 100) | 10 |
 | `startAfter` | Start of the window (ISO 8601 with `Z` or ±hh:mm) | now, or five years before `startBefore` |
-| `startBefore` | End of the window (ISO 8601 with `Z` or ±hh:mm) | 7 days from now, or five years after `startAfter` |
+| `startBefore` | End of the window (ISO 8601 with `Z` or ±hh:mm) | a year from now, or five years after `startAfter` |
 | `subject` | Case-insensitive text the subject must contain (max 255 characters) | — |
 
 ## Tips

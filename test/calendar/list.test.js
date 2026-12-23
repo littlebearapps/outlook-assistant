@@ -61,22 +61,22 @@ afterEach(() => {
 });
 
 describe('list-events window (#239)', () => {
-  test('with no arguments, reads the calendar view for the next 7 days', async () => {
+  test('with no arguments, reads the calendar view for the next year', async () => {
     const result = await handleListEvents({});
 
     expect(callGraphAPI).toHaveBeenCalledTimes(1);
     expect(callGraphAPI.mock.calls[0][2]).toBe('me/calendarView');
     expect(windowOf()).toEqual([
       '2026-12-22T01:00:00.000Z',
-      '2026-12-29T01:00:00.000Z',
+      '2027-12-22T01:00:00.000Z',
     ]);
     expect(queryOf().$orderby).toBe('start/dateTime');
     // The window is the bound: a `start ge` filter would drop occurrences.
     expect(queryOf().$filter).toBeUndefined();
     expect(text(result)).toContain(
-      'between 2026-12-22T01:00:00.000Z (22 Dec 2026, 12:00 pm GMT+11:00) and 2026-12-29T01:00:00.000Z'
+      'between 2026-12-22T01:00:00.000Z (22 Dec 2026, 12:00 pm GMT+11:00) and 2027-12-22T01:00:00.000Z'
     );
-    expect(text(result)).toMatch(/next 7 days.*startAfter/);
+    expect(text(result)).toMatch(/covers the next year.*startAfter/);
   });
 
   test('startAfter and startBefore are the window', async () => {
@@ -93,7 +93,7 @@ describe('list-events window (#239)', () => {
     expect(queryOf().$orderby).toBe('start/dateTime');
     expect(queryOf().$filter).toBeUndefined();
     expect(text(result)).toContain('No calendar events found between');
-    expect(text(result)).not.toMatch(/7 days|five years/);
+    expect(text(result)).not.toMatch(/With no|next year|five years/);
   });
 
   test('startAfter alone looks five years ahead, soonest first', async () => {
@@ -729,7 +729,7 @@ describe('list-events tool definition (#258)', () => {
   });
 
   test('says what the window is and that occurrences are listed one by one', () => {
-    expect(tool.description).toMatch(/next 7 days/);
+    expect(tool.description).toMatch(/With no dates: the next year/);
     expect(tool.description).toMatch(/occurrence/);
     expect(tool.description).toMatch(/under way/);
     expect(tool.description.length).toBeLessThanOrEqual(1024);

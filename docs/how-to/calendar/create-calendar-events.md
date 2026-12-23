@@ -75,7 +75,7 @@ If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every at
 
 ### If a create fails partway
 
-A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it covers only the next 7 days), and only call `create-event` again if the event isn't there.
+A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it lists only your next 10 events), and only call `create-event` again if the event isn't there.
 
 If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 

@@ -55,7 +55,7 @@ be accepted are now refused.
   export or attachment download checked the folder, waited for Microsoft
   Graph, then wrote the file. If another user on the computer swapped that
   folder for a link in the meantime, the file was written outside the allowed
-  folders. The call is now refused
+  folders. That file is now refused, and the result says so
   ([GHSA-jq55-77rh-j9q3](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-jq55-77rh-j9q3)).
 
 ### Added

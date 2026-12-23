@@ -7,9 +7,9 @@
 | 3.14.x   | :white_check_mark: |
 | < 3.14.0 | :x:                |
 
-Security fixes ship in the latest release only. v3.11.2, v3.12.0, v3.14.0 and v3.14.4
-contain security fixes (see [`CHANGELOG.md`](CHANGELOG.md)), so upgrade rather
-than staying on an older 3.x build.
+Security fixes ship in the latest release only. v3.11.2, v3.12.0, v3.14.0,
+v3.14.4 and v3.14.5 contain security fixes (see [`CHANGELOG.md`](CHANGELOG.md)), so
+upgrade rather than staying on an older 3.x build.
 
 ## Reporting a Vulnerability
 

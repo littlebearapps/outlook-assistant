@@ -49,6 +49,15 @@ be accepted are now refused.
   separate copies only with `includeAttachments: true`. Use
   `includeAttachments: false` to save none.
 
+### Security
+
+- **The output folder is checked again right before a file is written.** An
+  export or attachment download checked the folder, waited for Microsoft
+  Graph, then wrote the file. If another user on the computer swapped that
+  folder for a link in the meantime, the file was written outside the allowed
+  folders. That file is now refused, and the result says so
+  ([GHSA-jq55-77rh-j9q3](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-jq55-77rh-j9q3)).
+
 ### Added
 
 - **Send and draft as a shared mailbox** (opt-in, work/school only). A new

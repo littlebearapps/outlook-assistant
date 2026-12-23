@@ -86,6 +86,7 @@ utils/
   ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
   ├── private-file.js     # Owner-only (0600) atomic writes for the token and pending sign-in files
+  ├── windows-1252.js    # The windows-1252 characters for 0x80 to 0x9F, and a decoder that doesn't rely on Node's (wrong on Node 20)
   ├── file-name.js        # Length of server-chosen names: at most 240 UTF-8 bytes with prefix, suffix and extension, cut between whole characters
   ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
   ├── field-presets.js    # Field selections for token efficiency

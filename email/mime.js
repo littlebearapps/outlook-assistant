@@ -13,6 +13,7 @@ const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
+const { decodeWindows1252 } = require('../utils/windows-1252');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -32,17 +33,25 @@ function utf8Prefix(text, maxBytes) {
 
 const CHARSET = /\bcharset\s*=\s*["']?([\w.:+-]+)/i;
 
-/** A decoder for a charset name; windows-1252 when it can't be used. */
+/**
+ * What decodes a charset by name; windows-1252 when it can't be used. Latin-1
+ * and ASCII labels mean windows-1252 too, as in browsers.
+ * @param {string} [charset]
+ * @returns {(bytes: Buffer) => string}
+ */
 function decoderFor(charset) {
   // A UTF-16 label on 8-bit lines is a mistake: decoding by it would garble.
   if (charset && !/^utf-?16/i.test(charset)) {
     try {
-      return new TextDecoder(charset, { ignoreBOM: true });
+      const decoder = new TextDecoder(charset, { ignoreBOM: true });
+      if (decoder.encoding !== 'windows-1252') {
+        return (bytes) => decoder.decode(bytes);
+      }
     } catch {
       // Not a charset this runtime knows.
     }
   }
-  return new TextDecoder('windows-1252');
+  return decodeWindows1252;
 }
 
 /**
@@ -55,7 +64,7 @@ function decoderFor(charset) {
  */
 function decodeMime(bytes) {
   if (isUtf8(bytes)) return bytes.toString('utf8');
-  let decoder = decoderFor(CHARSET.exec(bytes.toString('latin1'))?.[1]);
+  let decode = decoderFor(CHARSET.exec(bytes.toString('latin1'))?.[1]);
   const lines = [];
   let start = 0;
   while (start < bytes.length) {
@@ -65,10 +74,10 @@ function decodeMime(bytes) {
     if (isUtf8(line)) {
       const text = line.toString('utf8');
       const declared = CHARSET.exec(text);
-      if (declared) decoder = decoderFor(declared[1]);
+      if (declared) decode = decoderFor(declared[1]);
       lines.push(text);
     } else {
-      lines.push(decoder.decode(line));
+      lines.push(decode(line));
     }
     start = end;
   }

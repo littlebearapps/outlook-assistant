@@ -7,6 +7,7 @@
  * - Truncation with metadata
  * - Response metadata (_meta blocks)
  */
+const { WINDOWS_1252 } = require('./windows-1252');
 
 /**
  * Verbosity levels for response formatting
@@ -755,46 +756,6 @@ const HTML_ENTITY_RE =
 function semicolonOptional(name) {
   return name !== 'apos' && HTML_ENTITIES[name] <= '\u00FF';
 }
-
-/**
- * What HTML makes of the numeric references &#128; to &#159;: the
- * windows-1252 characters (&#146; is ’), as every browser shows them. The
- * five unassigned ones (&#129;, &#141;, &#143;, &#144;, &#157;) are null.
- */
-const WINDOWS_1252 = [
-  0x20ac,
-  null,
-  0x201a,
-  0x0192,
-  0x201e,
-  0x2026,
-  0x2020,
-  0x2021,
-  0x02c6,
-  0x2030,
-  0x0160,
-  0x2039,
-  0x0152,
-  null,
-  0x017d,
-  null,
-  null,
-  0x2018,
-  0x2019,
-  0x201c,
-  0x201d,
-  0x2022,
-  0x2013,
-  0x2014,
-  0x02dc,
-  0x2122,
-  0x0161,
-  0x203a,
-  0x0153,
-  null,
-  0x017e,
-  0x0178,
-];
 
 /**
  * Removes tags in one linear scan: `<…>` with no `<` inside is dropped

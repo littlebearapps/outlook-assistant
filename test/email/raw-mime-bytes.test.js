@@ -264,6 +264,15 @@ describe('decodeMime', () => {
       );
     }
   );
+
+  // Node 20's own decoder reads 0x80 to 0x9F as control characters.
+  test.each(['windows-1252', 'iso-8859-1', 'us-ascii'])(
+    '%s text keeps its euro sign and curly quotes',
+    (charset) => {
+      const text = decodeMime(part(charset, latin1('\x93\x80 5\x94 \x81')));
+      expect(text).toContain('\u201c\u20ac 5\u201d \u0081');
+    }
+  );
 });
 
 describe('a refused raw download keeps what Graph said about it (#491)', () => {

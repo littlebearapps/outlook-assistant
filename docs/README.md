@@ -5,7 +5,7 @@
 New to Outlook Assistant? Start here:
 
 - [Connect Outlook to Your AI Assistant](how-to/getting-started/connect-outlook-to-claude.md) — Install, configure, and authenticate
-- [Supported Clients and Their Limits](how-to/getting-started/supported-clients.md) — Claude Code, GitHub Copilot, Cursor and other clients: install, skill, safety hook and known limits
+- [Supported Clients and Their Limits](how-to/getting-started/supported-clients.md) — Claude Code, GitHub Copilot, Cursor, Hermes Agent and other clients: install, skill, safety hook and known limits
 - [Azure Setup Guide](guides/azure-setup.md) — Create an Azure app registration and connect your Microsoft account
 - [README](../README.md) — Full feature overview, quick start, and configuration
 
@@ -20,7 +20,7 @@ Popular guides:
 - [Set Out-of-Office](how-to/settings/set-out-of-office.md) — Automatic replies with scheduling
 - [Create Calendar Events](how-to/calendar/create-calendar-events.md) — Schedule meetings with attendees
 - [View and Search Calendar Events](how-to/calendar/view-upcoming-events.md) — Upcoming, past, or by date range and subject
-- [Access Shared Mailboxes](how-to/advanced/access-shared-mailboxes.md) — Opt-in read and organise for team inboxes
+- [Access Shared Mailboxes](how-to/advanced/access-shared-mailboxes.md) — Opt-in read, organise and send for team inboxes
 - [KQL Search Reference](how-to/advanced/kql-search-reference.md) — Advanced search query patterns
 - [Investigate Email Headers](how-to/advanced/investigate-email-headers.md) — DKIM, SPF, and forensic analysis
 

@@ -73,7 +73,7 @@ If some messages of an `eml` export can't be downloaded, for example because one
 
 ### Attachments in a conversation export
 
-Attached files are saved too, unless you pass `includeAttachments: false`. They go into a folder next to the export, `<date>_<subject>_conversation_attachments/`, and each name starts with its message's number in the thread: `3_invoice.pdf` came with message 3. Attachments with the same name don't overwrite each other.
+Attached files are saved too, unless you pass `includeAttachments: false`. They go into a folder next to the export, `<date>_<subject>_conversation_attachments/`, and each name starts with its message's number in the export: `3_invoice.pdf` came with message 3 (counting from the newest if you pass `order: "reverse"`). Attachments with the same name don't overwrite each other.
 
 - **`eml` and `mbox` files already contain their attachments**, so no separate copies are made. To get them as well, pass `includeAttachments: true` (for `eml` they go into the same folder as the messages).
 - **Forwarded items and cloud links** aren't files, so they are named in the result instead of saved.

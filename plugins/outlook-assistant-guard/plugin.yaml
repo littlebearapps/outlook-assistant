@@ -13,4 +13,4 @@ config_schema:
   confirm_level:
     type: str
     default: outward
-    description: 'outward (default): ask before calls that reach other people, delete or keep acting. all-writes: also ask before reversible changes. block: refuse those calls outright (also under --yolo and approvals set to approve). off: never ask.'
+    description: 'outward (default): ask before calls that reach other people, delete, keep acting or export email to a file. all-writes: also ask before reversible changes. block: refuse those calls outright (also under --yolo and approvals set to approve). off: never ask.'

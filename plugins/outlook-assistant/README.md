@@ -57,7 +57,7 @@ The plugin adds two safety layers on top of the server's own checks.
 - how prompt injection in email looks;
 - how to search without pulling in the whole mailbox.
 
-**The safety hook (Claude Code, GitHub Copilot and Cursor)** asks you before any call that reaches other people, deletes something or keeps acting (rules, forwarding, automatic replies). It explains the call in plain English, for example:
+**The safety hook (Claude Code, GitHub Copilot and Cursor)** asks you before any call that reaches other people, deletes something, keeps acting (rules, forwarding, automatic replies) or exports email to a file. It explains the call in plain English, for example:
 
 > Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
@@ -66,7 +66,7 @@ The plugin adds two safety layers on top of the server's own checks.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
 - **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
 - **How often it asks:** set this with the **Confirmation level** setting:
-  - `outward` (default) asks before sends, invitations, cancellations, every delete, rules and automatic replies;
+  - `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports;
   - `all-writes` also asks before flags, moves, drafts and other changes you can undo;
   - `off` never asks (not recommended).
 
@@ -83,7 +83,8 @@ The plugin adds two safety layers on top of the server's own checks.
       "mcp__plugin_outlook-assistant_outlook__folders",
       "mcp__plugin_outlook-assistant_outlook__manage-contact",
       "mcp__plugin_outlook-assistant_outlook__manage-category",
-      "mcp__plugin_outlook-assistant_outlook__manage-focused-inbox"
+      "mcp__plugin_outlook-assistant_outlook__manage-focused-inbox",
+      "mcp__plugin_outlook-assistant_outlook__export"
     ]
   }
 }
@@ -110,7 +111,7 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 
 Hermes runs this plugin's server (tools appear as `mcp__outlook__send_email` and so on) and lists its skill, but it doesn't run the safety hook and doesn't pass the server's built-in rules to the model. The [`outlook-assistant-guard`](https://github.com/littlebearapps/outlook-assistant/tree/main/plugins/outlook-assistant-guard) plugin adds them:
 
-- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something or keep acting;
+- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something, keep acting or export email to a file;
 - with nobody to answer (cron jobs, `hermes chat -q`), those calls are refused by default ([some Hermes settings](../outlook-assistant-guard/README.md) allow them, unless `confirm_level` is `block`);
 - it marks other people's content as untrusted, and gives the model the hard rules and a pointer to the skill.
 
@@ -137,7 +138,7 @@ More detail is in the [security policy](https://github.com/littlebearapps/outloo
 | Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sending, drafts, invitations and rule changes) |
 | Allowed recipients | `OUTLOOK_ALLOWED_RECIPIENTS` | none (all allowed) |
 | Read-only mode | `OUTLOOK_READ_ONLY` | `false` |
-| Confirmation level (safety hook) | Claude Code plugin setting; `OUTLOOK_CONFIRM_LEVEL` in Copilot CLI, VS Code and Cursor | `outward` |
+| Confirmation level (safety hook) | Claude Code plugin setting; `OUTLOOK_CONFIRM_LEVEL` in Copilot CLI, VS Code and Cursor; the guard plugin's `confirm_level` in Hermes Agent | `outward` |
 
 Claude Code shows these as plugin settings. GitHub Copilot and Cursor have no plugin settings: their plugin config sets only the send limit (10), so give your client ID at sign-in. Other environment variables, such as `OUTLOOK_SHARED_MAILBOX` and `OUTLOOK_IMMUTABLE_IDS`, are in the [main README](https://github.com/littlebearapps/outlook-assistant#configuration). Use a manual MCP configuration if you need them.
 

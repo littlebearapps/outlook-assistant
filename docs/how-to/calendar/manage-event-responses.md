@@ -22,7 +22,7 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
+Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 
@@ -165,7 +165,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 - Use `list-events` first to find the event ID
 - Always include a `comment` when declining or cancelling — it's courteous and helps the organiser
 - Delete isn't silent for meetings you organised with attendees — they're sent a cancellation. Use `cancel` with a `comment` when you want to say why
-- On `update`, the `attendees` field is a full replacement — pass everyone who should be on the event (not just the additions). Passing `attendees: []` clears the list. Existing attendees keep their type (required, optional or resource) unless you pass `{email, type}` to change it.
+- On `update`, the `attendees` field is a full replacement — pass everyone who should be on the event (not just the additions). Passing `attendees: []` clears the list; `null` counts as left out and changes nobody. Existing attendees keep their type (required, optional or resource) unless you pass `{email, type}` to change it.
 
 ## Related
 

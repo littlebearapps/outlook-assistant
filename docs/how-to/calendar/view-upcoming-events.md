@@ -110,7 +110,7 @@ Each event shows:
 
 - **Subject**: the meeting title
 - **Location**: room or place name, or "No location"
-- **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative.
+- **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative. An all-day event shows only the UTC value here, so go by its **All day** dates.
 - **All day**: only on all-day events, the date or dates
 - **Summary**: the start of the event description
 - **Series**: only on recurring events. It says whether this is one occurrence or a changed occurrence, and gives the series ID

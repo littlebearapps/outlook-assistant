@@ -20,7 +20,7 @@ params:
   end: "2026-03-02T09:30:00"
 ```
 
-Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne).
+Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne). A date in words ("tomorrow") or one that doesn't exist, such as 30 February, is refused before anything is sent.
 
 ## Add Attendees
 
@@ -50,6 +50,8 @@ params:
     - { email: "bob@company.com", type: "optional" }
     - { email: "boardroom@company.com", type: "resource" }
 ```
+
+Give each attendee their own entry: one holding several addresses, or no address, is refused before anything is sent.
 
 ### Preview the invitations first
 

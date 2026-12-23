@@ -51,7 +51,7 @@ params:
   groupByConversation: true
 ```
 
-This groups the 200 most recent messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. Add `outputVerbosity: "full"` for a preview of the latest message.
+This groups the 200 most recent messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. It lists 20 threads unless you pass `count` (up to 50). Add `outputVerbosity: "full"` for a preview of the latest message.
 
 ## Read an Entire Thread
 

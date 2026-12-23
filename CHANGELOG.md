@@ -112,7 +112,11 @@ Calendar and rules
 
 - **`list-events` lists every occurrence of a recurring event** (#239), and
   shows all-day events by date instead of midnight UTC in local time. An
-  event with no title is shown as "(no subject)", not "null".
+  event with no title is shown as "(no subject)", not "null". If a later
+  page fails, the events already found are kept and the result says so.
+- **`manage-event` says whether one occurrence or the whole series is
+  affected** (#405), in previews and results. A call your client cancels
+  while the event is being read is no longer sent.
 - **A `create-event` repeated after a timeout or server error doesn't book
   the meeting twice** (#483). The error says the event may already exist,
   and an identical call within five minutes returns that one event.
@@ -123,12 +127,14 @@ Search
 
 - **"More emails" notes are right at the edges** (#436, #486). A result that
   ends exactly at `count` or at the scan limit no longer claims there is
-  more when there isn't.
+  more when there isn't, and a conversation of exactly 100 messages isn't
+  called cut off.
 - **A search that reads the newest and oldest matches says what lies between
   them** (#435), and counts a message found on both pages once.
 - **A `query` search says message bodies were searched only when they were**
   (#492). With `from`, `to` or `subject`, only the subject, preview and
-  sender are matched, and the reply now says so.
+  sender are matched. A reply that finds nothing, or that only a subject
+  match answered, now says so.
 - **A failed page no longer halves a result** (#421). When a search has no
   other step to try, it asks once more for that page.
 

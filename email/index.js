@@ -392,7 +392,7 @@ const emailTools = [
         bodyFormat: {
           type: 'string',
           enum: BODY_FORMATS,
-          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Refused when there is no text for it to apply to.`,
+          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Needs a \`body\` or \`comment\`: without one, \`create\` ignores it and \`update\`, \`reply\`, \`reply-all\` and \`forward\` refuse it.`,
         },
         importance: {
           type: 'string',

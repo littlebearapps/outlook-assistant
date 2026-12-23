@@ -57,7 +57,7 @@
     "confirm_level": {
       "type": "string",
       "title": "Confirmation level",
-      "description": "When the safety hook asks you first: outward (default) before anything that emails or notifies other people, deletes, or keeps acting (rules, forwarding, automatic replies); all-writes before every change; off never (not recommended). Reads and dry-run previews never ask.",
+      "description": "When the safety hook asks you first: outward (default) before anything that emails or notifies other people, deletes, keeps acting (rules, forwarding, automatic replies) or exports email to a file; all-writes before every change; off never (not recommended). Reads and dry-run previews never ask.",
       "default": "outward"
     }
   },

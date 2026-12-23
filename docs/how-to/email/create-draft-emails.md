@@ -57,7 +57,7 @@ params:
 
 You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed. A new `body` replaces the whole old one.
 
-`bodyFormat` (`text` or `html`) says how a `body` is saved, on `create`, `update`, `reply`, `reply-all` and `forward`. It covers the `comment` on a reply or forward too. Leave it out and it's guessed from the tags; the result shows the format either way. See [Plain Text or HTML](send-email-safely.md#plain-text-or-html). An `update` with `bodyFormat` but no `body` is refused, because it would change nothing. So is a reply or forward with neither `body` nor `comment`.
+`bodyFormat` (`text` or `html`) says how a `body` is saved, on `create`, `update`, `reply`, `reply-all` and `forward`. It covers the `comment` on a reply or forward too. Leave it out and it's guessed from the tags; the result shows the format either way. See [Plain Text or HTML](send-email-safely.md#plain-text-or-html). An `update` with `bodyFormat` but no `body` is refused, because it would change nothing. So is `bodyFormat` on a reply or forward that has neither `body` nor `comment`.
 
 The `id` must be an unsent draft. If it points at a received or sent message, the update is refused and nothing is changed; an ID that no longer exists returns "Draft not found".
 

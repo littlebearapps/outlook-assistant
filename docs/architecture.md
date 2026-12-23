@@ -24,6 +24,8 @@ auth/                 # 1 tool: auth (action: status|authenticate|device-code-co
   └── tools.js            # Tool definitions
 
 email/                # 8 tools: search-emails, read-email, send-email, draft, update-email, attachments, export, get-mail-tips
+  ├── search.js           # search-emails: the search ladder ($search, OData filters, local scan) and its notes on what was read
+  ├── list.js, read.js, send.js, mark-as-read.js  # List mode, read-email, send-email, read status
   ├── draft.js            # Draft create/update/send/delete/reply/forward; recipient allowlist on each (send re-checks the draft's current to/cc/bcc)
   ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
@@ -39,17 +41,21 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   └── conversations.js    # Thread listing, retrieval, export
 
 calendar/             # 3 tools: list-events, create-event, manage-event
+  ├── create.js, update.js, cancel.js, decline.js, delete.js  # create-event and the manage-event actions
+  ├── pending-creates.js  # Creates whose outcome is unknown: an identical one within 5 minutes reuses the transactionId
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
   ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
   └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
 folder/               # 1 tool: folders (action: list|create|move|stats|delete)
+  ├── list.js, create.js, move.js, stats.js, delete.js  # One file per action
   └── resolve.js          # Path-aware, mailbox-aware folder resolver (ID, alias, Parent/Child path, name)
 rules/                # 1 tool: manage-rules (action: list|create|update|reorder|delete)
   ├── rule-builder.js     # Shared condition/action/exception builders
   ├── create.js           # Rule creation with all Graph API conditions/actions
   ├── update.js           # Rule modification (rename, conditions, actions, exceptions)
-  ├── sequence.js         # Reads a rule's stored sequence back from the rule list after a write (Exchange renumbers)
+  ├── lookup.js           # Finds a rule by ruleId or ruleName; refuses a name several rules share
+  ├── sequence.js         # Checks a requested sequence; reads the stored one back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
 contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
@@ -88,9 +94,10 @@ utils/
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
 
 scripts/
-  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests and SKILL.md (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
-  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters) and the skill's risk table (--check)
+  ├── sync-version.js     # Copies the package version into server.json, the plugin manifests, SKILL.md and the Hermes guard's plugin.yaml (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
+  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters) and the skill's risk table, and writes the Hermes guard's copies (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
+  ├── hermes-smoke.py     # Installs both plugins in a throwaway Hermes home and calls through Hermes, server in test mode
   ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)
   ├── docker-smoke.js     # CI smoke test for the Docker image: initialize + tools/list over stdio, checks name, version and tool count (no deps)
   └── e2e-stdio.js        # Fresh stdio server: initialize + one tools/call
@@ -134,7 +141,7 @@ plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), instal
 - **Annotations**: `toolMetadata()` sets the `title` and all four hints (`test/utils/risk-classes.test.js` fails on anything unclassified).
 - **`_meta`**: `riskMeta()` adds `anthropic/requiresUserInteraction` in `tools/list` (`send-email`, `create-event`).
 - **Read-only mode**: `utils/read-only.js` refuses every call not classed `read`.
-- **Plugin**: `scripts/sync-risk-map.js` writes the hook's `hooks/risk-map.json` and the skill's risk table (`test/plugin-hooks.test.js` fails while either is stale).
+- **Plugin**: `scripts/sync-risk-map.js` writes the hook's `hooks/risk-map.json`, the skill's risk table and the Hermes guard's copies (`test/plugin-hooks.test.js` fails while any is stale).
 
 ## Request Flow
 

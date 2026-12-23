@@ -66,7 +66,7 @@ params:
   query: "budget approval"
 ```
 
-The `query` parameter goes to Graph `$search`, which matches subject, body and sender on both work/school Microsoft 365 and personal Outlook.com accounts. `$search` takes no other filters, so a date or boolean window is applied to its results, sorted newest first (`_meta.searchMetadata.orderedWithinPage`), reading at most 250 messages; `partialCoverage` says when more remained. With `from`, `to` or `subject`, those go to Graph as a filter instead and `query` is matched against each result's subject, preview and sender.
+The `query` parameter goes to Graph `$search`, which matches subject, body and sender on both work/school Microsoft 365 and personal Outlook.com accounts. `$search` takes no other filters, so a date or boolean window is applied to its results, sorted newest first (`_meta.searchMetadata.orderedWithinPage`), reading at most 250 messages; `partialCoverage` says when more remained. With `from`, `to` or `subject`, those go to Graph as a filter instead and `query` is matched against each result's subject, preview and sender. A message with the words only in its body isn't found that way; when nothing matches, the result says bodies weren't searched. To search bodies, use `query` without them.
 
 > **Personal accounts**: Microsoft's `$search` API takes no other filters. Outlook Assistant handles this automatically — if `$search` fails or nothing passes your other filters, it progressively falls back to OData filters (`from`, `subject`, `to`), then boolean filters, then recent message listing. For the most direct results on personal accounts, use the structured filter parameters below. See [Account Compatibility](../../../README.md#account-compatibility) for details.
 
@@ -198,10 +198,11 @@ params:
 |------|--------------|---------|
 | List (no query) | 25 | 50 |
 | Search | 10 | 50 |
+| Threads (`groupByConversation`) | 20 | 50 |
 
 A higher `count` is cut to 50 and the result says so; 0 or a negative number is refused.
 
-There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
+There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
 

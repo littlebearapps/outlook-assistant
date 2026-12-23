@@ -4,6 +4,14 @@ Active milestones for the Outlook Assistant MCP server. Items may shift or be cu
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
 
+## Left over from v3.14.5
+
+The Hermes Agent plugins (#309, #310) shipped in v3.14.5. What's left on these three needs a person or the published release, so the issues stay open.
+
+- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
+- **#309** feat(plugin): Hermes Agent support, stage 1: scanner-safe skill text and plugin-catalog listing — the plugin installs from this repository; the Hermes plugin catalogue entry and a run with a real model are still to do.
+- **#310** feat(plugin): Hermes Agent support, stage 2: native approval guard plugin (outlook-assistant-guard) — still to do: a run with a real model, an approval card in a messaging app, and the catalogue entry.
+
 ## v3.15.0 — Structured outputs & paging
 
 Machine-readable results and real paging. The bug fixes and Hermes Agent support first planned here shipped in v3.14.5. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
@@ -16,7 +24,7 @@ Machine-readable results and real paging. The bug fixes and Hermes Agent support
 - **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
 - **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
 - **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
-- **#334** test: Microsoft 365 live verification — everything since v3.14.2 was tested live on a personal account only (needs a Microsoft 365 Business Basic trial). Not a release gate.
+- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant. Not a release gate.
 
 ## v3.16.0 — Calendar, tasks & contacts
 

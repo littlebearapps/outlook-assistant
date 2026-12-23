@@ -31,7 +31,8 @@ def register(ctx) -> None:
         raise RuntimeError(
             "outlook-assistant-guard is missing "
             + ", ".join(missing)
-            + "; reinstall it with `hermes plugins install outlook-assistant-guard --enable`."
+            + "; reinstall it with `hermes plugins install "
+            "littlebearapps/outlook-assistant/plugins/outlook-assistant-guard --enable`."
         )
     gate.configure(get_config=getattr(ctx, "get_config", None))
     ctx.register_hook("pre_tool_call", gate.pre_tool_call)

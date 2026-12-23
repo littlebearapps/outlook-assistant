@@ -64,7 +64,7 @@ params:
   checkRecipients: true
 ```
 
-This returns mail tips warnings followed by the email preview — review both before approving the send. If a real send would be refused (see below), because of the tips or because the check itself failed, the preview ends with a note saying so.
+This returns mail tips warnings followed by the email preview — review both before approving the send. If a real send would be refused (see below), because of the tips or because the check itself failed, the preview ends with a note saying so. The exception is a dry run as a [shared mailbox](../advanced/access-shared-mailboxes.md): if the check itself fails, you get the error instead of a preview.
 
 ## When send-email Refuses to Send
 
@@ -88,7 +88,7 @@ params:
   acknowledgeWarnings: true
 ```
 
-Custom mail tips and moderation are shown but don't stop the send. When the send goes ahead, the result includes the mail tips and lists any warnings you acknowledged. If the recipient check itself fails, the email isn't sent either. `draft` action=`create` with `checkRecipients: true` returns the tips alongside the saved draft and never refuses because of them, since nothing is sent (as a shared mailbox, a check that itself fails saves no draft). `draft` action=`send` doesn't check mail tips at all, so run `get-mail-tips` on the draft's recipients before sending it.
+Custom mail tips and moderation are shown but don't stop the send. When the send goes ahead, the result includes the mail tips and lists any warnings you acknowledged. If the recipient check itself fails, the email isn't sent either. `draft` action=`create` with `checkRecipients: true` returns the tips alongside the saved draft and never refuses because of them, since nothing is sent (as a shared mailbox, a check that itself fails saves no draft). `draft` action=`send` doesn't check mail tips at all, so run `get-mail-tips` on the draft's recipients before sending it. `get-mail-tips` always checks as your own account; to check as a shared mailbox, preview with `send-email` and `sharedMailbox`, `dryRun: true` and `checkRecipients: true`.
 
 ## What Mail Tips Check
 

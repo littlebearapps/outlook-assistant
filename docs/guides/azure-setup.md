@@ -191,7 +191,7 @@ The device code flow lets you authenticate without running the auth server — i
 >
 > If you skip this step, you can still authenticate using the browser redirect flow (`method=browser`), but you'll need to run the auth server on port 3333.
 
-> **Tip**: When signing in at `microsoft.com/devicelogin`, use a **private/incognito browser window**. Cached sessions from previous OAuth flows can interfere with device code authentication.
+> **Tip**: When signing in at `login.microsoft.com/device`, use a **private/incognito browser window**. Cached sessions from previous OAuth flows can interfere with device code authentication.
 
 ## 6. Configure Outlook Assistant
 
@@ -236,10 +236,10 @@ USE_TEST_MODE=false
 
 ### 1. Authenticate (Device Code Flow)
 
-In your AI assistant, use the `auth` tool with `action=authenticate`. With the default device code flow it returns a short code and the URL `microsoft.com/devicelogin`.
+In your AI assistant, use the `auth` tool with `action=authenticate`. With the default device code flow it returns a short code and a URL (usually `login.microsoft.com/device`).
 
 1. Open the URL in a private/incognito browser window, on any device
-2. Enter the code and sign in with your Microsoft account. Type your email address yourself: if a password manager uses a passkey there, sign-in can stop early (see [Common Connection Problems](../how-to/getting-started/verify-your-connection.md#common-connection-problems))
+2. Enter the code and sign in with your Microsoft account. Type your email address and select **Next**: if you pick a suggested passkey on that page, sign-in can stop early (see [Common Connection Problems](../how-to/getting-started/verify-your-connection.md#common-connection-problems))
 3. Review and accept the requested permissions
 4. Back in your AI assistant, use the `auth` tool with `action=device-code-complete`
 

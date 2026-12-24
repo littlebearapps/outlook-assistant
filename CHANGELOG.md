@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The sign-in message warns about passkeys** (#480). Picking a personal
+  account's passkey on Microsoft's email page makes Microsoft lose the device
+  code and show a page that "could be a sign of a phishing attempt". The
+  message now says to type the email address, and what to do on that page. The
+  guides no longer say the page usually means sign-in completed, and use the
+  address Microsoft now gives (`login.microsoft.com/device`).
+
 ## [3.14.5] - 2026-12-23
 
 Patch release: the rest of the audit, the bugs found while checking v3.14.4,

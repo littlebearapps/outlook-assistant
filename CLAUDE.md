@@ -32,7 +32,7 @@ Full walkthrough: [`docs/how-to/getting-started/connect-outlook-to-claude.md`](d
 **Azure prerequisites**:
 - Add platform: Authentication > Add a platform > Mobile and desktop applications > check `nativeclient` URI
 - Enable "Allow public client flows" in Authentication > Advanced settings
-- Use a **private/incognito browser** for `microsoft.com/devicelogin` (avoids cached session interference)
+- Use a **private/incognito browser** for `login.microsoft.com/device` (avoids cached session interference), and type the email address: a personal account's passkey picked on Microsoft's email page drops the device code (Microsoft bug, #480)
 
 **Client ID without env vars** (plugin marketplaces with static `mcp.json`): `auth action=authenticate clientId=<GUID>` validates and saves it to `~/.outlook-assistant-config.json` (0600, atomic) via `auth/client-config.js`, then signs in. Resolution is lazy everywhere (`AUTH_CONFIG.clientId` is a getter; `TokenStorage.getClientId()`): `OUTLOOK_CLIENT_ID` → `MS_CLIENT_ID` → saved file. A different env value wins, so the tool refuses rather than saving. Device code needs no secret; `outlook-auth-server.js` (browser) stays env-only.
 

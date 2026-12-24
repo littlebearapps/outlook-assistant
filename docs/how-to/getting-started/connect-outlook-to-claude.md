@@ -187,13 +187,13 @@ The device code flow works everywhere — no auth server, no SSH tunnels, no por
 
 Your AI assistant will call the `auth` tool with `action: authenticate`. You'll receive a short code and a URL.
 
-2. Visit the URL (https://microsoft.com/devicelogin) in a **private/incognito browser window**, on any device — it doesn't need to be the same machine running Outlook Assistant.
+2. Visit the URL shown (usually https://login.microsoft.com/device) in a **private/incognito browser window**, on any device — it doesn't need to be the same machine running Outlook Assistant.
 
 > **Tip**: Use incognito/private browsing to avoid cached sessions from previous OAuth flows interfering with device code sign-in.
 
 3. Enter the code, sign in with your Microsoft account, and grant permissions.
 
-> **Using a password manager?** Type your email address yourself instead of letting it fill in the email page. If it uses a saved passkey there, it can skip the later steps and leave you on a page telling you to close the browser and try again, with sign-in unfinished. If that happens, open the URL again in a private window and enter the same code; it lasts about 15 minutes. If your assistant is already waiting on `device-code-complete`, leave it waiting. More in [Common Connection Problems](verify-your-connection.md#common-connection-problems).
+> **Using a passkey?** On Microsoft's email page, type your email address and select **Next**, then use your passkey on the page after that. If you pick a passkey suggested on the email page itself, Microsoft can lose track of your code and send you to a page saying it "could be a sign of a phishing attempt", or "This is not the right page", with sign-in unfinished. This can happen with any password manager. If it does, open the URL again in a private window and enter the same code; it lasts about 15 minutes. If your assistant is already waiting on `device-code-complete`, leave it waiting. More in [Common Connection Problems](verify-your-connection.md#common-connection-problems).
 
 ![Microsoft permissions consent screen during OAuth](../../assets/screenshots/connect-outlook-to-claude-02.png)
 
@@ -270,7 +270,7 @@ If you see your recent emails, everything is connected.
 | "OUTLOOK_CLIENT_ID is not configured" | Set `OUTLOOK_CLIENT_ID` in your client's `env` block, or give your assistant the Application (client) ID so it can call `auth action=authenticate clientId=<id>` (see [Clients That Can't Set Environment Variables](#clients-that-cant-set-environment-variables)) |
 | `AADSTS7000215` (invalid secret) | Use the secret **Value**, not the Secret ID |
 | `EADDRINUSE :3333` | Run `npx kill-port 3333` then restart the auth server |
-| Auth URL doesn't open | Browser flow only: start the auth server first (`npm run auth-server` from source). The default device code flow uses `microsoft.com/devicelogin` and needs no auth server |
+| Auth URL doesn't open | Browser flow only: start the auth server first (`npm run auth-server` from source). The default device code flow uses the URL shown with your code (usually `login.microsoft.com/device`) and needs no auth server |
 | `unrecognised argument` when starting the server | The `outlook-assistant` command only accepts `--version` and `--help`; see the browser-flow steps above for starting the auth server |
 | Permissions error after login | Check API permissions in Azure Portal and grant admin consent if required |
 | Token file not found | Tokens are stored at `~/.outlook-assistant-tokens.json` — check the file exists after auth |

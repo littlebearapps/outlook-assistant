@@ -4,8 +4,9 @@
  * Enables authentication without browser redirect — ideal for
  * headless/remote environments (SSH, VPS, containers).
  *
- * The user gets a short code, visits https://microsoft.com/devicelogin
- * on any device, and enters it. No auth server or port forwarding needed.
+ * The user gets a short code, visits the URL Microsoft returns
+ * (https://login.microsoft.com/device) on any device, and enters it. No auth
+ * server or port forwarding needed.
  */
 const https = require('https');
 const querystring = require('querystring');

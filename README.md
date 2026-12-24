@@ -351,8 +351,8 @@ Or add manually to `.cursor/mcp.json`:
 
 ### 4. Authenticate
 
-1. Ask your AI assistant to connect to Outlook — it calls the `auth` tool with `action=authenticate` and returns a short code and the URL `microsoft.com/devicelogin`
-2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, sign in and grant permissions. Type your email address yourself: a password manager that uses a passkey there can leave sign-in unfinished ([what to do](docs/how-to/getting-started/verify-your-connection.md#common-connection-problems))
+1. Ask your AI assistant to connect to Outlook — it calls the `auth` tool with `action=authenticate` and returns a short code and a URL (usually `login.microsoft.com/device`)
+2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, sign in and grant permissions. Type your email address and select **Next**: picking a suggested passkey on that page can leave sign-in unfinished ([what to do](docs/how-to/getting-started/verify-your-connection.md#common-connection-problems))
 3. Tell your assistant you're done — it calls `auth` with `action=device-code-complete`
 4. Tokens are saved locally and refresh automatically
 
@@ -500,8 +500,8 @@ If installed from source, use `node` instead of `npx`:
 No auth server needed. Works everywhere, including remote/headless environments.
 
 1. Ask your AI assistant to authenticate (calls `auth` tool with `action=authenticate`)
-2. Visit the URL shown (`microsoft.com/devicelogin`) in a private/incognito window, on **any** device
-3. Enter the code, sign in with your Microsoft account, and grant permissions
+2. Visit the URL shown (usually `login.microsoft.com/device`) in a private/incognito window, on **any** device
+3. Enter the code, type your email address, sign in, and grant permissions
 4. Tell your AI assistant to complete authentication (calls `auth` with `action=device-code-complete`)
 5. Tokens are saved to `~/.outlook-assistant-tokens.json` and **refresh automatically**
 
@@ -599,7 +599,7 @@ Since v3.11.0 the server detects this error and appends the explanation to Micro
 
 ### Authentication URL doesn't work
 
-If using browser flow: start the auth server first with `npm run auth-server`. If using device code flow: visit `microsoft.com/devicelogin` instead.
+If using browser flow: start the auth server first with `npm run auth-server`. If using device code flow: visit the URL shown with your code instead (usually `login.microsoft.com/device`).
 
 ### Device code "invalid_client"
 

@@ -229,6 +229,8 @@ describe('device code state persistence', () => {
     // The page that follows reads like a phishing warning.
     expect(text).toContain('could be a sign of a phishing attempt');
     expect(text).toMatch(/enter the same code/i);
+    // The same code is no use once it has expired or completion has failed.
+    expect(text).toMatch(/expired.*action=authenticate/i);
     // The model has to pass it on for the user to see it.
     expect(text).toMatch(/tell the user/i);
 

@@ -609,7 +609,7 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
     // passkey is picked there, then redirects to the app's own address (#480).
     'Tell the user, along with the code:',
     "- On Microsoft's email page, type the email address and select **Next**. Don't pick a passkey suggested on that page: sign-in can stop before it finishes. Using a passkey on the next page is fine.",
-    '- A page saying it "could be a sign of a phishing attempt", or "This is not the right page", usually means sign-in didn\'t finish. Open the link again, enter the same code and type the email address.\n',
+    '- A page saying it "could be a sign of a phishing attempt", or "This is not the right page", usually means sign-in didn\'t finish. Open the link again, enter the same code and type the email address. If the code has expired or `device-code-complete` returned an error, get a new code with `action=authenticate`.\n',
     `After entering the code and signing in, call this tool again with \`action=device-code-complete\` to finish authentication.`
   );
 

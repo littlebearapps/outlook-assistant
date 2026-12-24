@@ -605,6 +605,11 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
     `Visit: **${response.verificationUri}**`,
     `Enter code: **${response.userCode}**\n`,
     `The code expires in ${Math.floor(response.expiresIn / 60)} minutes.\n`,
+    // Microsoft's email page drops the device code when a personal account's
+    // passkey is picked there, then redirects to the app's own address (#480).
+    'Tell the user, along with the code:',
+    "- On Microsoft's email page, type the email address and select **Next**. Don't pick a passkey suggested on that page: sign-in can stop before it finishes. Using a passkey on the next page is fine.",
+    '- A page saying it "could be a sign of a phishing attempt", or "This is not the right page", usually means sign-in didn\'t finish. Open the link again, enter the same code and type the email address.\n',
     `After entering the code and signing in, call this tool again with \`action=device-code-complete\` to finish authentication.`
   );
 

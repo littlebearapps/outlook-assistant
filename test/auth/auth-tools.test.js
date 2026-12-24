@@ -212,6 +212,35 @@ describe('device code state persistence', () => {
     await handleDeviceCodeComplete();
   });
 
+  test('the sign-in message says to type the email, and what an unfinished sign-in looks like (#480)', async () => {
+    initiateDeviceCodeFlow.mockResolvedValue({
+      userCode: 'TESTCODE',
+      verificationUri: 'https://login.microsoft.com/device',
+      deviceCode: 'device_code_passkey_note',
+      expiresIn: 900,
+      interval: 5,
+    });
+
+    const { text } = (await handleDeviceCodeAuth()).content[0];
+
+    // A passkey picked on Microsoft's email page drops the device code.
+    expect(text).toMatch(/type (the|your) email address/i);
+    expect(text).toMatch(/passkey/i);
+    // The page that follows reads like a phishing warning.
+    expect(text).toContain('could be a sign of a phishing attempt');
+    expect(text).toMatch(/enter the same code/i);
+    // The model has to pass it on for the user to see it.
+    expect(text).toMatch(/tell the user/i);
+
+    // Consume the in-memory state so it doesn't leak to subsequent tests
+    pollForToken.mockRejectedValue(new Error('test cleanup'));
+    TokenStorage.mockImplementation(() => ({
+      tokens: null,
+      _saveTokensToFile: jest.fn(),
+    }));
+    await handleDeviceCodeComplete();
+  });
+
   test('handleDeviceCodeComplete cleans up expired state from disk', async () => {
     // Write expired state
     const state = {

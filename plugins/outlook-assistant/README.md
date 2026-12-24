@@ -28,7 +28,7 @@ What the skill and hook can do differs by client. See [Supported clients and the
 Ask your assistant to "connect to Outlook".
 
 - If you haven't given it your client ID yet, it will ask for it and save it to `~/.outlook-assistant-config.json`.
-- It then shows a short code. Enter that code at `microsoft.com/devicelogin` in a private window, sign in, and approve the permissions. Type your email address yourself: a password manager that uses a passkey there can stop sign-in early. If sign-in doesn't finish, see [Common connection problems](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#common-connection-problems).
+- It then shows a short code. Enter that code at the URL shown (usually `login.microsoft.com/device`) in a private window, sign in, and approve the permissions. Type your email address and select **Next**: picking a suggested passkey on that page can stop sign-in early. If sign-in doesn't finish, see [Common connection problems](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#common-connection-problems).
 
 In Claude Code you can also enter the client ID when you enable the plugin.
 

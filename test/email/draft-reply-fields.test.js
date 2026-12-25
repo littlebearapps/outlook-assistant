@@ -453,3 +453,22 @@ describe('a field the action does not take is refused by name', () => {
     expect(result.isError).toBeUndefined();
   });
 });
+
+test.each([
+  ['create', { to: 'a@example.com', subject: 'S' }],
+  ['reply', { id: 'm-1', comment: 'hi' }],
+  ['reply-all', { id: 'm-1', comment: 'hi' }],
+  ['forward', { id: 'm-1', to: 'a@example.com' }],
+])('%s: a lost answer may have left a draft', async (action, args) => {
+  failures = {
+    POST: Object.assign(new Error('Network error during API call: x'), {
+      code: 'ETIMEDOUT',
+    }),
+  };
+  const text = textOf(await handleDraft({ action, ...args }));
+  expect(text).toMatch(/may have been created.*look in Drafts first/);
+  failures = { POST: graphError(400) };
+  expect(textOf(await handleDraft({ action, ...args }))).not.toMatch(
+    /may have been created/
+  );
+});

@@ -507,7 +507,10 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     }
     return response;
   } catch (error) {
-    return handleError('creating draft', error, { sharedMailbox });
+    return handleError('creating draft', error, {
+      sharedMailbox,
+      creating: true,
+    });
   }
 }
 
@@ -927,6 +930,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   } catch (error) {
     return handleError(`creating ${actionName} draft`, error, {
+      creating: true,
       sharedMailbox,
     });
   }
@@ -1198,7 +1202,10 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
       bodyFormat
     );
   } catch (error) {
-    return handleError('creating forward draft', error, { sharedMailbox });
+    return handleError('creating forward draft', error, {
+      sharedMailbox,
+      creating: true,
+    });
   }
 }
 
@@ -1213,7 +1220,7 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
 function handleError(
   actionLabel,
   error,
-  { sharedMailbox = null, sendAttempted = false } = {}
+  { sharedMailbox = null, sendAttempted = false, creating = false } = {}
 ) {
   if (error instanceof DraftGuardError) {
     return toolError(error.message, { nextStep: error.nextStep });
@@ -1232,6 +1239,10 @@ function handleError(
     },
     ...(sendAttempted && {
       uncertainNextStep: draftSendRetryNextStep(sharedMailbox),
+    }),
+    // A retry after a lost answer would leave two drafts
+    ...(creating && {
+      uncertainNextStep: `The draft may have been created all the same: look in ${draftsOf(sharedMailbox)} first, and repeat the call only if it isn't there.`,
     }),
   });
 }

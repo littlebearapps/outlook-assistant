@@ -1,0 +1,305 @@
+/**
+ * draft action=update: nothing to change is refused, an empty string clears
+ * a recipient list (#511), and a new body keeps the quoted thread of a reply
+ * or forward draft (#507).
+ */
+jest.mock('../../utils/graph-api', () => ({
+  ...jest.requireActual('../../utils/graph-api'),
+  callGraphAPI: jest.fn(),
+}));
+jest.mock('../../auth');
+
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
+const { callGraphAPI } = require('../../utils/graph-api');
+const { ensureAuthenticated } = require('../../auth');
+const config = require('../../config');
+
+const dispatch = createRequestHandler(TOOLS);
+const TEAM = 'team@example.com';
+const person = (address) => ({ emailAddress: { name: address, address } });
+
+/** A conversation index: 22 bytes for a new message, 5 more per reply. */
+const conversationIndex = (replies) =>
+  Buffer.alloc(22 + 5 * replies, 1).toString('base64');
+
+let stored;
+const { SHARED_MAILBOX_MODE } = config;
+
+beforeEach(() => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  ensureAuthenticated.mockReset().mockResolvedValue('token');
+  stored = {
+    id: 'd-1',
+    isDraft: true,
+    subject: 'Plans',
+    toRecipients: [person('ann@example.com')],
+    ccRecipients: [person('ben@example.com')],
+    bccRecipients: [person('cat@example.com')],
+    conversationIndex: conversationIndex(0),
+    body: { contentType: 'html', content: '' },
+  };
+  callGraphAPI.mockReset().mockImplementation(async (_t, method, _p, data) => {
+    if (method === 'PATCH') stored = { ...stored, ...data };
+    return stored;
+  });
+});
+afterEach(() => {
+  console.error.mockRestore();
+  config.SHARED_MAILBOX_MODE = SHARED_MAILBOX_MODE;
+  delete process.env.OUTLOOK_ALLOWED_RECIPIENTS;
+});
+
+/** Through the dispatcher, so anything it drops is really dropped. */
+async function update(args) {
+  const result = await dispatch({
+    method: 'tools/call',
+    params: {
+      name: 'draft',
+      arguments: { action: 'update', id: 'd-1', ...args },
+    },
+    id: 1,
+  });
+  return { ...result, text: result.content[0].text };
+}
+const patches = () =>
+  callGraphAPI.mock.calls
+    .filter(([, method]) => method !== 'GET')
+    .map(([, method, , data]) => [method, data]);
+
+describe('nothing to change (#511)', () => {
+  test.each([
+    {},
+    { to: null, cc: null, subject: null, body: null },
+    { cc: 0, subject: false },
+    { comment: '', checkRecipients: false, replaceThread: false },
+  ])('%j is refused with no request', async (args) => {
+    const { isError, text } = await update(args);
+    expect(isError).toBe(true);
+    expect(text).toMatch(/nothing to change/i);
+    expect(text).toContain('Next step:');
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test('sharedMailbox alone sets From', async () => {
+    config.SHARED_MAILBOX_MODE = 'send';
+    const { isError } = await update({ sharedMailbox: TEAM });
+    expect(isError).toBeUndefined();
+    expect(patches()).toEqual([
+      ['PATCH', { from: { emailAddress: { address: TEAM } } }],
+    ]);
+  });
+});
+
+describe('clearing recipients (#511)', () => {
+  test.each([
+    ['to', 'toRecipients', 'To'],
+    ['cc', 'ccRecipients', 'Cc'],
+    ['bcc', 'bccRecipients', 'Bcc'],
+  ])('an empty %s clears only that list', async (field, graphField, label) => {
+    for (const blank of ['', '  ']) {
+      callGraphAPI.mockClear();
+      const { isError, text } = await update({ [field]: blank });
+      expect(isError).toBeUndefined();
+      expect(patches()).toEqual([['PATCH', { [graphField]: [] }]]);
+      expect(text).toContain(`**${label}**: none (cleared)`);
+    }
+  });
+
+  test('null keeps the list', async () => {
+    await update({ subject: 'New', cc: null });
+    expect(patches()).toEqual([['PATCH', { subject: 'New' }]]);
+  });
+
+  test("the send refusal's advice works: clear the list, then send", async () => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'example.com';
+    stored.ccRecipients = [person('eve@outside.test')];
+    const send = () =>
+      dispatch({
+        method: 'tools/call',
+        params: { name: 'draft', arguments: { action: 'send', id: 'd-1' } },
+        id: 1,
+      });
+    const refused = (await send()).content[0].text;
+    expect(refused).toContain('eve@outside.test');
+    expect(refused).toMatch(/draft action=update.*empty string/);
+    expect((await update({ cc: '' })).isError).toBeUndefined();
+    expect((await send()).content[0].text).toContain('Draft sent');
+  });
+});
+
+const HEAD =
+  '<html><head>\r\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>';
+const THREAD =
+  '<hr tabindex="-1" style="display:inline-block; width:98%">\r\n' +
+  '<div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Ann<br><b>Subject:</b> Plans</div>\r\n' +
+  '<div><p>Original <b>text</b></p><div id="x_divRplyFwdMsg">older</div></div>' +
+  '</body></html>';
+const replyBody = (above) => ({
+  contentType: 'html',
+  content: `${HEAD}${above}${THREAD}`,
+});
+
+describe('a new body on a reply or forward draft (#507)', () => {
+  beforeEach(() => {
+    stored.conversationIndex = conversationIndex(1);
+    stored.body = replyBody('<div>Old text</div>');
+  });
+
+  test.each([
+    ['text', 'a < b\n& <c>', 'a &lt; b<br>&amp; &lt;c&gt;'],
+    ['html', '<p>New <b>text</b></p>', '<p>New <b>text</b></p>'],
+    ['html', '<p>One<p>Two', '<p>One<p>Two'],
+    ['text', '', ''],
+  ])('%s %j goes above the thread', async (bodyFormat, body, html) => {
+    const { isError, text } = await update({ body, bodyFormat });
+    expect(isError).toBeUndefined();
+    expect(patches()).toEqual([
+      [
+        'PATCH',
+        {
+          body: {
+            contentType: 'html',
+            content: `${HEAD}<div>${html}</div>${THREAD}`,
+          },
+        },
+      ],
+    ]);
+    expect(text).toMatch(/\*\*Quoted thread\*\*: kept/);
+  });
+
+  test('a second update replaces the first one and still keeps the thread', async () => {
+    await update({ body: 'One' });
+    await update({ body: 'Two' });
+    expect(stored.body.content).toBe(`${HEAD}<div>Two</div>${THREAD}`);
+  });
+
+  test('the draft is read once, with its body', async () => {
+    await update({ body: 'x' });
+    const gets = callGraphAPI.mock.calls.filter(([, m]) => m === 'GET');
+    expect(gets).toHaveLength(1);
+    expect(gets[0][4].$select.split(',')).toEqual(
+      expect.arrayContaining(['isDraft', 'body', 'conversationIndex'])
+    );
+  });
+
+  test('replaceThread: true replaces everything, as asked', async () => {
+    const { text } = await update({ body: 'New', replaceThread: true });
+    expect(patches()).toEqual([
+      ['PATCH', { body: { contentType: 'text', content: 'New' } }],
+    ]);
+    expect(text).toMatch(/\*\*Quoted thread\*\*: not kept/);
+  });
+
+  test('other fields leave the body alone', async () => {
+    await update({ subject: 'New' });
+    expect(patches()).toEqual([['PATCH', { subject: 'New' }]]);
+  });
+
+  // Each would swallow, hide or restyle the thread, or end its own container
+  test.each([
+    ['an unclosed element', '<div style="display:none">x'],
+    ['an unclosed format', '<p><b>x</p>'],
+    ['a stray end tag', 'x</div>'],
+    ['crossed tags', '<div><b>x</div></b>'],
+    ['an open comment', 'x <!-- y'],
+    ['a comment that ends early', '<!--><div>-->'],
+    ['a comment that ends oddly', '<!-- --!><div> -->'],
+    ['a comment inside an attribute', '<a title="<!--">x</a><div title="-->">'],
+    ['an unclosed quote', '<a href="x>y</a>'],
+    ['a self-closed div', '<div/>x'],
+    ['raw text', '<textarea>x</textarea>'],
+    ['a style sheet', '<style>div{display:none}</style>x'],
+    ['a plaintext element', '<plaintext>'],
+    ['a whole document', '<html><body><p>x</p></body></html>'],
+    ['a processing instruction', '<?x >'],
+    ['a bogus end tag', '</ div>'],
+    ['a second reply marker', '<div id="divRplyFwdMsg">x</div>'],
+  ])('%s is refused and changes nothing', async (_what, body) => {
+    const { isError, text } = await update({ body, bodyFormat: 'html' });
+    expect(isError).toBe(true);
+    expect(patches()).toEqual([]);
+    expect(text).toMatch(/quoted thread/);
+    expect(text).toContain('replaceThread');
+    expect(text).toContain('Next step:');
+  });
+
+  test.each([
+    'a < b, 1 <2',
+    '<ul><li>One<li>Two</ul>',
+    '<table><tr><td>x<td>y</table>',
+    "<a href='https://x.com/?a=1>2'>x</a><br/><hr>",
+    '<!-- note --><p style="color: red">x</p>',
+    '<P>x</p>',
+  ])('%s is accepted', async (body) => {
+    const { isError } = await update({ body, bodyFormat: 'html' });
+    expect(isError).toBeUndefined();
+    expect(stored.body.content).toBe(`${HEAD}<div>${body}</div>${THREAD}`);
+  });
+
+  test.each([
+    ['no marker', `${HEAD}<div>Old text</div></body></html>`],
+    [
+      'a marker that is only in the older mail',
+      `${HEAD}<p>Hi</p><div style="border:none;border-top:solid #E1E1E1 1.0pt"><b>From:</b> Ann</div><p>Original</p>${THREAD}`,
+    ],
+    ['a marker inside another element', `${HEAD}<div><p>Hi</p>${THREAD}`],
+  ])('%s: refused unless told to replace it', async (_what, content) => {
+    stored.body = { contentType: 'html', content };
+    const { isError, text } = await update({ body: 'New' });
+    expect(isError).toBe(true);
+    expect(patches()).toEqual([]);
+    expect(text).toMatch(/quoted thread/);
+    expect(text).toContain('replaceThread: true');
+    expect(
+      (await update({ body: 'New', replaceThread: true })).isError
+    ).toBeUndefined();
+  });
+
+  test('a plain-text reply is refused too', async () => {
+    stored.body = { contentType: 'text', content: 'Old\r\n\r\nFrom: Ann' };
+    expect((await update({ body: 'New' })).isError).toBe(true);
+    expect(patches()).toEqual([]);
+  });
+
+  test('a refusal uses no session slot', async () => {
+    process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
+    try {
+      await update({ body: '<div>', bodyFormat: 'html' });
+      expect((await update({ subject: 'S' })).isError).toBeUndefined();
+    } finally {
+      delete process.env.OUTLOOK_MAX_DRAFT_PER_SESSION;
+    }
+  });
+});
+
+describe('a new body on an ordinary draft (#507)', () => {
+  const plainPatch = [
+    ['PATCH', { body: { contentType: 'text', content: 'New' } }],
+  ];
+
+  test('replaces the old one and says so', async () => {
+    stored.body = { contentType: 'html', content: `${HEAD}<p>Old</p></body>` };
+    const { text } = await update({ body: 'New' });
+    expect(patches()).toEqual(plainPatch);
+    expect(text).toMatch(/\*\*Old body\*\*: replaced.*no quoted thread/);
+  });
+
+  test('an empty draft has nothing to say', async () => {
+    const { text } = await update({ body: 'New' });
+    expect(patches()).toEqual(plainPatch);
+    expect(text).not.toContain('Old body');
+  });
+
+  test.each([
+    ['html', '<p>x</p><blockquote>quoted</blockquote>'],
+    ['text', 'x\n\n-----Original Message-----\nFrom: Ann'],
+    ['text', `x\r\n\r\n${'_'.repeat(32)}\r\nFrom: Ann`],
+  ])('one that quotes mail (%s) is refused', async (contentType, content) => {
+    stored.body = { contentType, content };
+    delete stored.conversationIndex;
+    expect((await update({ body: 'New' })).isError).toBe(true);
+    expect(patches()).toEqual([]);
+  });
+});

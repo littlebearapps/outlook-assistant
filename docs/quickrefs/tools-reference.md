@@ -20,7 +20,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 | `search-emails` | Search, list, delta sync, conversations | read-only | `query`, `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`/`receivedBefore`, `folder` (name or nested path), `searchAllFolders`, `searchExpression`, `count` (default: list 25, search 10, conversations 20; max 50), `deltaMode`, `deltaToken`, `maxResults` (delta page size), `conversationId`, `includeHeaders` (with `conversationId`), `groupByConversation`, `internetMessageId`, `outputVerbosity`, `sharedMailbox` (alias `email`) |
 | `read-email` | Read content or forensic headers | read-only | `id`, `outputVerbosity` (body up to 2,000 characters, or 40,000 at `full`), `includeHeaders` (basic headers with the content), `headersMode`, `groupByType`, `importantOnly`, `raw` (headers as JSON; these three with `headersMode`), `sharedMailbox` (alias `email`) |
 | `send-email` | Send email with safety controls | **destructive** | `to`, `subject`, `body`, `bodyFormat`, `dryRun`, `checkRecipients`, `acknowledgeWarnings`, `cc`, `bcc`, `importance`, `saveToSentItems`, `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`) |
-| `draft` | Create, update, send, delete, reply, forward drafts | **destructive** | `action` (required), `id`, `to`, `cc`, `bcc`, `subject`, `body`, `bodyFormat`, `importance`, `comment`, `dryRun`, `checkRecipients`, `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`) |
+| `draft` | Create, update, send, delete, reply, forward drafts | **destructive** | `action` (required), `id`, `to`, `cc`, `bcc`, `subject`, `body`, `bodyFormat`, `importance`, `comment`, `replaceThread`, `dryRun`, `checkRecipients`, `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`) |
 | `get-mail-tips` | Pre-send recipient validation | read-only | `recipients`, `tipTypes` |
 | `update-email` | Mark read/unread, flag/unflag/complete | idempotent | `action` (required), `id`, `ids`, `dueDateTime`, `startDateTime`, `sharedMailbox` (alias `email`) |
 | `attachments` | List, view, or download attachments | moderate write | `action` (`list`/`view`/`download`), `messageId`, `attachmentId`, `outputDir` (download; absolute or `~/…`; default system tmpdir; `savePath` is a deprecated alias), `sharedMailbox` (alias `email`) |
@@ -67,19 +67,21 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept as that exact instant (sent to Graph in UTC); one without a zone is read in the configured timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne). Date-only or unparseable values are refused before any change. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows each date in UTC and in the configured timezone.
 
-> **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, and the `body` or `comment` of reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies and draft comments too. Dry runs and results show the format. It's refused on an update without `body`, and on a reply or forward with neither `body` nor `comment`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
+> **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, and the `body` or `comment` of reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies and draft comments too. Dry runs and results show the format. It's refused on an update or a new draft without `body`, and on a reply or forward with neither `body` nor `comment`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
 
 ### draft actions
 
 | Action | Description | Required Params |
 |--------|-------------|-----------------|
 | `create` | Save new draft to Drafts folder | — (all optional) |
-| `update` | Edit an existing draft (refuses non-drafts) | `id` |
+| `update` | Edit an existing draft (refuses non-drafts) | `id` and something to change |
 | `send` | Send an existing draft (refuses non-drafts) | `id` |
 | `delete` | Delete a draft to Recoverable Items (restorable for a limited time, depending on your account), skipping Deleted Items (refuses non-drafts) | `id` |
 | `reply` | Create reply draft from message | `id` |
 | `reply-all` | Create reply-all draft from message | `id` |
 | `forward` | Create forward draft with new recipients | `id`, `to` |
+
+> **Draft fields**: every field is applied, or the call is refused by name before any request. `send` and `delete` take only `id`. On `update`, `to`/`cc`/`bcc` replace the whole list and an empty string clears it; a new `body` keeps the quoted thread of a reply or forward, or is refused if the thread can't be kept (`replaceThread: true` replaces it too). On `reply` and `reply-all`, `to`/`cc`/`bcc` are added to the people filled in from the message. See [Create and Manage Drafts](../how-to/email/create-draft-emails.md#fields-each-action-takes).
 
 > **Draft safety**: `dryRun: true` previews without saving (create only). `checkRecipients: true` returns the recipients' mail tips with the draft (create only; warnings never stop it, but as a shared mailbox a check that itself fails saves nothing; `send` checks no mail tips). The `send` action shares rate limits with `send-email`, so a `send-email` limit of `0` blocks it too. Recipient allowlist applies to create, update, forward, reply and reply-all (a reply draft with a recipient outside it is deleted and refused), and send re-checks the draft's current to/cc/bcc. `send` also refuses a draft whose From or Sender is someone other than you (or the `sharedMailbox` you pass), and its result names the From. Reply, reply-all and forward count towards the draft rate limit (a reply the allowlist refuses gives its slot back once its draft is deleted; no draft action uses a slot when sign-in fails or Graph rejects it outright; a timeout or server error keeps the slot used). `update`, `send` and `delete` check the `id` first and refuse anything that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. `comment` and `body` are mutually exclusive on reply/forward.
 
@@ -236,6 +238,10 @@ draft(action: "send", id: "draft-id")
 
 // Reply to an email as a draft
 draft(action: "reply", id: "message-id", comment: "Thanks for the update!")
+draft(action: "reply", id: "message-id", cc: "marcus@company.com", comment: "Copying in Marcus.")
+
+// Clear a recipient list
+draft(action: "update", id: "draft-id", cc: "")
 
 // Forward as draft with recipients
 draft(action: "forward", id: "message-id", to: "colleague@company.com", comment: "FYI")

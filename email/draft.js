@@ -19,6 +19,8 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
+const { joinNames, refuseUnusedFields } = require('./draft-fields');
+const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
   SENDER_FIELDS,
   personIn,
@@ -37,6 +39,7 @@ const {
   failureDetails,
   graphFailureError,
   failureReason,
+  nothingWritten,
   sharedSendError,
 } = require('../utils/graph-failure');
 const {
@@ -83,14 +86,20 @@ function draftSendRetryNextStep(sharedMailbox) {
  * @returns {Array<{emailAddress: {address: string}}>}
  */
 function formatRecipients(recipientString) {
-  if (!recipientString) return [];
+  if (!recipientString?.trim()) return [];
   return recipientString.split(',').map((email) => ({
     emailAddress: { address: email.trim() },
   }));
 }
 
+/** The Graph field each recipient argument fills. */
+const RECIPIENT_ARGS = {
+  to: 'toRecipients',
+  cc: 'ccRecipients',
+  bcc: 'bccRecipients',
+};
 /** Graph fields holding a message's recipients. */
-const RECIPIENT_FIELDS = ['toRecipients', 'ccRecipients', 'bccRecipients'];
+const RECIPIENT_FIELDS = Object.values(RECIPIENT_ARGS);
 
 /**
  * Every to/cc/bcc recipient on a Graph message.
@@ -122,6 +131,26 @@ function unusedBodyFormat(reason, nextStep) {
   );
 }
 
+/**
+ * Refuse a blank value where the call would keep what Outlook fills in: it
+ * could mean "clear this", which a new reply or forward can't do (#505).
+ * @param {object} args
+ * @param {string[]} fields - The arguments to check
+ */
+function refuseBlank(args, fields) {
+  const blank = fields.filter(
+    (name) => typeof args[name] === 'string' && !args[name].trim()
+  );
+  if (blank.length === 0) return null;
+  const names = joinNames(blank);
+  return toolError(
+    `draft action=${args.action} does not take a blank ${names}. Nothing was changed.`,
+    {
+      nextStep: `Leave ${names} out to keep what Outlook fills in. To clear it, create the draft first, then use draft action=update with an empty string.`,
+    }
+  );
+}
+
 /** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
 function refuseFormatWithoutText({ body, comment, bodyFormat }) {
   if (!bodyFormat || body || comment) return null;
@@ -135,10 +164,12 @@ function refuseFormatWithoutText({ body, comment, bodyFormat }) {
  * Build a message object from draft parameters
  * @param {object} args - Draft parameters
  * @param {{format: string}|null} bodyFormat - From `draftBodyFormat`
+ * @param {{clear?: boolean}} [options] - clear: an empty recipient string
+ *   empties that list (#511); otherwise it is left out
  * @returns {object} - Graph API message object
  */
-function buildMessageObject(args, bodyFormat) {
-  const { to, cc, bcc, subject, body, importance } = args;
+function buildMessageObject(args, bodyFormat, { clear = false } = {}) {
+  const { subject, body, importance } = args;
   const message = {};
 
   if (subject !== undefined) message.subject = subject;
@@ -150,13 +181,11 @@ function buildMessageObject(args, bodyFormat) {
   }
   if (importance) message.importance = importance;
 
-  const toRecipients = formatRecipients(to);
-  const ccRecipients = formatRecipients(cc);
-  const bccRecipients = formatRecipients(bcc);
-
-  if (toRecipients.length > 0) message.toRecipients = toRecipients;
-  if (ccRecipients.length > 0) message.ccRecipients = ccRecipients;
-  if (bccRecipients.length > 0) message.bccRecipients = bccRecipients;
+  for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
+    const list = formatRecipients(args[name]);
+    const given = args[name] !== undefined && args[name] !== null;
+    if (list.length > 0 || (clear && given)) message[field] = list;
+  }
 
   return message;
 }
@@ -177,20 +206,34 @@ function sharedMailboxArg(sharedMailbox) {
  * @param {string} actionLabel - Heading, e.g. "Draft created" or "Reply draft created"
  * @param {{format: string, guessed: boolean}|null} bodyFormat - The format of
  *   the body the call passed, if any
+ * @param {{cleared?: string[], note?: string}} [extra] - cleared: recipient
+ *   fields the call emptied; note: a line about the old body
  * @returns {object} - MCP response
  */
-function formatDraftResponse(draft, actionLabel, bodyFormat) {
-  const to = (draft.toRecipients || [])
-    .map((r) => r.emailAddress?.address)
-    .join(', ');
-
+function formatDraftResponse(
+  draft,
+  actionLabel,
+  bodyFormat,
+  { cleared = [], note = '' } = {}
+) {
   let text = `${actionLabel}.\n\n`;
   text += `**ID**: \`${draft.id}\`\n`;
   if (draft.subject) text += `**Subject**: ${draft.subject}\n`;
-  if (to) text += `**To**: ${to}\n`;
+  for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
+    const list = (draft[field] || [])
+      .map((r) => r.emailAddress?.address)
+      .join(', ');
+    const shown = list || (cleared.includes(field) ? 'none (cleared)' : '');
+    const label = name.charAt(0).toUpperCase() + name.slice(1);
+    if (shown) text += `**${label}**: ${shown}\n`;
+  }
+  if (draft.importance && draft.importance !== 'normal') {
+    text += `**Importance**: ${draft.importance}\n`;
+  }
   if (bodyFormat) {
     text += `**Body format**: ${bodyFormatLabel(bodyFormat)}\n`;
   }
+  text += note;
   if (draft.lastModifiedDateTime) {
     text += `**Modified**: ${draft.lastModifiedDateTime}\n`;
   }
@@ -346,6 +389,9 @@ async function handleDraft(args) {
     });
   }
 
+  const unusedError = refuseUnusedFields(args);
+  if (unusedError) return unusedError;
+
   switch (action) {
     case 'create':
       return handleCreateDraft(args, mailbox);
@@ -374,6 +420,12 @@ async function handleDraft(args) {
 async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   const { dryRun = false, checkRecipients: doCheckRecipients = false } = args;
   const bodyFormat = draftBodyFormat(args);
+  if (args.bodyFormat && !bodyFormat) {
+    return unusedBodyFormat(
+      'body, and this draft has no body',
+      'Leave bodyFormat out, or pass the body it is for.'
+    );
+  }
   const message = buildMessageObject(args, bodyFormat);
   if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
 
@@ -494,11 +546,26 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
       'Pass the full new body with bodyFormat to change the format of the draft, or leave bodyFormat out.'
     );
   }
+  const replaceThread = args.replaceThread === true;
+  if (replaceThread && !bodyFormat) {
+    return toolError(
+      'replaceThread applies only to body, and this update has no body. Nothing was changed.',
+      { nextStep: 'Pass the new body with it, or leave replaceThread out.' }
+    );
+  }
 
-  const message = buildMessageObject(args, bodyFormat);
+  const message = buildMessageObject(args, bodyFormat, { clear: true });
   // An update as a shared mailbox also sets From back to it, so a draft
   // refused on send for its From can be fixed here.
   if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
+
+  // An empty PATCH would report a change that never happened (#511)
+  if (Object.keys(message).length === 0) {
+    return toolError('The update has nothing to change, so nothing was sent.', {
+      nextStep:
+        'Pass at least one of to, cc, bcc, subject, body or importance. An empty string clears to, cc or bcc.',
+    });
+  }
 
   // Check recipient allowlist if recipients changed
   const allRecipients = [
@@ -519,7 +586,30 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   try {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
-    await assertIsDraft(accessToken, prefix, id, 'update');
+    const keepThread = Boolean(bodyFormat) && !replaceThread;
+    const current = await assertIsDraft(
+      accessToken,
+      prefix,
+      id,
+      'update',
+      keepThread ? BODY_FIELDS : []
+    );
+
+    // The quoted thread of a reply or forward is part of its body (#507)
+    let note = replaceThread
+      ? '**Quoted thread**: not kept (replaceThread)\n'
+      : '';
+    if (keepThread) {
+      const plan = planBody(current, args.body, bodyFormat);
+      if (plan.problem) {
+        return toolError(
+          `Draft not updated: ${plan.problem}. Nothing was changed.`,
+          { nextStep: plan.nextStep }
+        );
+      }
+      message.body = plan.body;
+      ({ note } = plan);
+    }
 
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
@@ -532,7 +622,10 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         message
       )
     );
-    return formatDraftResponse(draft, 'Draft updated', bodyFormat);
+    return formatDraftResponse(draft, 'Draft updated', bodyFormat, {
+      cleared: RECIPIENT_FIELDS.filter((f) => message[f]?.length === 0),
+      note,
+    });
   } catch (error) {
     return handleError('updating draft', error, { sharedMailbox });
   }
@@ -676,7 +769,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       return toolError(
         `Draft not sent: it is addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
         {
-          nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
+          nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}: pass the whole new to, cc or bcc list, or an empty string to clear it), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
         }
       );
     }
@@ -770,10 +863,16 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   }
 
-  const formatError = refuseFormatWithoutText(args);
+  const formatError =
+    refuseFormatWithoutText(args) ||
+    refuseBlank(args, ['to', 'cc', 'bcc', 'subject']);
   if (formatError) return formatError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
+
+  const extras = newDraftFields(args);
+  const allowlistError = checkRecipientAllowlist(recipientsOf(extras));
+  if (allowlistError) return allowlistError;
 
   const requestBody = {};
   if (comment) {
@@ -819,21 +918,16 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       )
     );
 
-    // Graph fills in the recipients from the original message, so they can
-    // only be checked once the draft exists.
-    const refusal = await refuseBlockedReply(
+    const finished = await finishNewDraft(
       accessToken,
       { prefix, sharedMailbox },
       draft,
-      actionName
+      { actionName, extras, filledIn: true }
     );
-    if (refusal) {
-      if (refusal.draftDeleted) releaseRateLimit('draft');
-      return refusal.error;
-    }
+    if (finished.error) return finished.error;
 
     return formatDraftResponse(
-      draft,
+      finished.draft,
       `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`,
       bodyFormat
     );
@@ -845,51 +939,144 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
 }
 
 /**
- * When a recipient allowlist is configured, check the recipients Graph put
- * on a new reply draft. If any is not allowed, delete the draft and return a
- * refusal; otherwise return null.
- * @param {string} accessToken - Graph access token
+ * The fields of a reply or forward set once its draft exists (#505): what
+ * Graph does with them while creating one isn't documented.
+ * @param {object} args
+ * @returns {object} Graph message fields
+ */
+function newDraftFields({ to, cc, bcc, subject, importance }) {
+  return buildMessageObject({ to, cc, bcc, subject, importance }, null);
+}
+
+/** Argument names of Graph message fields, for messages. */
+function fieldNames(message) {
+  const args = Object.fromEntries(
+    Object.entries(RECIPIENT_ARGS).map(([name, field]) => [field, name])
+  );
+  return joinNames(Object.keys(message).map((field) => args[field] || field));
+}
+
+/** A recipient list with more people added, each address once. */
+function addRecipients(list, added) {
+  const key = (r) => r.emailAddress?.address?.toLowerCase();
+  const result = [...list];
+  for (const person of added) {
+    if (!result.some((r) => key(r) === key(person))) result.push(person);
+  }
+  return result;
+}
+
+/**
+ * Finish a reply or forward draft Graph has just created: check everyone on
+ * it against the recipient allowlist, then set the fields the call gave. If
+ * either can't be done the draft is deleted, so no half-finished draft is
+ * left to be sent by mistake.
+ *
+ * Graph fills in a reply's recipients from the original message, so they can
+ * only be checked, and added to, once the draft exists. The PATCH then sends
+ * each whole list, because a PATCH replaces it.
+ * @param {string} accessToken
  * @param {{prefix: string, sharedMailbox: string|null}} mailbox - The
  *   mailbox the draft was created in
- * @param {object} draft - The draft Graph returned from createReply/createReplyAll
- * @param {string} actionName - 'reply' or 'reply-all'
- * @returns {Promise<{error: object, draftDeleted: boolean}|null>} The
- *   refusal and whether its draft was deleted, or null to keep the draft
+ * @param {object} draft - The draft Graph returned
+ * @param {object} options
+ * @param {string} options.actionName - 'reply', 'reply-all' or 'forward'
+ * @param {object} options.extras - From `newDraftFields`, already checked
+ *   against the allowlist
+ * @param {boolean} options.filledIn - Graph chose the recipients
+ * @returns {Promise<{draft: object}|{error: object}>}
  */
-async function refuseBlockedReply(
+async function finishNewDraft(
   accessToken,
   { prefix, sharedMailbox },
   draft,
-  actionName
+  { actionName, extras, filledIn }
 ) {
-  if (!getRecipientAllowlist()) return null;
+  const discard = (reason, nextStep) =>
+    discardDraft(accessToken, { prefix, sharedMailbox }, draft, {
+      reason,
+      nextStep,
+    });
+  const path = () => `${prefix}/messages/${idSegment(draft.id)}`;
+  const changes = { ...extras };
 
-  let reason;
-  let nextStep;
-  try {
-    let message = draft;
-    if (!RECIPIENT_FIELDS.every((field) => Array.isArray(draft?.[field]))) {
-      message = await callGraphAPI(
-        accessToken,
-        'GET',
-        `${prefix}/messages/${idSegment(draft.id)}`,
-        null,
-        { $select: ['id', ...RECIPIENT_FIELDS].join(',') }
+  if (filledIn) {
+    const allowlist = getRecipientAllowlist();
+    const needed = RECIPIENT_FIELDS.filter((f) => allowlist || extras[f]);
+    let current = draft;
+    if (!needed.every((field) => Array.isArray(draft?.[field]))) {
+      try {
+        current = await callGraphAPI(accessToken, 'GET', path(), null, {
+          $select: ['id', ...RECIPIENT_FIELDS].join(','),
+        });
+      } catch (error) {
+        // Unchecked recipients are treated like blocked ones.
+        return discard(
+          allowlist
+            ? `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`
+            : `The ${actionName} draft's recipients could not be read (${failureReason(error)}), so ${fieldNames(extras)} could not be set.`,
+          'Try the call again.'
+        );
+      }
+    }
+    const blocked = findBlockedRecipients(recipientsOf(current));
+    if (blocked) {
+      const inMailbox = sharedMailbox
+        ? `, both with sharedMailbox=${sharedMailbox}`
+        : '';
+      return discard(
+        `The ${actionName} draft would be addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
+        `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
       );
     }
-    const blocked = findBlockedRecipients(recipientsOf(message));
-    if (!blocked) return null;
-    reason = `The ${actionName} draft would be addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`;
-    const inMailbox = sharedMailbox
-      ? `, both with sharedMailbox=${sharedMailbox}`
-      : '';
-    nextStep = `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`;
-  } catch (error) {
-    // Unchecked recipients are treated like blocked ones.
-    reason = `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`;
-    nextStep = 'Try the call again.';
+    for (const field of RECIPIENT_FIELDS.filter((f) => extras[f])) {
+      const before = current?.[field] || [];
+      const after = addRecipients(before, extras[field]);
+      if (after.length > before.length) changes[field] = after;
+      else delete changes[field];
+    }
   }
 
+  if (Object.keys(changes).length === 0) return { draft };
+  try {
+    const updated = await callGraphAPI(accessToken, 'PATCH', path(), changes);
+    return { draft: { ...draft, ...updated } };
+  } catch (error) {
+    const names = fieldNames(changes);
+    // Its text carries its own next step
+    const denied = sharedSendError(
+      error,
+      sharedMailbox,
+      `setting ${names} on the ${actionName} draft`
+    );
+    const nextStep = nothingWritten(error)
+      ? `Check the values given for ${names}, then try the call again.`
+      : 'Try the call again.';
+    const result = await discard(
+      `The ${actionName} draft was created, but ${names} could not be set on it (${failureReason(error)}).`,
+      denied ? '' : nextStep
+    );
+    if (denied) result.error.content[0].text += `\n\n${denied.content[0].text}`;
+    return result;
+  }
+}
+
+/**
+ * Delete a draft this call created but can't keep, and give its session slot
+ * back once it is gone (#299).
+ * @param {string} accessToken
+ * @param {{prefix: string, sharedMailbox: string|null}} mailbox
+ * @param {object} draft - The new draft
+ * @param {{reason: string, nextStep: string}} why - Shown to the caller
+ * @returns {Promise<{error: object}>} The refusal, saying whether the draft
+ *   is still there
+ */
+async function discardDraft(
+  accessToken,
+  { prefix, sharedMailbox },
+  draft,
+  { reason, nextStep }
+) {
   try {
     await callGraphAPI(
       accessToken,
@@ -897,21 +1084,22 @@ async function refuseBlockedReply(
       `${prefix}/messages/${idSegment(draft.id)}`
     );
   } catch (error) {
-    const stillThere = toolError(
-      `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`. Do not send it.`,
-      {
-        nextStep: `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`,
-      }
-    );
-    return { error: stillThere, draftDeleted: false };
+    return {
+      error: toolError(
+        `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`. Do not send it.`,
+        {
+          nextStep:
+            `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
+        }
+      ),
+    };
   }
-
+  releaseRateLimit('draft');
   return {
     error: toolError(
       `${reason} The draft Graph created was deleted, so nothing was kept.`,
       { nextStep }
     ),
-    draftDeleted: true,
   };
 }
 
@@ -925,7 +1113,7 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     return toolError('Message ID (id) is required for forward.');
   }
 
-  if (!to) {
+  if (!to?.trim()) {
     return toolError('Forward recipient (to) is required for forward.');
   }
 
@@ -935,15 +1123,20 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     );
   }
 
-  const formatError = refuseFormatWithoutText(args);
+  // A forward starts with no cc or bcc, so a blank one changes nothing
+  const formatError =
+    refuseFormatWithoutText(args) || refuseBlank(args, ['subject']);
   if (formatError) return formatError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
-  const toRecipients = formatRecipients(to);
+  const { toRecipients, ...extras } = newDraftFields(args);
 
   // Check recipient allowlist
-  const allowlistError = checkRecipientAllowlist(toRecipients);
+  const allowlistError = checkRecipientAllowlist([
+    ...toRecipients,
+    ...recipientsOf(extras),
+  ]);
   if (allowlistError) return allowlistError;
 
   // Refuse before sign-in, but take the slot only once signed in (#431)
@@ -985,7 +1178,18 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
         requestBody
       )
     );
-    return formatDraftResponse(draft, 'Forward draft created', bodyFormat);
+    const finished = await finishNewDraft(
+      accessToken,
+      { prefix, sharedMailbox },
+      draft,
+      { actionName: 'forward', extras, filledIn: false }
+    );
+    if (finished.error) return finished.error;
+    return formatDraftResponse(
+      finished.draft,
+      'Forward draft created',
+      bodyFormat
+    );
   } catch (error) {
     return handleError('creating forward draft', error, { sharedMailbox });
   }

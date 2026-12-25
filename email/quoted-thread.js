@@ -1,0 +1,207 @@
+/**
+ * The quoted thread in a reply or forward draft (#507). It is part of the
+ * draft's body, so writing a new body removes it, unless the new text is put
+ * above it here. When the thread can't be told apart from the rest with
+ * certainty, nothing is guessed: the caller is told, and decides.
+ */
+const { asHtml } = require('../utils/body-format');
+
+/** Graph fields `planBody` reads. */
+const BODY_FIELDS = ['body', 'conversationIndex'];
+
+/**
+ * The element Exchange starts the quoted message with, in the drafts it
+ * makes. The original's own copy of it, further down, is renamed `x_…`.
+ */
+const THREAD_START =
+  /<div\b[^<>]*\sid\s*=\s*(["']?)divRplyFwdMsg\1(?=[\s>])[^<>]*>/i;
+/** The line Exchange draws just above it. */
+const LINE_BEFORE = /<hr\b[^<>]*>\s*$/i;
+
+/** Other ways mail programs mark a quoted message, in HTML and in text. */
+const QUOTE_SIGNS = [
+  /<blockquote\b/i,
+  /\b(?:gmail_quote|reference-message-container|divRplyFwdMsg)\b/i,
+  /border-top:\s*solid\s+#(?:E1E1E1|B5C4DF)/i,
+  /^[ \t]*_{20,}[ \t]*$/m,
+  /-{3}\s*(?:Original|Forwarded) Message\s*-{3}/i,
+];
+const quotesMail = (text) => QUOTE_SIGNS.some((sign) => sign.test(text));
+
+/** Length of a new message's conversation index; each reply adds 5 bytes. */
+const NEW_MESSAGE_INDEX_BYTES = 22;
+
+const VOID_TAGS = new Set(['br', 'hr', 'img', 'col', 'wbr']);
+/** Elements that end by themselves when the one around them ends. */
+const OPTIONAL_END_TAGS = new Set(
+  'p li dt dd tr td th thead tbody tfoot colgroup'.split(' ')
+);
+/** Elements allowed in text that goes above a thread. */
+const CONTENT_TAGS = new Set([
+  ...VOID_TAGS,
+  ...OPTIONAL_END_TAGS,
+  ...(
+    'a abbr address b bdi bdo big blockquote caption center cite code del ' +
+    'div dl em figcaption figure font h1 h2 h3 h4 h5 h6 i ins kbd mark ol ' +
+    'pre q s samp section small span strike strong sub sup table tt u ul var'
+  ).split(' '),
+]);
+/** Elements whose content isn't read as HTML, so tags can't be counted. */
+const OPAQUE_TAGS = new Set(
+  (
+    'iframe math noembed noframes noscript plaintext script select style ' +
+    'svg template textarea title xmp'
+  ).split(' ')
+);
+
+const START_TAG =
+  /<([a-z][a-z0-9:]*)(?:[ \t\r\n\f]+[a-z_:][\w:.-]*(?:[ \t\r\n\f]*=[ \t\r\n\f]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t\r\n\f]*\/?>/iy;
+const END_TAG = /<\/([a-z][a-z0-9:]*)[ \t\r\n\f]*>/iy;
+/** A comment every HTML reader ends in the same place. */
+const COMMENT = /<!--(?!-?>)(?:(?!--!?>|<!--)[^])*-->/y;
+
+/** Match a sticky pattern at one place. */
+function matchAt(pattern, text, index) {
+  pattern.lastIndex = index;
+  return pattern.exec(text);
+}
+
+/**
+ * Why a piece of HTML can't stand on its own, or null if it can: every
+ * element it opens is closed in it, and it closes nothing it didn't open.
+ * Stricter than browsers on purpose: whatever they might read differently is
+ * a problem.
+ * @param {string} html
+ * @param {{anyTag?: boolean}} [options] - anyTag: also accept elements
+ *   outside CONTENT_TAGS, for HTML Exchange wrote
+ * @returns {string|null} e.g. "<b> is not closed"
+ */
+function fragmentProblem(html, { anyTag = false } = {}) {
+  const open = [];
+  let at = html.indexOf('<');
+  while (at !== -1) {
+    let next = at + 1;
+    // `<` before anything else is just text, as in `a < b`
+    if (/[a-z/!?]/i.test(html[next] || '')) {
+      const start = matchAt(START_TAG, html, at);
+      const end = start ? null : matchAt(END_TAG, html, at);
+      const other = start || end || matchAt(COMMENT, html, at);
+      if (!other) {
+        const shown = html.slice(at, at + 20).replace(/\s+/g, ' ');
+        return `"${shown}" is not a complete tag`;
+      }
+      next = at + other[0].length;
+      if (start) {
+        const name = start[1].toLowerCase();
+        if (OPAQUE_TAGS.has(name) || !(anyTag || CONTENT_TAGS.has(name))) {
+          return `<${name}> can't be used there`;
+        }
+        if (!VOID_TAGS.has(name)) open.push(name);
+      } else if (end) {
+        const name = end[1].toLowerCase();
+        while (open.at(-1) !== name && OPTIONAL_END_TAGS.has(open.at(-1))) {
+          open.pop();
+        }
+        if (open.pop() !== name) return `</${name}> closes nothing`;
+      }
+    }
+    at = html.indexOf('<', next);
+  }
+  const unclosed = open.find((name) => !OPTIONAL_END_TAGS.has(name));
+  return unclosed ? `<${unclosed}> is not closed` : null;
+}
+
+/**
+ * Split a draft's HTML around the text above its quoted thread.
+ * @param {string} html
+ * @returns {{before: string, thread: string}|null} `before`: up to and
+ *   including `<body>`; null when the thread can't be found with certainty
+ */
+function splitAtThread(html) {
+  const start = THREAD_START.exec(html);
+  if (!start) return null;
+  const line = LINE_BEFORE.exec(html.slice(0, start.index));
+  const threadAt = line ? line.index : start.index;
+  const body = /<body\b[^<>]*>/i.exec(html.slice(0, threadAt));
+  const textAt = body ? body.index + body[0].length : 0;
+  // The text being replaced must not itself quote mail (then the marker
+  // belongs to an older message), nor hold an element the thread is inside.
+  const text = html.slice(textAt, threadAt);
+  if (quotesMail(text) || fragmentProblem(text, { anyTag: true })) return null;
+  return { before: html.slice(0, textAt), thread: html.slice(threadAt) };
+}
+
+/** A body longer than this is never empty, and isn't searched to find out. */
+const MAX_EMPTY_CHARS = 20_000;
+
+/** Whether there is nothing to see in a body. */
+function isEmpty(content) {
+  return (
+    content.length <= MAX_EMPTY_CHARS &&
+    !/<img\b/i.test(content) &&
+    content
+      .replace(/<(style|title)\b[^]*?<\/\1>/gi, '')
+      .replace(/<[^>]*>|&nbsp;|\s/gi, '') === ''
+  );
+}
+
+/** Whether the draft answers or forwards a message, or quotes one. */
+function mayHaveThread({ conversationIndex }, content) {
+  return (
+    Buffer.from(conversationIndex || '', 'base64').length >
+      NEW_MESSAGE_INDEX_BYTES || quotesMail(content)
+  );
+}
+
+const REPLACE_STEP =
+  'to replace the whole body, thread included, ask the user, then repeat the call with replaceThread: true.';
+
+/**
+ * The body to write for `draft` action=update, and what happens to the old
+ * one. Refuses rather than drop a quoted thread nobody said to drop.
+ * @param {object} draft - The draft with its BODY_FIELDS
+ * @param {string} text - The new text
+ * @param {{format: 'text'|'html'}} bodyFormat - From `bodyFormatOf`
+ * @returns {{body: object, note: string}|{problem: string, nextStep: string}}
+ */
+function planBody(draft, text, bodyFormat) {
+  const whole = { contentType: bodyFormat.format, content: text };
+  const { contentType, content } = draft.body || {};
+  if (!content || isEmpty(content)) return { body: whole, note: '' };
+
+  const isHtml = String(contentType).toLowerCase() === 'html';
+  const split = isHtml ? splitAtThread(content) : null;
+  if (!split) {
+    if (!mayHaveThread(draft, content)) {
+      return {
+        body: whole,
+        note: '**Old body**: replaced (no quoted thread was found in it)\n',
+      };
+    }
+    return {
+      problem:
+        'it looks like a reply or forward, and where its quoted thread starts could not be found, so a new body might remove the thread',
+      nextStep: `Tell the user. They can edit the draft in Outlook, or ${REPLACE_STEP}`,
+    };
+  }
+
+  const html = asHtml(text, bodyFormat);
+  const problem = THREAD_START.test(html)
+    ? 'it already holds a quoted thread'
+    : fragmentProblem(html);
+  if (problem) {
+    return {
+      problem: `the new body can't go above the draft's quoted thread: ${problem}`,
+      nextStep: `Pass only the new text (the thread is kept without it), as plain text with bodyFormat=text or as simple HTML with every tag closed and no <html>, <body> or <style>; or, ${REPLACE_STEP}`,
+    };
+  }
+  return {
+    body: {
+      contentType: 'html',
+      content: `${split.before}<div>${html}</div>${split.thread}`,
+    },
+    note: '**Quoted thread**: kept below the new text\n',
+  };
+}
+
+module.exports = { BODY_FIELDS, planBody, fragmentProblem };

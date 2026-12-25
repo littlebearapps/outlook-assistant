@@ -150,7 +150,7 @@ Each recipient must be a single plain address. While the allowlist is set, a str
 The allowlist applies to:
 
 - `send-email`: `to`, `cc` and `bcc`
-- `draft`: create, update and forward; reply and reply-all (the recipients Graph fills in; a refused draft is deleted); and the draft's current recipients when you send it
+- `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; a refused draft is deleted); and the draft's current recipients when you send it
 - `manage-rules`: `forwardTo` and `redirectTo`
 - `create-event`: every attendee, rooms included
 - `manage-event` action=`update`: the whole attendee list you set

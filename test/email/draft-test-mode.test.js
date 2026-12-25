@@ -25,6 +25,9 @@ afterEach(() => {
 describe('draft actions in USE_TEST_MODE', () => {
   test.each([
     ['update', { subject: 'Updated in mock mode' }],
+    ['update', { body: 'A new body in mock mode' }],
+    ['reply', { comment: 'Hi', cc: 'cc@example.com', subject: 'S' }],
+    ['forward', { to: 'a@example.com', bcc: 'bcc@example.com' }],
     ['delete', {}],
     ['send', {}],
   ])('%s is not refused by the draft guard', async (action, extra) => {

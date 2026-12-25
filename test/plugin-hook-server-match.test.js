@@ -834,7 +834,7 @@ describe('null, blank and zero', () => {
 const NOT_SHOWN = {
   draft: [
     ...['to', 'cc', 'bcc', 'subject', 'body', 'bodyFormat', 'importance'],
-    ...['comment', 'checkRecipients'],
+    ...['comment', 'checkRecipients', 'replaceThread'],
   ],
   folders: [
     ...['includeItemCounts', 'includeChildren', 'name', 'parentFolder'],

@@ -106,12 +106,29 @@ test('a fast start earns no extra time for a trickle after it', async () => {
 });
 
 test('a large upload gets time in proportion to its size', async () => {
-  const count = Math.ceil((2 * ROOM_MS) / 20);
-  stub.answer = (req, res) => drip(res, ' ', 20, count, '{}');
-  const { value } = await outcome(
+  // Interim answers keep the connection busy, as an upload in progress does.
+  stub.answer = async (req, res) => {
+    const until = Date.now() + 2 * ROOM_MS;
+    while (Date.now() < until && !res.destroyed) {
+      res.writeProcessing();
+      await sleep(20);
+    }
+    if (!res.destroyed) json(res);
+  };
+  const { value, ms } = await outcome(
     callGraphAPI('t', 'POST', 'me/messages', { body: 'x'.repeat(64 * 1024) })
   );
   expect(value).toEqual({});
+  expect(ms).toBeGreaterThan(ROOM_MS);
+});
+
+test("an upload's extra time is not spent on a trickling answer", async () => {
+  stub.answer = (req, res) => drip(res, ' ', 20, 150, '{}');
+  const { error, ms } = await outcome(
+    callGraphAPI('t', 'POST', 'me/messages', { body: 'x'.repeat(64 * 1024) })
+  );
+  expect(error?.code).toBe('ETIMEDOUT');
+  expect(ms).toBeLessThan(5 * ROOM_MS);
 });
 
 test('a response that stops altogether still ends at the idle timeout', async () => {

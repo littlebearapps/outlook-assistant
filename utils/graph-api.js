@@ -306,8 +306,14 @@ function limitSlowResponse({ timeoutMs, uploadBytes, onTooSlow }) {
   wait();
   return {
     received(bytes) {
-      const most = performance.now() + room;
-      deadline = Math.max(deadline, Math.min(deadline + worth(bytes), most));
+      const before = deadline;
+      deadline = Math.min(deadline + worth(bytes), performance.now() + room);
+      // The upload is over once an answer comes, so its time isn't kept, and
+      // the timer set for it is too late.
+      if (deadline < before) {
+        clearTimeout(timer);
+        wait();
+      }
     },
     stop: () => clearTimeout(timer),
   };

@@ -286,6 +286,34 @@ describe.each([
   });
 });
 
+test.each([
+  ['reply', 'createReply', {}],
+  ['reply-all', 'createReplyAll', {}],
+  ['forward', 'createForward', { to: 'a@example.com' }],
+])(
+  'a %s cancelled before its cc is set keeps no half-made draft',
+  async (action, endpoint, extra) => {
+    stub.answer = (req, res) =>
+      req.path.endsWith(endpoint) ? hold(req, res) : json(res);
+    const { result, cancel } = start('draft', {
+      action,
+      id: 'm1',
+      cc: 'cat@example.com',
+      ...extra,
+    });
+    await until(() => held.length === 1);
+    cancel();
+    const nobody = { toRecipients: [], ccRecipients: [], bccRecipients: [] };
+    held[0].finish({ id: 'new-draft', ...nobody }, 201);
+    expect((await result).content[0].text).toMatch(/was deleted/);
+    expect(stub.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      `POST me/messages/m1/${endpoint}`,
+      'DELETE me/messages/new-draft',
+    ]);
+    expect(slotsUsed('draft')).toBe(0);
+  }
+);
+
 test('a cancelled draft delete does not delete', async () => {
   stub.answer = hold;
   const { result, cancel } = start('draft', { action: 'delete', id: 'd1' });

@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   saying so. It now replaces only the text above the thread, or refuses if it
   can't tell where the thread starts. `replaceThread: true` replaces it all.
   Replies to plain-text emails, which Outlook lays out differently, are covered.
+  If the draft was changed somewhere else at the same moment, nothing is written.
 - **`draft` update refuses a call with nothing to change, and can clear
   recipients** (#511). A blank `to`, `cc` or `bcc` empties that list.
 - **Cancelled calls stop, and trickling responses end** (#506). Once your AI

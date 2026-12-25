@@ -72,7 +72,14 @@ An update is refused, and the draft left as it was, when:
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
 - the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
 
-For the last two, pass `bodyFormat: "text"`, or close every tag. In any case, `replaceThread: true` replaces the whole body, thread included:
+What to do:
+
+- **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
+- **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
+
+An update is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update.
+
+If you don't need the thread, `replaceThread: true` replaces the whole body, thread included:
 
 ```
 tool: draft

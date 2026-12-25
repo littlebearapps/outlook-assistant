@@ -57,7 +57,7 @@ params:
   email: "jane.smith@newcompany.com"
 ```
 
-Only the fields you specify are updated — existing fields are preserved. If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, nothing is changed.
+Only the fields you specify are updated — existing fields are preserved. If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, or the contact is changed somewhere else at the same moment, nothing is changed.
 
 `emails` replaces every address the contact has, along with the names stored with them, so include the ones to keep:
 

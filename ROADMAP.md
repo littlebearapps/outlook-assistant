@@ -4,34 +4,56 @@ Active milestones for the Outlook Assistant MCP server. Items may shift or be cu
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## v3.15.0 — Structured outputs & paging
+## v3.15.0 — Fixes & enhancements
 
-Machine-readable results and real paging. The bug fixes and Hermes Agent support first planned here shipped in v3.14.5. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
+The next release: every open bug fix, plus improvements to what already works. No new tools, scopes or output formats.
 
-- **#285** feat: outputSchema + structuredContent on all tools — the structured and text halves must each stand alone, because clients surface them differently. Write tools may slip to #406 (v3.16.0).
-- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — depends on #285; `list-events` already reads dated windows (#239, v3.14.5).
-- **#339** feat(search): push the date window into the $search expression instead of paging for it
-- **#371** perf(search): a `query` with no match reads 12 pages (8–19 s) — with #339.
-- **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
-- **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
-- **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
-- **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
-- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant. Not a release gate.
-- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
+**Fixes**
+
+- **#505** fix(email): draft reply and forward ignore cc, bcc and subject but report success
+- **#506** fix(graph): a cancelled send can still go out, and requests have no overall time limit — split from #287; doesn't need SDK v2.
+- **#507** fix(email): draft update with a body replaces the quoted thread without warning — split from #358.
+- **#508** fix(contacts): updating a contact's email replaces all of its addresses
+- **#509** fix(shared): access-shared-mailbox doesn't say when there are more emails
+- **#510** fix(export): one missing message fails a whole mbox conversation export — with #264.
+- **#511** fix(email): draft update reports success when nothing changes, and cannot clear recipients
+- **#512** fix(calendar): find-meeting-rooms shows missing details as facts
+- **#513** fix(auth): browser sign-in guide misses the redirect URI, and client IDs can be mixed
 - **#499** fix(shared): a mistyped sharedMailbox gets advice about recipients or draft IDs — reported by @DiasonD.
 - **#500** fix(email): a header containing `\|` is cut off in the email headers table — display only; the tool's text output keeps the full value.
 
-## v3.16.0 — Calendar, tasks & contacts
+**Enhancements**
 
-The next feature minor after v3.15.0. New scopes are opt-in and reported by `auth action=about`; nothing changes for existing sign-ins.
+- **#339** feat(search): push the date window into the $search expression instead of paging for it
+- **#371** perf(search): a `query` with no match reads 12 pages (8–19 s) — with #339.
+- **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
+- **#245** perf(email): use $batch for bulk flag/read/category updates
+- **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
+- **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
+- **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
+
+**Checks that need a person or an outside account** (these don't hold up the release)
+
+- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
+- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
+
+## v3.16.0 — Structured outputs & paging
+
+Machine-readable results and real paging, ahead of the new tools in v3.17.0 so those are built on the new output format from the start. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
+
+- **#285** feat: outputSchema + structuredContent on all tools — the framework and read tools first. The structured and text halves must each stand alone, because clients surface them differently.
+- **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2)
+- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — after #339, which changes the search requests a cursor wraps.
+
+## v3.17.0 — Calendar, tasks & contacts
+
+New scopes are opt-in and reported by `auth action=about`; nothing changes for existing sign-ins.
 
 - **#125** feat: recurring calendar events (create-event recurrence support) — creation only; the read side (#239) and the series guard (#405) shipped in v3.14.5.
 - **#127** feat: contact structured email fields (primary/secondary/tertiary)
 - **#89** feat: add manage-tasks tool for Microsoft To Do — behind an opt-in scope.
-- **#245** perf(email): use $batch for bulk flag/read/category updates
 - **#358** feat(email): rich-text formatting (bodyFormat markdown/html, sanitising, clear-formatting) — adds `markdown` to the `bodyFormat` from #404.
 - **#337** feat(auth): opt-in `Place.Read.All` for `find-meeting-rooms` — may close as docs-only, depending on #334.
-- **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2) — only if they slip from v3.15.0.
 
 ## v4.0.0 — MCP 2026-07-28 & server-side confirmation
 
@@ -39,7 +61,7 @@ Breaking. SDK v1.x gets fixes until at least late January 2027.
 
 - **#291** feat!: migrate to MCP TS SDK v2 / protocol 2026-07-28 — stateless requests, `server/discover`, multi-round-trip requests and URL-mode elicitation for device-code sign-in.
 - **#325** chore!: require Node 22+ and test on Node 24 — Node 18 and 20 are end of life; Node 24 joins the CI matrix earlier via #403 (v3.14.3).
-- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context).
+- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context). Stopping work after a cancel comes earlier, in #506 (v3.15.0).
 - **#269** feat(safety): server-side confirmation for sends and destructive actions (two-phase confirm / MCP elicitation) — driven by the risk-class map and enforced in every client; builds on #291.
 - **#292** refactor!: split mixed read/write tools and trim the tool count — also removes the aliases deprecated in v3.15.0 (#289).
 

@@ -159,7 +159,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 60000;
 
 /**
  * Parse OUTLOOK_REQUEST_TIMEOUT_MS: per-attempt Graph inactivity timeout
- * (ms with no data received). Unset or invalid → 60000 (invalid values warn).
+ * (ms with no data received). utils/graph-api.js also derives the limit on
+ * slow responses from it. Unset or invalid → 60000 (invalid values warn).
  * @param {string|undefined} raw
  * @returns {number}
  */

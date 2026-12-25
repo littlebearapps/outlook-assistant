@@ -1,0 +1,94 @@
+/**
+ * A real local HTTP server standing in for Graph, for tests where timing
+ * matters: slots, trickling responses, dropped connections, cancelled calls.
+ * `https.request` is pointed at it, so utils/graph-api.js runs unchanged.
+ */
+const http = require('http');
+const https = require('https');
+
+/** The Graph endpoint the client is pointed at; only its path is used. */
+const ENDPOINT = 'https://graph.microsoft.com/v1.0/';
+
+const sleep = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/** Wait until `check` is true, or fail after `limitMs`. */
+async function until(check, limitMs = 3000) {
+  const end = Date.now() + limitMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${check}`);
+    await sleep(5);
+  }
+}
+
+function json(res, body = {}, status = 200, headers = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+/**
+ * Start the server. `answer(req, res)` handles every request once its body is
+ * in; `req.path` has no `/v1.0/` prefix or query, and is decoded.
+ * `connectOptions` are extra `http.request` options for one request.
+ */
+async function startGraphStub(answer) {
+  const stub = {
+    answer,
+    connectOptions: () => ({}),
+    /** Every request received: {method, path, body, closedEarly}. */
+    requests: [],
+    seen: (method, part = '') =>
+      stub.requests.filter((r) => r.method === method && r.path.includes(part)),
+  };
+  const server = http.createServer(async (req, res) => {
+    const seen = {
+      method: req.method,
+      path: decodeURIComponent(req.url.split('?')[0]).replace('/v1.0/', ''),
+      closedEarly: false,
+    };
+    stub.requests.push(seen);
+    res.on('close', () => {
+      seen.closedEarly = !res.writableFinished;
+    });
+    const chunks = [];
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      return; // The client hung up
+    }
+    seen.body = Buffer.concat(chunks).toString('utf8');
+    stub.answer(seen, res);
+  });
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  const spy = jest
+    .spyOn(https, 'request')
+    .mockImplementation((url, options, onResponse) => {
+      const { pathname, search } = new URL(url);
+      return http.request(
+        {
+          ...options,
+          host: '127.0.0.1',
+          port,
+          path: pathname + search,
+          agent: false,
+          ...stub.connectOptions(url, options),
+        },
+        onResponse
+      );
+    });
+  stub.stop = async () => {
+    spy.mockRestore();
+    server.closeAllConnections();
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
+  };
+  return stub;
+}
+
+module.exports = { ENDPOINT, startGraphStub, json, sleep, until };

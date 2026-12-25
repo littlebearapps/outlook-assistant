@@ -7,6 +7,8 @@ const mockData = require('./mock-data');
 const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
+const { currentCall, throwIfCancelled } = require('./cancellation');
+const { cancelledError, isCancelled } = require('./graph-failure');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
 const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -237,13 +239,26 @@ const MAX_CONCURRENT_REQUESTS = 4;
 let inFlightRequests = 0;
 const slotWaiters = [];
 
-function acquireSlot() {
+/**
+ * @param {object} [call] - The tool call to leave the queue with
+ * @returns {Promise<void>} Rejects if the call is cancelled first
+ */
+function acquireSlot(call) {
+  if (call?.cancelled) return Promise.reject(cancelledError());
   if (inFlightRequests < MAX_CONCURRENT_REQUESTS) {
     inFlightRequests += 1;
     return Promise.resolve();
   }
-  return new Promise((resolve) => {
-    slotWaiters.push(resolve);
+  return new Promise((resolve, reject) => {
+    const waiter = () => {
+      forget?.();
+      resolve();
+    };
+    const forget = call?.onCancel(() => {
+      slotWaiters.splice(slotWaiters.indexOf(waiter), 1);
+      reject(cancelledError());
+    });
+    slotWaiters.push(waiter);
   });
 }
 
@@ -256,6 +271,66 @@ function releaseSlot() {
   }
 }
 
+// --- Slow responses ---------------------------------------------------------
+// The socket's idle timeout never ends a response that trickles, so four of
+// them could hold every slot for good (#506). A flat deadline would end large
+// downloads on slow connections instead, so what counts is the speed: each
+// byte buys time at MIN_BYTES_PER_SECOND.
+//
+// 4 KB/s (32 kbit/s) lets four downloads share a 128 kbit/s line, far below
+// any connection mail is usable on, and is far above a trickle.
+const MIN_BYTES_PER_SECOND = 4 * 1024;
+// A request starts with this many idle timeouts (2 minutes by default) and
+// never has more than that in hand: enough for an answer that begins just
+// inside the idle timeout, and a fast start doesn't pay for a trickle after it.
+const SLOW_ROOM_FACTOR = 2;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * End a request whose response comes in too slowly.
+ * @param {{timeoutMs: number, uploadBytes: number, onTooSlow: () => void}} options
+ *   uploadBytes: the request body's size, which buys time up front because
+ *   nothing comes back while it is being sent
+ * @returns {{received: (bytes: number) => void, stop: () => void}}
+ */
+function limitSlowResponse({ timeoutMs, uploadBytes, onTooSlow }) {
+  const room = timeoutMs * SLOW_ROOM_FACTOR;
+  const worth = (bytes) => (bytes / MIN_BYTES_PER_SECOND) * 1000;
+  let deadline = performance.now() + room + worth(uploadBytes);
+  let timer;
+  const wait = () => {
+    const left = deadline - performance.now();
+    if (left <= 0) onTooSlow();
+    else timer = setTimeout(wait, Math.min(Math.ceil(left), MAX_TIMER_MS));
+  };
+  wait();
+  return {
+    received(bytes) {
+      const most = performance.now() + room;
+      deadline = Math.max(deadline, Math.min(deadline + worth(bytes), most));
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
+/**
+ * Track whether any of a request may have reached the server: nothing leaves
+ * before its connection is made.
+ * @param {import('http').ClientRequest} req
+ * @returns {() => boolean}
+ */
+function sentTracker(req) {
+  let sent = false;
+  const markSent = () => {
+    sent = true;
+  };
+  req.on('socket', (socket) => {
+    if (!socket?.connecting) markSent();
+    else socket.once(socket.encrypted ? 'secureConnect' : 'connect', markSent);
+  });
+  return () => sent;
+}
+
 /**
  * Perform a single HTTPS request (no retries). The body is kept as the bytes
  * received; `text` reads them as UTF-8, which JSON and error bodies are.
@@ -264,20 +339,33 @@ function releaseSlot() {
  * @param {string} options.method
  * @param {object} options.headers
  * @param {string|null} [options.body] - Serialised request body
- * @param {number} options.timeoutMs - Socket idle timeout
+ * @param {number} options.timeoutMs - Socket idle timeout; also sets how long
+ *   a slow response may take (see `limitSlowResponse`)
+ * @param {object} [options.call] - Cancelling this tool call ends a GET, or a
+ *   write whose connection isn't made yet. A write that may have been sent
+ *   runs on: it can't be recalled, and its answer says what happened.
  * @returns {Promise<{status: number, headers: object, bytes: Buffer, text: string}>}
  * @throws {Error} Network errors (with `.code`); timeouts have code `ETIMEDOUT`
  */
-function sendOnce({ url, method, headers, body = null, timeoutMs }) {
+function sendOnce({ url, method, headers, body = null, timeoutMs, call }) {
   refuseNetworkInTestMode();
   return new Promise((resolve, reject) => {
     let settled = false;
-    const fail = (error) => {
-      if (!settled) {
-        settled = true;
-        reject(error);
-      }
+    const settle = (outcome, value) => {
+      if (settled) return;
+      settled = true;
+      slowLimit.stop();
+      forgetCall?.();
+      outcome(value);
     };
+    const fail = (error) => settle(reject, error);
+    // `fail` comes first, so the socket error that `destroy` causes is ignored.
+    const end = (error) => {
+      fail(error);
+      if (typeof req.destroy === 'function') req.destroy(error);
+    };
+    const timedOut = (message) =>
+      end(Object.assign(new Error(message), { code: 'ETIMEDOUT' }));
 
     const req = https.request(
       url,
@@ -285,14 +373,15 @@ function sendOnce({ url, method, headers, body = null, timeoutMs }) {
       (res) => {
         const chunks = [];
         res.on('data', (chunk) => {
-          chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+          const data = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          chunks.push(data);
+          slowLimit.received(data.length);
         });
         res.on('error', fail);
         res.on('end', () => {
           if (settled) return;
-          settled = true;
           const bytes = Buffer.concat(chunks);
-          resolve({
+          settle(resolve, {
             status: res.statusCode,
             headers: res.headers || {},
             bytes,
@@ -304,14 +393,20 @@ function sendOnce({ url, method, headers, body = null, timeoutMs }) {
       }
     );
 
-    req.on('timeout', () => {
-      const error = new Error(`Request timed out after ${timeoutMs} ms`);
-      error.code = 'ETIMEDOUT';
-      fail(error);
-      if (typeof req.destroy === 'function') {
-        req.destroy(error);
-      }
+    const slowLimit = limitSlowResponse({
+      timeoutMs,
+      uploadBytes: body ? Buffer.byteLength(body) : 0,
+      onTooSlow: () =>
+        timedOut('Request timed out: the response came in too slowly'),
     });
+    const maySent = sentTracker(req);
+    const forgetCall = call?.onCancel(() => {
+      if (method === 'GET' || !maySent()) end(cancelledError());
+    });
+
+    req.on('timeout', () =>
+      timedOut(`Request timed out after ${timeoutMs} ms`)
+    );
     req.on('error', fail);
 
     if (body !== null && body !== undefined) {
@@ -374,9 +469,18 @@ function backoffDelayMs(retry) {
   return Math.floor(Math.random() * ceiling);
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+/** Wait, unless the tool call is cancelled first: then reject. */
+function sleep(ms, call) {
+  if (call?.cancelled) return Promise.reject(cancelledError());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      forget?.();
+      resolve();
+    }, ms);
+    const forget = call?.onCancel(() => {
+      clearTimeout(timer);
+      reject(cancelledError());
+    });
   });
 }
 
@@ -386,28 +490,42 @@ function sleep(ms) {
  * up to MAX_RETRIES times, honouring Retry-After; GET also retries once on
  * ETIMEDOUT/ECONNRESET. A POST waits out a 429 only if that delay is
  * ≤ 10 s and its total sleep stays ≤ 20 s. The slot is released before any
- * backoff sleep.
+ * backoff sleep. Cancelling `request.call` ends the wait for a slot or a
+ * retry, and nothing is sent after it (#506).
  * @param {object} request - See sendOnce (timeoutMs defaults to config)
  * @returns {Promise<{status: number, headers: object, text: string, afterServerError: boolean}>}
  *   The final response (2xx, or the last non-retried error status).
  *   `afterServerError`: an earlier attempt got a 5xx, so it may have taken
  *   effect whatever the final status says (#431)
- * @throws {Error} The network error of the final attempt
+ * @throws {Error} The network error of the final attempt, or `cancelledError`
  */
 async function sendWithRetry(request) {
   const method = String(request.method).toUpperCase();
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
+  const { call } = request;
   let networkRetryUsed = false;
   let totalSleepMs = 0;
   let afterServerError = false;
 
+  // A write whose earlier attempt met a 5xx may have taken effect all the same.
+  const cancelled = () =>
+    cancelledError({ afterServerError: afterServerError && method !== 'GET' });
+  /** Wait for a slot or a retry; only a cancel ends the wait early. */
+  const waitFor = (step) =>
+    step.catch(() => {
+      throw cancelled();
+    });
+
   for (let retry = 0; ; retry++) {
-    await acquireSlot();
+    await waitFor(acquireSlot(call));
     let response;
     let networkError;
     try {
-      response = await sendOnce({ ...request, timeoutMs });
+      // The slot may have come in the same moment as the cancel.
+      throwIfCancelled(call);
+      response = await sendOnce({ ...request, method, timeoutMs });
     } catch (error) {
+      if (isCancelled(error)) throw cancelled();
       networkError = error;
     } finally {
       releaseSlot();
@@ -457,7 +575,7 @@ async function sendWithRetry(request) {
         `retry ${retry + 1}/${MAX_RETRIES} in ${delayMs} ms`
     );
     totalSleepMs += delayMs;
-    await sleep(delayMs);
+    await waitFor(sleep(delayMs, call));
   }
 }
 
@@ -482,6 +600,7 @@ async function requestWithRetry(request) {
     }
     return response;
   } catch (error) {
+    if (isCancelled(error)) throw error;
     log.note(
       'graph',
       `${error.code || 'network-error'} ${method} ${graphPathShape(request.url)}`
@@ -528,11 +647,41 @@ function httpFailure(response, what) {
   return failure;
 }
 
+/** The requests by which Graph generates a draft, returned with its new ID. */
+const GENERATES_DRAFT = /\/[^/]+\/create(?:Reply|ReplyAll|Forward)$/;
+
+/**
+ * The tool call whose cancel stops this request, or undefined for none.
+ *
+ * One request is still made after a cancel: deleting a draft that the same
+ * call had Graph generate. The recipients of a reply can only be checked once
+ * its draft exists, and a cancel must not leave behind a draft that the
+ * allowlist refused. It undoes the call's own work and nothing else, so no
+ * other delete is let through.
+ * @param {string} method
+ * @param {string} path
+ */
+function callThatStops(method, path) {
+  const call = currentCall();
+  const cleansUp = method === 'DELETE' && call?.generatedDrafts.has(path);
+  return cleansUp ? undefined : call;
+}
+
+/** Remember a draft Graph generated, by the path that deletes it. */
+function noteGeneratedDraft(method, path, id) {
+  if (method !== 'POST' || !id || !GENERATES_DRAFT.test(path)) return;
+  currentCall()?.generatedDrafts.add(
+    path.replace(GENERATES_DRAFT, () => `/${idSegment(id)}`)
+  );
+}
+
 /**
  * Makes a request to the Microsoft Graph API
  * In test mode (USE_TEST_MODE=true), routes to mock data instead of the real API.
  * Throttled/transient responses are retried (see requestWithRetry); each
- * attempt times out after OUTLOOK_REQUEST_TIMEOUT_MS.
+ * attempt times out after OUTLOOK_REQUEST_TIMEOUT_MS without data, or when the
+ * response comes in too slowly (see limitSlowResponse). Nothing is sent once
+ * the tool call has been cancelled (see callThatStops).
  * @param {string} accessToken - The access token for authentication
  * @param {string} method - HTTP method (GET, POST, etc.)
  * @param {string} path - API endpoint path
@@ -551,6 +700,9 @@ async function callGraphAPI(
   queryParams = {},
   extraHeaders = {}
 ) {
+  const call = callThatStops(method, path);
+  throwIfCancelled(call);
+
   // Test mode never sends a request, whatever the token looks like (#425)
   if (config.USE_TEST_MODE) {
     return mockData.simulateGraphAPIResponse(method, path, data, queryParams);
@@ -594,8 +746,15 @@ async function callGraphAPI(
 
   let response;
   try {
-    response = await requestWithRetry({ url: finalUrl, method, headers, body });
+    response = await requestWithRetry({
+      url: finalUrl,
+      method,
+      headers,
+      body,
+      call,
+    });
   } catch (error) {
+    if (isCancelled(error)) throw error;
     const wrapped = new Error(
       `Network error during API call: ${error.message}`,
       { cause: error }
@@ -605,13 +764,16 @@ async function callGraphAPI(
   }
 
   if (response.status >= 200 && response.status < 300) {
+    let answer;
     try {
-      return JSON.parse(response.text || '{}');
+      answer = JSON.parse(response.text || '{}');
     } catch (error) {
       throw new Error(`Error parsing API response: ${error.message}`, {
         cause: error,
       });
     }
+    noteGeneratedDraft(method, path, answer?.id);
+    return answer;
   }
   throw httpFailure(response, 'API call failed');
 }
@@ -781,6 +943,9 @@ async function callGraphAPIBatch(accessToken, requests) {
  * @throws {Error} If the HTTP status is outside 2xx or a network error occurs
  */
 async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
+  const call = currentCall();
+  throwIfCancelled(call);
+
   // Test mode: return mock MIME content
   if (config.USE_TEST_MODE) {
     return Buffer.from(
@@ -805,8 +970,10 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'message/rfc822', // Request MIME format
       },
+      call,
     });
   } catch (error) {
+    if (isCancelled(error)) throw error;
     const wrapped = new Error(
       `Network error during MIME export: ${error.message}`,
       { cause: error }

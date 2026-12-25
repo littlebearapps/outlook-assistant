@@ -32,6 +32,7 @@ const {
   failureLabel,
 } = require('./utils/graph-failure');
 const { log, withCallContext, formatNoteValue } = require('./utils/logger');
+const { runCancellable } = require('./utils/cancellation');
 
 /**
  * A visible tool-error result.
@@ -119,10 +120,13 @@ async function runTool(tool, args, signal) {
   }
   const refusal = dryRunRefusal(tool.name, args);
   if (refusal) return refusal;
-  // A cancelled call still runs to its end. create-event reads the signal to
-  // know that nobody saw its result (#483), and manage-event to stop between
-  // its read and its write (#405).
-  const result = await tool.handler(args, { signal });
+  // Once the client cancels, the Graph client sends nothing more for this call
+  // and no file is written (#506). A write already sent runs on, so
+  // create-event reads the signal to know that nobody saw its result (#483),
+  // and manage-event to say that it stopped before its write (#405).
+  const result = await runCancellable(signal, () =>
+    tool.handler(args, { signal })
+  );
   return args.dryRun === true ? labelDryRun(result) : result;
 }
 
@@ -183,6 +187,7 @@ function callTool(TOOLS, params, signal) {
     );
 
     const { result, error } = await runToolCall(tool, name, args, signal);
+    if (signal?.aborted) ctx.notes.set('cancelled', 'yes');
     if (error) {
       // Class name only (e.g. TypeError): the message can carry user data.
       const errorClass = /^[A-Za-z]{1,40}$/.test(error?.name)

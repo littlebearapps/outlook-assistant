@@ -42,6 +42,7 @@ const {
   failureDetails,
   localRefusal,
   isOwnError,
+  isCancelled,
   graphFailureError,
   failureReason,
   batchNextSteps,
@@ -463,7 +464,8 @@ async function handleGetConversation(args) {
  * returned function takes each message's failure, or null when it worked,
  * and says whether to stop:
  * - at once on a 401 or a 429: every later request would fail the same way,
- *   and the client has already waited and retried a throttled one;
+ *   and the client has already waited and retried a throttled one; or once
+ *   the client has cancelled the call, when nothing more is sent (#506);
  * - after two failures in a row of any other kind that isn't about one
  *   message (a 403, an outage, a timeout, a full disk);
  * - never on another 4xx, such as the 404 of a deleted message, nor on a
@@ -474,6 +476,7 @@ async function handleGetConversation(args) {
 function createStopRule() {
   let inARow = 0;
   return (error) => {
+    if (isCancelled(error)) return true;
     const { status } = error ? failureDetails(error) : {};
     if (status === 401 || status === 429) return true;
     const aboutOneMessage =

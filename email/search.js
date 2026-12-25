@@ -26,6 +26,7 @@ const {
   failureDetails,
   failureLabel,
   isLongThrottle,
+  isCancelled,
   throttleWait,
   forbiddenError,
   graphFailureError,
@@ -138,9 +139,11 @@ function requestShape(endpoint, params) {
  * shapes, or two the client had already retried. A single 5xx can be about
  * one shape (a degraded `$search`, an expensive combined filter), so it
  * alone lets the next step try; an outage still ends after two or three
- * requests rather than every step's retries.
+ * requests rather than every step's retries. A cancelled call (#506) stops
+ * whatever has succeeded: nothing more will be sent for it.
  */
 function isOutage(tally, error, shape) {
+  if (isCancelled(error)) return true;
   if (tally.succeeded > 0 || !isOutrightFailure(error)) return false;
   if (isLongThrottle(error)) return true;
   const retried = wasRetried(error);

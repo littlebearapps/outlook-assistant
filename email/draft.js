@@ -39,7 +39,6 @@ const {
   failureDetails,
   graphFailureError,
   failureReason,
-  isCancelled,
   isStaleWrite,
   nothingWritten,
   sharedSendError,
@@ -977,9 +976,10 @@ function addRecipients(list, added) {
 
 /**
  * Finish a reply or forward draft Graph has just created: check everyone on
- * it against the recipient allowlist, then set the fields the call gave. If
- * either can't be done the draft is deleted, so no half-finished draft is
- * left to be sent by mistake.
+ * it against the recipient allowlist, then set the fields the call gave. A
+ * draft the allowlist refuses is deleted. One whose fields can't be set is
+ * kept and reported (`unfinishedDraft`): someone may be editing it by now, and
+ * a delete can't be held to the version created.
  *
  * Graph fills in a reply's recipients from the original message, so they can
  * only be checked, and added to, once the draft exists. The PATCH then sends
@@ -1006,6 +1006,9 @@ async function finishNewDraft(
       reason,
       nextStep,
     });
+  const unfinished = (reason, names = fieldNames(extras)) => ({
+    error: unfinishedDraft(known, { actionName, names, reason, sharedMailbox }),
+  });
   const path = () => `${prefix}/messages/${idSegment(draft.id)}`;
   const changes = { ...extras };
 
@@ -1025,11 +1028,10 @@ async function finishNewDraft(
           $select: ['id', ...RECIPIENT_FIELDS].join(','),
         });
       } catch (error) {
+        if (!allowlist) return unfinished(failureReason(error));
         // Unchecked recipients are treated like blocked ones.
         return discard(
-          allowlist
-            ? `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`
-            : `The ${actionName} draft's recipients could not be read (${failureReason(error)}), so ${fieldNames(extras)} could not be set.`,
+          `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`,
           'Try the call again.'
         );
       }
@@ -1052,10 +1054,7 @@ async function finishNewDraft(
     // The lists sent back are the ones just read: never over a newer edit
     etag = current?.['@odata.etag'] || etag;
     if (adds && !etag) {
-      return discard(
-        `Microsoft Graph gave no version for the new ${actionName} draft, so ${fieldNames(extras)} could not be set safely.`,
-        'Try the call again.'
-      );
+      return unfinished('Microsoft Graph gave no version for the draft');
     }
     for (const field of RECIPIENT_FIELDS.filter((f) => extras[f])) {
       const before = current?.[field] || [];
@@ -1077,34 +1076,45 @@ async function finishNewDraft(
     return { draft: { ...known, ...updated } };
   } catch (error) {
     const names = fieldNames(changes);
-    // Someone is already editing it: not this call's to delete any more
-    if (isStaleWrite(error)) {
-      return {
-        error: toolError(
-          `The ${actionName} draft was created, but it was changed somewhere else before ${names} could be set, so it was left as it is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`.`,
-          {
-            nextStep: `Show the user the draft. To set ${names}, use draft action=update id=${draft.id}${sharedMailboxArg(sharedMailbox)} with the whole new lists.`,
-          }
-        ),
-      };
+    let reason = failureReason(error);
+    if (failureDetails(error).status === 412) {
+      reason = 'it was changed somewhere else in the meantime';
     }
+    if (!nothingWritten(error)) reason += ', though they may have been set';
+    const result = unfinished(reason, names);
     // Its text carries its own next step
     const denied = sharedSendError(
       error,
       sharedMailbox,
       `setting ${names} on the ${actionName} draft`
     );
-    const nextStep =
-      nothingWritten(error) && !isCancelled(error)
-        ? `Check the values given for ${names}, then try the call again.`
-        : 'Try the call again.';
-    const result = await discard(
-      `The ${actionName} draft was created, but ${names} could not be set on it (${failureReason(error)}).`,
-      denied ? '' : nextStep
-    );
     if (denied) result.error.content[0].text += `\n\n${denied.content[0].text}`;
     return result;
   }
+}
+
+/**
+ * The error for a reply or forward draft that exists without the fields the
+ * call gave. It names who is on it, because finishing it with action=update
+ * replaces whole lists.
+ * @param {object} draft - The draft as far as it is known
+ * @param {{actionName: string, names: string, reason: string, sharedMailbox: string|null}} what
+ * @returns {object} MCP tool error
+ */
+function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
+  const people = Object.entries(RECIPIENT_ARGS)
+    .filter(([, field]) => draft[field]?.length > 0)
+    .map(
+      ([name, field]) =>
+        `${name}: ${draft[field].map((r) => r.emailAddress?.address).join(', ')}`
+    );
+  const addressed = people.length > 0 ? `, with ${people.join('; ')}` : '';
+  return toolError(
+    `The ${actionName} draft was created, but ${names} could not be set on it (${reason}). The draft is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`${addressed}.`,
+    {
+      nextStep: `Finish it with draft action=update id=${draft.id}${sharedMailboxArg(sharedMailbox)}: to, cc and bcc replace the whole list there, so include the people who should stay. Repeating the ${actionName} would make a second draft. Show the user the draft before it is sent.`,
+    }
+  );
 }
 
 /**

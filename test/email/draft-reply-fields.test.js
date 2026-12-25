@@ -143,26 +143,15 @@ describe('reply and reply-all', () => {
     expect(patch.slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
   });
 
-  test('a new draft someone has already changed is kept, not deleted', async () => {
-    failures.PATCH = graphError(412);
-    const result = await handleDraft({
-      action: 'reply',
-      id: 'm-1',
-      cc: 'cat@x.com',
-    });
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toMatch(/changed somewhere else before cc.*`new-1`/);
-    expect(requests().some((r) => r.startsWith('DELETE'))).toBe(false);
-  });
-
-  test('without a version, nobody is added and the draft is deleted', async () => {
+  test('without a version, nobody is added and the draft is kept', async () => {
     delete stored['@odata.etag'];
     const result = await handleDraft({
       action: 'reply',
       id: 'm-1',
       cc: 'cat@x.com',
     });
-    expect(textOf(result)).toMatch(/gave no version.*was deleted/);
+    expect(textOf(result)).toMatch(/cc could not be set.*gave no version/);
+    expect(requests().some((r) => r.startsWith('DELETE'))).toBe(false);
     expect(patched()).toEqual([]);
   });
 
@@ -341,6 +330,28 @@ describe('the recipient allowlist covers what is added', () => {
   });
 });
 
+describe('a new reply the allowlist refuses, when it cannot be deleted', () => {
+  beforeEach(() => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'allowed.test';
+    process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
+  });
+
+  test.each([
+    [graphError(400), /could not be deleted.*still in Drafts with ID `new-1`/],
+    [graphError(503), /may not have been deleted.*may still be in Drafts/],
+    [graphError(404), /not there to delete.*moved to another folder/],
+  ])('%s: the result says so and the slot is kept', async (error, wording) => {
+    failures.DELETE = error;
+    const text = textOf(await handleDraft({ action: 'reply', id: 'm-1' }));
+    expect(text).toMatch(wording);
+    expect(text).toContain('Do not send it.');
+    expect(text).not.toContain('was deleted, so');
+    delete process.env.OUTLOOK_ALLOWED_RECIPIENTS;
+    const next = await handleDraft({ action: 'reply', id: 'm-1' });
+    expect(textOf(next)).toContain('Rate limit reached');
+  });
+});
+
 describe('when the draft exists but the fields cannot be set', () => {
   const reply = (extra) =>
     handleDraft({
@@ -351,44 +362,35 @@ describe('when the draft exists but the fields cannot be set', () => {
       ...extra,
     });
 
-  test.each([400, 500])(
-    'on a %i the draft is deleted, and the result says which',
-    async (status) => {
-      process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
-      failures.PATCH = graphError(status);
-      const result = await reply();
-      const text = textOf(result);
-      expect(result.isError).toBe(true);
-      expect(text).toMatch(/subject and cc could not be set/);
-      expect(text).toContain(String(status));
-      expect(text).toContain('was deleted');
-      expect(text).toContain('Next step:');
-      expect(text).not.toContain('API call failed');
-      expect(requests().at(-1)).toBe('DELETE me/messages/new-1');
-      failures = {};
-      expect((await reply()).isError).toBeUndefined();
-    }
-  );
+  const deletes = () => requests().filter((r) => r.startsWith('DELETE'));
 
-  test('a delete whose answer is lost is not called a failed one', async () => {
-    failures = {
-      PATCH: graphError(400),
-      DELETE: Object.assign(new Error('Network error during API call: x'), {
-        code: 'ETIMEDOUT',
-      }),
-    };
-    const text = textOf(await reply());
-    expect(text).toMatch(/may not have been deleted.*may still be in Drafts/);
-  });
-
-  test('a draft not found when deleted is not called deleted', async () => {
+  test.each([
+    [400, /could not be set on it \([^)]*400[^)]*\)/],
+    [500, /500.*though they may have been set/],
+    [412, /changed somewhere else in the meantime\)/],
+  ])('on a %i the draft is kept and reported', async (status, reason) => {
     process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
-    failures = { PATCH: graphError(400), DELETE: graphError(404) };
-    const text = textOf(await reply());
-    expect(text).toMatch(/not there to delete.*moved to another folder/);
-    expect(text).not.toContain('was deleted');
+    failures.PATCH = graphError(status);
+    const result = await reply();
+    const text = textOf(result);
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/subject and cc could not be set/);
+    expect(text).toMatch(reason);
+    expect(text).toMatch(/in Drafts with ID `new-1`, with to: ann@/);
+    expect(text).toMatch(/action=update id=new-1.*replace the whole list/);
+    expect(text).toContain('second draft');
+    expect(text).not.toContain('API call failed');
+    expect(deletes()).toEqual([]);
+    // The draft exists, so it counts
     failures = {};
     expect(textOf(await reply())).toContain('Rate limit reached');
+  });
+
+  test('an edit made between two tries is kept too', async () => {
+    failures.PATCH = graphError(412, { afterServerError: true });
+    const text = textOf(await reply());
+    expect(text).toMatch(/changed somewhere else.*may have been set/);
+    expect(deletes()).toEqual([]);
   });
 
   test.each([
@@ -400,27 +402,14 @@ describe('when the draft exists but the fields cannot be set', () => {
     expect(patch.slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
   });
 
-  test('if it cannot be deleted either, its ID is given and the slot kept', async () => {
-    process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
-    failures = { PATCH: graphError(503), DELETE: graphError(503) };
-    const result = await reply();
-    const text = textOf(result);
-    expect(result.isError).toBe(true);
-    expect(text).toContain('may not have been deleted');
-    expect(text).toContain('`new-1`');
-    expect(text).toContain('action=delete id=new-1');
-    failures = {};
-    expect(textOf(await reply())).toContain('Rate limit reached');
-  });
-
   test('unreadable filled-in people: nothing is overwritten', async () => {
     callGraphAPI.mockImplementationOnce(async () => ({ id: 'new-1' }));
     failures.GET = graphError(500);
     const result = await reply();
     expect(result.isError).toBe(true);
     expect(patched()).toEqual([]);
-    expect(textOf(result)).toContain('could not be read');
-    expect(requests().at(-1)).toBe('DELETE me/messages/new-1');
+    expect(textOf(result)).toContain('could not be set');
+    expect(deletes()).toEqual([]);
   });
 
   test('a forward is handled the same way', async () => {
@@ -433,7 +422,7 @@ describe('when the draft exists but the fields cannot be set', () => {
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/forward draft[^]*bcc could not be set/);
-    expect(requests().at(-1)).toBe('DELETE me/messages/new-1');
+    expect(deletes()).toEqual([]);
   });
 
   test('a 403 as a shared mailbox gives the permission steps', async () => {
@@ -443,7 +432,7 @@ describe('when the draft exists but the fields cannot be set', () => {
       failures.PATCH = graphError(403, { graphCode: 'ErrorAccessDenied' });
       const text = textOf(await reply({ sharedMailbox: TEAM }));
       expect(text).toContain('Full Access');
-      expect(text).toContain('was deleted');
+      expect(text).toContain(`in the Drafts of ${TEAM} with ID`);
     } finally {
       config.SHARED_MAILBOX_MODE = mode;
     }

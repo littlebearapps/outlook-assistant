@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bcc`, `subject` and `importance` (and `to` on replies) were ignored while
   the result reported success. People you add join the ones Outlook fills in,
   and the recipient allowlist covers them. If the fields can't be set, the new
-  draft is deleted and the error says so.
+  draft is kept, and the error says what is missing and how to finish it.
 - **A new `body` keeps the quoted thread** (#507). `draft` update used to
   replace the whole body of a reply or forward, thread included, without
   saying so. It now replaces only the text above the thread, or refuses if it
@@ -30,9 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recipients** (#511). A blank `to`, `cc` or `bcc` empties that list.
 - **Cancelled calls stop, and trickling responses end** (#506). Once your AI
   client cancels a call, nothing more is sent to Microsoft Graph for it, so a
-  queued email no longer goes out later. The one exception is deleting a reply
-  or forward draft that the same call had just created. Searches and exports
-  stop too. A change already sent can't be recalled. A response that only
+  queued email no longer goes out later. The one exception is deleting a new
+  reply draft that the recipient allowlist refused. Searches and exports stop
+  too. A change already sent can't be recalled. A response that only
   trickles in (under 4 KB a second) is ended instead of blocking other
   requests; large downloads that keep coming still finish.
 - **`manage-contact` update keeps a contact's other addresses** (#508).

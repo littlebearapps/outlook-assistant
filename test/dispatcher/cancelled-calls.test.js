@@ -291,7 +291,7 @@ test.each([
   ['reply-all', 'createReplyAll', {}],
   ['forward', 'createForward', { to: 'a@example.com' }],
 ])(
-  'a %s cancelled before its cc is set keeps no half-made draft',
+  'a %s cancelled before its cc is set sends nothing more, and says what is missing',
   async (action, endpoint, extra) => {
     stub.answer = (req, res) =>
       req.path.endsWith(endpoint) ? hold(req, res) : json(res);
@@ -305,12 +305,13 @@ test.each([
     cancel();
     const nobody = { toRecipients: [], ccRecipients: [], bccRecipients: [] };
     held[0].finish({ id: 'new-draft', ...nobody }, 201);
-    expect((await result).content[0].text).toMatch(/was deleted/);
+    expect((await result).content[0].text).toMatch(
+      /cc could not be set.*cancelled.*`new-draft`/
+    );
     expect(stub.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       `POST me/messages/m1/${endpoint}`,
-      'DELETE me/messages/new-draft',
     ]);
-    expect(slotsUsed('draft')).toBe(0);
+    expect(slotsUsed('draft')).toBe(1);
   }
 );
 

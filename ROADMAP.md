@@ -4,9 +4,9 @@ Active milestones for the Outlook Assistant MCP server. Items may shift or be cu
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## v3.15.0 — Fixes & enhancements
+## v3.14.6 — Fixes & enhancements
 
-The next release: every open bug fix, plus improvements to what already works. No new tools, scopes or output formats.
+The next release, a patch: every open bug fix, plus improvements to what already works. No new tools, scopes or output formats.
 
 **Fixes**
 
@@ -29,7 +29,6 @@ The next release: every open bug fix, plus improvements to what already works. N
 - **#371** perf(search): a `query` with no match reads 12 pages (8–19 s) — with #339.
 - **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
 - **#245** perf(email): use $batch for bulk flag/read/category updates
-- **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
 - **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
 - **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
 
@@ -38,15 +37,16 @@ The next release: every open bug fix, plus improvements to what already works. N
 - **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
 - **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
 
-## v3.16.0 — Structured outputs & paging
+## v3.15.0 — Structured outputs & paging
 
-Machine-readable results and real paging, ahead of the new tools in v3.17.0 so those are built on the new output format from the start. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
+Machine-readable results and real paging, ahead of the new tools in v3.16.0 so those are built on the new output format from the start. Verified across the cross-client matrix ([`docs/cross-client-matrix.md`](docs/cross-client-matrix.md)).
 
 - **#285** feat: outputSchema + structuredContent on all tools — the framework and read tools first. The structured and text halves must each stand alone, because clients surface them differently.
 - **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2)
 - **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — after #339, which changes the search requests a cursor wraps.
+- **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
 
-## v3.17.0 — Calendar, tasks & contacts
+## v3.16.0 — Calendar, tasks & contacts
 
 New scopes are opt-in and reported by `auth action=about`; nothing changes for existing sign-ins.
 
@@ -62,7 +62,7 @@ Breaking. SDK v1.x gets fixes until at least late January 2027.
 
 - **#291** feat!: migrate to MCP TS SDK v2 / protocol 2026-07-28 — stateless requests, `server/discover`, multi-round-trip requests and URL-mode elicitation for device-code sign-in.
 - **#325** chore!: require Node 22+ and test on Node 24 — Node 18 and 20 are end of life; Node 24 joins the CI matrix earlier via #403 (v3.14.3).
-- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context). Stopping work after a cancel comes earlier, in #506 (v3.15.0).
+- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context). Stopping work after a cancel comes earlier, in #506 (v3.14.6).
 - **#269** feat(safety): server-side confirmation for sends and destructive actions (two-phase confirm / MCP elicitation) — driven by the risk-class map and enforced in every client; builds on #291.
 - **#292** refactor!: split mixed read/write tools and trim the tool count — also removes the aliases deprecated in v3.15.0 (#289).
 
@@ -123,7 +123,7 @@ No milestone yet.
   again (#320). Seven community PRs from @jdotc1 (#369, #373–#375, #378 and
   #338). **Upgrade note:** `access-shared-mailbox` now refuses unless
   `OUTLOOK_SHARED_MAILBOX` is set (#338). Live-tested on a personal
-  Outlook.com account only; the Microsoft 365 check (#334) moved to v3.15.0.
+  Outlook.com account only; the Microsoft 365 check (#334) is still open.
 - **v3.14.1** (Oct 2026) — **Live-test fixes** (milestone #9), from the
   2026-10-05 live test of all 22 tools on v3.14.0:
   - **A session limit of `0` now blocks the tool** instead of meaning "no

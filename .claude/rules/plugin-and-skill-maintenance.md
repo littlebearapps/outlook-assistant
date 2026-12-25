@@ -56,7 +56,7 @@ In Copilot, Cursor and Hermes modes the gate also fails closed on naming: any to
 - A tool or action that emails or notifies people gets a `dryRun` preview built with `dryRunResult` (`utils/safety.js`), saying exactly who would be told.
 - Every array has `items`. Never put `oneOf`/`anyOf`/`allOf` at the root of an `inputSchema`. `test/schemas.test.js` enforces both and compiles every schema as JSON Schema 2020-12 (Ajv).
 - Tool errors return `isError: true` via `toolError(message, { nextStep })` or `authRequiredError()` (`utils/tool-error.js`) and say what to do next. Protocol errors are thrown as `McpError` (JSON-RPC -32601 unknown method, -32602 unknown tool), never returned as results.
-- From v3.16.0 (#285): `structuredContent` and the text block must each stand alone, because clients differ in which one the model sees.
+- From v3.15.0 (#285): `structuredContent` and the text block must each stand alone, because clients differ in which one the model sees.
 
 ## After a release
 

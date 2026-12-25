@@ -39,7 +39,7 @@ Every field you give is applied, or the call is refused by name and nothing is c
 
 - On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank value there counts as left out, unlike on `update`.
 - Read the To, Cc and Bcc lines of the result: they are who the draft is addressed to now.
-- `The reply draft was created, but … could not be set on it`: the draft was deleted again, unless the message gives an ID to delete. `… it was changed somewhere else before …` means the draft was kept because someone is editing it: show it to the user.
+- `The reply draft was created, but … could not be set on it`: the draft was deleted again, unless the message says it may still be there: then follow its "Next step". `… it was changed somewhere else before …` means the draft was kept because someone is editing it: show it to the user.
 
 ### Changing a draft
 

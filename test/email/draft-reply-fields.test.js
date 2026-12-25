@@ -379,12 +379,25 @@ describe('when the draft exists but the fields cannot be set', () => {
     };
     const text = textOf(await reply());
     expect(text).toMatch(/may not have been deleted.*may still be in Drafts/);
-    expect(text).toContain('already gone');
   });
 
-  test('a draft already gone when deleted counts as deleted', async () => {
+  test('a draft not found when deleted is not called deleted', async () => {
+    process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
     failures = { PATCH: graphError(400), DELETE: graphError(404) };
-    expect(textOf(await reply())).toContain('was deleted');
+    const text = textOf(await reply());
+    expect(text).toMatch(/not there to delete.*moved to another folder/);
+    expect(text).not.toContain('was deleted');
+    failures = {};
+    expect(textOf(await reply())).toContain('Rate limit reached');
+  });
+
+  test.each([
+    ['reply', { subject: 'S', importance: 'high' }],
+    ['forward', { to: 'a@example.com', cc: 'c@example.com' }],
+  ])('%s sets %j only on the version created', async (action, args) => {
+    await handleDraft({ action, id: 'm-1', ...args });
+    const patch = callGraphAPI.mock.calls.find(([, m]) => m === 'PATCH');
+    expect(patch.slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
   });
 
   test('if it cannot be deleted either, its ID is given and the slot kept', async () => {

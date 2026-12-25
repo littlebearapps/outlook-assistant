@@ -1010,7 +1010,7 @@ async function finishNewDraft(
   const changes = { ...extras };
 
   let known = draft;
-  let ifUnchanged = [];
+  let etag = draft['@odata.etag'];
   if (filledIn) {
     const allowlist = getRecipientAllowlist();
     const needed = RECIPIENT_FIELDS.filter((f) => allowlist || extras[f]);
@@ -1050,14 +1050,13 @@ async function finishNewDraft(
       );
     }
     // The lists sent back are the ones just read: never over a newer edit
-    const etag = current?.['@odata.etag'];
+    etag = current?.['@odata.etag'] || etag;
     if (adds && !etag) {
       return discard(
         `Microsoft Graph gave no version for the new ${actionName} draft, so ${fieldNames(extras)} could not be set safely.`,
         'Try the call again.'
       );
     }
-    if (adds) ifUnchanged = [{}, { 'If-Match': etag }];
     for (const field of RECIPIENT_FIELDS.filter((f) => extras[f])) {
       const before = current?.[field] || [];
       const after = addRecipients(before, extras[field]);
@@ -1073,7 +1072,7 @@ async function finishNewDraft(
       'PATCH',
       path(),
       changes,
-      ...ifUnchanged
+      ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
     return { draft: { ...known, ...updated } };
   } catch (error) {
@@ -1110,7 +1109,8 @@ async function finishNewDraft(
 
 /**
  * Delete a draft this call created but can't keep, and give its session slot
- * back once it is gone (#299).
+ * back once it is gone (#299). It can't be held to the version created:
+ * Exchange ignores If-Match on a message DELETE (live test, Dec 2026).
  * @param {string} accessToken
  * @param {{prefix: string, sharedMailbox: string|null}} mailbox
  * @param {object} draft - The new draft
@@ -1131,21 +1131,30 @@ async function discardDraft(
       `${prefix}/messages/${idSegment(draft.id)}`
     );
   } catch (error) {
-    // 404: it is gone, as wanted (say, an earlier try whose answer was lost)
-    if (failureDetails(error).status !== 404) {
-      const where = nothingWritten(error)
-        ? `could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)}`
-        : `may not have been deleted (${failureReason(error)}), so it may still be in ${draftsOf(sharedMailbox)}`;
+    // Moving a draft changes its ID, so "not found" doesn't prove it is gone
+    if (failureDetails(error).status === 404) {
       return {
         error: toolError(
-          `${reason} The draft Graph created ${where} with ID \`${draft.id}\`. Do not send it.`,
+          `${reason} The draft Graph created was not there to delete: it may be gone already, or have been moved to another folder.`,
           {
             nextStep:
-              `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook); "Draft not found" means it is already gone. ${nextStep}`.trim(),
+              `Look for it in Outlook, and delete it if it is still there. Do not send it. ${nextStep}`.trim(),
           }
         ),
       };
     }
+    const where = nothingWritten(error)
+      ? `could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)}`
+      : `may not have been deleted (${failureReason(error)}), so it may still be in ${draftsOf(sharedMailbox)}`;
+    return {
+      error: toolError(
+        `${reason} The draft Graph created ${where} with ID \`${draft.id}\`. Do not send it.`,
+        {
+          nextStep:
+            `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
+        }
+      ),
+    };
   }
   releaseRateLimit('draft');
   return {

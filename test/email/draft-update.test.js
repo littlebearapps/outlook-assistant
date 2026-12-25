@@ -239,7 +239,14 @@ describe('a new body on a reply or forward draft (#507)', () => {
   });
 
   test.each([
-    ['no marker', `${HEAD}<div>Old text</div></body></html>`],
+    [
+      'no marker, but a mail header',
+      `${HEAD}<p>Hi</p><b>Von:</b> Ann<br><b>An:</b> Ben<br><b>Betreff:</b> Plans<p>Newest</p></body></html>`,
+    ],
+    [
+      'no marker, but parts renamed by Exchange',
+      `${HEAD}<p>Hi</p><div class="x_WordSection1">Newest</div></body></html>`,
+    ],
     [
       'a marker that is only in the older mail',
       `${HEAD}<p>Hi</p><div style="border:none;border-top:solid #E1E1E1 1.0pt"><b>From:</b> Ann</div><p>Original</p>${THREAD}`,
@@ -306,6 +313,9 @@ describe('a new body on a reply or forward draft (#507)', () => {
     ['rules', `<hr>${' '.repeat(100)}`.repeat(5e3)],
     ['addresses', 'a@b '.repeat(1e5)],
     ['at signs', '@'.repeat(5e5)],
+    ['headers', 'a: b\r\n'.repeat(5e4)],
+    ['underscores', '_'.repeat(5e5)],
+    ['bold', '<b>a:'.repeat(5e4)],
     ['colons', 'a: '.repeat(1e5)],
   ])('hostile %s are searched quickly', async (_what, hostile) => {
     for (const content of [
@@ -319,10 +329,74 @@ describe('a new body on a reply or forward draft (#507)', () => {
     }
   });
 
-  test('a plain-text reply is refused too', async () => {
-    stored.body = { contentType: 'text', content: 'Old\r\n\r\nFrom: Ann' };
+  test.each([
+    'Old\r\n\r\nFrom: Ann\r\nSent: Monday\r\nSubject: Plans\r\n\r\nHi',
+    'Old\r\n\r\nLe lun. 3 mars, Ann a \u00e9crit :\r\n> Hi',
+    'Old\r\n\r\nLe lun. 3 mars, Ann <ann@example.com> a \u00e9crit :\r\nHi',
+  ])('plain text with an unmarked quote is refused: %j', async (content) => {
+    stored.body = { contentType: 'text', content };
     expect((await update({ body: 'New' })).isError).toBe(true);
     expect(patches()).toEqual([]);
+  });
+
+  // What Exchange stores for a reply created with `body`: no quote at all
+  test('a reply that holds only your own text can be rewritten', async () => {
+    stored.body = { contentType: 'text', content: 'Hi Ann,\r\nyes: Monday.' };
+    const { text } = await update({ body: 'New' });
+    expect(patches()).toEqual([
+      ['PATCH', { body: { contentType: 'text', content: 'New' } }],
+    ]);
+    expect(text).toMatch(/no quoted thread was found/);
+  });
+
+  // Both layouts below are what Exchange made in a live test (Dec 2026)
+  describe('to a plain-text message', () => {
+    const PLAIN_HEAD =
+      '<html><head><meta name="Generator" content="Microsoft Exchange Server"></head><body><div>';
+    const PLAIN_THREAD =
+      '<hr tabindex="-1" style="display:inline-block; width:98%"><div id="x_divRplyFwdMsg" dir="ltr"><font face="Calibri, sans-serif"><b>From:</b> Ann &lt;ann@example.com&gt;<br><b>Subject:</b> Plans</font><div>&nbsp;</div></div></div>' +
+      '<font size="2"><span style="font-size:11pt"><div class="PlainText">Original<br></div></span></font></body></html>';
+    const TEXT_THREAD = `${'_'.repeat(32)}\r\nFrom: Ann <ann@example.com>\r\nSent: Monday\r\nTo: Ben\r\nSubject: Plans\r\n\r\nOriginal\r\n`;
+
+    test('with a comment (HTML): the thread is kept, again and again', async () => {
+      const html = (above) => `${PLAIN_HEAD}${above}${PLAIN_THREAD}`;
+      stored.body = { contentType: 'html', content: html('Old text') };
+      for (const body of ['One', 'Two']) {
+        const { isError, text } = await update({ body });
+        expect(isError).toBeUndefined();
+        expect(stored.body.content).toBe(html(`<div>${body}</div>`));
+        expect(text).toMatch(/\*\*Quoted thread\*\*: kept/);
+      }
+    });
+
+    test('an x_ marker anywhere else is an older thread, and refused', async () => {
+      stored.body = {
+        contentType: 'html',
+        content: `${PLAIN_HEAD}Old${PLAIN_THREAD.replace('"PlainText"', '"x_y"')}`,
+      };
+      expect((await update({ body: 'New' })).isError).toBe(true);
+    });
+
+    test('without one (plain text): the thread is kept, again and again', async () => {
+      stored.body = { contentType: 'text', content: `\r\n${TEXT_THREAD}` };
+      for (const body of ['One', 'Two\nlines']) {
+        const { isError, text } = await update({ body });
+        expect(isError).toBeUndefined();
+        expect(stored.body).toEqual({
+          contentType: 'text',
+          content: `${body}\r\n\r\n${TEXT_THREAD}`,
+        });
+        expect(text).toMatch(/\*\*Quoted thread\*\*: kept/);
+      }
+    });
+
+    test('HTML does not fit a plain-text draft', async () => {
+      stored.body = { contentType: 'text', content: `\r\n${TEXT_THREAD}` };
+      const { isError, text } = await update({ body: '<p>New</p>' });
+      expect(isError).toBe(true);
+      expect(text).toMatch(/plain text.*bodyFormat=text/s);
+      expect(patches()).toEqual([]);
+    });
   });
 
   test('a refusal uses no session slot', async () => {

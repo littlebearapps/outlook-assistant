@@ -39,6 +39,7 @@ const {
   failureDetails,
   graphFailureError,
   failureReason,
+  isCancelled,
   nothingWritten,
   sharedSendError,
 } = require('../utils/graph-failure');
@@ -1029,9 +1030,10 @@ async function finishNewDraft(
       sharedMailbox,
       `setting ${names} on the ${actionName} draft`
     );
-    const nextStep = nothingWritten(error)
-      ? `Check the values given for ${names}, then try the call again.`
-      : 'Try the call again.';
+    const nextStep =
+      nothingWritten(error) && !isCancelled(error)
+        ? `Check the values given for ${names}, then try the call again.`
+        : 'Try the call again.';
     const result = await discard(
       `The ${actionName} draft was created, but ${names} could not be set on it (${failureReason(error)}).`,
       denied ? '' : nextStep

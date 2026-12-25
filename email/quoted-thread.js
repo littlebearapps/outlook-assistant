@@ -35,7 +35,8 @@ const LINE_BEFORE = /<hr\b[^<>]*>\s*$/i;
  */
 const QUOTE_SIGNS = [
   /<blockquote\b(?!\s*>)/i,
-  /\b(?:gmail_(?:quote|attr)|yahoo_quoted|reference-message-container|divRplyFwdMsg)\b/i,
+  /\b(?:gmail_(?:quote|attr)|yahoo_quoted|appendonsend|divRplyFwdMsg)\b/i,
+  /\b(?:reference-message-container|ms-outlook-mobile-reference-message)\b/i,
   /\bmoz-(?:cite-prefix|forward-container|email-headers-table)\b/i,
   /border-top:\s*solid\s+#(?:E1E1E1|B5C4DF)/i,
   /^[ \t]*_{20,}[ \t]*$/m,
@@ -51,6 +52,20 @@ const quotesMail = (text) => QUOTE_SIGNS.some((sign) => sign.test(text));
 const POSSIBLE_QUOTE_SIGNS = [
   /&lt;(?:<a\b[^<>]{0,500}>)?[^\s<>&@]{1,64}@[^\s<>&@]{1,255}(?:<\/a>)?&gt;/i,
   /(?<!-)-{5,}[ \t]?[^\s<>-][^<>\r\n-]{2,60}-{5,}/,
+];
+
+/**
+ * Further signs of a quote in a draft known to be a reply or forward: a line,
+ * names Exchange renamed, `>` lines, an address in brackets, a mail header.
+ */
+const REPLY_QUOTE_SIGNS = [
+  ...POSSIBLE_QUOTE_SIGNS,
+  /<hr\b/i,
+  /\s(?:id|class)\s*=\s*["']?x_/i,
+  /^[ \t]*(?:&gt;|>)/m,
+  /<[^\s<>@]{1,64}@[^\s<>@]{1,255}>/,
+  /^(?:[^\r\n:<>]{1,40}:[ \t][^\r\n]*\r?\n){3}/m,
+  /<b>[^<>:]{1,40}:\s*<\/b>/i,
 ];
 
 /** Length of a new message's conversation index; each reply adds 5 bytes. */
@@ -137,17 +152,43 @@ function fragmentProblem(html, { anyTag = false } = {}) {
 }
 
 /**
+ * Where the header starts in a reply to a plain-text message, or -1. Exchange
+ * builds that one differently: your text and the header share one <div>, the
+ * header's ID is already renamed, and the original follows as "PlainText"
+ * (in a quoted HTML message that would be `x_PlainText`).
+ */
+const PLAIN_ID = /\sid\s*=\s*"x_divRplyFwdMsg"/i;
+const PLAIN_ORIGINAL = '<div class="PlainText">';
+const AFTER_PLAIN_HEADER =
+  /<\/div>\s*<\/div>\s*<\/div>\s*<font\b[^<>]*>\s*<span\b[^<>]*>\s*$/i;
+
+function plainThreadStart(html) {
+  for (const { 0: tag, index } of html.matchAll(/<div\b[^<>]*>/gi)) {
+    if (PLAIN_ID.test(tag)) {
+      const original = html.indexOf(PLAIN_ORIGINAL, index);
+      const end = html.slice(Math.max(index, original - 500), original);
+      return original !== -1 && AFTER_PLAIN_HEADER.test(end) ? index : -1;
+    }
+  }
+  return -1;
+}
+
+/**
  * Split a draft's HTML around the text above its quoted thread.
  * @param {string} html
  * @returns {{before: string, thread: string}|null} `before`: up to and
- *   including `<body>`; null when the thread can't be found with certainty
+ *   including `<body>` (and the <div> a plain-text original adds); null when
+ *   the thread can't be found with certainty
  */
 function splitAtThread(html) {
-  const start = threadStart(html);
+  const marker = threadStart(html);
+  const start = marker === -1 ? plainThreadStart(html) : marker;
   if (start === -1) return null;
   const line = LINE_BEFORE.exec(html.slice(0, start));
   const threadAt = line ? line.index : start;
-  const body = /<body\b[^<>]*>/i.exec(html.slice(0, threadAt));
+  const opening = marker === -1 ? /<body\b[^<>]*>\s*<div>/i : /<body\b[^<>]*>/i;
+  const body = opening.exec(html.slice(0, threadAt));
+  if (!body && marker === -1) return null;
   const textAt = body ? body.index + body[0].length : 0;
   // The text being replaced must not itself quote mail (then the marker
   // belongs to an older message), nor hold an element the thread is inside.
@@ -160,6 +201,22 @@ function splitAtThread(html) {
     return null;
   }
   return { before: html.slice(0, textAt), thread: html.slice(threadAt) };
+}
+
+/** The line and header Outlook starts a quoted message with in plain text. */
+const TEXT_THREAD =
+  /^_{20,}[ \t]*\r?\n(?:[^\r\n:]{1,40}:[^\r\n]*(?:\r?\n|$)){3}/m;
+
+/** The same split for a plain-text draft. */
+function splitTextAtThread(content) {
+  const start = TEXT_THREAD.exec(content);
+  if (!start) return null;
+  const text = content.slice(0, start.index);
+  const quoted = [
+    quotesMail(text),
+    ...REPLY_QUOTE_SIGNS.map((s) => s.test(text)),
+  ];
+  return quoted.includes(true) ? null : { thread: content.slice(start.index) };
 }
 
 /** A body longer than this is never empty, and isn't searched to find out. */
@@ -176,11 +233,17 @@ function isEmpty(content) {
   );
 }
 
-/** Whether the draft answers or forwards a message, or quotes one. */
+/**
+ * Whether a body may quote a message. A reply or forward is searched for more
+ * signs than a new message; one with none holds only the writer's own text,
+ * as a reply created with `body` does.
+ */
 function mayHaveThread({ conversationIndex }, content) {
+  if (quotesMail(content)) return true;
+  const index = Buffer.from(conversationIndex || '', 'base64');
   return (
-    Buffer.from(conversationIndex || '', 'base64').length >
-      NEW_MESSAGE_INDEX_BYTES || quotesMail(content)
+    index.length > NEW_MESSAGE_INDEX_BYTES &&
+    REPLY_QUOTE_SIGNS.some((sign) => sign.test(content))
   );
 }
 
@@ -201,7 +264,7 @@ function planBody(draft, text, bodyFormat) {
   if (!content || isEmpty(content)) return { body: whole, note: '' };
 
   const isHtml = String(contentType).toLowerCase() === 'html';
-  const split = isHtml ? splitAtThread(content) : null;
+  const split = isHtml ? splitAtThread(content) : splitTextAtThread(content);
   if (!split) {
     if (!mayHaveThread(draft, content)) {
       return {
@@ -216,11 +279,23 @@ function planBody(draft, text, bodyFormat) {
     };
   }
 
+  const note =
+    '**Quoted thread**: kept below the new text; everything above it was replaced\n';
+  const isText = !isHtml && bodyFormat.format === 'text';
+  if (isText && !TEXT_THREAD.test(text)) {
+    return {
+      body: { contentType: 'text', content: `${text}\r\n\r\n${split.thread}` },
+      note,
+    };
+  }
+
   const html = asHtml(text, bodyFormat);
-  const problem =
-    threadStart(html) !== -1
-      ? 'it already holds a quoted thread'
-      : fragmentProblem(html);
+  let problem = fragmentProblem(html);
+  if (threadStart(html) !== -1 || isText) {
+    problem = 'it already holds a quoted thread';
+  } else if (!isHtml) {
+    problem = 'the draft is plain text and the new body is HTML';
+  }
   if (problem) {
     return {
       problem: `the new body can't go above the draft's quoted thread: ${problem}`,
@@ -232,7 +307,7 @@ function planBody(draft, text, bodyFormat) {
       contentType: 'html',
       content: `${split.before}<div>${html}</div>${split.thread}`,
     },
-    note: '**Quoted thread**: kept below the new text; everything above it was replaced\n',
+    note,
   };
 }
 

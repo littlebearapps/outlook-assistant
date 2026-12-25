@@ -19,6 +19,7 @@ The next release: every open bug fix, plus improvements to what already works. N
 - **#511** fix(email): draft update reports success when nothing changes, and cannot clear recipients
 - **#512** fix(calendar): find-meeting-rooms shows missing details as facts
 - **#513** fix(auth): browser sign-in guide misses the redirect URI, and client IDs can be mixed
+- **#515** fix(shared): no startup warning when OUTLOOK_SEND_AS_MAILBOXES has no effect — raised by @DiasonD.
 - **#499** fix(shared): a mistyped sharedMailbox gets advice about recipients or draft IDs — reported by @DiasonD.
 - **#500** fix(email): a header containing `\|` is cut off in the email headers table — display only; the tool's text output keeps the full value.
 

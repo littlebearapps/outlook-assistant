@@ -60,6 +60,7 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── sequence.js         # Checks a requested sequence; reads the stored one back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
 contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  ├── email-addresses.js  # Address list an update sends: `email` replaces the first, `emails` all of them
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)

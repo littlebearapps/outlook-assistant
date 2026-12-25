@@ -139,11 +139,9 @@ function requestShape(endpoint, params) {
  * shapes, or two the client had already retried. A single 5xx can be about
  * one shape (a degraded `$search`, an expensive combined filter), so it
  * alone lets the next step try; an outage still ends after two or three
- * requests rather than every step's retries. A cancelled call (#506) stops
- * whatever has succeeded: nothing more will be sent for it.
+ * requests rather than every step's retries.
  */
 function isOutage(tally, error, shape) {
-  if (isCancelled(error)) return true;
   if (tally.succeeded > 0 || !isOutrightFailure(error)) return false;
   if (isLongThrottle(error)) return true;
   const retried = wasRetried(error);
@@ -184,6 +182,8 @@ async function graphPage(...args) {
     return response;
   } catch (error) {
     if (error instanceof SearchAbort) throw error;
+    // Nothing more is sent for a cancelled call (#506), whatever was read.
+    if (isCancelled(error)) throw new SearchAbort('cancelled', error);
     const kind = classifyFailure(error);
     const read = error?.partial?.pages > 0 ? error.partial : null;
     if (tally && read) tally.succeeded += read.pages;
@@ -425,6 +425,11 @@ async function handleSearchEmails(args) {
     // search term, that was the one request applying the date or boolean
     // filters (or a plain listing): report it as those paths always have.
     const noSearchTerm = !(query || from || to || subject || kqlQuery);
+    if (kind === 'cancelled') {
+      return toolError('Search stopped: the call was cancelled.', {
+        nextStep: 'Repeat the search if it is still wanted.',
+      });
+    }
     if (kind === 'unanswered' && noSearchTerm) {
       const filters = activeWindowFilters({
         hasAttachments,
@@ -2199,7 +2204,7 @@ function graphErrorMessage(error) {
 /** A failure the ladder must not absorb: the handler turns it into a tool error. */
 class SearchAbort extends Error {
   /**
-   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'|'refused'} kind
+   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'|'refused'|'cancelled'} kind
    * @param {Error} [cause]
    * @param {string[]} [filters] - for `unfilterable`: the filters left unapplied
    */

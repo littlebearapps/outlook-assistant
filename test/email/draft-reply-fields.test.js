@@ -146,6 +146,18 @@ describe('reply and reply-all', () => {
     expect(requests()).toEqual(['POST me/messages/m-1/createReply']);
   });
 
+  test('names the filled-in people even when nothing had to be written', async () => {
+    callGraphAPI.mockImplementationOnce(async () => ({ id: 'new-1' }));
+    stored.ccRecipients = [BEN];
+    const result = await handleDraft({
+      action: 'reply-all',
+      id: 'm-1',
+      cc: 'ben@example.com',
+    });
+    expect(patched()).toEqual([]);
+    expect(textOf(result)).toMatch(/To.*ann@example\.com[^]*Cc.*ben@example/);
+  });
+
   test('reads the filled-in people when Graph left them out of its answer', async () => {
     callGraphAPI.mockImplementationOnce(async () => ({ id: 'new-1' }));
     stored.ccRecipients = [BEN];
@@ -328,13 +340,30 @@ describe('when the draft exists but the fields cannot be set', () => {
     }
   );
 
+  test('a delete whose answer is lost is not called a failed one', async () => {
+    failures = {
+      PATCH: graphError(400),
+      DELETE: Object.assign(new Error('Network error during API call: x'), {
+        code: 'ETIMEDOUT',
+      }),
+    };
+    const text = textOf(await reply());
+    expect(text).toMatch(/may not have been deleted.*may still be in Drafts/);
+    expect(text).toContain('already gone');
+  });
+
+  test('a draft already gone when deleted counts as deleted', async () => {
+    failures = { PATCH: graphError(400), DELETE: graphError(404) };
+    expect(textOf(await reply())).toContain('was deleted');
+  });
+
   test('if it cannot be deleted either, its ID is given and the slot kept', async () => {
     process.env.OUTLOOK_MAX_DRAFT_PER_SESSION = '1';
     failures = { PATCH: graphError(503), DELETE: graphError(503) };
     const result = await reply();
     const text = textOf(result);
     expect(result.isError).toBe(true);
-    expect(text).toContain('could not be deleted');
+    expect(text).toContain('may not have been deleted');
     expect(text).toContain('`new-1`');
     expect(text).toContain('action=delete id=new-1');
     failures = {};

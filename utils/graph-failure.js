@@ -277,6 +277,16 @@ function isCancelled(error) {
   return error?.cancelled === true;
 }
 
+/**
+ * Whether Graph refused a write sent with `If-Match` because the item had
+ * changed since it was read: nothing was written. Graph doesn't document
+ * If-Match for messages or contacts, but honours it (live test, Dec 2026).
+ * Not after a 5xx on the same request, which may itself be the change.
+ */
+function isStaleWrite(error) {
+  return failureDetails(error).status === 412 && !error.afterServerError;
+}
+
 /** Longest Retry-After the Graph client waits out itself (utils/graph-api.js). */
 const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
 
@@ -636,6 +646,7 @@ module.exports = {
   isOwnError,
   cancelledError,
   isCancelled,
+  isStaleWrite,
   shortLabel,
   failureReason,
   failureNextStep,

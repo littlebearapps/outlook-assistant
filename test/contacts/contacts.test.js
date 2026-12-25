@@ -597,6 +597,29 @@ describe('handleUpdateContact', () => {
       expect(result._meta.updatedFields).toEqual(['emails', 'jobTitle']);
     });
 
+    it('keeps a second entry with the same address', async () => {
+      const again = { name: 'Reception', address: NEW.toUpperCase() };
+      contactWith([WORK, { address: NEW }, again]);
+      await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([{ address: NEW }, WORK, again]);
+    });
+
+    it('never writes over a newer edit', async () => {
+      callGraphAPI.mockImplementation(async (_token, method) => {
+        if (method === 'GET') {
+          return { '@odata.etag': 'W/"v1"', emailAddresses: [WORK, HOME] };
+        }
+        throw Object.assign(new Error('API call failed with status 412: {}'), {
+          status: 412,
+        });
+      });
+      const { isError, text } = await update({ email: NEW });
+      expect(writes()[0].slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
+      expect(isError).toBe(true);
+      expect(text).toMatch(/changed somewhere else.*nothing was changed/);
+      expect(text).toContain('Next step:');
+    });
+
     it('writes nothing when the read fails', async () => {
       callGraphAPI.mockRejectedValue(
         Object.assign(new Error('API call failed with status 503: secret'), {

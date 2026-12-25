@@ -175,6 +175,36 @@ describe('a new body on a reply or forward draft (#507)', () => {
     expect(stored.body.content).toBe(`${HEAD}<div>Two</div>${THREAD}`);
   });
 
+  test('a thread changed since it was read is not written back', async () => {
+    stored['@odata.etag'] = 'W/"v1"';
+    const answer = callGraphAPI.getMockImplementation();
+    callGraphAPI.mockImplementation(async (...args) => {
+      if (args[1] !== 'PATCH') return answer(...args);
+      throw Object.assign(new Error('API call failed with status 412: {}'), {
+        status: 412,
+      });
+    });
+    const { isError, text } = await update({ body: 'New' });
+    const patch = callGraphAPI.mock.calls.find(([, m]) => m === 'PATCH');
+    expect(patch[5]).toEqual({ 'If-Match': 'W/"v1"' });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/changed somewhere else.*nothing was changed/);
+  });
+
+  test('an update that sends nothing back needs no version', async () => {
+    stored['@odata.etag'] = 'W/"v1"';
+    await update({ body: 'New', replaceThread: true });
+    const patch = callGraphAPI.mock.calls.find(([, m]) => m === 'PATCH');
+    expect(patch[5]).toBeUndefined();
+  });
+
+  test('a body tag with ">" in an attribute is read whole', async () => {
+    const head = HEAD.replace('<body>', '<body title="a>b">');
+    stored.body = { contentType: 'html', content: `${head}Old${THREAD}` };
+    await update({ body: 'New' });
+    expect(stored.body.content).toBe(`${head}<div>New</div>${THREAD}`);
+  });
+
   test('the draft is read once, with its body', async () => {
     await update({ body: 'x' });
     const gets = callGraphAPI.mock.calls.filter(([, m]) => m === 'GET');
@@ -316,6 +346,9 @@ describe('a new body on a reply or forward draft (#507)', () => {
     ['headers', 'a: b\r\n'.repeat(5e4)],
     ['underscores', '_'.repeat(5e5)],
     ['bold', '<b>a:'.repeat(5e4)],
+    ['body tags', '<body "'.repeat(7e4)],
+    ['short openings', '<'.repeat(19_000)],
+    ['short styles', '<style>'.repeat(2500)],
     ['colons', 'a: '.repeat(1e5)],
   ])('hostile %s are searched quickly', async (_what, hostile) => {
     for (const content of [
@@ -429,6 +462,16 @@ describe('a new body on an ordinary draft (#507)', () => {
     };
     expect((await update({ body: 'New' })).isError).toBeUndefined();
     expect(patches()).toEqual(plainPatch);
+  });
+
+  test.each([
+    `${HEAD}<style>p{margin:0}</style><div>&nbsp;<br></div></body></html>`,
+    '<html><head><title>x</title></head><body>\r\n</body></html>',
+  ])('a body with nothing to see counts as empty: %#', async (content) => {
+    stored.body = { contentType: 'html', content };
+    const { text } = await update({ body: 'New' });
+    expect(patches()).toEqual(plainPatch);
+    expect(text).not.toContain('Old body');
   });
 
   test('an empty draft has nothing to say', async () => {

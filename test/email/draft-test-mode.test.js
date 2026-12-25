@@ -43,3 +43,15 @@ describe('draft actions in USE_TEST_MODE', () => {
     expect(text).not.toContain('Draft not found');
   });
 });
+
+test('manage-contact update by email works in USE_TEST_MODE', async () => {
+  const { contactsTools } = require('../../contacts');
+  const tool = contactsTools.find((t) => t.name === 'manage-contact');
+  const result = await tool.handler({
+    action: 'update',
+    id: 'c-1',
+    email: 'new@example.com',
+  });
+  expect(result.isError).toBeUndefined();
+  expect(result.content[0].text).toContain('Kept: contact.home@example.com');
+});

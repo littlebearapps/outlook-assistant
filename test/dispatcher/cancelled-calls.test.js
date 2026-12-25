@@ -427,6 +427,32 @@ describe('reads', () => {
   });
 });
 
+test('a search cancelled after its first page says so, not that nothing answered', async () => {
+  const page = Array.from({ length: 10 }, (_, i) => ({
+    id: `m${i}`,
+    subject: 'other',
+    receivedDateTime: '2026-01-01T00:00:00Z',
+    toRecipients: [],
+  }));
+  stub.answer = (req, res) =>
+    stub.requests.length > 1
+      ? hold(req, res)
+      : json(res, {
+          value: page,
+          '@odata.nextLink': `${ENDPOINT}me/messages?p=2`,
+        });
+  const { result, cancel } = start('search-emails', {
+    subject: 'plan',
+    count: 50,
+  });
+  await until(() => held.length === 1);
+  cancel();
+  const { isError, content } = await result;
+  expect(isError).toBe(true);
+  expect(content[0].text).toMatch(/cancelled/);
+  expect(content[0].text).not.toMatch(/no request/);
+});
+
 test('a cancel does not break the token refresh another call waits for', async () => {
   let refreshed;
   const refresh = new Promise((resolve) => {

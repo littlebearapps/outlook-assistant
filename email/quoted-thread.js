@@ -5,6 +5,7 @@
  * certainty, nothing is guessed: the caller is told, and decides.
  */
 const { asHtml } = require('../utils/body-format');
+const { stripHtml } = require('../utils/response-formatter');
 
 /** Graph fields `planBody` reads. */
 const BODY_FIELDS = ['body', 'conversationIndex'];
@@ -186,10 +187,16 @@ function splitAtThread(html) {
   if (start === -1) return null;
   const line = LINE_BEFORE.exec(html.slice(0, start));
   const threadAt = line ? line.index : start;
-  const opening = marker === -1 ? /<body\b[^<>]*>\s*<div>/i : /<body\b[^<>]*>/i;
-  const body = opening.exec(html.slice(0, threadAt));
-  if (!body && marker === -1) return null;
-  const textAt = body ? body.index + body[0].length : 0;
+  // A body tag that can't be read with its quotes is no place to insert at
+  const bodyAt = html.slice(0, threadAt).search(/<body\b/i);
+  const body = bodyAt === -1 ? null : matchAt(START_TAG, html, bodyAt);
+  if (bodyAt !== -1 && !body) return null;
+  let textAt = body ? bodyAt + body[0].length : 0;
+  if (marker === -1) {
+    const wrapper = matchAt(/\s*<div>/iy, html, textAt);
+    if (!body || !wrapper) return null;
+    textAt += wrapper[0].length;
+  }
   // The text being replaced must not itself quote mail (then the marker
   // belongs to an older message), nor hold an element the thread is inside.
   const text = html.slice(textAt, threadAt);
@@ -227,9 +234,7 @@ function isEmpty(content) {
   return (
     content.length <= MAX_EMPTY_CHARS &&
     !/<img\b/i.test(content) &&
-    content
-      .replace(/<(style|title)\b[^]*?<\/\1>/gi, '')
-      .replace(/<[^>]*>|&nbsp;|\s/gi, '') === ''
+    stripHtml(content).trim() === ''
   );
 }
 

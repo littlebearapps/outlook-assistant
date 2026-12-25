@@ -40,6 +40,7 @@ const {
   graphFailureError,
   failureReason,
   isCancelled,
+  isStaleWrite,
   nothingWritten,
   sharedSendError,
 } = require('../utils/graph-failure');
@@ -568,6 +569,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
     const keepThread = Boolean(bodyFormat) && !replaceThread;
+    let ifUnchanged = [];
     const current = await assertIsDraft(
       accessToken,
       prefix,
@@ -589,6 +591,9 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         );
       }
       message.body = plan.body;
+      // The thread sent back is the one just read: never over a newer edit
+      const etag = current['@odata.etag'];
+      if (etag) ifUnchanged = [{}, { 'If-Match': etag }];
       ({ note } = plan);
     }
 
@@ -600,7 +605,8 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         accessToken,
         'PATCH',
         `${prefix}/messages/${idSegment(id)}`,
-        message
+        message,
+        ...ifUnchanged
       )
     );
     return formatDraftResponse(draft, 'Draft updated', bodyFormat, {
@@ -608,6 +614,15 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
       note,
     });
   } catch (error) {
+    if (isStaleWrite(error)) {
+      return toolError(
+        'Draft not updated: it was changed somewhere else at the same moment, so nothing was changed here.',
+        {
+          nextStep:
+            'Read the draft again to see that change, then repeat the update if it is still wanted.',
+        }
+      );
+    }
     return handleError('updating draft', error, { sharedMailbox });
   }
 }
@@ -981,6 +996,7 @@ async function finishNewDraft(
   const path = () => `${prefix}/messages/${idSegment(draft.id)}`;
   const changes = { ...extras };
 
+  let known = draft;
   if (filledIn) {
     const allowlist = getRecipientAllowlist();
     const needed = RECIPIENT_FIELDS.filter((f) => allowlist || extras[f]);
@@ -1000,6 +1016,11 @@ async function finishNewDraft(
         );
       }
     }
+    // The result names everyone on the draft, however they were read
+    known = { ...draft };
+    for (const field of RECIPIENT_FIELDS) {
+      if (Array.isArray(current?.[field])) known[field] = current[field];
+    }
     const blocked = findBlockedRecipients(recipientsOf(current));
     if (blocked) {
       const inMailbox = sharedMailbox
@@ -1018,10 +1039,10 @@ async function finishNewDraft(
     }
   }
 
-  if (Object.keys(changes).length === 0) return { draft };
+  if (Object.keys(changes).length === 0) return { draft: known };
   try {
     const updated = await callGraphAPI(accessToken, 'PATCH', path(), changes);
-    return { draft: { ...draft, ...updated } };
+    return { draft: { ...known, ...updated } };
   } catch (error) {
     const names = fieldNames(changes);
     // Its text carries its own next step
@@ -1066,15 +1087,21 @@ async function discardDraft(
       `${prefix}/messages/${idSegment(draft.id)}`
     );
   } catch (error) {
-    return {
-      error: toolError(
-        `${reason} The draft Graph created could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`. Do not send it.`,
-        {
-          nextStep:
-            `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
-        }
-      ),
-    };
+    // 404: it is gone, as wanted (say, an earlier try whose answer was lost)
+    if (failureDetails(error).status !== 404) {
+      const where = nothingWritten(error)
+        ? `could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)}`
+        : `may not have been deleted (${failureReason(error)}), so it may still be in ${draftsOf(sharedMailbox)}`;
+      return {
+        error: toolError(
+          `${reason} The draft Graph created ${where} with ID \`${draft.id}\`. Do not send it.`,
+          {
+            nextStep:
+              `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook); "Draft not found" means it is already gone. ${nextStep}`.trim(),
+          }
+        ),
+      };
+    }
   }
   releaseRateLimit('draft');
   return {

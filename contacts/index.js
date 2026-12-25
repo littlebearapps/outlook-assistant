@@ -16,6 +16,7 @@ const {
   failureDetails,
   failureLabel,
   graphFailureError,
+  isStaleWrite,
 } = require('../utils/graph-failure');
 
 /** A 400 or 404 on a contact: the ID is stale or malformed (#408). */
@@ -716,17 +717,20 @@ async function handleCreateContact(args) {
  * The PATCH list and result note for `email` alone (#508): the contact's
  * addresses are read first, because Graph replaces the whole list. Without
  * them nothing may be written, or the others would be lost.
- * @returns {Promise<{emailAddresses: object[], note: string}|{error: object}>}
+ * @returns {Promise<{emailAddresses: object[], note: string, etag?: string}|{error: object}>}
+ *   etag: the version read, so the write can't undo a newer edit
  */
 async function readAndReplaceFirst(accessToken, endpoint, email) {
   const failed =
     "Nothing was changed: the contact's current email addresses couldn't be read";
   let current;
+  let etag;
   try {
     const contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
       $select: 'emailAddresses',
     });
     current = contact?.emailAddresses;
+    etag = contact?.['@odata.etag'];
   } catch (error) {
     return {
       error: graphFailureError(error, failed, {
@@ -743,7 +747,7 @@ async function readAndReplaceFirst(accessToken, endpoint, email) {
       }),
     };
   }
-  return replaceFirstAddress(current, email);
+  return { ...replaceFirstAddress(current, email), etag };
 }
 
 /**
@@ -826,6 +830,7 @@ async function handleUpdateContact(args) {
     // given, and an empty list clears them; `email` alone replaces only the
     // first (#508).
     let addressNote = '';
+    let ifUnchanged = [];
     if (updatedFields.includes('emails')) {
       const change =
         emails === undefined
@@ -833,6 +838,7 @@ async function handleUpdateContact(args) {
           : replaceAllAddresses(email ? [email, ...emails] : emails);
       if (change.error) return change.error;
       contactData.emailAddresses = change.emailAddresses;
+      if (change.etag) ifUnchanged = [{}, { 'If-Match': change.etag }];
       addressNote = `**Email addresses**: ${change.note}\n\n`;
     }
 
@@ -840,7 +846,8 @@ async function handleUpdateContact(args) {
       accessToken,
       'PATCH',
       endpoint,
-      contactData
+      contactData,
+      ...ifUnchanged
     );
 
     return {
@@ -853,6 +860,15 @@ async function handleUpdateContact(args) {
       _meta: { contactId: contact.id, updatedFields },
     };
   } catch (error) {
+    if (isStaleWrite(error)) {
+      return toolError(
+        'Contact not updated: it was changed somewhere else at the same moment, so nothing was changed here.',
+        {
+          nextStep:
+            'Check it with manage-contact action=get, then repeat the update if it is still wanted.',
+        }
+      );
+    }
     return graphFailureError(error, 'Error updating contact', {
       refused: 'contact update',
       byStatus: CONTACT_ID_STEPS,

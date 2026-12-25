@@ -236,6 +236,16 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
       // One well-known folder, e.g. me/mailFolders/inbox
       const id = path.split('/').pop();
       return { id, displayName: id, parentFolderId: 'msgfolderroot' };
+    } else if (/^me\/contacts\/[^/]+$/.test(path)) {
+      // One contact, so an update that reads it first works (#508)
+      return {
+        id: 'simulated-contact-id',
+        displayName: 'Simulated Contact',
+        emailAddresses: [
+          { name: 'Simulated Contact', address: 'contact@example.com' },
+          { name: 'Simulated Contact', address: 'contact.home@example.com' },
+        ],
+      };
     } else if (path.includes('mailFolders')) {
       // Simulate a mail folders response
       return {

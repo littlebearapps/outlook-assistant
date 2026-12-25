@@ -36,12 +36,12 @@ function carriedName({ name, address }) {
  *   what happens to the addresses, for the result
  */
 function replaceFirstAddress(current, email) {
-  const isNew = (entry) => comparable(entry.address) === comparable(email);
   const first = current.find((entry) => comparable(entry.address));
-  const existing = current.find(isNew);
-  const kept = current.filter(
-    (entry) => !isNew(entry) && (existing || entry !== first)
+  const existing = current.find(
+    (entry) => comparable(entry.address) === comparable(email)
   );
+  const replaced = existing || first;
+  const kept = current.filter((entry) => entry !== replaced);
 
   let entry = { address: email };
   let what = `${email} was added; the contact had no address`;

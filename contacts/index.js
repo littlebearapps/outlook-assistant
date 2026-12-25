@@ -32,6 +32,10 @@ const {
   resolveContactFolderName,
   listContactFolders,
 } = require('./folders');
+const {
+  replaceFirstAddress,
+  replaceAllAddresses,
+} = require('./email-addresses');
 
 /**
  * Contact field presets for different use cases
@@ -80,10 +84,10 @@ function formatContact(contact, verbosity = 'standard') {
   lines.push(`### ${contact.displayName || '(No name)'}`);
 
   // Email addresses
-  if (contact.emailAddresses?.length > 0) {
-    const emails = contact.emailAddresses.map((e) => e.address).join(', ');
-    lines.push(`**Email**: ${emails}`);
-  }
+  const emails = (contact.emailAddresses || [])
+    .map((e) => e.address)
+    .filter(Boolean); // an entry can be only a name
+  if (emails.length > 0) lines.push(`**Email**: ${emails.join(', ')}`);
 
   // Skip phone/company/ID at minimal verbosity
   if (verbosity !== 'minimal') {
@@ -709,6 +713,40 @@ async function handleCreateContact(args) {
 }
 
 /**
+ * The PATCH list and result note for `email` alone (#508): the contact's
+ * addresses are read first, because Graph replaces the whole list. Without
+ * them nothing may be written, or the others would be lost.
+ * @returns {Promise<{emailAddresses: object[], note: string}|{error: object}>}
+ */
+async function readAndReplaceFirst(accessToken, endpoint, email) {
+  const failed =
+    "Nothing was changed: the contact's current email addresses couldn't be read";
+  let current;
+  try {
+    const contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
+      $select: 'emailAddresses',
+    });
+    current = contact?.emailAddresses;
+  } catch (error) {
+    return {
+      error: graphFailureError(error, failed, {
+        refused: 'contact read',
+        byStatus: CONTACT_ID_STEPS,
+      }),
+    };
+  }
+  if (!Array.isArray(current)) {
+    return {
+      error: toolError(`${failed}, so the others couldn't be kept.`, {
+        nextStep:
+          'Check the contact with manage-contact action=get, then retry.',
+      }),
+    };
+  }
+  return replaceFirstAddress(current, email);
+}
+
+/**
  * Update contact handler
  */
 async function handleUpdateContact(args) {
@@ -717,16 +755,23 @@ async function handleUpdateContact(args) {
     displayName,
     firstName,
     lastName,
-    email,
     emails,
     mobilePhone,
     companyName,
     jobTitle,
     notes,
   } = args;
+  const email = args.email?.trim();
 
   if (!id) {
     return toolError('Contact ID is required.');
+  }
+  // "" clears other fields, but here it could only mean losing every address.
+  if (email === '' && emails === undefined) {
+    return toolError('`email` is blank, so nothing was changed.', {
+      nextStep:
+        'Pass the new first address as `email`, or leave it out. To remove every address, pass `emails: []`.',
+    });
   }
 
   // Every field the schema offers for update is applied; a call that would
@@ -752,15 +797,7 @@ async function handleUpdateContact(args) {
     contactData.surname = lastName;
     updatedFields.push('lastName');
   }
-  // `email` and `emails` together replace the contact's addresses, `email`
-  // first; an empty list clears them.
-  if (email !== undefined || emails !== undefined) {
-    const allEmails = [];
-    if (email) allEmails.push(email);
-    if (Array.isArray(emails)) allEmails.push(...emails);
-    contactData.emailAddresses = allEmails.map((address) => ({ address }));
-    updatedFields.push('emails');
-  }
+  if (email !== undefined || emails !== undefined) updatedFields.push('emails');
   for (const [field, value, graphField] of [
     ['mobilePhone', mobilePhone, 'mobilePhone'],
     ['companyName', companyName, 'companyName'],
@@ -784,6 +821,21 @@ async function handleUpdateContact(args) {
     const accessToken = await ensureAuthenticated();
 
     const endpoint = `me/contacts/${idSegment(id)}`;
+
+    // `emails` replaces the contact's addresses, after `email` if both are
+    // given, and an empty list clears them; `email` alone replaces only the
+    // first (#508).
+    let addressNote = '';
+    if (updatedFields.includes('emails')) {
+      const change =
+        emails === undefined
+          ? await readAndReplaceFirst(accessToken, endpoint, email)
+          : replaceAllAddresses(email ? [email, ...emails] : emails);
+      if (change.error) return change.error;
+      contactData.emailAddresses = change.emailAddresses;
+      addressNote = `**Email addresses**: ${change.note}\n\n`;
+    }
+
     const contact = await callGraphAPI(
       accessToken,
       'PATCH',
@@ -795,7 +847,7 @@ async function handleUpdateContact(args) {
       content: [
         {
           type: 'text',
-          text: `# Contact Updated\n\n${formatContact(contact, 'full')}`,
+          text: `# Contact Updated\n\n${addressNote}${formatContact(contact, 'full')}`,
         },
       ],
       _meta: { contactId: contact.id, updatedFields },
@@ -957,7 +1009,7 @@ const contactsTools = [
   {
     name: 'manage-contact',
     description:
-      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName` (exact name, any case), paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id` (null leaves a field as it is; fields that can be cleared say how). action=`delete` removes the contact by `id`; it skips Deleted Items, so treat it as permanent and pass `dryRun: true` first to confirm which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; for relevance-ranked search across contacts, the directory and recent communications, use `search-people`.",
+      "Full CRUD over the signed-in user's personal Outlook contacts (destructive: covers `delete`). action=`list` (default) returns contacts from the default folder, or one folder by `folder` (ID) or `folderName`, paged via `skip`/`count` (default 50). action=`list-folders` returns contact folders with names, IDs and parent paths (5 levels deep). action=`search` matches `query` against name/email (default 25). action=`get` returns full detail by `id`. action=`create` adds a contact and returns its `id`. action=`update` patches only the fields passed, by `id` (null leaves a field as it is; fields that can be cleared say how); `email` replaces the first address and keeps the others; `emails` replaces them all. action=`delete` removes the contact by `id`; it skips Deleted Items (treat as permanent); `dryRun: true` shows which contact it is. `outputVerbosity` (minimal/standard/full) sets list/search detail. Covers only your personal contact store; `search-people` ranks contacts, the directory and recent mail.",
     ...toolMetadata('manage-contact', 'Contacts'),
     inputSchema: {
       type: 'object',
@@ -1031,13 +1083,14 @@ const contactsTools = [
         },
         email: {
           type: 'string',
-          description: 'Primary email address (action=create/update)',
+          description:
+            'Primary email address (action=create/update). On update, replaces only the first address and keeps the others; one already on the contact moves to first. With `emails`, it goes first in that list.',
         },
         emails: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Multiple email addresses (action=create/update). First entry is primary. On update, [] clears them.',
+            'Multiple email addresses (action=create/update). First entry is primary. On update, replaces every address the contact has, so include any to keep. On update, [] clears them.',
         },
         mobilePhone: {
           type: 'string',

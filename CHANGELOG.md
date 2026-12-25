@@ -24,8 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace the whole body of a reply or forward, thread included, without
   saying so. It now replaces only the text above the thread, or refuses if it
   can't tell where the thread starts. `replaceThread: true` replaces it all.
+  Replies to plain-text emails, which Outlook lays out differently, are covered.
 - **`draft` update refuses a call with nothing to change, and can clear
-  recipients** (#511). An empty `to`, `cc` or `bcc` empties that list.
+  recipients** (#511). A blank `to`, `cc` or `bcc` empties that list.
 - **Cancelled calls stop, and trickling responses end** (#506). Once your AI
   client cancels a call, nothing more is sent to Microsoft Graph for it, so a
   queued email no longer goes out later. The one exception is deleting a reply
@@ -43,7 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or
-  `bcc` now clears that list (#511).
+  `bcc` now clears that list (#511). If your client fills unused fields with
+  empty strings, leave them out or send `null`.
 - **`draft` create refuses `bodyFormat` without a `body`** (#505).
 
 ## [3.14.5] - 2026-12-23

@@ -57,19 +57,22 @@ params:
 
 You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed.
 
-- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. An empty string clears that list, for example `cc: ""`.
+- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out.
 - **Body of an ordinary draft**: a new `body` replaces the whole old one, and the result says so.
 - **Body of a reply or forward**: a new `body` replaces your own text and keeps the quoted thread below it. Pass only the new text, not the thread.
 - **Nothing to change**: an update without any of these is refused. `sharedMailbox` on its own is fine, because it sets the From.
+
+> **Blank recipients:** some AI clients fill every unused field with an empty string. On `update`, that clears the draft's `to`, `cc` and `bcc` (a blank `subject` or `body` empties those too). Read the **To**, **Cc** and **Bcc** lines of the result before you send. Nothing is sent by an update, so a list cleared by mistake can be put back with another one.
 
 ### When the Quoted Thread Can't Be Kept
 
 An update is refused, and the draft left as it was, when:
 
-- the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently, and plain-text drafts have no marker the server can use)
+- the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently)
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
+- the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
 
-For the second, close every tag or pass `bodyFormat: "text"`. In either case, `replaceThread: true` replaces the whole body, thread included:
+For the last two, pass `bodyFormat: "text"`, or close every tag. In any case, `replaceThread: true` replaces the whole body, thread included:
 
 ```
 tool: draft
@@ -165,9 +168,9 @@ These are set in a second step, once Outlook has created the draft. If that step
 ### Comment vs Body
 
 - `comment` — short note, plain text or HTML, prepended above the quoted original message (most common)
-- `body` — full HTML or text body replacing the default reply content (advanced)
+- `body` — full HTML or text body replacing the default reply content, quoted original included (advanced)
 
-These are mutually exclusive — use one or the other, not both. `bodyFormat` says whether either is `text` or `html`. A plain-text `comment` keeps its line breaks and anything in angle brackets (before v3.14.5 both were lost). If you use `body`, check in the draft that the quoted original is still there.
+These are mutually exclusive — use one or the other, not both. `bodyFormat` says whether either is `text` or `html`. A plain-text `comment` keeps its line breaks and anything in angle brackets (before v3.14.5 both were lost). With `body`, Outlook leaves the quoted original out of the draft.
 
 ## Forward as Draft
 

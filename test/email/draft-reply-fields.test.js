@@ -376,7 +376,13 @@ describe('when the draft exists but the fields cannot be set', () => {
     expect(result.isError).toBe(true);
     expect(text).toMatch(/subject and cc could not be set/);
     expect(text).toMatch(reason);
-    expect(text).toMatch(/in Drafts with ID `new-1`, with to: ann@/);
+    expect(text).toMatch(
+      /in Drafts with ID `new-1`\. When last read it had to: ann@/
+    );
+    expect(text).toMatch(/Read the draft first/);
+    expect(text).toMatch(
+      /in Outlook, or .*counts towards the draft session limit/
+    );
     expect(text).toMatch(/action=update id=new-1.*replace the whole list/);
     expect(text).toContain('second draft');
     expect(text).not.toContain('API call failed');
@@ -384,6 +390,24 @@ describe('when the draft exists but the fields cannot be set', () => {
     // The draft exists, so it counts
     failures = {};
     expect(textOf(await reply())).toContain('Rate limit reached');
+  });
+
+  test('on a 404 it is not said to be in Drafts', async () => {
+    failures.PATCH = graphError(404);
+    const text = textOf(await reply());
+    expect(text).toMatch(/not found when subject and cc.*moved or deleted/);
+    expect(text).not.toMatch(/is in Drafts|id=new-1/);
+    expect(deletes()).toEqual([]);
+  });
+
+  test('recipients that passed the allowlist are not deleted for want of a version', async () => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'example.com';
+    delete stored['@odata.etag'];
+    failures.GET = graphError(503);
+    expect(textOf(await reply())).toMatch(/could not be set/);
+    expect(deletes()).toEqual([]);
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'cat@example.com';
+    expect(textOf(await reply())).toContain('was deleted');
   });
 
   test('an edit made between two tries is kept too', async () => {

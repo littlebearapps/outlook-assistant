@@ -39,7 +39,7 @@ Every field you give is applied, or the call is refused by name and nothing is c
 
 - On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank value there counts as left out, unlike on `update`.
 - Read the To, Cc and Bcc lines of the result: they are who the draft is addressed to now.
-- `The reply draft was created, but … could not be set on it`: the draft exists without those fields. Don't repeat the reply, which would make a second draft. Finish it with `update` and the ID given, passing everyone who should be on a list you change, or ask the user.
+- `The reply draft was created, but … could not be set on it`: the draft exists, probably without those fields. Don't repeat the reply, which would make a second draft. Read the draft first: the recipients in the message are the ones last read, and it may have changed. Then finish it with `update` and the ID given, passing everyone who should be on a list you change. If the session limit refuses that, ask the user to finish it in Outlook.
 
 ### Changing a draft
 

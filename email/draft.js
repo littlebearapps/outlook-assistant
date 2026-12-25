@@ -1028,7 +1028,11 @@ async function finishNewDraft(
           $select: ['id', ...RECIPIENT_FIELDS].join(','),
         });
       } catch (error) {
-        if (!allowlist) return unfinished(failureReason(error));
+        // …unless they all came with the draft, and only its version was missing
+        const checked =
+          RECIPIENT_FIELDS.every((f) => Array.isArray(draft[f])) &&
+          !findBlockedRecipients(recipientsOf(draft));
+        if (!allowlist || checked) return unfinished(failureReason(error));
         // Unchecked recipients are treated like blocked ones.
         return discard(
           `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`,
@@ -1077,7 +1081,19 @@ async function finishNewDraft(
   } catch (error) {
     const names = fieldNames(changes);
     let reason = failureReason(error);
-    if (failureDetails(error).status === 412) {
+    const { status } = failureDetails(error);
+    // Moving a draft changes its ID, so there is nothing to update by this one
+    if (status === 404) {
+      return {
+        error: toolError(
+          `The ${actionName} draft was created, but was not found when ${names} should have been set on it: it may have been moved or deleted since.`,
+          {
+            nextStep: `${draftIdNextStep(sharedMailbox)} Repeat the ${actionName} only if the draft is gone, or there will be two.`,
+          }
+        ),
+      };
+    }
+    if (status === 412) {
       reason = 'it was changed somewhere else in the meantime';
     }
     if (!nothingWritten(error)) reason += ', though they may have been set';
@@ -1108,11 +1124,12 @@ function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
       ([name, field]) =>
         `${name}: ${draft[field].map((r) => r.emailAddress?.address).join(', ')}`
     );
-  const addressed = people.length > 0 ? `, with ${people.join('; ')}` : '';
+  const lastRead =
+    people.length > 0 ? ` When last read it had ${people.join('; ')}.` : '';
   return toolError(
-    `The ${actionName} draft was created, but ${names} could not be set on it (${reason}). The draft is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`${addressed}.`,
+    `The ${actionName} draft was created, but ${names} could not be set on it (${reason}). The draft is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`.${lastRead}`,
     {
-      nextStep: `Finish it with draft action=update id=${draft.id}${sharedMailboxArg(sharedMailbox)}: to, cc and bcc replace the whole list there, so include the people who should stay. Repeating the ${actionName} would make a second draft. Show the user the draft before it is sent.`,
+      nextStep: `Read the draft first, because it may have changed. Then finish it in Outlook, or with draft action=update id=${draft.id}${sharedMailboxArg(sharedMailbox)}, which counts towards the draft session limit: to, cc and bcc replace the whole list there, so include the people who should stay. Repeating the ${actionName} would make a second draft. Show the user the draft before it is sent.`,
     }
   );
 }

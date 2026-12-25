@@ -1,16 +1,8 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-23, with v3.14.5 live). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-25, with v3.14.5 live). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
-
-## Left over from v3.14.5
-
-The Hermes Agent plugins (#309, #310) shipped in v3.14.5. What's left on these three needs a person or the published release, so the issues stay open.
-
-- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
-- **#309** feat(plugin): Hermes Agent support, stage 1: scanner-safe skill text and plugin-catalog listing — the plugin installs from this repository; the Hermes plugin catalogue entry and a run with a real model are still to do.
-- **#310** feat(plugin): Hermes Agent support, stage 2: native approval guard plugin (outlook-assistant-guard) — still to do: a run with a real model, an approval card in a messaging app, and the catalogue entry.
 
 ## v3.15.0 — Structured outputs & paging
 
@@ -25,6 +17,9 @@ Machine-readable results and real paging. The bug fixes and Hermes Agent support
 - **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
 - **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
 - **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant. Not a release gate.
+- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
+- **#499** fix(shared): a mistyped sharedMailbox gets advice about recipients or draft IDs — reported by @DiasonD.
+- **#500** fix(email): a header containing `\|` is cut off in the email headers table — display only; the tool's text output keeps the full value.
 
 ## v3.16.0 — Calendar, tasks & contacts
 
@@ -60,6 +55,12 @@ Later backlog, after the v4.0.0 SDK move and tool split. Larger or Microsoft 365
 - **#123** feat: client credentials (app-only) authentication to eliminate 90-day re-auth cliff — waits for server-side confirmation (#269); work/school only.
 - **#130** feat: Places API expansion (workspace booking, check-in) — needs #240; work/school only.
 - **#128** feat: Message Trace API for email delivery tracking — Exchange admins only.
+
+## On hold
+
+No milestone yet.
+
+- **#503** chore(plugin): Hermes Agent follow-ups: real-model test and plugin-catalogue listing — both plugins shipped in v3.14.5 (#309, #310) and install from this repository. The test comes first, then the catalogue entries.
 
 ## Recently shipped
 

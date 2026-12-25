@@ -159,21 +159,20 @@ describe('reply and reply-all', () => {
   });
 
   test.each(['to', 'cc', 'bcc', 'subject'])(
-    'a blank %s is refused by name: it could mean "clear"',
+    'a blank %s counts as left out, and what Outlook filled in stays',
     async (field) => {
       for (const blank of ['', '  ']) {
+        callGraphAPI.mockClear();
         const result = await handleDraft({
           action: 'reply-all',
           id: 'm-1',
           comment: 'hi',
           [field]: blank,
         });
-        expect(result.isError).toBe(true);
-        expect(textOf(result)).toContain(field);
-        expect(textOf(result)).toContain('Next step:');
+        expect(result.isError).toBeUndefined();
+        expect(requests()).toEqual(['POST me/messages/m-1/createReplyAll']);
+        expect(textOf(result)).toContain('RE: Plans');
       }
-      expect(ensureAuthenticated).not.toHaveBeenCalled();
-      expect(callGraphAPI).not.toHaveBeenCalled();
     }
   );
 
@@ -230,27 +229,26 @@ describe('forward', () => {
     expect(textOf(result)).toMatch(/Forward draft created\.[^]*b@example\.com/);
   });
 
-  test('blank cc and bcc add nobody, as a forward has none', async () => {
+  test('a blank cc, bcc or subject counts as left out', async () => {
     const result = await handleDraft({
       action: 'forward',
       id: 'm-1',
       to: 'a@example.com',
       cc: '',
       bcc: '',
+      subject: '',
     });
     expect(result.isError).toBeUndefined();
     expect(requests()).toHaveLength(1);
   });
 
-  test('a blank to or subject is refused', async () => {
-    for (const args of [{ to: ' ' }, { to: 'a@example.com', subject: '' }]) {
-      const result = await handleDraft({
-        action: 'forward',
-        id: 'm-1',
-        ...args,
-      });
-      expect(result.isError).toBe(true);
-    }
+  test('a blank to is refused', async () => {
+    const result = await handleDraft({
+      action: 'forward',
+      id: 'm-1',
+      to: ' ',
+    });
+    expect(result.isError).toBe(true);
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 });
@@ -383,7 +381,7 @@ describe('when the draft exists but the fields cannot be set', () => {
 describe('a field the action does not take is refused by name', () => {
   test.each([
     ['send', { subject: 'S' }, 'subject'],
-    ['send', { cc: '' }, 'cc'],
+    ['send', { cc: '', subject: 'S' }, 'take subject.'],
     ['send', { body: 'B', importance: 'high' }, 'body and importance'],
     ['send', { checkRecipients: true }, 'checkRecipients'],
     ['delete', { to: 'a@example.com' }, 'to'],
@@ -415,6 +413,8 @@ describe('a field the action does not take is refused by name', () => {
     ['create', { id: '', comment: '', subject: 'S' }],
     ['update', { comment: '', replaceThread: false, subject: 'S' }],
     ['delete', { subject: null, cc: undefined }],
+    ['send', { to: '', cc: '', bcc: '', subject: '', body: '' }],
+    ['delete', { to: '', cc: '', bcc: '', subject: '', body: ' ' }],
   ])('%s with %j has nothing to refuse', async (action, args) => {
     const result = await handleDraft({
       action,

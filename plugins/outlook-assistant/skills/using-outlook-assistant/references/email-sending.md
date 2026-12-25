@@ -37,7 +37,7 @@ Every field you give is applied, or the call is refused by name and nothing is c
 | `forward`             | the same, and `to` is required                                                           |
 | `send`, `delete`      | none: make changes with `update` first                                                   |
 
-- On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank `to`, `cc`, `bcc` or `subject` is refused there: leave it out.
+- On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank value there counts as left out. On `update` it is different: a blank `to`, `cc` or `bcc` **clears** that list, so leave out any you don't mean to change.
 - Read the To, Cc and Bcc lines of the result: they are who the draft is addressed to now.
 - `The reply draft was created, but … could not be set on it`: the draft was deleted again, unless the message gives an ID to delete.
 

@@ -13,20 +13,45 @@ const BODY_FIELDS = ['body', 'conversationIndex'];
  * The element Exchange starts the quoted message with, in the drafts it
  * makes. The original's own copy of it, further down, is renamed `x_…`.
  */
-const THREAD_START =
-  /<div\b[^<>]*\sid\s*=\s*(["']?)divRplyFwdMsg\1(?=[\s>])[^<>]*>/i;
+const THREAD_ID = /\sid\s*=\s*(["']?)divRplyFwdMsg\1(?=[\s>])/i;
+
+/**
+ * Where the first thread marker starts, or -1. The tag is found before its ID
+ * is looked for: one pattern for both takes minutes on a hostile message.
+ */
+function threadStart(html) {
+  for (const { 0: tag, index } of html.matchAll(/<div\b[^<>]*>/gi)) {
+    if (THREAD_ID.test(tag)) return index;
+  }
+  return -1;
+}
+
 /** The line Exchange draws just above it. */
 const LINE_BEFORE = /<hr\b[^<>]*>\s*$/i;
 
-/** Other ways mail programs mark a quoted message, in HTML and in text. */
+/**
+ * Other ways mail programs mark a quoted message, in HTML and in text. They
+ * all put attributes on a <blockquote>; one without is the writer's own.
+ */
 const QUOTE_SIGNS = [
-  /<blockquote\b/i,
-  /\b(?:gmail_quote|reference-message-container|divRplyFwdMsg)\b/i,
+  /<blockquote\b(?!\s*>)/i,
+  /\b(?:gmail_(?:quote|attr)|yahoo_quoted|reference-message-container|divRplyFwdMsg)\b/i,
+  /\bmoz-(?:cite-prefix|forward-container|email-headers-table)\b/i,
   /border-top:\s*solid\s+#(?:E1E1E1|B5C4DF)/i,
   /^[ \t]*_{20,}[ \t]*$/m,
   /-{3}\s*(?:Original|Forwarded) Message\s*-{3}/i,
 ];
 const quotesMail = (text) => QUOTE_SIGNS.some((sign) => sign.test(text));
+
+/**
+ * Signs, in any language, that text above a thread may quote a newer message:
+ * its sender as `Ann <ann@example.com>`, or a heading between dashes. Too
+ * common in ordinary text to look for anywhere else.
+ */
+const POSSIBLE_QUOTE_SIGNS = [
+  /&lt;(?:<a\b[^<>]{0,500}>)?[^\s<>&@]{1,64}@[^\s<>&@]{1,255}(?:<\/a>)?&gt;/i,
+  /(?<!-)-{5,}[ \t]?[^\s<>-][^<>\r\n-]{2,60}-{5,}/,
+];
 
 /** Length of a new message's conversation index; each reply adds 5 bytes. */
 const NEW_MESSAGE_INDEX_BYTES = 22;
@@ -118,16 +143,22 @@ function fragmentProblem(html, { anyTag = false } = {}) {
  *   including `<body>`; null when the thread can't be found with certainty
  */
 function splitAtThread(html) {
-  const start = THREAD_START.exec(html);
-  if (!start) return null;
-  const line = LINE_BEFORE.exec(html.slice(0, start.index));
-  const threadAt = line ? line.index : start.index;
+  const start = threadStart(html);
+  if (start === -1) return null;
+  const line = LINE_BEFORE.exec(html.slice(0, start));
+  const threadAt = line ? line.index : start;
   const body = /<body\b[^<>]*>/i.exec(html.slice(0, threadAt));
   const textAt = body ? body.index + body[0].length : 0;
   // The text being replaced must not itself quote mail (then the marker
   // belongs to an older message), nor hold an element the thread is inside.
   const text = html.slice(textAt, threadAt);
-  if (quotesMail(text) || fragmentProblem(text, { anyTag: true })) return null;
+  if (
+    quotesMail(text) ||
+    POSSIBLE_QUOTE_SIGNS.some((sign) => sign.test(text)) ||
+    fragmentProblem(text, { anyTag: true })
+  ) {
+    return null;
+  }
   return { before: html.slice(0, textAt), thread: html.slice(threadAt) };
 }
 
@@ -186,9 +217,10 @@ function planBody(draft, text, bodyFormat) {
   }
 
   const html = asHtml(text, bodyFormat);
-  const problem = THREAD_START.test(html)
-    ? 'it already holds a quoted thread'
-    : fragmentProblem(html);
+  const problem =
+    threadStart(html) !== -1
+      ? 'it already holds a quoted thread'
+      : fragmentProblem(html);
   if (problem) {
     return {
       problem: `the new body can't go above the draft's quoted thread: ${problem}`,
@@ -200,7 +232,7 @@ function planBody(draft, text, bodyFormat) {
       contentType: 'html',
       content: `${split.before}<div>${html}</div>${split.thread}`,
     },
-    note: '**Quoted thread**: kept below the new text\n',
+    note: '**Quoted thread**: kept below the new text; everything above it was replaced\n',
   };
 }
 

@@ -22,9 +22,6 @@ const ACTION_FIELDS = {
 };
 const COMMON_FIELDS = new Set(['action', 'sharedMailbox', 'dryRun']);
 
-/** Text that asks for nothing when blank; blank elsewhere can mean "clear". */
-const NOTHING_WHEN_BLANK = new Set(['id', 'comment']);
-
 /** What to do about a field, whatever the action. */
 const FIELD_STEPS = {
   id: 'action=create always makes a new draft: use action=update to change the draft with this `id`.',
@@ -42,10 +39,13 @@ function joinNames(names) {
     .join(' and ');
 }
 
-/** Whether a value asks for something. Null means left out (#494). */
-function isGiven(name, value) {
+/**
+ * Whether a value asks for something. Null means left out (#494), and so does
+ * a blank or false one here: some clients fill every unused field with them.
+ */
+function isGiven(value) {
   if (value === undefined || value === null || value === false) return false;
-  return !(NOTHING_WHEN_BLANK.has(name) && String(value).trim() === '');
+  return String(value).trim() !== '';
 }
 
 /**
@@ -58,7 +58,7 @@ function refuseUnusedFields(args) {
   const taken = new Set(ACTION_FIELDS[action]);
   const unused = Object.keys(args).filter(
     (name) =>
-      !COMMON_FIELDS.has(name) && !taken.has(name) && isGiven(name, args[name])
+      !COMMON_FIELDS.has(name) && !taken.has(name) && isGiven(args[name])
   );
   if (unused.length === 0) return null;
 

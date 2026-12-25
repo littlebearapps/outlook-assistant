@@ -66,7 +66,7 @@ You can update any combination of subject, body, recipients (to/cc/bcc), and imp
 
 An update is refused, and the draft left as it was, when:
 
-- the server can't tell where the quoted thread starts (drafts written in some Outlook versions mark it differently, and plain-text drafts have no marker the server can use)
+- the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently, and plain-text drafts have no marker the server can use)
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
 
 For the second, close every tag or pass `bodyFormat: "text"`. In either case, `replaceThread: true` replaces the whole body, thread included:
@@ -158,7 +158,7 @@ params:
   comment: "Thanks Sarah. Marcus will take this from here."
 ```
 
-`to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value is refused, since it could mean either "leave it" or "clear it".
+`to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value counts as left out.
 
 These are set in a second step, once Outlook has created the draft. If that step fails, the draft is deleted again and the result says which fields couldn't be set; if it can't be deleted either, the result gives its ID.
 

@@ -131,26 +131,6 @@ function unusedBodyFormat(reason, nextStep) {
   );
 }
 
-/**
- * Refuse a blank value where the call would keep what Outlook fills in: it
- * could mean "clear this", which a new reply or forward can't do (#505).
- * @param {object} args
- * @param {string[]} fields - The arguments to check
- */
-function refuseBlank(args, fields) {
-  const blank = fields.filter(
-    (name) => typeof args[name] === 'string' && !args[name].trim()
-  );
-  if (blank.length === 0) return null;
-  const names = joinNames(blank);
-  return toolError(
-    `draft action=${args.action} does not take a blank ${names}. Nothing was changed.`,
-    {
-      nextStep: `Leave ${names} out to keep what Outlook fills in. To clear it, create the draft first, then use draft action=update with an empty string.`,
-    }
-  );
-}
-
 /** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
 function refuseFormatWithoutText({ body, comment, bodyFormat }) {
   if (!bodyFormat || body || comment) return null;
@@ -863,9 +843,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   }
 
-  const formatError =
-    refuseFormatWithoutText(args) ||
-    refuseBlank(args, ['to', 'cc', 'bcc', 'subject']);
+  const formatError = refuseFormatWithoutText(args);
   if (formatError) return formatError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
@@ -940,12 +918,14 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
 
 /**
  * The fields of a reply or forward set once its draft exists (#505): what
- * Graph does with them while creating one isn't documented.
+ * Graph does with them while creating one isn't documented. A blank one counts
+ * as left out, so what Outlook filled in stays.
  * @param {object} args
  * @returns {object} Graph message fields
  */
 function newDraftFields({ to, cc, bcc, subject, importance }) {
-  return buildMessageObject({ to, cc, bcc, subject, importance }, null);
+  const given = subject?.trim() ? subject : undefined;
+  return buildMessageObject({ to, cc, bcc, subject: given, importance }, null);
 }
 
 /** Argument names of Graph message fields, for messages. */
@@ -1123,9 +1103,7 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     );
   }
 
-  // A forward starts with no cc or bcc, so a blank one changes nothing
-  const formatError =
-    refuseFormatWithoutText(args) || refuseBlank(args, ['subject']);
+  const formatError = refuseFormatWithoutText(args);
   if (formatError) return formatError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;

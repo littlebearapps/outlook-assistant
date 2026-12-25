@@ -366,12 +366,12 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Draft or message ID. Required for update/send/delete/reply/reply-all/forward. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
+            'Draft or message ID. Required for every action but create. send and delete take only this. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
         },
         to: {
           type: 'string',
           description:
-            'Comma-separated recipient email addresses (required for forward). `update` replaces the whole list, and an empty string clears it. `reply`/`reply-all` add these people to the ones filled in from the message, and refuse a blank value.',
+            'Comma-separated recipient email addresses (required for forward). `update` replaces the whole list, and an empty string clears it. `reply`/`reply-all` add these people to the ones filled in from the message.',
         },
         cc: {
           type: 'string',
@@ -386,7 +386,7 @@ const emailTools = [
         subject: {
           type: 'string',
           description:
-            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in; a blank one is refused there.',
+            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in.',
         },
         body: {
           type: 'string',

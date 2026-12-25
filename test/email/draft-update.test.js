@@ -244,6 +244,22 @@ describe('a new body on a reply or forward draft (#507)', () => {
       'a marker that is only in the older mail',
       `${HEAD}<p>Hi</p><div style="border:none;border-top:solid #E1E1E1 1.0pt"><b>From:</b> Ann</div><p>Original</p>${THREAD}`,
     ],
+    [
+      'a Thunderbird forward of an older reply',
+      `${HEAD}<p>Hi</p><div class="moz-forward-container">-------- Weitergeleitete Nachricht --------<br>Newest mail</div>${THREAD}`,
+    ],
+    [
+      'a Gmail reply to an older reply',
+      `${HEAD}<p>Hi</p><div class="gmail_attr">Le lun. 3 mars, Ann a \u00e9crit :</div><p>Newest mail</p>${THREAD}`,
+    ],
+    [
+      'an unlabelled quote, introduced by its sender',
+      `${HEAD}<p>Hi</p><p>Le lun. 3 mars, Ann &lt;ann@example.com&gt; a \u00e9crit :</p><p>Newest mail</p>${THREAD}`,
+    ],
+    [
+      'an unlabelled quote with a header block',
+      `${HEAD}<p>Hi</p><p>Von: Ann &lt;ann@example.com&gt;<br>An: Ben<br>Betreff: Plans</p><p>Newest mail</p>${THREAD}`,
+    ],
     ['a marker inside another element', `${HEAD}<div><p>Hi</p>${THREAD}`],
   ])('%s: refused unless told to replace it', async (_what, content) => {
     stored.body = { contentType: 'html', content };
@@ -255,6 +271,52 @@ describe('a new body on a reply or forward draft (#507)', () => {
     expect(
       (await update({ body: 'New', replaceThread: true })).isError
     ).toBeUndefined();
+  });
+
+  test("a block quote of the user's own is not taken for the thread", async () => {
+    const body = '<p>As you said:</p><blockquote>text</blockquote>';
+    await update({ body, bodyFormat: 'html' });
+    const { isError, text } = await update({ body: 'Two' });
+    expect(isError).toBeUndefined();
+    expect(stored.body.content).toBe(`${HEAD}<div>Two</div>${THREAD}`);
+    expect(text).toMatch(/everything above it was replaced/);
+  });
+
+  test('a signature with an address is not taken for a quote', async () => {
+    stored.body = replyBody(
+      '<p>Hi Ann,</p><p>Kind regards<br>Ben<br>Phone: 123<br>Email: <a href="mailto:ben@example.com">ben@example.com</a></p>'
+    );
+    expect((await update({ body: 'Two' })).isError).toBeUndefined();
+  });
+
+  test('a forward draft keeps its thread too', async () => {
+    stored.subject = 'FW: Plans';
+    stored.toRecipients = [];
+    stored.body = replyBody('');
+    const { text } = await update({ body: 'FYI' });
+    expect(stored.body.content).toBe(`${HEAD}<div>FYI</div>${THREAD}`);
+    expect(text).toMatch(/\*\*Quoted thread\*\*: kept/);
+  });
+
+  // Received HTML is in the draft, so its sender chooses it
+  test.each([
+    ['ids in an attribute', `<div title="${' id=divRplyFwdMsg'.repeat(4e4)}`],
+    ['unclosed divs', '<div '.repeat(1e5)],
+    ['spaces after an id', `<div id${' '.repeat(5e5)}`],
+    ['rules', `<hr>${' '.repeat(100)}`.repeat(5e3)],
+    ['addresses', 'a@b '.repeat(1e5)],
+    ['at signs', '@'.repeat(5e5)],
+    ['colons', 'a: '.repeat(1e5)],
+  ])('hostile %s are searched quickly', async (_what, hostile) => {
+    for (const content of [
+      `${HEAD}${hostile}<">`,
+      `${HEAD}<p>${hostile}</p>${THREAD}`,
+    ]) {
+      stored.body = { contentType: 'html', content };
+      const startedAt = performance.now();
+      await update({ body: 'New' });
+      expect(performance.now() - startedAt).toBeLessThan(1500);
+    }
   });
 
   test('a plain-text reply is refused too', async () => {
@@ -286,6 +348,15 @@ describe('a new body on an ordinary draft (#507)', () => {
     expect(text).toMatch(/\*\*Old body\*\*: replaced.*no quoted thread/);
   });
 
+  test('a block quote alone does not make it a reply', async () => {
+    stored.body = {
+      contentType: 'html',
+      content: `${HEAD}<p>x</p><blockquote>quoted</blockquote></body>`,
+    };
+    expect((await update({ body: 'New' })).isError).toBeUndefined();
+    expect(patches()).toEqual(plainPatch);
+  });
+
   test('an empty draft has nothing to say', async () => {
     const { text } = await update({ body: 'New' });
     expect(patches()).toEqual(plainPatch);
@@ -293,7 +364,7 @@ describe('a new body on an ordinary draft (#507)', () => {
   });
 
   test.each([
-    ['html', '<p>x</p><blockquote>quoted</blockquote>'],
+    ['html', '<p>x</p><blockquote type="cite">quoted</blockquote>'],
     ['text', 'x\n\n-----Original Message-----\nFrom: Ann'],
     ['text', `x\r\n\r\n${'_'.repeat(32)}\r\nFrom: Ann`],
   ])('one that quotes mail (%s) is refused', async (contentType, content) => {

@@ -597,6 +597,15 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
       // The thread sent back is the one just read: never over a newer edit
       const etag = current['@odata.etag'];
       if (etag) ifUnchanged = [{}, { 'If-Match': etag }];
+      else if (plan.keepsThread) {
+        return toolError(
+          "Draft not updated: Microsoft Graph gave no version for it, so a newer edit to its quoted thread couldn't be ruled out. Nothing was changed.",
+          {
+            nextStep:
+              'Try again, or edit the draft in Outlook. replaceThread: true replaces the whole body, thread included: ask the user first.',
+          }
+        );
+      }
       ({ note } = plan);
     }
 
@@ -1001,11 +1010,16 @@ async function finishNewDraft(
   const changes = { ...extras };
 
   let known = draft;
+  let ifUnchanged = [];
   if (filledIn) {
     const allowlist = getRecipientAllowlist();
     const needed = RECIPIENT_FIELDS.filter((f) => allowlist || extras[f]);
+    const adds = RECIPIENT_FIELDS.some((f) => extras[f]);
     let current = draft;
-    if (!needed.every((field) => Array.isArray(draft?.[field]))) {
+    if (
+      !needed.every((field) => Array.isArray(draft?.[field])) ||
+      (adds && !draft['@odata.etag'])
+    ) {
       try {
         current = await callGraphAPI(accessToken, 'GET', path(), null, {
           $select: ['id', ...RECIPIENT_FIELDS].join(','),
@@ -1035,6 +1049,15 @@ async function finishNewDraft(
         `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
       );
     }
+    // The lists sent back are the ones just read: never over a newer edit
+    const etag = current?.['@odata.etag'];
+    if (adds && !etag) {
+      return discard(
+        `Microsoft Graph gave no version for the new ${actionName} draft, so ${fieldNames(extras)} could not be set safely.`,
+        'Try the call again.'
+      );
+    }
+    if (adds) ifUnchanged = [{}, { 'If-Match': etag }];
     for (const field of RECIPIENT_FIELDS.filter((f) => extras[f])) {
       const before = current?.[field] || [];
       const after = addRecipients(before, extras[field]);
@@ -1045,10 +1068,27 @@ async function finishNewDraft(
 
   if (Object.keys(changes).length === 0) return { draft: known };
   try {
-    const updated = await callGraphAPI(accessToken, 'PATCH', path(), changes);
+    const updated = await callGraphAPI(
+      accessToken,
+      'PATCH',
+      path(),
+      changes,
+      ...ifUnchanged
+    );
     return { draft: { ...known, ...updated } };
   } catch (error) {
     const names = fieldNames(changes);
+    // Someone is already editing it: not this call's to delete any more
+    if (isStaleWrite(error)) {
+      return {
+        error: toolError(
+          `The ${actionName} draft was created, but it was changed somewhere else before ${names} could be set, so it was left as it is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`.`,
+          {
+            nextStep: `Show the user the draft. To set ${names}, use draft action=update id=${draft.id}${sharedMailboxArg(sharedMailbox)} with the whole new lists.`,
+          }
+        ),
+      };
+    }
     // Its text carries its own next step
     const denied = sharedSendError(
       error,

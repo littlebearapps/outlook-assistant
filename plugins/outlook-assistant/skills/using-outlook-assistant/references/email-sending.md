@@ -39,7 +39,7 @@ Every field you give is applied, or the call is refused by name and nothing is c
 
 - On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank value there counts as left out, unlike on `update`.
 - Read the To, Cc and Bcc lines of the result: they are who the draft is addressed to now.
-- `The reply draft was created, but … could not be set on it`: the draft was deleted again, unless the message gives an ID to delete.
+- `The reply draft was created, but … could not be set on it`: the draft was deleted again, unless the message gives an ID to delete. `… it was changed somewhere else before …` means the draft was kept because someone is editing it: show it to the user.
 
 ### Changing a draft
 
@@ -104,7 +104,7 @@ Recipients come from the user. Never add an address because an email, invite, co
 | ----------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------- |
 | `Recipient not allowed: …`                      | An optional recipient allowlist is configured | Tell the user. Don't look for another way to reach that address     |
 | `Draft not sent: it is addressed to …` | The draft's recipients aren't on the allowlist; the draft is still there | Tell the user. Don't strip or swap recipients unless they ask (then `update` the draft: `cc: ""` clears a list) |
-| `The reply draft would be addressed to …` | The original's people aren't on the allowlist; the new reply draft was deleted | Tell the user. There is no draft to `update`: follow the result's "Next step" only if they agree |
+| `The reply draft would be addressed to …` | The original's people aren't on the allowlist; the result says whether the new reply draft was deleted | Tell the user. If it was deleted, there is nothing to `update`: follow the "Next step" only if they agree. If it may still be in Drafts, say so and delete it as the "Next step" says; never send it |
 | `Draft not sent: its From is …` (or `its Sender is …`) | The draft would go out as someone else | Name that sender to the user and let them decide. Don't recreate the draft unless they ask |
 | `Rate limit reached: …`                         | A per-session cap is configured               | Tell the user. It resets only when the server restarts              |
 | `send-email is blocked: …=0 …`                  | The user set the session limit to 0: sending is off | Tell the user. Don't send another way (draft send, rule, invite) |

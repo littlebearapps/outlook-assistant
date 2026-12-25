@@ -120,6 +120,7 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
         // Single email response
         return {
           id: 'simulated-email-id',
+          '@odata.etag': 'W/"simulated"',
           subject: 'Simulated Email Subject',
           from: {
             emailAddress: {
@@ -240,6 +241,7 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
       // One contact, so an update that reads it first works (#508)
       return {
         id: 'simulated-contact-id',
+        '@odata.etag': 'W/"simulated"',
         displayName: 'Simulated Contact',
         emailAddresses: [
           { name: 'Simulated Contact', address: 'contact@example.com' },

@@ -191,6 +191,8 @@ function splitAtThread(html) {
   const bodyAt = html.slice(0, threadAt).search(/<body\b/i);
   const body = bodyAt === -1 ? null : matchAt(START_TAG, html, bodyAt);
   if (bodyAt !== -1 && !body) return null;
+  // …nor one whose attributes hold what looked like the thread
+  if (body && bodyAt + body[0].length > threadAt) return null;
   let textAt = body ? bodyAt + body[0].length : 0;
   if (marker === -1) {
     const wrapper = matchAt(/\s*<div>/iy, html, textAt);
@@ -261,7 +263,9 @@ const REPLACE_STEP =
  * @param {object} draft - The draft with its BODY_FIELDS
  * @param {string} text - The new text
  * @param {{format: 'text'|'html'}} bodyFormat - From `bodyFormatOf`
- * @returns {{body: object, note: string}|{problem: string, nextStep: string}}
+ * @returns {{body: object, note: string, keepsThread?: boolean}|{problem: string, nextStep: string}}
+ *   keepsThread: the body holds the thread as read, so it must not be written
+ *   over a newer version of the draft
  */
 function planBody(draft, text, bodyFormat) {
   const whole = { contentType: bodyFormat.format, content: text };
@@ -291,6 +295,7 @@ function planBody(draft, text, bodyFormat) {
     return {
       body: { contentType: 'text', content: `${text}\r\n\r\n${split.thread}` },
       note,
+      keepsThread: true,
     };
   }
 
@@ -313,6 +318,7 @@ function planBody(draft, text, bodyFormat) {
       content: `${split.before}<div>${html}</div>${split.thread}`,
     },
     note,
+    keepsThread: true,
   };
 }
 

@@ -50,6 +50,7 @@ beforeEach(() => {
 
   stored = {
     id: 'new-1',
+    '@odata.etag': 'W/"v1"',
     isDraft: true,
     subject: 'RE: Plans',
     importance: 'normal',
@@ -134,6 +135,35 @@ describe('reply and reply-all', () => {
         ccRecipients: [BEN, plain('cat@example.com')],
       },
     ]);
+  });
+
+  test('people are added only to the version that was read', async () => {
+    await handleDraft({ action: 'reply', id: 'm-1', cc: 'cat@x.com' });
+    const patch = callGraphAPI.mock.calls.find(([, m]) => m === 'PATCH');
+    expect(patch.slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
+  });
+
+  test('a new draft someone has already changed is kept, not deleted', async () => {
+    failures.PATCH = graphError(412);
+    const result = await handleDraft({
+      action: 'reply',
+      id: 'm-1',
+      cc: 'cat@x.com',
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/changed somewhere else before cc.*`new-1`/);
+    expect(requests().some((r) => r.startsWith('DELETE'))).toBe(false);
+  });
+
+  test('without a version, nobody is added and the draft is deleted', async () => {
+    delete stored['@odata.etag'];
+    const result = await handleDraft({
+      action: 'reply',
+      id: 'm-1',
+      cc: 'cat@x.com',
+    });
+    expect(textOf(result)).toMatch(/gave no version.*was deleted/);
+    expect(patched()).toEqual([]);
   });
 
   test('someone already on the reply needs no second write', async () => {

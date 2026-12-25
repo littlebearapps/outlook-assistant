@@ -470,7 +470,11 @@ describe('handleUpdateContact', () => {
       callGraphAPI.mockImplementation((_token, method, _path, body) =>
         Promise.resolve(
           method === 'GET'
-            ? { id: 'contact-1', emailAddresses: current }
+            ? {
+                id: 'contact-1',
+                '@odata.etag': 'W/"v1"',
+                emailAddresses: current,
+              }
             : { ...mockContact, ...body }
         )
       );
@@ -602,6 +606,14 @@ describe('handleUpdateContact', () => {
       contactWith([WORK, { address: NEW }, again]);
       await update({ email: NEW });
       expect(sent().emailAddresses).toEqual([{ address: NEW }, WORK, again]);
+    });
+
+    it('writes nothing without a version to hold the write to', async () => {
+      callGraphAPI.mockResolvedValue({ emailAddresses: [WORK, HOME] });
+      const { isError, text } = await update({ email: NEW });
+      expect(isError).toBe(true);
+      expect(text).toMatch(/^Nothing was changed.*gave no version/);
+      expect(writes()).toEqual([]);
     });
 
     it('never writes over a newer edit', async () => {

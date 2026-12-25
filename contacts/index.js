@@ -717,7 +717,7 @@ async function handleCreateContact(args) {
  * The PATCH list and result note for `email` alone (#508): the contact's
  * addresses are read first, because Graph replaces the whole list. Without
  * them nothing may be written, or the others would be lost.
- * @returns {Promise<{emailAddresses: object[], note: string, etag?: string}|{error: object}>}
+ * @returns {Promise<{emailAddresses: object[], note: string, etag: string}|{error: object}>}
  *   etag: the version read, so the write can't undo a newer edit
  */
 async function readAndReplaceFirst(accessToken, endpoint, email) {
@@ -745,6 +745,17 @@ async function readAndReplaceFirst(accessToken, endpoint, email) {
         nextStep:
           'Check the contact with manage-contact action=get, then retry.',
       }),
+    };
+  }
+  if (!etag) {
+    return {
+      error: toolError(
+        "Nothing was changed: Microsoft Graph gave no version for the contact, so a newer edit to its other addresses couldn't be ruled out.",
+        {
+          nextStep:
+            'Try again, or pass the whole list as `emails`, which replaces every address.',
+        }
+      ),
     };
   }
   return { ...replaceFirstAddress(current, email), etag };
@@ -838,7 +849,7 @@ async function handleUpdateContact(args) {
           : replaceAllAddresses(email ? [email, ...emails] : emails);
       if (change.error) return change.error;
       contactData.emailAddresses = change.emailAddresses;
-      if (change.etag) ifUnchanged = [{}, { 'If-Match': change.etag }];
+      if (emails === undefined) ifUnchanged = [{}, { 'If-Match': change.etag }];
       addressNote = `**Email addresses**: ${change.note}\n\n`;
     }
 

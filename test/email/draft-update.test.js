@@ -31,6 +31,7 @@ beforeEach(() => {
   ensureAuthenticated.mockReset().mockResolvedValue('token');
   stored = {
     id: 'd-1',
+    '@odata.etag': 'W/"v0"',
     isDraft: true,
     subject: 'Plans',
     toRecipients: [person('ann@example.com')],
@@ -191,6 +192,14 @@ describe('a new body on a reply or forward draft (#507)', () => {
     expect(text).toMatch(/changed somewhere else.*nothing was changed/);
   });
 
+  test('a kept thread is not written without a version', async () => {
+    delete stored['@odata.etag'];
+    const { isError, text } = await update({ body: 'New' });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/gave no version.*Nothing was changed/);
+    expect(patches()).toEqual([]);
+  });
+
   test('an update that sends nothing back needs no version', async () => {
     stored['@odata.etag'] = 'W/"v1"';
     await update({ body: 'New', replaceThread: true });
@@ -203,6 +212,16 @@ describe('a new body on a reply or forward draft (#507)', () => {
     stored.body = { contentType: 'html', content: `${head}Old${THREAD}` };
     await update({ body: 'New' });
     expect(stored.body.content).toBe(`${head}<div>New</div>${THREAD}`);
+  });
+
+  test('a body tag that holds a marker in an attribute is refused', async () => {
+    const head = HEAD.replace(
+      '<body>',
+      `<body title='x <div id="divRplyFwdMsg"> y'>`
+    );
+    stored.body = { contentType: 'html', content: `${head}Old${THREAD}` };
+    expect((await update({ body: 'New' })).isError).toBe(true);
+    expect(patches()).toEqual([]);
   });
 
   test('the draft is read once, with its body', async () => {

@@ -1009,6 +1009,15 @@ async function finishNewDraft(
   const unfinished = (reason, names = fieldNames(extras)) => ({
     error: unfinishedDraft(known, { actionName, names, reason, sharedMailbox }),
   });
+  // Moving a draft changes its ID, so there is nothing to update by this one
+  const missing = (names = fieldNames(extras)) => ({
+    error: toolError(
+      `The ${actionName} draft was created, but was not found when ${names} should have been set on it: it may have been moved or deleted since.`,
+      {
+        nextStep: `${draftIdNextStep(sharedMailbox)} Repeat the ${actionName} only if the draft is gone, or there will be two.`,
+      }
+    ),
+  });
   const path = () => `${prefix}/messages/${idSegment(draft.id)}`;
   const changes = { ...extras };
 
@@ -1032,7 +1041,11 @@ async function finishNewDraft(
         const checked =
           RECIPIENT_FIELDS.every((f) => Array.isArray(draft[f])) &&
           !findBlockedRecipients(recipientsOf(draft));
-        if (!allowlist || checked) return unfinished(failureReason(error));
+        if (!allowlist || checked) {
+          return failureDetails(error).status === 404
+            ? missing()
+            : unfinished(failureReason(error));
+        }
         // Unchecked recipients are treated like blocked ones.
         return discard(
           `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`,
@@ -1082,17 +1095,7 @@ async function finishNewDraft(
     const names = fieldNames(changes);
     let reason = failureReason(error);
     const { status } = failureDetails(error);
-    // Moving a draft changes its ID, so there is nothing to update by this one
-    if (status === 404) {
-      return {
-        error: toolError(
-          `The ${actionName} draft was created, but was not found when ${names} should have been set on it: it may have been moved or deleted since.`,
-          {
-            nextStep: `${draftIdNextStep(sharedMailbox)} Repeat the ${actionName} only if the draft is gone, or there will be two.`,
-          }
-        ),
-      };
-    }
+    if (status === 404) return missing(names);
     if (status === 412) {
       reason = 'it was changed somewhere else in the meantime';
     }
@@ -1124,8 +1127,14 @@ function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
       ([name, field]) =>
         `${name}: ${draft[field].map((r) => r.emailAddress?.address).join(', ')}`
     );
+  const unread = Object.entries(RECIPIENT_ARGS)
+    .filter(([, field]) => !Array.isArray(draft[field]))
+    .map(([name]) => name);
   const lastRead =
-    people.length > 0 ? ` When last read it had ${people.join('; ')}.` : '';
+    (people.length > 0 ? ` When last read it had ${people.join('; ')}.` : '') +
+    (unread.length > 0
+      ? ` Who is on its ${joinNames(unread)} could not be read.`
+      : '');
   return toolError(
     `The ${actionName} draft was created, but ${names} could not be set on it (${reason}). The draft is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`.${lastRead}`,
     {

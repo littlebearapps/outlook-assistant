@@ -400,6 +400,31 @@ describe('when the draft exists but the fields cannot be set', () => {
     expect(deletes()).toEqual([]);
   });
 
+  test.each(['example.com', undefined])(
+    'a draft gone before it could be read is not said to be in Drafts (allowlist %s)',
+    async (allowlist) => {
+      if (allowlist) process.env.OUTLOOK_ALLOWED_RECIPIENTS = allowlist;
+      delete stored['@odata.etag'];
+      failures.GET = graphError(404);
+      const text = textOf(await reply());
+      expect(text).toMatch(/not found when.*moved or deleted/);
+      expect(text).not.toContain('is in Drafts');
+      expect(deletes()).toEqual([]);
+    }
+  );
+
+  test('lists that could not be read are not passed off as empty', async () => {
+    const { toRecipients } = stored;
+    callGraphAPI.mockImplementationOnce(async () => ({
+      id: 'new-1',
+      toRecipients,
+    }));
+    failures.GET = graphError(503);
+    const text = textOf(await reply());
+    expect(text).toContain('When last read it had to: ann@example.com.');
+    expect(text).toContain('Who is on its cc and bcc could not be read.');
+  });
+
   test('recipients that passed the allowlist are not deleted for want of a version', async () => {
     process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'example.com';
     delete stored['@odata.etag'];

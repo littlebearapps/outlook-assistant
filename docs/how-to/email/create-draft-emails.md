@@ -170,7 +170,7 @@ params:
 
 `to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value counts as left out.
 
-These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it.
+These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If the draft has been moved or deleted in the meantime, the result says so and how to look for it.
 
 ### Comment vs Body
 

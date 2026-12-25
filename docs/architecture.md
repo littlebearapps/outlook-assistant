@@ -27,6 +27,8 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── search.js           # search-emails: the search ladder ($search, OData filters, local scan) and its notes on what was read
   ├── list.js, read.js, send.js, mark-as-read.js  # List mode, read-email, send-email, read status
   ├── draft.js            # Draft create/update/send/delete/reply/forward; recipient allowlist on each (send re-checks the draft's current to/cc/bcc)
+  ├── draft-fields.js     # Which fields each draft action takes; any other is refused by name
+  ├── quoted-thread.js    # Puts a new body above a reply or forward draft's quoted thread, or refuses when it can't be sure
   ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
   ├── folder-utils.js     # Folder name → ID resolution (delegates to folder/resolve.js)

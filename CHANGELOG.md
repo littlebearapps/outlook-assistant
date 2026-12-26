@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   quote, bracket or backslash is searched as before, and so is any search
   whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
   is unverified.
+- **A `query` that matches nothing answers sooner** (#371). It sends 2
+  requests instead of 12. The scan of your 500 most recent messages is skipped
+  once `$search` and a subject match have both answered with nothing, and the
+  result says what was searched.
 
 ### Upgrade notes
 
@@ -60,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bcc` now clears that list (#511). If your client fills unused fields with
   empty strings, leave them out or send `null`.
 - **`draft` create refuses `bodyFormat` without a `body`** (#505).
+- **`query` no longer finds text in the middle of a word in a sender or
+  preview** (#371), which the skipped scan could do for recent mail. Subjects
+  still match any part of a word. Across all folders, Graph's `$search` leaves
+  out Deleted Items and Junk Email, so there only subjects are checked. Name
+  one of them as `folder` to search inside it.
 
 ## [3.14.5] - 2026-12-23
 

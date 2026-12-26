@@ -771,7 +771,8 @@ async function progressiveSearch(
  * read of the rest, so it runs (#413 O2). If it matches nothing, the
  * no-results advice leaves out raising `count` (`buildNoResultsSuggestions`);
  * a result it does return may still say "Raise `count`" when `count` is below
- * 50, where a higher `count` reads further.
+ * 50, where a higher `count` reads further. Nor does it run once `$search`
+ * and the subject step have settled a `query` (#371).
  * @param {object} scanState - The ladder's scan side-channel
  * @param {object} filterTerms - Date and boolean filters
  * @param {number} maxCount - Requested result count
@@ -791,6 +792,7 @@ function dateStepReadsMore(scanState, filterTerms, maxCount) {
   return (
     (hasBooleanFilters || hasDateFilters) &&
     !scanState.scanComplete &&
+    !scanState.searchSettled &&
     !windowScanCovers
   );
 }
@@ -1184,6 +1186,9 @@ async function runSearchLadder(
       continue;
     }
 
+    // Whether this step's request answered, in full, that nothing matches.
+    let answeredEmpty = false;
+
     // 2a. Server-side single-term attempt (isolated try/catch — a failure
     // here just falls through to the one client-side fallback below).
     try {
@@ -1284,6 +1289,10 @@ async function runSearchLadder(
             simplifiedParams,
             maxCount
           );
+      answeredEmpty =
+        !(response.value?.length > 0) &&
+        !response._pageFailure &&
+        !hadMore(response);
       if (response.value && response.value.length > 0) {
         // This $filter carried only `term`. Apply every other supplied search
         // term locally before returning — otherwise we hand back the
@@ -1438,6 +1447,15 @@ async function runSearchLadder(
       term === 'query' &&
       scanState.candidatesScanned !== undefined &&
       !scanState.scanStopped;
+    // `query` alone: every match `$search` has was read, and Graph found the
+    // words in no subject either. The scan (and the date/boolean step) could
+    // add only the middle of a word in a sender or preview, or, across all
+    // folders, a sender or preview in the two `$search` leaves out, for ten
+    // more requests (#371).
+    if (term === 'query' && scanState.searchComplete && answeredEmpty) {
+      scanState.searchSettled = true;
+      break;
+    }
     if ((term === 'to' || term === 'query') && !scannedAlready) {
       log.debug(
         `${term} unsatisfied server-side, trying client-side filtering`
@@ -1650,6 +1668,8 @@ async function runSearchLadder(
         noResults: true,
         // Whether `query` really went through `$search` (#492).
         ...(scanState.searchAnswered && { searchAnswered: true }),
+        // `$search` and the subject step settled it: no local scan ran (#371).
+        ...(scanState.searchSettled && { searchSettled: true }),
         // The terms a local scan actually matched; a scan that failed is
         // left out (#413).
         locallyMatched: scanState.locallyMatched || [],
@@ -2421,6 +2441,7 @@ async function narrowSearchPage(response, ctx) {
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
+    scanState.searchComplete = !collected.failed && !unreadBeyond(collected);
     // Graph's `$search` stream is newest first and stops after a few hundred
     // rows, so a window older than what was read can't be reached by paging.
     // (Not when the read stopped because it had passed `receivedAfter`:
@@ -3113,7 +3134,7 @@ function bodiesUnreadNote(searchInfo) {
  */
 function queryNote(searchInfo) {
   if (searchInfo.searchAnswered) {
-    return '`query` was tried as a Graph `$search` (subject, body and sender) and as a subject match — try fewer words, or `subject` directly';
+    return '`query` was tried as a Graph `$search` (subject, body and sender, matching whole words or their beginnings) and as text in the subject — try fewer or shorter words';
   }
   const { from, to, subject } = searchInfo.originalTerms || {};
   return from || to || subject
@@ -3185,6 +3206,10 @@ function buildNoResultsSuggestions(
     );
   } else if (searchAllFolders && searchInfo.incomplete) {
     // Nothing to add to the lead: all folders were tried.
+  } else if (searchAllFolders && searchInfo.searchSettled) {
+    suggestions.push(
+      'All folders were searched, but Graph `$search` across all folders leaves out Deleted Items and Junk Email, so in those two only subjects were checked (name the folder to search inside one)'
+    );
   } else if (searchAllFolders && bodyUnchecked) {
     suggestions.push(
       'All folders were searched, but `query` was matched locally against the subject, preview and sender only, so a match only in a message body may still exist'
@@ -3449,6 +3474,9 @@ function formatSearchResults(
         partialCoverage: true,
         searchResultsRead: response._searchInfo.searchWindowPartlyRead,
       }),
+      // `$search` across all folders leaves two of them out (#371).
+      ...(response._searchInfo.searchSettled &&
+        searchAllFolders && { partialCoverage: true }),
       // Surface client-side scan coverage so callers can tell when a fallback
       // result may be incomplete (older matches beyond the scan budget). (#169)
       ...(response._searchInfo.candidatesScanned !== undefined && {

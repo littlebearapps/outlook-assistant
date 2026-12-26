@@ -1,5 +1,6 @@
 /**
- * `query` with a date window (#339), against the fake Graph that enforces what was measured live: `$search` stops at 275 rows, and
+ * `query` with a date window (#339) and with no match (#371), against the fake
+ * Graph that enforces what was measured live: `$search` stops at 275 rows, and
  * `received` clauses inside the quoted expression choose which rows those are.
  */
 const { handleSearchEmails } = require('../../email/search');
@@ -252,5 +253,119 @@ describe('`query` sends its date window inside `$search` (#339)', () => {
     expect(result.content[0].text).toContain(
       'beyond what `$search` paging can reach'
     );
+  });
+});
+
+describe('a `query` nothing matches costs two requests (#371)', () => {
+  test.each([
+    ['alone', {}],
+    ['with a window', { receivedAfter: day(100), receivedBefore: day(900) }],
+    ['with a boolean filter', { unreadOnly: true }],
+    ['with both', { receivedAfter: day(100), hasAttachments: true }],
+    ['in one folder', { searchAllFolders: false }],
+  ])('%s', async (_name, args) => {
+    const { calls, meta, text, result } = await run({
+      query: 'OA3142LTzzz',
+      count: 10,
+      ...args,
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].$search).toBeDefined();
+    expect(calls[1].$filter).toContain("contains(subject, 'OA3142LTzzz')");
+    expect(result._meta.returned).toBe(0);
+    expect(meta.strategiesAttempted).toEqual([
+      'combined-search',
+      'single-term-query',
+      'no-results',
+    ]);
+    expect(meta.candidatesScanned).toBeUndefined();
+    expect(text).toContain('No emails found');
+    expect(text).toContain('whole words or their beginnings');
+    expect(text).not.toContain('matched locally');
+    expect(text).not.toContain('OUTLOOK_SEARCH_SCAN_LIMIT');
+    expect(text).not.toContain('no message in this mailbox matches');
+  });
+
+  test('every match read, none passing the boolean filter: two requests', async () => {
+    const { calls } = await run({
+      query: 'ledger',
+      receivedAfter: day(951),
+      unreadOnly: true,
+    });
+
+    expect(calls).toHaveLength(2);
+  });
+
+  test('all folders: names the two `$search` leaves out, in text and metadata', async () => {
+    const { text, meta } = await run({ query: 'OA3142LTzzz' });
+
+    expect(text).toContain('Deleted Items and Junk Email');
+    expect(meta.partialCoverage).toBe(true);
+  });
+
+  test('one folder: nothing is said about other folders being left out', async () => {
+    const { text, meta } = await run({
+      query: 'OA3142LTzzz',
+      searchAllFolders: false,
+    });
+
+    expect(text).not.toContain('leaves out');
+    expect(text).toContain('searchAllFolders: true');
+    expect(meta.partialCoverage).toBeUndefined();
+  });
+
+  const scanned = ({ meta }) =>
+    meta.strategiesAttempted.includes('client-side-query');
+
+  test.each([
+    ['`$search` refused', {}, failSearch(graphError(400, 'SearchWithFilter'))],
+    ['`$search` down', {}, failSearch(graphError(500, 'X'))],
+    [
+      'the subject step failed',
+      {},
+      {
+        fail: (_n, p) =>
+          /contains\(subject/.test(p.$filter || '')
+            ? graphError(500, 'X')
+            : null,
+      },
+    ],
+    ['`from` as well', { from: 'alice' }, {}],
+    ['`to` as well', { to: 'me@live.com' }, {}],
+    ['`subject` as well', { subject: 'note' }, {}],
+  ])('the local scan still runs: %s', async (_name, args, opts) => {
+    const out = await run({ query: 'OA3142LTzzz', ...args }, opts);
+
+    expect(
+      out.meta.strategiesAttempted.some((s) => s.startsWith('client-side-'))
+    ).toBe(true);
+  });
+
+  test('the local scan still runs when `$search` had more to read', async () => {
+    const out = await run({ query: 'ledger', hasAttachments: true });
+
+    expect(scanned(out)).toBe(true);
+  });
+
+  test('the local scan still runs when a later `$search` page failed', async () => {
+    const out = await run(
+      { query: 'ledger', hasAttachments: true },
+      {
+        fail: (_n, _p, url) =>
+          String(url).startsWith('http') ? graphError(500, 'X') : null,
+      }
+    );
+
+    expect(scanned(out)).toBe(true);
+  });
+
+  test('a refused window, then a plain `$search` that answers in full: no scan', async () => {
+    const { calls } = await run(
+      { query: 'OA3142LTzzz', receivedAfter: day(100) },
+      failWindowed(graphError(400, 'ErrorInvalidRequest'))
+    );
+
+    expect(calls).toHaveLength(3);
   });
 });

@@ -488,6 +488,49 @@ describe('when the draft exists but the fields cannot be set', () => {
   });
 });
 
+// The draft was just created in that mailbox, so 404 ErrorInvalidUser proves
+// neither a mistyped address nor a missing draft (#499).
+describe('404 ErrorInvalidUser on a draft just created in a shared mailbox', () => {
+  let mode;
+  beforeEach(() => {
+    mode = config.SHARED_MAILBOX_MODE;
+    config.SHARED_MAILBOX_MODE = 'send';
+  });
+  afterEach(() => {
+    config.SHARED_MAILBOX_MODE = mode;
+  });
+  const reply = () =>
+    handleDraft({
+      action: 'reply',
+      id: 'm-1',
+      cc: 'cat@example.com',
+      sharedMailbox: TEAM,
+    });
+  const unknownUser = () => graphError(404, { graphCode: 'ErrorInvalidUser' });
+
+  test.each(['PATCH', 'GET'])(
+    'on the %s: the draft is reported by its ID, not as moved',
+    async (method) => {
+      if (method === 'GET') delete stored['@odata.etag'];
+      failures[method] = unknownUser();
+      const text = textOf(await reply());
+      expect(text).toContain('could not be set on it (404 ErrorInvalidUser)');
+      expect(text).toContain(`in the Drafts of ${TEAM} with ID \`new-1\``);
+      expect(text).not.toMatch(/moved or deleted|spelling/);
+    }
+  );
+
+  test('on the delete of a refused draft: it is still there', async () => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'cat@example.com';
+    failures.DELETE = unknownUser();
+    const text = textOf(await reply());
+    expect(text).toContain(
+      `could not be deleted (404 ErrorInvalidUser), so it is still in the Drafts of ${TEAM} with ID \`new-1\``
+    );
+    expect(text).not.toMatch(/not there to delete|spelling/);
+  });
+});
+
 describe('a field the action does not take is refused by name', () => {
   test.each([
     ['send', { subject: 'S' }, 'subject'],

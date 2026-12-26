@@ -30,6 +30,7 @@ const {
   throttleWait,
   forbiddenError,
   graphFailureError,
+  isUnknownMailbox,
   localRefusal,
   folderIdNextStep,
   folderIdOptions,
@@ -420,6 +421,12 @@ async function handleSearchEmails(args) {
     const folderIsId = !searchAllFolders && looksLikeFolderId(folder);
     if (kind === 'auth') return authRequiredError();
     if (kind === 'forbidden') return forbiddenError(cause, sharedMailbox);
+    // Whatever step it stopped at, the search isn't what to change (#499).
+    if (isUnknownMailbox(cause, sharedMailbox)) {
+      return graphFailureError(cause, 'Error searching emails', {
+        sharedMailbox,
+      });
+    }
     if (kind === 'unfilterable') return unfilterableError(abort);
     // The ladder stopped at its first outright failure (#419). With no
     // search term, that was the one request applying the date or boolean

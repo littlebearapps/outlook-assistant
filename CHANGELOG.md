@@ -39,6 +39,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **Browser sign-in uses one client ID** (#513). If the MCP server and the auth
+  server were set up with different Azure apps, sign-in went ahead and failed
+  at the last step. The auth server now refuses the link and says what to
+  change. The getting-started guide covers the **Web** redirect URI that
+  browser sign-in needs. Device code sign-in, the default, isn't affected.
+- **A mistyped `sharedMailbox` is named as the problem** (#499, reported by
+  **@DiasonD**. Thanks!). `send-email` and `draft` used to tell you to check
+  the recipients or find a new draft ID, and the reading and organising tools
+  pointed at message or folder IDs. When Microsoft Graph doesn't know the
+  mailbox, every tool that takes `sharedMailbox` now says to check that
+  address.
+- **A warning when `OUTLOOK_SEND_AS_MAILBOXES` can't work as intended** (#515,
+  raised by **@DiasonD**. Thanks!). The server now says at startup when the
+  list is set but `OUTLOOK_SHARED_MAILBOX` isn't `send`, and when entries
+  aren't full email addresses. `auth action=about` shows both. Neither shows
+  the entries. A list with no valid address still refuses every shared
+  mailbox.
+- **A header containing `\|` is shown in full** (#500). Some Markdown viewers
+  cut it off in the email headers that `read-email` (`includeHeaders`) and
+  Markdown exports show. The headers are now a list, not a table, so a sender
+  can't hide part of a value. A header with no value shows `(empty)`.
+- **`access-shared-mailbox` says when there may be more emails** (#509). It
+  lists one page, and "Count: 25" read as the total. The result now says how
+  to reach the rest, and `_meta.hasMore` is set. An email without a subject
+  shows as `(no subject)`, not `undefined`.
+- **A `|` no longer breaks a table row** (#509). A subject, name or path
+  containing one stays in its cell in the shared mailbox list, export
+  summaries, `search-emails` at `full`, category lists, folder statistics and
+  `auth` about.
+- **`find-meeting-rooms` leaves out details it doesn't have** (#512). A room
+  with no recorded wheelchair access showed "No", and one with no floor showed
+  "null". Both are now left out.
+- **An `mbox` export keeps what it can when a message is missing** (#510).
+  One deleted message used to fail the whole conversation export. The file now
+  has the messages that could be downloaded, and the result names the missing
+  ones and why, as for `eml`. If none could be downloaded, no file is written.
+
+### Changed
+
+- **`eml` and `mbox` conversation exports download up to four messages at
+  once** (#264) instead of one at a time, so long threads export faster. Files
+  and messages keep the thread's order.
 - **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
   and complete, `apply-category` and `folders` move now send up to 20 messages
   per Microsoft Graph `$batch` request, where each message used to be a request
@@ -48,8 +90,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remove no longer write to a message whose current categories came back
   unreadable, which could have removed them.
 
+### Security
+
+- **The Docker image no longer runs as root** (#290). It runs as the `node`
+  user, and its base image is pinned by digest. Releases now carry a list of
+  the packages they include (a CycloneDX SBOM), the tool that publishes to the
+  MCP Registry is checked against a known checksum, and the project's OpenSSF
+  Scorecard is published weekly.
+
 ### Upgrade notes
 
+- **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
+  or file under `/root` to keep your sign-in, mount it under `/home/node`
+  instead, readable and writable by user ID 1000, or sign in again.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or

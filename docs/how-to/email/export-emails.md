@@ -69,7 +69,7 @@ params:
 
 A conversation export includes up to 1000 messages (beyond that the result says the conversation was truncated). Conversation files are named `<date>_<subject>_conversation.<ext>`; `eml` writes one file per message into a new `<date>_<subject>_conversation/` directory. Exporting the same thread again never overwrites the earlier export or follows a symlink: since v3.12.1 the new copy gets a `-1` (then `-2`, ...) suffix.
 
-If some messages of an `eml` export can't be downloaded, for example because one was deleted in the meantime, the files already written are kept. The result says "Partly Exported" and gives the folder, the files, and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. The other conversation formats write one file at the end, so if a message can't be read, no file is written.
+If some messages of an `eml` or `mbox` export can't be downloaded, for example because one was deleted in the meantime, the others are still exported. The result says "Partly Exported" and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. If no message can be downloaded, no file is written and the result is an error. (Before v3.14.6, one missing message made a whole `mbox` export fail.) The other formats read the whole thread before writing their file, so if that fails, no file is written.
 
 ### Attachments in a conversation export
 
@@ -171,7 +171,7 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 | `csv` | Spreadsheet import, bulk metadata analysis | `.csv` |
 | `target: "mime"` | Raw email content, forensics | returned in the response, no file (`format: "mime"` is an alias for `eml`) |
 
-A `markdown` file from `message` or `messages` ends with a table of all the message's headers and their complete values, which often adds 10 to 20 KB. Line breaks inside a value become spaces; for the headers exactly as sent, use `eml`. (Before v3.14.5, values were cut at 60 characters and batch exports listed only the main headers.)
+A `markdown` file from `message` or `messages` ends with a list of all the message's headers and their complete values, which often adds 10 to 20 KB. Line breaks inside a value become spaces; for the headers exactly as sent, use `eml`. (Before v3.14.5, values were cut at 60 characters and batch exports listed only the main headers.)
 
 Not every target takes every format:
 

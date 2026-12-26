@@ -12,6 +12,7 @@ const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
+const { tableCell } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -33,6 +34,7 @@ const {
   batchNextSteps,
   batchFailureError,
   isOwnError,
+  isUnknownMailbox,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 
@@ -115,6 +117,22 @@ function formatEmail(email, verbosity = 'standard') {
 }
 
 /**
+ * What to say when Graph links to a next page (#509). It also does that when
+ * nothing is left (#486), so this never says there are more. There is no page
+ * cursor yet (#286): it names what reaches the rest today.
+ * @param {number} pageSize - Emails asked for, at most 50
+ * @param {object} oldest - The last email shown, the oldest on the page
+ * @returns {string}
+ */
+function moreEmailsNote(pageSize, oldest) {
+  const raise = pageSize < 50 ? 'raise `count` (up to 50), or ' : '';
+  const before = oldest.receivedDateTime
+    ? `\`receivedBefore: "${oldest.receivedDateTime}"\``
+    : '`receivedBefore`';
+  return `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\`, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
+}
+
+/**
  * Access shared mailbox handler.
  *
  * Refuses before signing in or any Graph request while OUTLOOK_SHARED_MAILBOX
@@ -183,7 +201,9 @@ async function handleAccessSharedMailbox(args) {
       // well-known folder this mailbox lacks) is a folder problem too,
       // reported by status and code.
       const folderGone =
-        (folderId || folder) && failureDetails(resolveError).status === 404;
+        (folderId || folder) &&
+        failureDetails(resolveError).status === 404 &&
+        !isUnknownMailbox(resolveError, sharedMailbox);
       if (!isOwnError(resolveError) && !folderGone) {
         throw resolveError;
       }
@@ -215,6 +235,7 @@ async function handleAccessSharedMailbox(args) {
     );
 
     const messages = response.value || [];
+    const hasMore = Boolean(response['@odata.nextLink']);
 
     if (messages.length === 0) {
       return {
@@ -233,7 +254,7 @@ async function handleAccessSharedMailbox(args) {
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
-        output.push(`${i + 1}. ${msg.subject}`);
+        output.push(`${i + 1}. ${msg.subject || '(no subject)'}`);
         output.push(`   From: ${msg.from?.emailAddress?.address || 'Unknown'}`);
       });
     } else {
@@ -247,8 +268,11 @@ async function handleAccessSharedMailbox(args) {
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
+        const subject = msg.subject || '(no subject)';
+        const shortSubject =
+          subject.length > 40 ? `${subject.substring(0, 40)}...` : subject;
         output.push(
-          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''}${attach} | ${from.substring(0, 20)} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(shortSubject)}${attach} | ${tableCell(from.substring(0, 20))} | ${date} | ${read} |`
         );
       });
     }
@@ -258,6 +282,12 @@ async function handleAccessSharedMailbox(args) {
       messages.forEach((msg, i) => {
         output.push(`${i + 1}. \`${msg.id}\``);
       });
+    }
+
+    if (hasMore) {
+      output.push(
+        `\n---\n_${moreEmailsNote(pageSize, messages[messages.length - 1])}_`
+      );
     }
 
     return {
@@ -271,13 +301,17 @@ async function handleAccessSharedMailbox(args) {
         sharedMailbox,
         folder: mailFolder,
         count: messages.length,
+        hasMore,
         messages: messages.map((m) => formatEmail(m, verbosity)),
       },
     };
   } catch (error) {
     // By the Graph status, never by text in the message; a 401/403 gets
     // the shared access error, anything else status and code only (#408).
-    if (failureDetails(error).status === 404) {
+    if (
+      failureDetails(error).status === 404 &&
+      !isUnknownMailbox(error, sharedMailbox)
+    ) {
       return toolError(
         `Shared mailbox "${sharedMailbox}" not found, or you can't access it. Please verify the email address.`,
         {
@@ -846,7 +880,7 @@ async function handleFindMeetingRooms(args) {
         if (room.building) {
           output.push(`**Building**: ${room.building}`);
         }
-        if (room.floorNumber !== undefined) {
+        if (typeof room.floorNumber === 'number') {
           output.push(`**Floor**: ${room.floorNumber}`);
         }
         if (room.floorLabel) {
@@ -863,7 +897,7 @@ async function handleFindMeetingRooms(args) {
           if (room.displayDeviceName) {
             output.push(`**Display**: ${room.displayDeviceName}`);
           }
-          if (room.isWheelChairAccessible !== undefined) {
+          if (typeof room.isWheelChairAccessible === 'boolean') {
             output.push(
               `**Wheelchair Accessible**: ${room.isWheelChairAccessible ? 'Yes' : 'No'}`
             );

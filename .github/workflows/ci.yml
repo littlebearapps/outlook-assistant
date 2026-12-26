@@ -18,7 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run actionlint
-        uses: docker://rhysd/actionlint:1.7.11
+        uses: docker://rhysd/actionlint@sha256:6f03470d0152251d7f07f7c4dc019dbe7024c72cd952f839544c7798843efa8f # 1.7.11
         with:
           args: -color
 
@@ -84,6 +84,8 @@ jobs:
       # The Glama listing builds from this Dockerfile. Nothing is pushed.
       - name: Build image
         run: docker build --pull -t outlook-assistant:ci .
+      - name: Check the image doesn't run as root
+        run: test "$(docker run --rm --entrypoint id outlook-assistant:ci -u)" != 0
       # initialize + tools/list over stdio: no network, no credentials.
       - name: Smoke test
         run: node scripts/docker-smoke.js --image outlook-assistant:ci

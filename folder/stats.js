@@ -11,6 +11,7 @@ const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const config = require('../config');
 const { toolError } = require('../utils/tool-error');
+const { tableCell } = require('../utils/response-formatter');
 const { graphFailureError, isOwnError } = require('../utils/graph-failure');
 
 /** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
@@ -208,7 +209,7 @@ function formatFolderStats(folder, dateRange, verbosity) {
   text += `| Metric | Value |\n`;
   text += `|--------|-------|\n`;
   text += `| Folder ID | \`${folder.id}\` |\n`;
-  text += `| Display Name | ${folder.displayName} |\n`;
+  text += `| Display Name | ${tableCell(folder.displayName)} |\n`;
   text += `| Total Items | ${totalItems.toLocaleString()} |\n`;
   text += `| Unread Items | ${unreadItems.toLocaleString()} |\n`;
   text += `| Read Items | ${(totalItems - unreadItems).toLocaleString()} |\n`;

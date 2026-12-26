@@ -29,6 +29,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   ownError,
   isOwnError,
+  isUnknownMailbox,
   failureDetails,
   shortLabel,
   folderIdNextStep,
@@ -379,11 +380,12 @@ async function resolveFolder(accessToken, spec = {}) {
 /**
  * A folder ID Graph answered 404 or 400 for, as our own error (P4, #416):
  * the ID and the status and code, never the body, with a step naming the
- * caller's parameter. Null for anything else.
+ * caller's parameter. Null for anything else, an unknown mailbox included.
  */
 function staleIdError(error, spec) {
   const id = (spec.id || '').trim();
   if (!id || isOwnError(error)) return null;
+  if (isUnknownMailbox(error, spec.mailbox)) return null;
   const { status } = failureDetails(error);
   if (status !== 400 && status !== 404) return null;
   const label = shortLabel(error);

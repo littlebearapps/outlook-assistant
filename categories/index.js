@@ -14,6 +14,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
+const { tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
@@ -145,7 +146,9 @@ async function handleListCategories(args) {
         const colorName = COLOR_NAMES[cat.color] || cat.color;
         // F-9: emit full IDs at standard verbosity. Truncated IDs were
         // unusable downstream (the ellipsis became part of the copy).
-        output.push(`| ${cat.displayName} | ${colorName} | ${cat.id} |`);
+        output.push(
+          `| ${tableCell(cat.displayName)} | ${colorName} | ${cat.id} |`
+        );
       });
     }
 

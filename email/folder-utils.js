@@ -7,6 +7,7 @@ const {
   classifyFailure,
   localRefusal,
   isOwnError,
+  isUnknownMailbox,
   shortLabel,
   ownError,
   failureDetails,
@@ -114,10 +115,15 @@ async function resolveFolderPath(
     if (isOwnError(error) || localRefusal(error)) {
       throw error;
     }
-    // A 401 or 403 is not a folder problem, and the `folders` tool would fail
-    // the same way: pass it on as it is for the handler to classify. (#341)
+    // A 401, a 403 or an unknown mailbox (#499) is not a folder problem, and
+    // the `folders` tool would fail the same way: pass it on as it is for the
+    // handler to classify. (#341)
     const kind = classifyFailure(error);
-    if (kind === 'auth' || kind === 'forbidden') {
+    if (
+      kind === 'auth' ||
+      kind === 'forbidden' ||
+      isUnknownMailbox(error, mailbox)
+    ) {
       throw error;
     }
     // Status and code only: the message can carry a Graph body (#408).

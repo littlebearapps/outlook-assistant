@@ -411,10 +411,10 @@ describe('reads', () => {
       format: 'eml',
       outputDir: path.join(dir, 'new'),
     });
-    await until(() => held.length === 1);
+    await until(() => held.length === REQUEST_SLOTS);
     cancel();
     expect((await result).isError).toBe(true);
-    expect(stub.seen('GET', '$value')).toHaveLength(1);
+    expect(stub.seen('GET', '$value')).toHaveLength(REQUEST_SLOTS);
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 

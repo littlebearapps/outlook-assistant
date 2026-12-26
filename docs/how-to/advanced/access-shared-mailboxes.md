@@ -85,6 +85,8 @@ params:
   outputVerbosity: "minimal"
 ```
 
+`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives.
+
 ![Shared mailbox email list with mailbox name in header](../../assets/screenshots/access-shared-mailboxes-01.png)
 
 ## Search, Read and Export Shared Mail
@@ -132,7 +134,7 @@ A shared-mailbox write always stays in the shared mailbox. If the token lacks `M
 
 With `OUTLOOK_SHARED_MAILBOX=send`, `send-email` and every `draft` action accept `sharedMailbox` (these two tools take no `email` alias). `send` is the only mode that requests `Mail.Send.Shared`; `read` and `true` refuse these calls before any request, dry runs included, and never fall back to your own mailbox. A `sharedMailbox` that is blank or `me` is refused too.
 
-Set `OUTLOOK_SEND_AS_MAILBOXES` to the mailboxes that may be sent as (comma-separated, case-insensitive). With it set, a call as any other mailbox is refused before sign-in or any request, on every `draft` action and on dry runs; the refusal doesn't list the allowed mailboxes. Addresses are compared as written (case aside), so list the address you pass as `sharedMailbox`: an alias of a listed mailbox is refused. A blank value counts as unset, so any mailbox is allowed; one with only separators (e.g. `,`) refuses every shared mailbox. It has no effect on reading. We recommend setting it whenever `send` is on: without it, any mailbox your account holds "Send As" or "Send on Behalf" on can be used. `auth action=about` shows whether a list is set and how many mailboxes it holds.
+Set `OUTLOOK_SEND_AS_MAILBOXES` to the mailboxes that may be sent as (comma-separated, case-insensitive). With it set, a call as any other mailbox is refused before sign-in or any request, on every `draft` action and on dry runs; the refusal doesn't list the allowed mailboxes. Addresses are compared as written (case aside), so list the address you pass as `sharedMailbox`: an alias of a listed mailbox is refused. A blank value counts as unset, so any mailbox is allowed; one with no valid address (e.g. `,`, or a domain on its own) refuses every shared mailbox. It has no effect on reading. We recommend setting it whenever `send` is on: without it, any mailbox your account holds "Send As" or "Send on Behalf" on can be used. `auth action=about` shows whether a list is set, how many valid addresses it holds and whether any entry isn't one. The server also warns about that at startup, and when the list is set without `send`.
 
 > "Reply to the supplier from the team address"
 
@@ -194,6 +196,7 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Follow [Turn On Shared-Mailbox Support](#turn-on-shared-mailbox-support) |
 | "Access denied" or 403 error | Missing `Mail.Read.Shared` (read) / `Mail.ReadWrite.Shared` (write) permission, or no delegate access | Add the permission in Azure Portal, check `auth action=about`, then re-authenticate with `force=true` |
 | "Shared mailbox … not found, or you can't access it" | Incorrect email address, or no access granted | Verify the address, then check access with your Exchange admin |
+| "Microsoft Graph doesn't recognise "…" as a mailbox" (`404 ErrorInvalidUser`) | The `sharedMailbox` address is mistyped, or the mailbox is outside your organisation. Nothing was sent or changed | Correct the address; the recipients and the message, draft or folder ID aren't the problem |
 | `Invalid mailbox "…"` | The address isn't a plain printable-ASCII email address | Retype it without spaces, look-alike characters, `#`, `%` or `/` |
 | Empty results | Mailbox is empty or folder doesn't exist | Try `folder: "inbox"`, or `listFolders: true` to see what's there |
 | `404 ErrorInvalidMailboxItemId` or "folder not found" on a read, move, categorise or flag | `sharedMailbox` was omitted, so the call addressed your own mailbox where the shared ID doesn't exist | Pass the same `sharedMailbox` on every call that uses an ID from the shared mailbox |

@@ -33,7 +33,7 @@ Outlook Assistant needs an Azure app registration to access the Microsoft Graph 
 Follow the full walkthrough in the [Azure Setup Guide](../../guides/azure-setup.md), or the short version:
 
 1. Go to [Azure Portal → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade)
-2. Click **New registration** (no redirect URI needed at this stage)
+2. Click **New registration**. Leave the redirect URI empty for device code sign-in (the default). *Browser flow only:* choose the platform **Web** and enter `http://localhost:3333/auth/callback`
 3. Copy the **Application (client) ID** from the app's **Overview** page. *Browser flow only:* under **Certificates & secrets**, also create a client secret and copy its **Value** (not the Secret ID). The default device code sign-in doesn't use a secret.
 4. Under **Authentication** > **Add a platform** > **Mobile and desktop applications** — check `https://login.microsoftonline.com/common/oauth2/nativeclient`
 5. Under **Authentication** > **Advanced settings** — set **"Allow public client flows"** to **Yes**
@@ -205,6 +205,8 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 If you prefer the traditional OAuth browser redirect (e.g. for localhost development):
 
+> **Azure prerequisite**: Your app needs a **Web** redirect URI, `http://localhost:3333/auth/callback`, and a client secret. If you didn't add the URI when you registered the app, go to Azure Portal > App registrations > your app > **Authentication** > **Add a platform** > **Web** and enter it exactly as shown. Without it, Microsoft stops sign-in with `AADSTS50011`.
+
 1. Start the auth server. From a source checkout:
 
 ```bash
@@ -220,6 +222,8 @@ node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"
 > **Important**: The auth server needs `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` environment variables. Either:
 > - Create a `.env` file in the directory you start it from (copy from `.env.example`), or
 > - Export the variables in your shell before running the command
+>
+> Use the same Azure app as the MCP server. If the client IDs differ, the auth server refuses the sign-in link.
 >
 > The `outlook-assistant` command itself only accepts `--version` and `--help`, so `npx @littlebearapps/outlook-assistant auth-server` exits with an error.
 >
@@ -269,6 +273,8 @@ If you see your recent emails, everything is connected.
 |---------|----------|
 | "OUTLOOK_CLIENT_ID is not configured" | Set `OUTLOOK_CLIENT_ID` in your client's `env` block, or give your assistant the Application (client) ID so it can call `auth action=authenticate clientId=<id>` (see [Clients That Can't Set Environment Variables](#clients-that-cant-set-environment-variables)) |
 | `AADSTS7000215` (invalid secret) | Use the secret **Value**, not the Secret ID |
+| `AADSTS50011` (redirect URI mismatch) | Browser flow only: add the **Web** redirect URI `http://localhost:3333/auth/callback` to your Azure app |
+| Auth server says "Different Client ID" | Give the auth server the same `OUTLOOK_CLIENT_ID` as the MCP server, and that app's secret, then restart it |
 | `EADDRINUSE :3333` | Run `npx kill-port 3333` then restart the auth server |
 | Auth URL doesn't open | Browser flow only: start the auth server first (`npm run auth-server` from source). The default device code flow uses the URL shown with your code (usually `login.microsoft.com/device`) and needs no auth server |
 | `unrecognised argument` when starting the server | The `outlook-assistant` command only accepts `--version` and `--help`; see the browser-flow steps above for starting the auth server |

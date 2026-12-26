@@ -35,7 +35,7 @@ function attachmentFailedError(error, args, what) {
   });
 }
 const { log } = require('../utils/logger');
-const { countOf } = require('../utils/response-formatter');
+const { countOf, oneLine } = require('../utils/response-formatter');
 const { fitFileName } = require('../utils/file-name');
 
 /**
@@ -129,7 +129,9 @@ async function handleListAttachments(args) {
       .map((att, index) => {
         const sizeKB = (att.size / 1024).toFixed(1);
         const inline = att.isInline ? ' [inline]' : '';
-        return `${index + 1}. ${att.name}${inline}\n   Type: ${att.contentType}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
+        const name = oneLine(att.name || 'attachment');
+        const type = oneLine(att.contentType || 'application/octet-stream');
+        return `${index + 1}. ${name}${inline}\n   Type: ${type}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
       })
       .join('\n\n');
 
@@ -229,14 +231,15 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `Successfully downloaded attachment:\n\nFilename: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\nSaved to: ${outputPath}`,
+            text: `Successfully downloaded attachment:\n\nFilename: ${oneLine(filename)}\nType: ${oneLine(contentType)}\nSize: ${sizeKB} KB\nSaved to: ${outputPath}`,
           },
         ],
+        _meta: { savedPath: outputPath },
       };
     } else if (metadata['@odata.type'] === '#microsoft.graph.itemAttachment') {
       // Item attachments (embedded emails, calendar items) need different handling
       return toolError(
-        `This is an embedded item attachment (${metadata.name}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
+        `This is an embedded item attachment (${oneLine(metadata.name)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
       );
     } else if (
       metadata['@odata.type'] === '#microsoft.graph.referenceAttachment'
@@ -246,12 +249,14 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `This is a reference attachment (cloud link):\n\nName: ${metadata.name}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
+            text: `This is a reference attachment (cloud link):\n\nName: ${oneLine(metadata.name)}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
           },
         ],
       };
     } else {
-      return toolError(`Unknown attachment type: ${metadata['@odata.type']}`);
+      return toolError(
+        `Unknown attachment type: ${oneLine(metadata['@odata.type'])}`
+      );
     }
   } catch (error) {
     if (error instanceof OutputPathError) {
@@ -290,6 +295,8 @@ async function handleGetAttachmentContent(args) {
 
     const filename = response.name || 'attachment';
     const contentType = response.contentType || 'application/octet-stream';
+    const shownFilename = oneLine(filename);
+    const shownType = oneLine(contentType);
     const sizeBytes = response.size || 0;
     const sizeKB = (sizeBytes / 1024).toFixed(1);
 
@@ -310,7 +317,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
+              text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
             },
           ],
         };
@@ -322,7 +329,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
+              text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
             },
           ],
         };
@@ -333,7 +340,7 @@ async function handleGetAttachmentContent(args) {
         content: [
           {
             type: 'text',
-            text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
+            text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
           },
         ],
       };
@@ -343,7 +350,7 @@ async function handleGetAttachmentContent(args) {
       content: [
         {
           type: 'text',
-          text: `Attachment: ${filename}\nType: ${response['@odata.type']}\nSize: ${sizeKB} KB`,
+          text: `Attachment: ${shownFilename}\nType: ${oneLine(response['@odata.type'])}\nSize: ${sizeKB} KB`,
         },
       ],
     };

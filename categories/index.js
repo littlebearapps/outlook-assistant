@@ -17,6 +17,7 @@ const { stripODataKeys } = require('../utils/odata-helpers');
 const { tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
+  failureLabel,
   failureReason,
   batchNextSteps,
   batchFailureError,
@@ -281,11 +282,26 @@ async function handleUpdateCategory(args) {
     // values against what Graph actually stored, so the caller
     // doesn't get a misleading "Category updated!" when nothing
     // changed.
-    const fresh = await callGraphAPI(
-      accessToken,
-      'GET',
-      `me/outlook/masterCategories/${idSegment(id)}`
-    );
+    let fresh;
+    try {
+      fresh = await callGraphAPI(
+        accessToken,
+        'GET',
+        `me/outlook/masterCategories/${idSegment(id)}`
+      );
+    } catch (error) {
+      // The PATCH succeeded; only reading it back failed, so this is not a
+      // failed update (#583).
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Category update was accepted, but it could not be confirmed.\n\n**ID**: ${id}\n\n**Warning**: the read-back failed (${failureLabel(error)}). Retry action=get to check the category.`,
+          },
+        ],
+        _meta: { categoryId: id, confirmed: false },
+      };
+    }
 
     const warnings = [];
     if (color && fresh.color !== color) {
@@ -299,8 +315,13 @@ async function handleUpdateCategory(args) {
       );
     }
 
+    const requested = [];
+    if (color) requested.push(fresh.color === color);
+    if (displayName) requested.push(fresh.displayName === displayName);
+    const applied = requested.some(Boolean);
+
     const colorName = COLOR_NAMES[fresh.color] || fresh.color;
-    let text = `Category updated!\n\n**Name**: ${fresh.displayName}\n**Color**: ${colorName} (${fresh.color})\n**ID**: ${fresh.id || id}`;
+    let text = `${applied ? 'Category updated!' : 'Category update was not applied.'}\n\n**Name**: ${fresh.displayName}\n**Color**: ${colorName} (${fresh.color})\n**ID**: ${fresh.id || id}`;
     if (warnings.length > 0) {
       text += `\n\n**⚠ Warning**:\n${warnings.map((w) => `- ${w}`).join('\n')}`;
     }
@@ -308,6 +329,7 @@ async function handleUpdateCategory(args) {
     return {
       content: [{ type: 'text', text }],
       _meta: { category: formatCategory(fresh) },
+      ...(applied ? {} : { isError: true }),
     };
   } catch (error) {
     return graphFailureError(error, 'Error updating category', {
@@ -812,11 +834,16 @@ async function handleGetFocusedInboxOverrides(args) {
  * Set Focused Inbox override handler
  */
 async function handleSetFocusedInboxOverride(args) {
-  const { emailAddress, name, classifyAs } = args;
+  const { name, classifyAs } = args;
+  const rawEmailAddress = args.emailAddress;
+  const emailAddress =
+    typeof rawEmailAddress === 'string'
+      ? rawEmailAddress.trim()
+      : rawEmailAddress;
   // Note: args.action is used by the consolidated dispatcher and also checked here for 'delete'
   const overrideAction = args.action;
 
-  if (!emailAddress) {
+  if (typeof emailAddress !== 'string' || !emailAddress) {
     return toolError('Email address is required.');
   }
 
@@ -835,11 +862,16 @@ async function handleSetFocusedInboxOverride(args) {
       'me/inferenceClassification/overrides'
     );
 
-    const existing = (existingResponse.value || []).find(
-      (o) =>
-        o.senderEmailAddress.address.toLowerCase() ===
-        emailAddress.toLowerCase()
-    );
+    const overrides = existingResponse.value || [];
+    const sameAddress = (o, value) =>
+      typeof o.senderEmailAddress?.address === 'string' &&
+      o.senderEmailAddress.address.toLowerCase() === value.toLowerCase();
+    // Delete may be given an old value that still holds the spaces Graph
+    // stored, so try it exactly first and then trimmed (#583).
+    const existing =
+      overrides.find((o) => sameAddress(o, rawEmailAddress)) ||
+      (rawEmailAddress !== emailAddress &&
+        overrides.find((o) => sameAddress(o, emailAddress)));
 
     // Handle delete action
     if (overrideAction === 'delete') {
@@ -906,7 +938,7 @@ async function handleSetFocusedInboxOverride(args) {
       content: [
         {
           type: 'text',
-          text: `${actionWord} override!\n\nEmails from **${shownName}** <${emailAddress}> will always go to **${destination}**.`,
+          text: `${actionWord} override!\n\n**${shownName}** <${emailAddress}> was saved for **${destination}**.\n\n**Note**: on a personal account, the override can be saved without changing where new mail lands.`,
         },
       ],
       _meta: {

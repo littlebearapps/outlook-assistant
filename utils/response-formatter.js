@@ -242,9 +242,9 @@ function formatEmailList(
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
-    // A `query` answered by `$search` already reads past the window it was
-    // given, so another `receivedBefore` would re-read the same messages.
-    // (#261 follow-up)
+    // A `query` answered by `$search`: no date advice, because the dates don't
+    // go to Graph when it has a quote or bracket (#339), and an earlier
+    // `receivedBefore` would then re-read the same messages. (#261 follow-up)
     output += `\n\n---\n_More emails may match. To see them, ${raise}add words to \`query\` to narrow it._`;
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so

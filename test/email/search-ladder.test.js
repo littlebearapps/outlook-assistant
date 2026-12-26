@@ -65,6 +65,9 @@ const failWhen = (test, error) => ({
   fail: (_i, params, endpoint) => (test(params, endpoint) ? error : null),
 });
 const isScan = (p) => p.$orderby && !/contains\(|from\//.test(p.$filter || '');
+// Graph refuses the date window inside `$search` (#339), so a `query` pages
+// for it: the newest rows first, whether or not they are in the window.
+const PAGED = { noReceived: true };
 const isNextPage = (_p, endpoint) => String(endpoint).startsWith('http');
 
 beforeEach(() => {
@@ -336,7 +339,7 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
     [
       'a $search follow-up page',
       { query: 'invoice', receivedBefore: day(100), count: 50 },
-      failWhen(isNextPage, graphError(502, 'UnknownError')),
+      { ...PAGED, ...failWhen(isNextPage, graphError(502, 'UnknownError')) },
     ],
   ])('502 at %s', async (_where, args, opts) => {
     const { text, meta } = await run(args, opts);
@@ -349,7 +352,7 @@ describe('a refusal is an answer; anything else leaves the search incomplete', (
   test('a failed $search follow-up page is not described as a window beyond paging', async () => {
     const { text, meta } = await run(
       { query: 'invoice', receivedBefore: day(100), count: 50 },
-      failWhen(isNextPage, graphError(502, 'UnknownError'))
+      { ...PAGED, ...failWhen(isNextPage, graphError(502, 'UnknownError')) }
     );
 
     expect(meta.incomplete).toBe(true);
@@ -2028,7 +2031,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
   test('a $search follow-up page cut short with no match in the window: not "beyond paging"', async () => {
     const { result, text, meta } = await run(
       { query: 'invoice', receivedBefore: day(100), count: 50 },
-      failPageWhen(isNextPage, 1, graphError(500, 'X'), 20)
+      { ...PAGED, ...failPageWhen(isNextPage, 1, graphError(500, 'X'), 20) }
     );
 
     expect(result.isError).toBeUndefined();
@@ -2041,7 +2044,7 @@ describe('a later page that fails keeps the pages already read (#413 R1)', () =>
   test('a $search follow-up page cut short with matches in the window: only the failure note', async () => {
     const { result, text, meta } = await run(
       { query: 'invoice', receivedBefore: day(2900), count: 50 },
-      failPageWhen(isNextPage, 1, graphError(500, 'X'), 20)
+      { ...PAGED, ...failPageWhen(isNextPage, 1, graphError(500, 'X'), 20) }
     );
 
     expect(result.isError).toBeUndefined();
@@ -2225,7 +2228,7 @@ describe('a later $search page read one at a time: the same advice as other late
     async (_n, window, k) => {
       const { result, text, meta } = await run(
         { query: 'invoice', count: 100, ...window },
-        failNextPage(k, graphError(400, 'BadRequest'))
+        { ...PAGED, ...failNextPage(k, graphError(400, 'BadRequest')) }
       );
 
       expect(result.isError).toBeUndefined();
@@ -2392,7 +2395,7 @@ describe('a narrowing read stopped by a failed follow-up page reads as the failu
   test('$search + receivedBefore, rows dropped by the window, page 2 fails: the subject step fills `count` (#413)', async () => {
     const { result, text, meta } = await run(
       { query: 'invoice', receivedBefore: day(2900), count: 20 },
-      failNextPage(1, graphError(500, 'X'))
+      { ...PAGED, ...failNextPage(1, graphError(500, 'X')) }
     );
 
     expect(result.isError).toBeUndefined();
@@ -2416,7 +2419,7 @@ describe('a narrowing read stopped by a failed follow-up page reads as the failu
     );
     const { result, text, meta } = await run(
       { query: 'zebra', receivedBefore: day(700), count: 20 },
-      failNextPage(1, graphError(500, 'X')),
+      { ...PAGED, ...failNextPage(1, graphError(500, 'X')) },
       box
     );
 
@@ -2495,7 +2498,7 @@ describe('a complete scan settles only the filters it matches exactly (#413 wave
   test('query + window, $search never reached it: not definitive, the narrowing advice stays', async () => {
     const { result, text, meta } = await run(
       { query: 'zebra', ...window, count: 5 },
-      {},
+      PAGED,
       ZEBRA
     );
 
@@ -2921,7 +2924,7 @@ describe('the local-scan note credits the result to every filter, not just `to` 
         receivedBefore: day(130),
         count: 5,
       },
-      {},
+      PAGED,
       ZEBRA
     );
 
@@ -3355,12 +3358,14 @@ describe('a failed scan page with too few matches: the date/boolean step still r
   });
 
   test('a stopped `query` scan with too few matches: the date-only read runs, merged', async () => {
-    // `query` "alice" is the sender's name: `$search` and the subject
-    // filter miss it, the local scan finds it. Fail the scan's page 2.
+    // `query` "alice" is the sender's name: Graph refuses `$search`, the
+    // subject filter misses it, the local scan finds it. Fail its page 2.
     let scans = 0;
     const { result, text, ids } = await run(
       { query: 'alice', receivedAfter: day(0), count: 100 },
       {
+        fail: (_n, params) =>
+          params.$search ? graphError(400, 'SearchWithFilter') : null,
         failPage: (_n, params) =>
           isScan(params) && scans++ === 0 ? { page: 1, error: err500() } : null,
       },
@@ -3786,7 +3791,11 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
     ['query + from', { query: 'receipt', from: 'bob' }, {}],
     ['query + to', { query: 'receipt', to: 'me@live.com' }, { lambdaOk: true }],
     // `$search` is newest first; the window keeps only 5 of its first page.
-    ['query + window', { query: 'invoice', receivedBefore: day(1110) }, {}],
+    [
+      'query + window',
+      { query: 'invoice', receivedBefore: day(1110) },
+      { noReceived: true },
+    ],
   ];
   const CASES = [];
   for (const [name, terms, graphOpts] of SHAPES) {
@@ -3858,6 +3867,7 @@ describe('combined `query` reads cut short find at least what v3.14.2 found (#41
     const { result, ids } = await run(
       { query: 'invoice', receivedBefore: day(1110), count: 100 },
       {
+        ...PAGED,
         fail: (_n, _p, endpoint) => {
           if (failing) return graphError(500, 'InternalServerError');
           if (String(endpoint).startsWith('http')) {
@@ -3979,11 +3989,10 @@ describe('a full page is not proof of more (#486)', () => {
   });
 
   test('`$search` read to its limit: the window may lie beyond it', async () => {
-    const { text, meta } = await run({
-      query: 'nothing',
-      receivedBefore: day(100),
-      count: 10,
-    });
+    const { text, meta } = await run(
+      { query: 'nothing', receivedBefore: day(100), count: 10 },
+      PAGED
+    );
 
     expect(meta.searchWindowUnreached).toBe(true);
     expect(text).toContain(

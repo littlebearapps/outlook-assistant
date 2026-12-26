@@ -3,6 +3,10 @@
  * on a personal mailbox, so ladder tests fail when a request breaks one:
  * - `$search` goes alone (400 SearchWithFilter / SearchWithOrderBy otherwise),
  *   returns newest first and stops after `searchCap` rows (275 live);
+ * - `received<=`/`received>=` clauses ending a quoted `$search` choose the rows
+ *   before that cap; a stray bracket beside them gives no rows and no error, a
+ *   stray `"` swallows them (#339). With `noReceived` they are a 400, so a
+ *   `query` gets its rows by paging alone, as one with quotes or brackets does;
  * - `$orderby` needs `receivedDateTime` to lead the `$filter` (400 InefficientFilter);
  * - the recipient lambda is refused (400 ErrorInvalidUrlQueryFilter) unless `lambdaOk`;
  * - `$orderby=receivedDateTime asc|desc` sorts (refused for asc with `noAsc`);
@@ -69,6 +73,29 @@ function makeGraph(mailbox, opts = {}) {
     }
     throw new Error(`fake-graph: unparsed clause ${c}`);
   }
+  // A quoted `$search`: its words, and the test its `received` clauses make.
+  const readKql = (raw) => {
+    const m = /^(.*?)((?: AND received[<>]=\S+)+)$/.exec(raw);
+    if (!m) return { words: raw, inWindow: () => true };
+    const count = (c) => m[1].split(c).length - 1;
+    if (count('"') % 2) {
+      return { words: m[1].replace(/\\?"/g, ''), inWindow: () => true };
+    }
+    if (count('(') !== count(')')) return { words: '', inWindow: () => false };
+    const tests = [...m[2].matchAll(/received([<>])=(\S+)/g)].map((x) => {
+      // A date alone covers that UTC day; an instant is compared with the
+      // stored time, whose sub-seconds `receivedDateTime` doesn't show.
+      const day = /^\d{4}-\d\d-\d\d$/.test(x[2]);
+      const at = Date.parse(x[2]);
+      return x[1] === '>'
+        ? (r) => t(r) + 500 >= at
+        : (r) => t(r) + 500 <= (day ? at + 86400000 : at);
+    });
+    return {
+      words: m[1].replace(/^\((.*)\)$/, '$1'),
+      inWindow: (r) => tests.every((f) => f(r)),
+    };
+  };
   const pages = new Map();
   let linkN = 0;
   const project = (rows, select) => {
@@ -124,6 +151,9 @@ function makeGraph(mailbox, opts = {}) {
     if (params.$search) {
       if (params.$filter) throw bad('SearchWithFilter');
       if (params.$orderby) throw bad('SearchWithOrderBy');
+      if (opts.noReceived && /received[<>]=/.test(params.$search)) {
+        throw bad('BadRequest');
+      }
       const raw = params.$search.replace(/^"|"$/g, '');
       if (opts.search) {
         return page(opts.search(raw, mailbox), top, max, params.$select);
@@ -133,14 +163,17 @@ function makeGraph(mailbox, opts = {}) {
           'API call failed with status 400: {"error":{"code":"BadRequest","message":"Syntax error: character \':\' is not valid"}}'
         );
       }
-      const words = raw.toLowerCase().split(/\s+/);
+      const kql = readKql(raw);
+      const words = kql.words.toLowerCase().split(/\s+/);
       const rows = mailbox
-        .filter((m) =>
-          words.every((w) =>
-            `${m.subject} ${m.body || m.bodyPreview || ''}`
-              .toLowerCase()
-              .includes(w)
-          )
+        .filter(
+          (m) =>
+            kql.inWindow(m) &&
+            words.every((w) =>
+              `${m.subject} ${m.body || m.bodyPreview || ''}`
+                .toLowerCase()
+                .includes(w)
+            )
         )
         .sort((a, b) => t(b) - t(a))
         .slice(0, opts.searchCap || 275);

@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at the last step. The auth server now refuses the link and says what to
   change. The getting-started guide covers the **Web** redirect URI that
   browser sign-in needs. Device code sign-in, the default, isn't affected.
+- **`query` with dates reaches old mail** (#339). Graph's `$search` stops
+  after a few hundred results, newest first, so a search for a common word in
+  an old date window found subject matches only. The window now goes inside
+  the `$search`, so old messages are found by their body too. A `query` with a
+  quote, bracket or backslash is searched as before, and so is any search
+  whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
+  is unverified.
 
 ### Upgrade notes
 

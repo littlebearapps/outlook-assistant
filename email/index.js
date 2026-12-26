@@ -70,7 +70,7 @@ const emailTools = [
         query: {
           type: 'string',
           description:
-            "Free-text search. Omit for list mode. Alone or with only date and boolean filters, it is sent to Graph `$search`, which matches subject, body and sender. `$search` takes no other filters, so those are applied to its results, newest first, reading at most 250. With `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched against each result's subject, preview and sender. If nothing passes, this falls back to a subject substring match (all words must appear in the subject) with the filters applied server-side. The response names the strategy used and says when coverage was partial.",
+            "Free-text search. Omit for list mode. Alone or with only date and boolean filters, it is sent to Graph `$search`, which matches subject, body and sender. It matches whole words or their beginnings. The date window is sent inside that `$search`, unless `query` has a quote, bracket or backslash; boolean filters are applied to its results, newest first, reading at most 250. With `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched against each result's subject, preview and sender. If nothing passes, this falls back to a subject substring match (all words must appear in the subject) with the filters applied server-side. The response names the strategy used and says when coverage was partial.",
         },
         searchExpression: {
           type: 'string',

@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **An `mbox` export keeps what it can when a message is missing** (#510).
+  One deleted message used to fail the whole conversation export. The file now
+  has the messages that could be downloaded, and the result names the missing
+  ones and why, as for `eml`. If none could be downloaded, no file is written.
 
 ### Upgrade notes
 

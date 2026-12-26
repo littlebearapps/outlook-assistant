@@ -361,6 +361,7 @@ async function handleGetMailTips(
     const denied = sharedSendError(error, sharedMailbox, 'checking recipients');
     if (denied) return denied;
     return graphFailureError(error, 'Error getting mail tips', {
+      sharedMailbox,
       refused: 'mail tips request',
     });
   }

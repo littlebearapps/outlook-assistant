@@ -38,7 +38,7 @@ const {
   RATE_LIMITED_TOOLS,
   getRecipientAllowlist,
 } = require('../utils/safety');
-const { getSendAsMailboxes } = require('../utils/mailbox');
+const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
 const {
   classifyFailure,
@@ -209,18 +209,19 @@ function describeSharedMailboxStatus(granted) {
 
 /**
  * OUTLOOK_SEND_AS_MAILBOXES status for `auth about`: whether a list is set
- * and how long it is, never the addresses themselves.
+ * and how many valid addresses it has, never the addresses themselves.
  * @returns {string}
  */
 function describeSendAsMailboxes() {
-  const list = getSendAsMailboxes();
+  const list = checkSendAsMailboxes();
+  const problem = list?.problem ? `. ⚠ ${list.problem}` : '';
   if (config.SHARED_MAILBOX_MODE !== 'send') {
     return list
-      ? `${list.length} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)`
+      ? `${list.valid} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)${problem}`
       : 'Not in use (only with OUTLOOK_SHARED_MAILBOX=send)';
   }
   return list
-    ? `${list.length} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those`
+    ? `${list.valid} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those${problem}`
     : 'Not set: send-email and draft may act as any mailbox you hold Send As or Send on Behalf on (recommended: set OUTLOOK_SEND_AS_MAILBOXES)';
 }
 const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';

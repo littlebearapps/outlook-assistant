@@ -312,6 +312,16 @@ describe('sending as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send)', () => {
       expect(buildSendMailboxPrefix(null)).toBe('me');
     });
 
+    test.each(['nonsense', '@contoso.com', 'contoso.com', 'any@contoso.com;'])(
+      'a list with no valid address (%j) refuses every shared mailbox',
+      (value) => {
+        process.env.OUTLOOK_SEND_AS_MAILBOXES = value;
+        expect(() => buildSendMailboxPrefix('any@contoso.com')).toThrow(
+          /not on the OUTLOOK_SEND_AS_MAILBOXES list/
+        );
+      }
+    );
+
     test('a listed mailbox passes, in any case', () => {
       process.env.OUTLOOK_SEND_AS_MAILBOXES = ' Team@Contoso.com ,b@x.test';
       expect(getSendAsMailboxes()).toEqual(['team@contoso.com', 'b@x.test']);

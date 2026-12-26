@@ -40,6 +40,7 @@ const {
   graphFailureError,
   failureReason,
   isStaleWrite,
+  isUnknownMailbox,
   nothingWritten,
   sharedSendError,
 } = require('../utils/graph-failure');
@@ -284,6 +285,8 @@ async function assertIsDraft(
       }
     );
   } catch (error) {
+    // Nothing was learned about the draft (#499)
+    if (isUnknownMailbox(error, sharedMailbox)) throw error;
     // By the Graph status and code, never by text in the message (#408).
     const { status, code } = failureDetails(error);
     if (status === 404 || code === 'ErrorItemNotFound') {
@@ -975,6 +978,17 @@ function addRecipients(list, added) {
 }
 
 /**
+ * Whether a 404 is about a draft this call created. One about the mailbox it
+ * was just created in (#499) says nothing about the draft.
+ */
+function isDraftMissing(error, sharedMailbox) {
+  return (
+    failureDetails(error).status === 404 &&
+    !isUnknownMailbox(error, sharedMailbox)
+  );
+}
+
+/**
  * Finish a reply or forward draft Graph has just created: check everyone on
  * it against the recipient allowlist, then set the fields the call gave. A
  * draft the allowlist refuses is deleted. One whose fields can't be set is
@@ -1042,7 +1056,7 @@ async function finishNewDraft(
           RECIPIENT_FIELDS.every((f) => Array.isArray(draft[f])) &&
           !findBlockedRecipients(recipientsOf(draft));
         if (!allowlist || checked) {
-          return failureDetails(error).status === 404
+          return isDraftMissing(error, sharedMailbox)
             ? missing()
             : unfinished(failureReason(error));
         }
@@ -1094,9 +1108,8 @@ async function finishNewDraft(
   } catch (error) {
     const names = fieldNames(changes);
     let reason = failureReason(error);
-    const { status } = failureDetails(error);
-    if (status === 404) return missing(names);
-    if (status === 412) {
+    if (isDraftMissing(error, sharedMailbox)) return missing(names);
+    if (failureDetails(error).status === 412) {
       reason = 'it was changed somewhere else in the meantime';
     }
     if (!nothingWritten(error)) reason += ', though they may have been set';
@@ -1168,7 +1181,7 @@ async function discardDraft(
     );
   } catch (error) {
     // Moving a draft changes its ID, so "not found" doesn't prove it is gone
-    if (failureDetails(error).status === 404) {
+    if (isDraftMissing(error, sharedMailbox)) {
       return {
         error: toolError(
           `${reason} The draft Graph created was not there to delete: it may be gone already, or have been moved to another folder.`,

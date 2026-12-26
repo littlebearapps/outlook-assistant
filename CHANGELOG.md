@@ -52,6 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the packages they include (a CycloneDX SBOM), the tool that publishes to the
   MCP Registry is checked against a known checksum, and the project's OpenSSF
   Scorecard is published weekly.
+- **A mistyped `sharedMailbox` is named as the problem** (#499, reported by
+  **@DiasonD**. Thanks!). `send-email` and `draft` used to tell you to check
+  the recipients or find a new draft ID, and the reading and organising tools
+  pointed at message or folder IDs. When Microsoft Graph doesn't know the
+  mailbox, every tool that takes `sharedMailbox` now says to check that
+  address.
+- **A warning when `OUTLOOK_SEND_AS_MAILBOXES` can't work as intended** (#515,
+  raised by **@DiasonD**. Thanks!). The server now says at startup when the
+  list is set but `OUTLOOK_SHARED_MAILBOX` isn't `send`, and when entries
+  aren't full email addresses. `auth action=about` shows both. Neither shows
+  the entries. A list with no valid address still refuses every shared
+  mailbox.
 
 ### Upgrade notes
 

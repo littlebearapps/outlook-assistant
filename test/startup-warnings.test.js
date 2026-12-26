@@ -75,3 +75,61 @@ describe('OUTLOOK_SEARCH_SCAN_LIMIT', () => {
     );
   });
 });
+
+describe('OUTLOOK_SEND_AS_MAILBOXES (#515)', () => {
+  const NAME = 'OUTLOOK_SEND_AS_MAILBOXES';
+  const lines = (mode, list) =>
+    startupLines({
+      ...(mode && { OUTLOOK_SHARED_MAILBOX: mode }),
+      OUTLOOK_SEND_AS_MAILBOXES: list,
+    })
+      .split('\n')
+      .filter((line) => line.includes(NAME));
+
+  test.each([undefined, 'read', 'true', 'nonsense'])(
+    'OUTLOOK_SHARED_MAILBOX=%s: the list is reported as having no effect',
+    (mode) => {
+      const [line, ...rest] = lines(mode, 'team@example.com');
+      expect(line).toMatch(
+        /valid addresses: 1\) but has no effect.*OUTLOOK_SHARED_MAILBOX=send/
+      );
+      expect(line).not.toContain('example.com');
+      expect(rest).toEqual([]);
+    }
+  );
+
+  test.each(['nonsense', ',', ' , ,', '@example.com', 'a@x.co;b@x.co'])(
+    'send mode with %j: nothing valid, so every shared mailbox is refused',
+    (list) => {
+      const [line, ...rest] = lines('send', list);
+      expect(line).toMatch(
+        /no valid address, so send-email and draft refuse every shared mailbox/
+      );
+      expect(line).not.toMatch(/nonsense|example\.com|x\.co/);
+      expect(rest).toEqual([]);
+    }
+  );
+
+  test('invalid entries among valid ones are counted, never shown', () => {
+    const [line, ...rest] = lines(
+      'send',
+      'team@example.com, secret-typo, Boss <boss@example.com>,'
+    );
+    expect(line).toContain('2 of 3 entries are not valid');
+    expect(line).not.toMatch(/secret-typo|boss|example\.com/i);
+    expect(rest).toEqual([]);
+  });
+
+  test('both problems are reported', () => {
+    expect(lines('read', 'secret-typo')).toHaveLength(2);
+  });
+
+  test.each(['', '   '])('a blank value (%j) counts as unset', (list) => {
+    expect(lines('send', list)).toEqual([]);
+    expect(lines(undefined, list)).toEqual([]);
+  });
+
+  test('a working list brings no warning', () => {
+    expect(lines('send', 'Team@Example.com, b@example.com,')).toEqual([]);
+  });
+});

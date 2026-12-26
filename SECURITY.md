@@ -38,7 +38,7 @@ If you discover a security vulnerability, please report it privately:
 ### Environment Variables
 
 - Store `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` securely
-- Use `.env` files locally (never commit to git)
+- Only the browser sign-in server reads a `.env` file; the MCP server takes its settings from your client. Never commit a `.env` file to git
 - Use secure secret management in production
 
 ### API Permissions
@@ -155,7 +155,15 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - **A whole recurring series:** `manage-event` reads the event first and refuses a series ID unless the call passes `scope: "series"`. If the event can't be read, nothing is changed.
 - **A draft from someone else:** `draft` send refuses a draft whose From or Sender isn't you (or the shared mailbox the call names), or when your own addresses can't be read. On personal accounts it only says who the draft went out as, because Microsoft Graph doesn't list their aliases.
 - **Sending as a shared mailbox:** `send-email` and `draft` refuse `sharedMailbox` before any request unless `OUTLOOK_SHARED_MAILBOX=send`. Set `OUTLOOK_SEND_AS_MAILBOXES` to a comma-separated list to refuse every mailbox not on it, dry runs included; unset, any mailbox you hold "Send As" or "Send on Behalf" on can be used. The recipient allowlist, session limits and dry runs apply as they do to your own mail.
+- **A draft field the action doesn't take:** `draft` refuses it by name, such as `subject` on `send`, instead of ignoring it. A blank value counts as left out, so `bcc: ""` on `send` doesn't clear BCC: clear a recipient list with `update` before sending.
+- **A new draft body that could remove the quoted thread:** `draft` update keeps the thread of a reply or forward, and refuses when it can't tell where the thread starts. `replaceThread: true` replaces the whole body.
+- **A browser sign-in link for another Azure app:** the sign-in server (`npm run auth-server`) refuses a link whose client ID isn't its own, before you sign in.
 - **A rule name that several rules share:** `manage-rules` update, reorder and delete refuse it and list the rules' IDs.
+
+### Cancelled Calls and Edits Made Elsewhere
+
+- **Cancelled calls:** once your client cancels a call, the server starts no further Microsoft Graph request or file write for it, so an email still waiting to be sent or retried doesn't go out. A request already on its way can't be recalled. Three things still go ahead: deleting a new reply draft that the recipient allowlist refused or couldn't check, waiting for you to finish signing in, and renewing the sign-in. The last two save the new sign-in to the token file.
+- **Edits made elsewhere:** some writes send back content the server has just read, so they carry the version it read, and Microsoft Graph refuses them if the item has changed since. This covers a `draft` update with a new `body` (unless `replaceThread` is `true`), the fields set on a new reply or forward draft, a `manage-contact` update of `email` without `emails`, and `apply-category` add and remove, which read the message again and try once more. If Microsoft Graph gives no version, a `body` update that keeps a quoted thread, adding people to a reply and that contact update are refused; the others go ahead without the check. Other writes have no such check.
 
 ### Input and File Hardening
 
@@ -204,6 +212,15 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - Access and refresh tokens, device codes and secrets are never logged, at
   either level.
 
+### Releases and the Docker Image
+
+From v3.14.6:
+
+- The Docker image runs as the unprivileged `node` user (user ID 1000), not root, and its base image is pinned by digest. Sign-in files are kept in `/home/node`.
+- Each GitHub Release has a CycloneDX SBOM attached (`outlook-assistant-<version>.cdx.json`). It lists the production packages in that version's lockfile, which the Docker image installs; an npm install can pick newer versions within the allowed ranges.
+- The tool that publishes to the MCP Registry is pinned to a version and checked against a known SHA-256 checksum before it runs.
+- [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/littlebearapps/outlook-assistant) rates the repository's supply-chain practices every week and publishes the result.
+
 ### Limitations
 
 These controls are not a substitute for careful oversight:
@@ -211,7 +228,7 @@ These controls are not a substitute for careful oversight:
 - Annotations depend on the AI client respecting them — not all clients support MCP annotations, and a client set to auto-approve tools (or running in a mode that bypasses prompts) won't ask before sending or deleting
 - The safety hook runs only where the plugin is installed (Claude Code, GitHub Copilot, Cursor, and Hermes Agent with the guard plugin), and each of those clients can run a call without the hook's prompt in some modes (see the table above). Read-only mode, the allowlist, rate limits and mail-tips refusals are enforced by the server in every client
 - Rate limits reset when the MCP server restarts (a tool blocked by a limit of `0` stays blocked until the setting changes)
-- The recipient allowlist applies to `send-email` (to, cc, bcc), `draft` (create, update, forward, reply, reply-all, and the draft's current recipients on send), `manage-rules` forward/redirect targets (a rule with a blocked target is refused whole), `create-event` attendees, and the attendee list set by `manage-event` update. With an allowlist set, a recipient that isn't a single plain email address (for example `a@other.test;b@example.com` or `Name <b@example.com>`) is refused
+- The recipient allowlist applies to `send-email` (to, cc, bcc), `draft` (create, update, forward, reply, reply-all, and the draft's current recipients on send), `manage-rules` forward/redirect targets (a rule with a blocked target is refused whole), `create-event` attendees, and the attendee list set by `manage-event` update. On a reply, the people you add are checked before the draft is created, and those Outlook fills in straight after, when a refused draft is deleted again. With an allowlist set, a recipient that isn't a single plain email address (for example `a@other.test;b@example.com` or `Name <b@example.com>`) is refused
 - The allowlist does **not** cover: cancellation messages from `manage-event` cancel (or deleting a meeting you organised), responses sent by `manage-event` decline, updates sent to attendees already on an event when you change other fields with `manage-event` update, automatic replies set with `mailbox-settings` (including replies to external senders), or anything done outside Outlook Assistant
 - Mail tips are Microsoft 365 only: on personal Outlook.com accounts `checkRecipients` returns no tips and can't refuse a send
 - AI models can still make mistakes in composing email content, selecting recipients, or interpreting instructions

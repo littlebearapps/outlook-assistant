@@ -21,7 +21,20 @@ params:
   headersMode: true
 ```
 
-This returns the full set of email headers instead of the message body. Each header is one line: line breaks inside a value become spaces, and long values are cut. Add `raw: true` for the complete values, as JSON.
+This returns the full set of email headers instead of the message body. Each header is one line, with the important ones first:
+
+```
+## Key Headers
+
+- `Authentication-Results`: `spf=pass (sender IP is 203.0.113.7) smtp.mailfrom=example.org; dkim=pass …`
+- `X-MS-Exchange-Organization-SCL`: `1`
+
+## All Other Headers
+
+- `From`: `Accounts <accounts@example.org>`
+```
+
+Line breaks inside a value become spaces, and a header with no value shows `(empty)`. Long values are cut: at 300 characters for the important headers, 200 for the others, and 500 with `groupByType`. Add `raw: true` for the complete values, as JSON.
 
 ## Show Only Important Headers
 
@@ -47,9 +60,9 @@ params:
   groupByType: true
 ```
 
-Headers are grouped into categories: Threading, Authentication, Delivery, Spam/Security, Content and Other.
+Headers are grouped into categories: Threading, Authentication, Delivery, Spam/Security, Content and Other. The spam score (SCL) and Antispam headers are under Spam/Security, and other headers starting `X-MS-Exchange` under Delivery.
 
-![Forensic headers output showing DKIM/SPF results and delivery chain](../../assets/screenshots/investigate-email-headers-01.png)
+![Illustration of a message's SPF, DKIM and DMARC results and its delivery chain; the tool itself returns the plain list shown above](../../assets/screenshots/investigate-email-headers-01.png)
 
 ## What to Look For
 
@@ -59,9 +72,9 @@ DKIM verifies the email hasn't been tampered with in transit.
 
 | Result | Meaning |
 |--------|---------|
-| `dkim=pass` | Email is authentic and unmodified |
+| `dkim=pass` | The signature is valid: the signing domain (`header.d`) sent it, and the signed parts weren't changed |
 | `dkim=fail` | Email may have been altered or is forged |
-| `dkim=none` | Sender doesn't use DKIM |
+| `dkim=none` | The message isn't signed |
 
 ### SPF (Sender Policy Framework)
 
@@ -79,8 +92,10 @@ DMARC combines DKIM and SPF with a policy decision.
 
 | Result | Meaning |
 |--------|---------|
-| `dmarc=pass` | Both DKIM and SPF align — trusted |
+| `dmarc=pass` | DKIM or SPF passed for a domain that matches the From address (by default, a subdomain of the same organisation counts) |
 | `dmarc=fail` | Authentication failed — likely spoofed or misconfigured |
+
+A pass on all three shows which domain sent the message, not that the request in it is genuine: mail from a compromised account passes too.
 
 ### Spam Confidence Level (SCL)
 
@@ -99,9 +114,9 @@ Each mail server adds a `Received:` header. Read them bottom-to-top to trace the
 
 ## Tips
 
-- Use `importantOnly: true` for a quick check — it covers 90% of investigations
+- Use `importantOnly: true` for a quick check
 - Use `groupByType: true` for a structured view when doing thorough analysis
-- Compare the `From` header with the `Return-Path` — mismatches may indicate spoofing
+- Compare the `From` header with the `Return-Path` — mismatches may indicate spoofing. `importantOnly` leaves both out, so don't use it for this
 - For raw JSON output (for scripting), add `raw: true`
 - To inspect a message in a shared mailbox, pass the same `sharedMailbox` (alias `email`) you found it with — see [Access Shared Mailboxes](access-shared-mailboxes.md)
 

@@ -1,5 +1,7 @@
 # Outlook Assistant Tool Testing Notes
 
+> **Historical record.** These are live-test results for v3.0.0 and v3.1.0 (March 2026). The bugs, limits and file references below describe those versions, not the current one: see [`CHANGELOG.md`](../CHANGELOG.md) and [`docs/troubleshooting.md`](troubleshooting.md). New Microsoft 365 results (#334) go in a new dated section above them.
+
 ## v3.1.0 Comprehensive Retest #2 — COMPLETE
 
 **Date**: 2026-03-05

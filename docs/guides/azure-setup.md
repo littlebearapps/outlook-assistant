@@ -187,7 +187,7 @@ The device code flow lets you authenticate without running the auth server — i
 7. Set **Allow public client flows** to **Yes**
 8. Click **Save**
 
-> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method in Outlook Assistant v3.5.1+. The native client redirect URI tells Microsoft to handle device code sign-in correctly. In v3.7.2+, device code state is persisted to disk (`~/.outlook-assistant-pending-auth.json`) so authentication survives MCP server restarts, and token refresh correctly omits `client_secret` for public client tokens.
+> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method. The native client redirect URI tells Microsoft to handle device code sign-in correctly. Device code state is saved to disk (`~/.outlook-assistant-pending-auth.json`), so sign-in survives an MCP server restart.
 >
 > If you skip this step, you can still authenticate using the browser redirect flow (`method=browser`), but you'll need to run the auth server on port 3333.
 
@@ -245,7 +245,7 @@ In your AI assistant, use the `auth` tool with `action=authenticate`. With the d
 
 Tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically. No auth server is needed.
 
-> **Browser redirect flow instead?** Start the auth server first (`npm run auth-server` from source, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install), then use `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` (or the legacy `MS_CLIENT_ID`/`MS_CLIENT_SECRET`) from the environment or a `.env` file in the directory you start it from.
+> **Browser redirect flow instead?** Start the auth server first (`npm run auth-server` from source, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install), then use `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` (or the legacy `MS_CLIENT_ID`/`MS_CLIENT_SECRET`) from the environment or a `.env` file in the directory you start it from. They must be for the same app as the MCP server's client ID, or it refuses the sign-in link ("Different Client ID"). The app also needs the **Web** redirect URI from [Step 2](#create-the-registration).
 
 ### 2. Verify Access
 
@@ -270,7 +270,7 @@ Then try `search-emails` to confirm email access is working.
 
 ### AADSTS50011: Redirect URI Mismatch
 
-**Cause**: The redirect URI in your app registration doesn't match what the auth server sends.
+**Cause** (browser flow only): The redirect URI in your app registration doesn't match what the auth server sends.
 
 **Fix**:
 1. Go to Azure Portal > your app > **Authentication**

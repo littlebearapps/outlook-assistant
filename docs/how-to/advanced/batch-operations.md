@@ -8,9 +8,9 @@ tags: [outlook-assistant, advanced, how-to]
 
 Process multiple emails in a single operation — flag them, move them, export them, or apply categories in bulk.
 
-> **Since v3.14.6** (#245), batch flag/unflag/complete, `apply-category` and `folders` move send up to 20 messages in one Microsoft Graph `$batch` request. Before that, each message was a request of its own. Batches go one after another, and `apply-category` with `add` or `remove` needs two per 20 messages, because it reads their categories first. A batch `export` reads up to four messages at once and keeps them in the order given.
+> From v3.14.6, batch flag/unflag/complete, `apply-category` and `folders` move send up to 20 messages in one Microsoft Graph `$batch` request. Batches go one after another, and `apply-category` with `add` or `remove` needs two per 20 messages, because it reads their categories first. A batch `export` reads up to four messages at once and keeps them in the order given.
 >
-> Each message succeeds or fails by itself, and the result lists the ones that failed. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no answer: check it before repeating the call. The same goes for a move that failed with a timeout or a dropped connection: the email may be in the target folder under a new ID. In the result's `_meta`, each of these carries `unconfirmed: true`; a failure without it changed nothing. With `apply-category` `add` or `remove`, a message that changes between the read and the write is read again and tried once more; if it changes again, nothing is written and the result says it was changed somewhere else.
+> Each message succeeds or fails by itself, and the result lists the ones that failed. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no clear answer: check it before repeating the call. The same goes for any change that failed with a timeout, a server error or a dropped connection. A moved email may be in the target folder under a new ID, so look there first. In the result's `_meta`, each of these carries `unconfirmed: true`; a failure without it changed nothing. With `apply-category` `add` or `remove`, a message that changes between the read and the write is read again and tried once more; if it changes again, the result says it was changed somewhere else and nothing was written, or, if the first try may have gone through, that the change may or may not have been made.
 
 ## Batch Flag Emails
 
@@ -88,6 +88,8 @@ params:
 ```
 
 A batch export takes at most 100 messages per call, and a search stops at `searchQuery.maxResults` (default 25, max 100). When either limit leaves messages out, the result says so; export the rest in another call, or split a search into date ranges with `receivedAfter`/`receivedBefore`.
+
+One message that can't be read doesn't stop the export. It does stop early if your sign-in is refused, Microsoft throttles it or keeps failing, or you cancel. The result then says which messages it didn't try.
 
 ## Batch Apply Categories
 

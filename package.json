@@ -1,6 +1,6 @@
 {
   "name": "@littlebearapps/outlook-assistant",
-  "version": "3.14.5",
+  "version": "3.14.6",
   "mcpName": "io.github.littlebearapps/outlook-assistant",
   "description": "Outlook Assistant — MCP server with 22 tools for email, calendar, contacts, and settings via Microsoft Graph API",
   "main": "index.js",
@@ -18,7 +18,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky || true",
-    "version": "node scripts/sync-version.js && git add server.json plugins/outlook-assistant",
+    "version": "node scripts/sync-version.js && git add server.json plugins/outlook-assistant plugins/outlook-assistant-guard/plugin.yaml",
     "version:check": "node scripts/sync-version.js --check"
   },
   "lint-staged": {

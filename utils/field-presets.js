@@ -51,12 +51,31 @@ const FIELD_PRESETS = {
     'from',
     'toRecipients',
     'ccRecipients',
+    'bccRecipients',
     'receivedDateTime',
     'body',
     'bodyPreview',
     'hasAttachments',
     'importance',
     'isRead',
+  ],
+
+  /** `read` with the IDs shown at full verbosity */
+  'read-full': [
+    'id',
+    'subject',
+    'from',
+    'toRecipients',
+    'ccRecipients',
+    'bccRecipients',
+    'receivedDateTime',
+    'body',
+    'bodyPreview',
+    'hasAttachments',
+    'importance',
+    'isRead',
+    'conversationId',
+    'internetMessageId',
   ],
 
   /**

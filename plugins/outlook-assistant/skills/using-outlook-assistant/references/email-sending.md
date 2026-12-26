@@ -133,7 +133,7 @@ A per-session cap, when configured, counts `send-email` and `draft` send togethe
 
 ## Execute once
 
-- `send-email` and `draft` action=`send` are not safe to repeat. After a timeout or ambiguous error, check before retrying: `search-emails` with `folder: "sent"`, `subject`, `receivedAfter` just before the attempt and `outputVerbosity: "minimal"`. Retry only if it isn't there and the user agrees.
+- `send-email` and `draft` action=`send` are not safe to repeat. After a timeout, a cancelled call or an ambiguous error, check before retrying: `search-emails` with `folder: "sent"`, `subject`, `receivedAfter` just before the attempt and `outputVerbosity: "minimal"`, plus the same `sharedMailbox` if it was sent as one (its copy is in that mailbox). `subject` also matches similar subjects, so read each candidate and compare its recipients, time and text with what you tried to send. If one is clearly it, it was sent. If you can't tell, say so. If nothing matches, that proves nothing: the first request may still be on its way. Tell the user that sending again could deliver it twice, and retry only if they agree.
 - Leave `saveToSentItems` at its default (`true`) unless the user asks; without a Sent Items copy you can't check what went out.
 - After `draft` action=`send`, the draft ID is gone. Find the sent copy in Sent Items if you need it.
 

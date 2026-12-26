@@ -109,6 +109,10 @@ scripts/
   └── e2e-stdio.js        # Fresh stdio server: initialize + one tools/call
 ```
 
+Each module's `index.js` holds its tool definitions (`auth/` keeps them in `tools.js`), and the handlers that have no file above: all of `categories/`, `settings/`, `advanced/` and `contacts/`, and `manage-rules` reorder and delete. The `update-email` flag, unflag and complete handlers are in `advanced/index.js`.
+
+Not in the npm package: `create-notifications-rule.js`, `find-folder-ids.js`, `move-github-emails.js` and `test-pagination.js` are old one-off scripts in the root that call the signed-in mailbox (the first and third change it). They aren't tests. `debug-env.js`, `test-config.js`, `test-modular-server.sh` and `backup-logs.sh` are setup helpers.
+
 ## Plugin Layout
 
 The marketplace plugin ships the server pinned to an exact npm version, plus an agent skill and a safety hook. Each client reads its own manifest; all of them share `mcp.json`, `skills/` and `hooks/outlook-gate.js`. Hermes Agent (v3.14.5) loads the Agent Plugins files but no hook file, so a second, native plugin, `outlook-assistant-guard`, runs the same gate there: a `plugin.yaml` beside `plugin.json` would hide `mcp.json` and the skill, and native plugins can't start MCP servers.
@@ -119,6 +123,7 @@ The marketplace plugin ships the server pinned to an exact npm version, plus an 
 plugins/outlook-assistant/
   ├── .claude-plugin/plugin.json  # Claude Code: userConfig settings + inline mcpServers (${user_config.*})
   ├── plugin.json                 # Agent Plugins 1.0 manifest (GitHub Copilot CLI, VS Code, Hermes Agent); closed schema
+  ├── README.md, LICENSE, logo.png
   ├── mcp.json                    # Plain MCP launcher (pinned npx); Copilot, VS Code, Cursor and Hermes read it
   ├── .cursor-plugin/plugin.json  # Cursor (v3.14.0): no mcpServers, so Cursor uses mcp.json; points at hooks/hooks-cursor.json
   ├── com.github.copilot/hooks/hooks.json  # Copilot CLI / VS Code: PreToolUse + PostToolUse, runs the gate with `copilot`
@@ -132,6 +137,7 @@ plugins/outlook-assistant/
       └── references/             # One file per surface (sending, calendar, rules and settings, search, ...)
 
 plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), installed beside the one above
+  ├── README.md, LICENSE
   ├── plugin.yaml                 # name, version (synced), requires_hermes, provides_hooks, confirm_level setting
   ├── __init__.py                 # register(): pre_tool_call, transform_tool_result, system-prompt section; raises if a file is missing
   ├── gate.py                     # Runs hooks/outlook-gate.js with `hermes`; any failure asks ("couldn't check")
@@ -179,6 +185,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 ## History
 
+- **v3.14.6**: `utils/cancellation.js` carries the client's cancel to Graph requests and file writes that haven't started (not to sign-in polling, a token refresh, or deleting a new reply draft the allowlist refused); `callGraphAPIBatch` (`utils/graph-api.js`) sends many requests through `$batch`, sharing its retry rules (`Retries`) with single requests, for `update-email`, `apply-category` and `folders` move; `email/export-in-order.js` reads the messages of an export four at a time, in order; `email/draft-fields.js` and `email/quoted-thread.js` for `draft`; `contacts/email-addresses.js`; `email/search.js` puts a `query`'s dates inside `$search`; the Docker image runs as `node`; the release gets an SBOM and the repo a weekly Scorecard run.
 - **v3.14.5**: `request-handler.js` checks arguments before anything runs (`utils/without-nulls.js`, `utils/validate-args.js`, `utils/arg-checks.js`); `calendar/list.js` reads `calendarView`, so recurring events are listed; `calendar/series.js` tells one occurrence from the series; `calendar/pending-creates.js` stops a repeated create booking twice; `rules/lookup.js` finds a rule by name or ID; `email/sender.js` checks who a draft would go out as; `email/count.js` caps `search-emails` results; `utils/body-format.js` (text or HTML bodies); `utils/file-name.js`; `auth/pending-code.js` keeps one sign-in code per session; `OUTLOOK_SHARED_MAILBOX=send`; the Hermes guard plugin (`plugins/outlook-assistant-guard/`).
 - **v3.14.4**: `auth/token-file.js` and `utils/private-file.js` (shared token file, save lock, owner-only writes); `utils/test-mode.js`; `writeWithSlot` (`utils/safety.js`) gives a session slot back when nothing was written; `settings/schedule.js`; `email/export-formats.js` and `email/conversation-html.js`; `utils/lifecycle.js` (signals, crash line); `utils/graph-api.js` checks the finished URL; the release workflows finish only the missing steps on a re-run.
 - **v3.14.3**: `graphFailureError` (`utils/graph-failure.js`) turns every caught Graph failure into a tool error by status and code with a next step, never the response body, and `ownError` marks messages that are our own text (`test/dispatcher/no-graph-body.test.js` checks every tool and action); `utils/date-filter.js` validates received dates for search, conversations and export; `rules/sequence.js` reads the stored sequence back after a rule write; `contacts/folders.js` backs `manage-contact` `list-folders` and `folderName`; `stripODataKeys` (`utils/odata-helpers.js`) and `countOf` (`utils/response-formatter.js`) are shared helpers; `peekRateLimit` (`utils/safety.js`) checks a session limit without taking a slot; CI tests on Node 24.

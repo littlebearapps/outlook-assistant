@@ -110,6 +110,8 @@ params:
   dueDateTime: "2026-03-15T09:00:00"
 ```
 
+Each message succeeds or fails by itself, and the result lists the ones that failed. If it says a change "may or may not have been made", check that message in Outlook before you repeat the call.
+
 See [Batch Operations](../advanced/batch-operations.md) for more bulk workflows.
 
 ## Parameter Reference

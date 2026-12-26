@@ -450,6 +450,7 @@ async function handleBatchExportEmails(args) {
           total: messages.length,
           successful: emails.length,
           failed: failed.length,
+          ...failuresMeta(failed),
           ...(notTried.length > 0 && { notTried }),
           totalBytes,
         },
@@ -561,6 +562,7 @@ async function handleBatchExportEmails(args) {
         total: messages.length,
         successful: successful.length,
         failed: failed.length,
+        ...failuresMeta(failed),
         ...(notTried.length > 0 && { notTried }),
         totalBytes: totalBytes,
         ...(includeAttachments && { attachmentsSaved }),
@@ -642,6 +644,15 @@ function notTriedText(notTried) {
   return `${which} not tried after that failure.`;
 }
 
+/** Every failed message for `_meta`: the text lists only the first ten. */
+const failuresMeta = (failed) =>
+  failed.length > 0 && {
+    failures: failed.map(({ emailId, cause }) => ({
+      emailId,
+      error: failureReason(cause),
+    })),
+  };
+
 /** The section on the messages a batch export is missing, or ''. */
 function failedExportsText(failed, notTried) {
   if (failed.length === 0) return '';
@@ -702,6 +713,7 @@ function exportFailedError(
       ...meta,
       successful: 0,
       failed: failed.length,
+      ...failuresMeta(failed),
       ...(notTried.length > 0 && { notTried }),
     },
   };

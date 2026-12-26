@@ -69,6 +69,8 @@ params:
 
 `send-email` is marked as destructive, so clients that honour MCP annotations (such as Claude Code with its default permissions) ask for your confirmation before sending, even without dry run. Whether you're asked depends on your client and its permission settings — see [Confirmation Prompt](#confirmation-prompt) below.
 
+If you cancel the call while the email is still waiting its turn, it isn't sent later (v3.14.6). Once the request is on its way to Microsoft, cancelling can't stop it, and the email may arrive in Sent Items a little later. So look there before you send it again, and remember that not finding it yet doesn't prove it wasn't sent.
+
 ## Send to Multiple Recipients
 
 Use commas to separate addresses:

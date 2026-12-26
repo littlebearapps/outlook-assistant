@@ -114,7 +114,7 @@ Outlook Assistant works with both personal and work/school Microsoft accounts, b
 
 ### What Makes This Different
 
-- **Progressive search** — on accounts where Microsoft's `$search` API is limited, Outlook Assistant automatically falls back through up to 4 search strategies to find your emails, and reports which one answered in `_meta.searchMetadata` along with any filter it could not honour (`droppedFilters`). Most Graph API wrappers fail silently; this one adapts and tells you.
+- **Progressive search** — on accounts where Microsoft's `$search` API is limited, Outlook Assistant automatically falls back through simpler searches to find your emails, and reports which one answered in `_meta.searchMetadata` along with any filter it could not honour (`droppedFilters`). Most Graph API wrappers fail silently; this one adapts and tells you.
 - **Email forensics** — raw header access for DKIM, SPF, DMARC, delivery chain, X-Mailer, X-Originating-IP, and spam scores. Returns the full data so you can investigate phishing, audit compliance, or trace delivery issues. (Auto-verdict is on the roadmap; today the data is surfaced and analysed in-conversation.)
 - **Delta sync** — incremental inbox monitoring returns only what changed since your last check, with tokens for continuous polling. Designed for agent workflows that need to watch a mailbox.
 - **Batch operations** — flag, move, export, or categorise multiple emails in a single call. Search-driven export lets you batch-export results without collecting IDs manually.
@@ -161,7 +161,9 @@ See [Supported Clients and Their Limits](docs/how-to/getting-started/supported-c
 
 **Input and file hardening** — Every argument is checked against the tool's published schema before sign-in, and a mistake is refused with the field named. IDs containing a slash, a backslash or a `.` or `..` path segment are refused before any request is made, a `deltaToken` must be a messages delta link on `graph.microsoft.com` (and follows the shared-mailbox opt-in), and attachment downloads and exports write only inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR` (never to dot-prefixed names), using sanitised filenames without overwriting existing files or following symlinks. Paths must be absolute (or start with `~/`). An explicit `export` file path is replaced only when you pass `overwrite: true`, and never if it's a symlink. Files are created readable only by you (`0600`; new folders `0700`).
 
-**Draft protections** — The `draft` tool has a dry-run preview (`create` only), rate limiting and the recipient allowlist. Mail tips are weaker here than on `send-email`: `create` with `checkRecipients: true` returns the tips with the draft but never refuses because of them (as a shared mailbox, a check that itself fails saves nothing), and no other action, `send` included, checks them, so run `get-mail-tips` on the recipients before sending a draft. The allowlist is checked on create, update and forward; a reply or reply-all draft whose recipients it doesn't allow is deleted again; and `send` re-checks the draft's current to/cc/bcc, so a draft edited in Outlook can't slip past it. On work and school accounts `send` also refuses a draft whose From or Sender is someone other than you (or the shared mailbox the call names); on personal accounts it only says who the draft went out as. The `send` action shares the `send-email` rate limit counter, preventing circumvention via the draft-then-send pathway, so `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` blocks both. A reply or reply-all draft that the allowlist refuses doesn't use up a `draft` session-limit slot once it has been deleted. `update`, `send` and `delete` refuse any ID that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent.
+**Draft protections** — The `draft` tool has a dry-run preview (`create` only), rate limiting and the recipient allowlist. Mail tips are weaker here than on `send-email`: `create` with `checkRecipients: true` returns the tips with the draft but never refuses because of them (as a shared mailbox, a check that itself fails saves nothing), and no other action, `send` included, checks them, so run `get-mail-tips` on the recipients before sending a draft. The allowlist is checked on create, update and forward, and on anyone you add to a reply; a reply or reply-all draft that Outlook fills in with recipients it doesn't allow is deleted again; and `send` re-checks the draft's current to/cc/bcc, so a draft edited in Outlook can't slip past it. On work and school accounts `send` also refuses a draft whose From or Sender is someone other than you (or the shared mailbox the call names); on personal accounts it only says who the draft went out as. The `send` action shares the `send-email` rate limit counter, preventing circumvention via the draft-then-send pathway, so `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` blocks both. A reply or reply-all draft that the allowlist refuses doesn't use up a `draft` session-limit slot once it has been deleted. `update`, `send` and `delete` refuse any ID that is not an unsent draft, so a received or sent message is never edited, deleted or re-sent. An `update` with a new `body` keeps the quoted thread of a reply or forward, or is refused if it can't tell where the thread starts (`replaceThread: true` replaces it all). A field an action doesn't take is refused by name; a blank one counts as left out, so `bcc: ""` on `send` doesn't clear BCC. Clear it with `update` first.
+
+**Cancelled calls** — Once your client cancels a call, no new Microsoft Graph request starts for it, so an email still waiting its turn isn't sent. A request already on its way can't be recalled. A few things carry on, such as deleting a new reply draft that the allowlist refused: see the [Security Policy](SECURITY.md#cancelled-calls-and-edits-made-elsewhere).
 
 **Token-optimised architecture** — Tools are consolidated using the STRAP (Single Tool, Resource, Action Pattern) approach. 22 tools instead of 55 reduces per-turn overhead by ~11,000 tokens (~64%), keeping more of the AI's context window available for your actual conversation. Fewer tools also means the AI selects the right tool more accurately — research shows tool selection degrades beyond ~40 tools.
 
@@ -184,7 +186,7 @@ npx @littlebearapps/outlook-assistant
 To check which version you have, or to see the available options:
 
 ```bash
-outlook-assistant --version     # prints e.g. 3.14.5
+outlook-assistant --version     # prints e.g. 3.14.6
 outlook-assistant --help        # usage, options and key environment variables
 ```
 
@@ -529,7 +531,7 @@ This starts a local server on port 3333 to handle the OAuth callback. (The `outl
 2. Open the provided URL in your browser
 3. Sign in and grant permissions — tokens are saved automatically
 
-> **Note**: The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from environment variables or a `.env` file in the directory you start it from. Your MCP client's `"env"` config only applies to the MCP server process, not a separately-started auth server.
+> **Note**: The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from environment variables or a `.env` file in the directory you start it from. Your MCP client's `"env"` config only applies to the MCP server process, not a separately-started auth server. Both must use the same Azure app: the auth server refuses a sign-in link made with a different client ID.
 >
 > **Shared mailboxes**: the browser flow requests the configured scopes with no fallback. If you enable `OUTLOOK_SHARED_MAILBOX`, sign in with the device-code flow.
 
@@ -650,7 +652,7 @@ Every request is answered from mock data, and nothing is sent over the network, 
 | [Supported Clients](docs/how-to/getting-started/supported-clients.md) | Install per client, what the skill and safety hook do in each, and known limits |
 | [Azure Setup Guide](docs/guides/azure-setup.md) | Azure account creation, app registration, permissions, and secrets |
 | [How-To Guides](docs/how-to/index.md) | 30 practical guides for email, calendar, contacts, and settings |
-| [Roadmap](ROADMAP.md) | Active milestones (v3.14.6, v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
+| [Roadmap](ROADMAP.md) | Active milestones (v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
 | [Troubleshooting](docs/troubleshooting.md) | Known errors and fixes, including auth, search, export and shared mailboxes |
 | [FAQ](docs/faq/faq.md) | Install, accounts, permissions, tokens, updates, uninstall |
 | [Tools Reference](docs/quickrefs/tools-reference.md) | All 22 tools with parameters |

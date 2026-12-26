@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.6] - 2026-12-26
+
+Patch release: every open bug fix, plus faster searches, exports and bulk
+changes (milestone #7). Drafts keep what you ask for: a reply or forward
+applies every field (#505), and a new body keeps the quoted thread (#507). A
+queued email is no longer sent after you cancel its call (#506), and changing
+a contact's email keeps the other addresses (#508). A `query` with dates reaches
+old mail (#339), one that matches nothing answers in a fraction of the time
+(#371), and flagging, categorising or moving many emails takes far fewer
+requests (#245). Read the upgrade notes if you run the Docker image or script
+`draft` calls.
+
 ### Fixed
 
 - **The sign-in message warns about passkeys** (#480). Picking a personal
@@ -19,7 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bcc`, `subject` and `importance` (and `to` on replies) were ignored while
   the result reported success. People you add join the ones Outlook fills in,
   and the recipient allowlist covers them. If the fields can't be set, the new
-  draft is kept, and the error says what is missing and how to finish it.
+  draft is kept, and the error says what is missing and how to finish it. If
+  creating a draft times out, the error now says to look in Drafts before
+  repeating the call, so you don't end up with two.
 - **A new `body` keeps the quoted thread** (#507). `draft` update used to
   replace the whole body of a reply or forward, thread included, without
   saying so. It now replaces only the text above the thread, or refuses if it
@@ -31,14 +45,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Cancelled calls stop, and trickling responses end** (#506). Once your AI
   client cancels a call, nothing more is sent to Microsoft Graph for it, so a
   queued email no longer goes out later. The one exception is deleting a new
-  reply draft that the recipient allowlist refused. Searches and exports stop
+  reply draft that the recipient allowlist refused. Waiting for you to finish
+  signing in, and renewing the sign-in, carry on too: they don't touch mail. Searches and exports stop
   too. A change already sent can't be recalled. A response that only
   trickles in (under 4 KB a second) is ended instead of blocking other
   requests; large downloads that keep coming still finish.
 - **`manage-contact` update keeps a contact's other addresses** (#508).
   `email` used to replace every address without saying so. It now replaces
-  only the first, and the result says what happened to the rest. A blank
-  `email` is refused. `emails` still replaces the whole list.
+  only the first, and the result says what happened to the rest. If the
+  contact was changed somewhere else at the same moment, nothing is written. A
+  blank `email` is refused. `emails` still replaces the whole list.
 - **Browser sign-in uses one client ID** (#513). If the MCP server and the auth
   server were set up with different Azure apps, sign-in went ahead and failed
   at the last step. The auth server now refuses the link and says what to
@@ -49,8 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an old date window found subject matches only. The window now goes inside
   the `$search`, so old messages are found by their body too. A `query` with a
   quote, bracket or backslash is searched as before, and so is any search
-  whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
-  is unverified.
+  whose dates Graph refuses. Those searches now read on past `receivedAfter`,
+  so mail sent up to about five days before it and delivered late isn't skipped.
+  Tested on personal accounts only; Microsoft 365 is unverified.
 - **A `query` that matches nothing answers sooner** (#371). It sends 2
   requests instead of 12, or 4 across all folders. The scan of your 500 most
   recent messages is skipped once `$search` and a subject match have both
@@ -90,6 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   containing one stays in its cell in the shared mailbox list, export
   summaries, `search-emails` at `full`, category lists, folder statistics and
   `auth` about.
+- **`read-email` shows BCC, and at `full` the conversation ID and
+  Message-ID.** It had lines for them but never asked Microsoft Graph for them.
+  Outlook gives BCC only on mail you sent or drafted. With `headersMode` and
+  `groupByType`, the spam score is now under Spam/Security, not Delivery.
 - **An `mbox` export keeps what it can when a message is missing** (#510).
   One deleted message used to fail the whole conversation export. The file now
   has the messages that could be downloaded, and the result names the missing
@@ -105,30 +126,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and messages keep the thread's order. `target=messages` exports to `csv` do
   the same. Every `target=messages` export now stops when your sign-in is
   refused, Microsoft throttles it or keeps failing, or you cancel, instead of
-  trying each remaining message, and says which ones it didn't try.
+  trying each remaining message, and says which ones it didn't try. `_meta`
+  has the IDs: `failures` for every message that failed, `notTried` for the rest.
 - **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
   and complete, `apply-category` and `folders` move now send up to 20 messages
   per Microsoft Graph `$batch` request, where each message used to be a request
   of its own. Each message still succeeds or fails by itself. When Graph is
-  busy, only the messages it turned away are sent again, and a message it gave
-  no answer for is reported as unknown, not as done. `apply-category` add and
-  remove no longer write to a message whose current categories came back
-  unreadable, which could have removed them, or over a category that was
-  changed somewhere else at the same moment.
+  busy, only the messages it turned away are sent again. A change that may have
+  been made although Graph gave no clear answer is listed with the failures and
+  marked `unconfirmed: true` in `_meta`. For a move like that, the result says
+  to look in the target folder first, because a moved email has a new ID.
+  `apply-category` add and remove no longer write to a message whose current
+  categories came back unreadable, which could have removed them. If a message
+  was changed somewhere else at the same moment, they read it again and try
+  once more, so that change is kept.
 
 ### Security
 
 - **The Docker image no longer runs as root** (#290). It runs as the `node`
-  user, and its base image is pinned by digest. Releases now carry a list of
-  the packages they include (a CycloneDX SBOM), the tool that publishes to the
-  MCP Registry is checked against a known checksum, and the project's OpenSSF
-  Scorecard is published weekly.
+  user, and its base image is pinned by digest. Each GitHub Release now comes
+  with a CycloneDX SBOM, a list of the production packages in that version's
+  lockfile. The tool that publishes to the MCP Registry is checked against a
+  known checksum, and the project's OpenSSF Scorecard is published weekly.
 
 ### Upgrade notes
 
 - **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
-  or file under `/root` to keep your sign-in, mount it under `/home/node`
-  instead, readable and writable by user ID 1000, or sign in again.
+  under `/root` to keep your sign-in, mount that folder at `/home/node`
+  instead, readable and writable by user ID 1000, or sign in again. A folder
+  you mount for exports must be writable by that user too.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or

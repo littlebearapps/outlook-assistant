@@ -69,7 +69,7 @@ params:
 
 A conversation export includes up to 1000 messages (beyond that the result says the conversation was truncated). Conversation files are named `<date>_<subject>_conversation.<ext>`; `eml` writes one file per message into a new `<date>_<subject>_conversation/` directory. Exporting the same thread again never overwrites the earlier export or follows a symlink: since v3.12.1 the new copy gets a `-1` (then `-2`, ...) suffix.
 
-If some messages of an `eml` or `mbox` export can't be downloaded, for example because one was deleted in the meantime, the others are still exported. The result says "Partly Exported" and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row, and then says which messages it didn't try. If no message can be downloaded, no file is written and the result is an error. (Before v3.14.6, one missing message made a whole `mbox` export fail.) The other formats read the whole thread before writing their file, so if that fails, no file is written.
+If some messages of an `eml` or `mbox` export can't be downloaded, for example because one was deleted in the meantime, the others are still exported. The result says "Partly Exported" and which messages are missing and why. One missing message doesn't stop the rest. The export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied), and then says which messages it didn't try. If no message can be downloaded, no file is written and the result is an error. (Before v3.14.6, one missing message made a whole `mbox` export fail.) The other formats read the whole thread before writing their file, so if that fails, no file is written.
 
 ### Attachments in a conversation export
 
@@ -80,7 +80,7 @@ Attached files are saved too, unless you pass `includeAttachments: false`. They 
 - **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
 - **Messages with only inline images** count as having no attachments, as Microsoft reports them.
 
-There is no size limit, so a long thread with large attachments can take a while and use a lot of disk space.
+There is no size limit, so a long thread with large attachments can take a while and use a lot of disk space. From v3.14.6, `eml` and `mbox` exports download up to four messages at once; files and messages keep the thread's order.
 
 ## Batch Export Multiple Emails
 
@@ -111,7 +111,7 @@ params:
 
 A batch export takes at most 100 messages per call, and a search stops at `maxResults` (default 25, max 100). When a limit leaves messages out, the result says so: export the remaining IDs in another call, or export a search in date ranges with `receivedAfter`/`receivedBefore`. A search that matches nothing says "No emails matched the search query; nothing was exported."
 
-One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, the export stops early when Microsoft throttles it, when your sign-in is refused, or after two server or network failures in a row. What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs, to pass as `emailIds` in another call).
+One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, up to four messages are read at once in every format, and the export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied). What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs). To get the rest, fix the cause, then pass those IDs and the failed ones as `emailIds` in another call. The text lists the first ten failures; `_meta.failures` has them all.
 
 ## Export as CSV (For Spreadsheets)
 

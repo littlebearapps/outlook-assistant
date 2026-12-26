@@ -83,14 +83,15 @@ function formatHeaders(headers, options = {}) {
         ].includes(name)
       ) {
         groups.Authentication.push(h);
-      } else if (name === 'Received' || name.startsWith('X-MS-Exchange')) {
-        groups.Delivery.push(h);
       } else if (
+        // Before Delivery: the spam score's name starts X-MS-Exchange too
         name.includes('Antispam') ||
         name.includes('SCL') ||
         name === 'X-Spam-Status'
       ) {
         groups['Spam/Security'].push(h);
+      } else if (name === 'Received' || name.startsWith('X-MS-Exchange')) {
+        groups.Delivery.push(h);
       } else if (
         ['Content-Type', 'MIME-Version', 'Content-Transfer-Encoding'].includes(
           name

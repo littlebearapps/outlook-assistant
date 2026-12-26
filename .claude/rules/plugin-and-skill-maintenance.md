@@ -2,7 +2,7 @@
 
 The marketplace plugin (`plugins/outlook-assistant/`) ships the MCP server pinned to an exact npm version, plus (from v3.14.0, milestone #6) an agent skill (#282) and a safety hook (#283). They must stay in step with the server, or the safety guidance drifts from what the tools actually do. File layout: `docs/architecture.md` (Plugin Layout).
 
-## Current state (v3.14.5)
+## Current state (v3.14.6)
 
 - **Manifests, one per client:**
   - `plugins/outlook-assistant/.claude-plugin/plugin.json` (Claude Code: `userConfig` plus inline `mcpServers`)
@@ -61,5 +61,5 @@ In Copilot, Cursor and Hermes modes the gate also fails closed on naming: any to
 ## After a release
 
 - Hermes Agent plugin catalog (once listed): one PR to NousResearch/hermes-agent bumping `sha` (and `version`, and the npx version in the disclosure) in `plugin-catalog/outlook-assistant.yaml` and `plugin-catalog/outlook-assistant-guard.yaml`. Drafts and the submission kit: `docs/promotion/hermes-plan.md` (gitignored, local only).
-- Move the awesome-copilot listing to the new tag and SHA. Until it is approved, edit the open submission (github/awesome-copilot#6447; #4455 was closed as stale after a maintainer question went unanswered, so reply to maintainer comments there within days); after approval, open a PR to `plugins/external.json` there.
+- Move the awesome-copilot listing (approved November 2026) to the new tag and SHA: open a PR to github/awesome-copilot changing `plugins/external.json` and `.github/plugin/marketplace.json`, and reply to maintainer comments there within days (#4455 was closed as stale after a question went unanswered).
 - Directory listings and how they refresh: `docs/promotion/marketplace-listings.md` (gitignored, local only).

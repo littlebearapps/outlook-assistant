@@ -69,10 +69,10 @@ function getReadFieldPreset(verbosity, includeHeaders) {
     case VERBOSITY.MINIMAL:
       return 'read-minimal'; // Includes bodyPreview + toRecipients
     case VERBOSITY.FULL:
-      return 'read'; // Full read fields
+      return 'read-full'; // Adds the conversation ID and Message-ID
     case VERBOSITY.STANDARD:
     default:
-      return 'read'; // Standard uses full read fields
+      return 'read';
   }
 }
 

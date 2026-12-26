@@ -229,6 +229,21 @@ describe.each(['eml', 'mbox'])('%s', (format) => {
     expect(fs.readdirSync(outputDir)).toEqual([]);
   });
 
+  test('nothing exported: the result data has every failed and untried ID', async () => {
+    mockThread(16);
+    answerDownloads((n) => (n < 13 ? 404 : 401));
+
+    const result = await run(format);
+
+    expect(result.isError).toBe(true);
+    expect(result._meta.failures.map((f) => f.emailId)).toEqual(
+      messages.slice(0, 13).map((m) => m.id)
+    );
+    expect(result._meta.failures[0].error).toBe('404 X');
+    expect(result._meta.notTried).toEqual(['m14', 'm15', 'm16']);
+    expect(result._meta).toMatchObject({ successful: 0, failed: 13 });
+  });
+
   test('gives the same result as one by one, whichever finishes first', async () => {
     const count = 14;
     let seed = 7;

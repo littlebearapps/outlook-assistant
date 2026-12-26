@@ -47,7 +47,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 
 > **`query` vs `searchExpression`**: both reach Graph `$search`, which matches the entire message — body included — and returns it newest first by sent date, so a hit can match on body text alone. `query` sends its date window inside the `$search` (v3.14.6; not when it has a quote, bracket or backslash) and applies the boolean filters, and the exact dates, to those results (at most 250 read, `orderedWithinPage`; `partialCoverage` and `narrowedCandidates` when more remained), or with `from`/`to`/`subject` sends those as the Graph filter and matches `query` against subject, preview and sender; if nothing passes it falls back to a subject substring match with the filters applied server-side. A `searchExpression` answered by `$search` takes no `receivedAfter`/`receivedBefore`: they are listed in `droppedFilters` with a note (#329). Put a date in the expression itself: `invoice AND received>=2026-01-01`.
 
-> **`to` scan cap**: personal Outlook.com rejects the server-side recipient filter, so `to` falls back to a local match over the 500 most recent messages (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large archive that excludes older mail; pair `to` with `receivedAfter`/`receivedBefore` to reach it. The response discloses a truncated scan whether or not it matched.
+> **`to` scan cap**: personal Outlook.com rejects the server-side recipient filter, so `to` falls back to a local match over the 500 most recent messages (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large archive that excludes older mail; pair `to` with `receivedAfter`/`receivedBefore` to reach it. The response discloses a truncated scan whether or not it matched. The same limit covers the local scan for a `query`, which runs only when an earlier step failed, when `$search` wasn't read to its end, or beside `from`/`to`/`subject`.
 
 > **More results and long bodies**: list and search have no page cursor yet (#286). `_meta.hasMore: true` and "There may be more emails" mean Graph offered another page; it does so whenever a page is exactly full, so that page can turn out to be empty (#486). "More emails available" means another match was really seen. To see more, raise `count` (1 to 50; a higher number is cut to 50 and the result says so, 0 or less is refused) or narrow `receivedAfter`/`receivedBefore` (for a raw `searchExpression`, add terms to the expression instead). A body cut at 2,000 characters names the `read-email` call with `outputVerbosity: full` (up to 40,000); anything longer can be written whole to a file with `export target=message`. A batch `export target=messages` takes at most 100 messages per call and says when some were left out.
 
@@ -65,7 +65,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 | `unflag` | Clear flag | `id` or `ids` (batch) |
 | `complete` | Mark flag as complete | `id` or `ids` (batch) |
 
-`ids` go out up to 20 per Graph `$batch` request, and the result lists each message that failed.
+`ids` go out up to 20 per Graph `$batch` request, and the result lists each message that failed. A failure with `unconfirmed: true` in `_meta.errors` got no clear answer, so check that message before repeating the call; without it, nothing was changed. `apply-category` reports the same way, and `folders` move in `_meta.failed` (look in the target folder first: a moved email has a new ID).
 
 Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept as that exact instant (sent to Graph in UTC); one without a zone is read in the configured timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne). Date-only or unparseable values are refused before any change. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows each date in UTC and in the configured timezone.
 
@@ -98,6 +98,8 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | `html` | Formatted — visual archival of threads, `target=conversation` only; scripts don't run and nothing remote is loaded when it's opened |
 | `csv` | Spreadsheet-friendly metadata export |
 
+> **Partial exports**: `target=messages` exports and `eml`/`mbox` conversations read up to four messages at once and keep the order. A message that can't be read is reported and the rest go on. The export stops early when sign-in is refused, Graph throttles, or two failures in a row aren't about one message; `_meta.notTried` then has the IDs it didn't reach. `_meta.failures` has every one that failed, with the reason.
+
 > **Content-type handling**: The `attachments` tool handles text and binary content types. Text attachments (text/\*, application/json, application/xml) are displayed inline; binary attachments require download. The `contentType` field is included in attachment listings.
 
 ## Calendar (3 tools)
@@ -112,7 +114,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `includeItemCounts`, `includeChildren` (show as a tree) (list), `name`, `parentFolder`/`parentFolderId` (create), `emailIds`, `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost; system folders such as Inbox are refused however they're named, dry runs included), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
+| `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `includeItemCounts`, `includeChildren` (show as a tree) (list), `name`, `parentFolder`/`parentFolderId` (create), `emailIds` (comma-separated, up to 20 per Graph `$batch` request), `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost; system folders such as Inbox are refused however they're named, dry runs included), `outputVerbosity`. Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs. All actions accept `sharedMailbox` (alias `email`) |
 
 ## Rules (1 tool)
 

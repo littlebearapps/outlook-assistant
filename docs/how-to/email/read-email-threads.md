@@ -26,9 +26,9 @@ The response includes the subject, sender, recipients, date, and body content.
 
 | Level | What you get |
 |-------|-------------|
-| `minimal` | Subject, sender, recipients, date and a short body preview |
-| `standard` | Subject, sender, date, body up to 2,000 characters (default) |
-| `full` | Everything — IDs, all recipients, body up to 40,000 characters |
+| `minimal` | Subject, sender, To recipients, date and a short body preview |
+| `standard` | Subject, sender, To, CC and BCC recipients, date, body up to 2,000 characters (default) |
+| `full` | The same as `standard`, plus the email ID, conversation ID and Message-ID, with a body up to 40,000 characters |
 
 A cut body ends with a note naming the call that gets the rest: `read-email` with `outputVerbosity: full`, or for a body over 40,000 characters, `export` with `target: "message"`, which writes the whole message to a file.
 

@@ -75,7 +75,7 @@ A date window goes to Graph inside the `$search` (v3.14.6), so `query` with `rec
 
 With `from`, `to` or `subject`, those go to Graph as a filter instead and `query` is matched against each result's subject, preview and sender. A message with the words only in its body isn't found that way; when nothing matches, the result says bodies weren't searched. To search bodies, use `query` without them.
 
-> **Personal accounts**: Microsoft's `$search` API takes no other filters. Outlook Assistant handles this automatically — if `$search` finds nothing it looks for the words in subjects, and unless `$search` already read every match it also scans your most recent messages. For the most direct results on personal accounts, use the structured filter parameters below. See [Account Compatibility](../../../README.md#account-compatibility) for details.
+> **Personal accounts**: Microsoft's `$search` API takes no other filters. Outlook Assistant handles this automatically — if `$search` finds nothing it looks for the words in subjects, and unless `$search` already read every match it also scans your most recent messages (500, or `OUTLOOK_SEARCH_SCAN_LIMIT`). For the most direct results on personal accounts, use the structured filter parameters below. See [Account Compatibility](../../../README.md#account-compatibility) for details.
 
 ## Filter by Date Range
 

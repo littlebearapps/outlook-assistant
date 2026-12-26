@@ -156,6 +156,27 @@ describe.each(FORMATS)('%s', (format) => {
     expect(result._meta).not.toHaveProperty('notTried');
   });
 
+  test('every failed message is in the result data, past the ten listed', async () => {
+    const failures = Object.fromEntries(
+      Array.from({ length: 14 }, (_, i) => [i + 2, graphError(404, 'Gone')])
+    );
+    mockMessages({ failures });
+    for (const list of [ids(16), ids(15).slice(1)]) {
+      const result = await handleBatchExportEmails({
+        emailIds: list,
+        format,
+        outputDir,
+      });
+      expect(result.content[0].text).toContain('and 4 more');
+      expect(result._meta.failures).toEqual(
+        ids(15)
+          .slice(1)
+          .map((emailId) => ({ emailId, error: '404 Gone' }))
+      );
+      expect(JSON.stringify(result)).not.toContain(BODY);
+    }
+  });
+
   test('nothing exported: an error that says the rest were not tried', async () => {
     mockMessages({ failures: { 1: graphError(401) } });
 

@@ -6,11 +6,11 @@ tags: [outlook-assistant, advanced, how-to]
 
 # How to Find Meeting Rooms
 
-Search your organisation's meeting room directory to find available rooms by building, floor, or capacity.
+Search your organisation's meeting room directory by building, floor, or capacity. The tool lists rooms; it doesn't check whether a room is free.
 
 ## List All Rooms
 
-> "Show me available meeting rooms"
+> "Show me our meeting rooms"
 
 ```
 tool: find-meeting-rooms
@@ -67,7 +67,9 @@ With `outputVerbosity: "full"`, the response includes equipment and accessibilit
 - **Audio**: conference phone or speaker system name
 - **Video**: camera or video conferencing device
 - **Display**: screen or projector details
-- **Wheelchair Accessible**: yes/no, left out when Microsoft Graph gives no value
+- **Wheelchair Accessible**: yes/no
+
+A detail your directory doesn't hold, such as the floor or wheelchair access, is left out rather than shown as "No" or blank.
 
 This is particularly useful when booking rooms for presentations (need a display), remote meetings (need video/audio), or when attendees have accessibility requirements.
 

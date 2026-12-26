@@ -604,18 +604,39 @@ function missingMessagesText(messages, mime) {
   return lines.join('\n');
 }
 
+/** Every failed and untried message for `_meta`; the text lists only some. */
+function missingMeta(mime) {
+  const { failed = [], notTried = [] } = mime || {};
+  return {
+    ...(failed.length > 0 && {
+      failures: failed.map(({ emailId, cause }) => ({
+        emailId,
+        error: failureReason(cause),
+      })),
+    }),
+    ...(notTried.length > 0 && { notTried }),
+  };
+}
+
 /** The tool error for an eml or mbox export that wrote no file at all. */
 function noMessageError(messages, mime, sharedMailbox) {
   const summary =
     messages.length === 1
       ? "Couldn't export the conversation's message; no file was written"
       : `Couldn't export any of the conversation's ${messages.length} messages; no file was written`;
-  return batchFailureError(
-    summary,
-    mime.failed.map((f) => ({ label: messageLabel(f), error: f.cause })),
-    messageFailureOptions(sharedMailbox),
-    notTriedText(messages, mime)
-  );
+  return {
+    ...batchFailureError(
+      summary,
+      mime.failed.map((f) => ({ label: messageLabel(f), error: f.cause })),
+      messageFailureOptions(sharedMailbox),
+      notTriedText(messages, mime)
+    ),
+    _meta: {
+      successful: 0,
+      failed: mime.failed.length,
+      ...missingMeta(mime),
+    },
+  };
 }
 
 /**
@@ -1068,13 +1089,7 @@ async function handleExportConversation(args) {
         successful: exportedCount,
         failed: failed.length,
         ...(mime?.folder && { folder: mime.folder }),
-        ...(failed.length > 0 && {
-          failures: failed.map(({ emailId, cause }) => ({
-            emailId,
-            error: failureReason(cause),
-          })),
-        }),
-        ...(notTried.length > 0 && { notTried }),
+        ...missingMeta(mime),
         ...attachmentMeta(attachments),
       },
     };

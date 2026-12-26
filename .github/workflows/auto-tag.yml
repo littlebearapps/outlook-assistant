@@ -128,12 +128,15 @@ jobs:
         run: |
           # --verify-tag: without it, gh would create a missing tag itself.
           TAG="v$VERSION"
+          # The packages users get with this version, from the lockfile (#290).
+          SBOM="outlook-assistant-$VERSION.cdx.json"
+          npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > "$SBOM"
           if [ "$PRERELEASE" = "true" ]; then
             # A prerelease never becomes the repo's "Latest" release.
-            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" --prerelease
+            gh release create "$TAG" "$SBOM" --verify-tag --generate-notes --title "$TAG" --prerelease
             echo "Created GitHub prerelease: $TAG"
           else
-            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
+            gh release create "$TAG" "$SBOM" --verify-tag --generate-notes --title "$TAG"
             echo "Created GitHub Release: $TAG"
           fi
 

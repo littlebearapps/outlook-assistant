@@ -45,8 +45,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change. The getting-started guide covers the **Web** redirect URI that
   browser sign-in needs. Device code sign-in, the default, isn't affected.
 
+### Security
+
+- **The Docker image no longer runs as root** (#290). It runs as the `node`
+  user, and its base image is pinned by digest. Releases now carry a list of
+  the packages they include (a CycloneDX SBOM), the tool that publishes to the
+  MCP Registry is checked against a known checksum, and the project's OpenSSF
+  Scorecard is published weekly.
+
 ### Upgrade notes
 
+- **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
+  or file under `/root` to keep your sign-in, mount it under `/home/node`
+  instead, readable and writable by user ID 1000, or sign in again.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or

@@ -558,6 +558,22 @@ describe('Junk Email and Deleted Items, which an all-folders `$search` leaves ou
     expect(text).toContain('cancelled');
   });
 
+  test('a folder with a match, but not read past the window: more may match', async () => {
+    // With the dates refused, the read stops at the page that ends before
+    // `receivedAfter`; mail delivered late could be further on.
+    const junk = Array.from({ length: 120 }, (_, i) =>
+      inFolder('junkemail', `d3${i}`, 800 + i)
+    );
+    const { ids, result } = await run(
+      { query: 'zebra', receivedAfter: day(917), count: 10 },
+      failWindowed(graphError(400, 'ErrorInvalidRequest')),
+      [...BOX, ...junk]
+    );
+
+    expect(ids).toEqual(['d3119', 'd3118', 'd3117']);
+    expect(result._meta.hasMore).toBe(true);
+  });
+
   test('a folder read to its limit with nothing kept: partial, not "searched too"', async () => {
     const junk = Array.from({ length: 300 }, (_, i) =>
       inFolder('junkemail', `d3${i}`, i)

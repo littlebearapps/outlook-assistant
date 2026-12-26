@@ -2599,7 +2599,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
     total.kept.push(...read.kept);
     total.scanned += read.scanned;
     total.pages += read.pages;
-    if (unreadBeyond(read) || (read.cutOff && read.kept.length === 0)) {
+    if (unreadBeyond(read) || read.cutOff) {
       total.more = true;
       capped = capped || read.scanned >= NARROW_SCAN_LIMIT;
     }

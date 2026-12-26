@@ -47,6 +47,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publisher_version:
+        description: 'mcp-publisher release to use instead of the pinned one, e.g. v1.8.42'
+        required: false
+        type: string
+      publisher_sha256:
+        description: 'SHA-256 of its mcp-publisher_linux_amd64.tar.gz (needed with the version)'
+        required: false
+        type: string
 
 permissions: {} # Set per job
 
@@ -186,11 +195,14 @@ jobs:
       - name: Install mcp-publisher
         if: steps.registry.outputs.published == 'false'
         # This job can publish as us, so the tool is pinned by version and
-        # checksum. Nothing bumps it automatically: if the Registry refuses it
-        # as too old, take both values from the release page and re-run.
+        # checksum. Nothing bumps it automatically. If the Registry refuses it
+        # as too old once a version is tagged, a re-run would use the same pin:
+        # run this workflow on that tag with the two inputs instead
+        # (gh workflow run publish.yml --ref vX.Y.Z -f publisher_version=…
+        # -f publisher_sha256=…), then update the pin on main.
         env:
-          PUBLISHER_VERSION: v1.8.42
-          PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+          PUBLISHER_VERSION: ${{ inputs.publisher_version || 'v1.8.42' }}
+          PUBLISHER_SHA256: ${{ inputs.publisher_sha256 || 'f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694' }}
         run: |
           curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
           echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum --check --strict

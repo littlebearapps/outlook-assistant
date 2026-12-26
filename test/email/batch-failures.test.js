@@ -124,10 +124,22 @@ const TOOL_CASES = [
   ],
 ];
 
+// A move answered with a 500 may have happened, under a new ID (#245).
+const MOVE_UNCERTAIN = /An email whose move got no clear answer may have been/;
+const stepFor = (label, failure, step) =>
+  label === 'folders move' && failure === '500' ? MOVE_UNCERTAIN : step;
+
 const cases = [];
 for (const [label, tool, args] of TOOL_CASES) {
   for (const [failure, make, step] of FAILURES) {
-    cases.push([label, failure, tool, args, make, step]);
+    cases.push([
+      label,
+      failure,
+      tool,
+      args,
+      make,
+      stepFor(label, failure, step),
+    ]);
   }
 }
 
@@ -403,7 +415,7 @@ describe('a batch export where every message failed (review)', () => {
 describe('different steps, one line each (P9)', () => {
   test.each(TOOL_CASES)(
     '%s: a 403 and a 500 beside a success',
-    async (_label, tool, args) => {
+    async (label, tool, args) => {
       callGraphAPI.mockImplementation((_t, _m, endpoint) => {
         const id = /messages\/([^/]+)/.exec(endpoint)?.[1];
         if (id === 'AAMkBAD1') {
@@ -427,8 +439,11 @@ describe('different steps, one line each (P9)', () => {
       const text = result.content[0].text;
 
       expect(result.isError).toBeUndefined();
+      const second = stepFor(label, '500', /This is often temporary/);
       expect(text).toMatch(
-        /\nNext steps:\n- Run `auth` with action=about[^\n]*\n- This is often temporary[^\n]*/
+        new RegExp(
+          `\nNext steps:\n- Run \`auth\` with action=about[^\n]*\n- ${second.source}[^\n]*`
+        )
       );
       expect(text).not.toContain('Next step:');
     }

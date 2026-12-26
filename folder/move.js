@@ -67,7 +67,14 @@ async function handleMoveEmails(args) {
       return toolError(result.message, { nextStep: result.nextStep });
     }
     const { successful, failed } = result.results;
-    const failureOptions = { sharedMailbox, refused: 'move' };
+    const failureOptions = {
+      sharedMailbox,
+      refused: 'move',
+      // A lost answer to a batch leaves up to 20 moves unknown, and a moved
+      // email has a new ID, so repeating the call isn't the next step (#245).
+      uncertainNextStep:
+        'An email whose move got no clear answer may have been moved all the same, which changes its ID: look in the target folder with `search-emails` first, and move only those still in the old folder.',
+    };
     // Every email failed: an error with the failures' next step (#420).
     if (successful.length === 0 && failed.length > 0) {
       return {

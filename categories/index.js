@@ -422,15 +422,15 @@ async function wantedCategories(accessToken, prefix, ids, categories, action) {
         ),
       };
     }
-    const wanted =
-      action === 'add'
-        ? [...new Set([...current, ...categories])]
-        : current.filter((c) => !categories.includes(c));
+    const adding = action === 'add';
+    const wanted = adding
+      ? [...new Set([...current, ...categories])]
+      : current.filter((c) => !categories.includes(c));
     return {
       id,
       categories: wanted,
       etag: value['@odata.etag'],
-      alreadyRight: wanted.length === current.length,
+      alreadyRight: categories.every((c) => current.includes(c) === adding),
     };
   });
 }

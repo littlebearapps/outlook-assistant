@@ -69,6 +69,7 @@ describe('injected mock emails', () => {
   test('reading one by ID returns its injected body', () => {
     for (const message of INJECTED_MESSAGES) {
       const read = simulateGraphAPIResponse('GET', `me/messages/${message.id}`);
+      expect(read.categories).toEqual([]); // `apply-category` add reads them
       expect(read.id).toBe(message.id);
       expect(read.body).toEqual(message.body);
       expect(read.isDraft).toBe(false);

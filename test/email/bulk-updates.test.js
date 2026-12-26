@@ -383,6 +383,51 @@ describe('a write that worked but was answered with a 503', () => {
   });
 });
 
+describe('no answer to the change', () => {
+  /** The connection drops once the change has been sent. */
+  function dropWrites() {
+    const answer = stub.answer;
+    stub.answer = (req, res) =>
+      /POST|PATCH/.test(JSON.stringify(req.body)) || req.method === 'PATCH'
+        ? res.destroy()
+        : answer(req, res);
+  }
+
+  test('a move may have happened: look before moving again', async () => {
+    dropWrites();
+    const result = await bulk('move', ['m1', 'm2']);
+    expect(reported(result)).toEqual({ done: [], failed: ['m1', 'm2'] });
+    expect(textOf(result)).toMatch(/may have been moved all the same/);
+    expect(textOf(result)).toMatch(/target folder/);
+    expect(textOf(result)).not.toMatch(/wait a minute/);
+  });
+
+  test('a flag or category is safe to set again', async () => {
+    dropWrites();
+    for (const action of ['flag', 'add']) {
+      expect(textOf(await bulk(action, ['m1', 'm2']))).toMatch(/then retry/);
+    }
+  });
+
+  test('a refused move did not happen, so there is nothing to look for', async () => {
+    failures['POST m1'] = failure(404, 'ErrorItemNotFound');
+    const result = await bulk('move', ['m1', 'm2']);
+    expect(textOf(result)).not.toMatch(/moved all the same/);
+  });
+});
+
+test('a repeated name on the message: a change made elsewhere is not taken for ours', async () => {
+  mailbox = { m1: ['A', 'A'] };
+  let reads = 0;
+  afterRead = () => {
+    reads += 1;
+    if (reads === 1) change('m1', ['A', 'A']);
+  };
+  const result = await bulk('add', ['m1']);
+  expect(reported(result).done).toEqual(['m1']);
+  expect(mailbox.m1).toEqual(['A', 'X']);
+});
+
 test('no etag in the read: written without a check, as before', async () => {
   failures['GET m1'] = { status: 200, body: { id: 'm1', categories: ['A'] } };
   const result = await bulk('add', ['m1', 'm2']);

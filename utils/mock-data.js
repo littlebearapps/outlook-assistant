@@ -74,6 +74,7 @@ function summary({ body: _body, ...message }) {
     ccRecipients: [],
     importance: 'normal',
     isRead: false,
+    categories: [],
     ...message,
   };
 }

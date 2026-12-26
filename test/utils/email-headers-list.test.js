@@ -62,7 +62,7 @@ describe('email headers list', () => {
     ['a newline', 'a\n- `X-Fake`: `spoofed`'],
   ])('the short list keeps %s too', (_label, value) => {
     expect(shownHeaders([{ name: 'DMARC', value }], false)).toEqual([
-      ['DMARC', value.replace('\n', ' ')],
+      ['DMARC', value.replaceAll('\n', ' ')],
     ]);
   });
 

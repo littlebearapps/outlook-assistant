@@ -121,7 +121,7 @@ describe('odd subjects and senders', () => {
           from: { emailAddress: { name: value, address: 'a@example.com' } },
         }),
       ]);
-      const shown = value.replace('\n', ' ');
+      const shown = value.replaceAll('\n', ' ');
       for (const cells of Object.values(rowCells(firstRow(text)))) {
         expect(cells).toHaveLength(5);
         expect(cells.slice(1, 3).map(shownText)).toEqual([shown, shown]);

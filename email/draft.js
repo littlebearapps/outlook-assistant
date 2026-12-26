@@ -808,8 +808,9 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const sentItems = sharedMailbox
       ? `the Sent Items of ${sharedMailbox}`
       : 'Sent Items';
+    const draftId = draft.id || id;
     const idNote = config.USE_IMMUTABLE_IDS
-      ? `With immutable IDs enabled, the same ID \`${id}\` should find the message in ${sentItems} once it has been sent; indexing can take a moment.`
+      ? `With immutable IDs enabled, \`${draftId}\` should find the message in ${sentItems} once it has been sent; indexing can take a moment.`
       : `The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`;
     return {
       content: [

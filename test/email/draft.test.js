@@ -307,7 +307,7 @@ describe('action=send', () => {
     config.USE_IMMUTABLE_IDS = true;
     try {
       callGraphAPI
-        .mockResolvedValueOnce({ id: 'draft-123', isDraft: true })
+        .mockResolvedValueOnce({ id: 'draft-immutable', isDraft: true })
         .mockResolvedValueOnce(undefined); // 202 no body
 
       const result = await handleDraft({
@@ -316,6 +316,7 @@ describe('action=send', () => {
       });
 
       expect(result.content[0].text).toContain('immutable IDs enabled');
+      expect(result.content[0].text).toContain('`draft-immutable`');
       expect(result.content[0].text).toContain('Sent Items');
       expect(result.content[0].text).not.toContain('no longer valid');
     } finally {

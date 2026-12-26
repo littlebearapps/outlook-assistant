@@ -10,7 +10,7 @@ Machine-readable results and real paging, ahead of the new tools in v3.16.0 so t
 
 - **#285** feat: outputSchema + structuredContent on all tools — the framework and read tools first. The structured and text halves must each stand alone, because clients surface them differently.
 - **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2)
-- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — after #339, which changes the search requests a cursor wraps.
+- **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — a cursor wraps the search requests that #339 changed in v3.14.6.
 - **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
 
 **Checks that need a person or an outside account** (these don't hold up the release)
@@ -33,8 +33,8 @@ New scopes are opt-in and reported by `auth action=about`; nothing changes for e
 Breaking. SDK v1.x gets fixes until at least late January 2027.
 
 - **#291** feat!: migrate to MCP TS SDK v2 / protocol 2026-07-28 — stateless requests, `server/discover`, multi-round-trip requests and URL-mode elicitation for device-code sign-in.
-- **#325** chore!: require Node 22+ and test on Node 24 — Node 18 and 20 are end of life; Node 24 joins the CI matrix earlier via #403 (v3.14.3).
-- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context). Stopping work after a cancel comes earlier, in #506 (v3.14.6).
+- **#325** chore!: require Node 22+ and test on Node 24 — Node 18 and 20 are end of life; Node 24 has been in the CI matrix since v3.14.3 (#403).
+- **#287** feat: progress notifications and cancellation for long operations — builds on #291 (the new handler context). Stopping work after a cancel shipped in v3.14.6 (#506).
 - **#269** feat(safety): server-side confirmation for sends and destructive actions (two-phase confirm / MCP elicitation) — driven by the risk-class map and enforced in every client; builds on #291.
 - **#292** refactor!: split mixed read/write tools and trim the tool count — also removes the aliases deprecated in v3.15.0 (#289).
 
@@ -48,7 +48,7 @@ Later backlog, after the v4.0.0 SDK move and tool split. Larger or Microsoft 365
 - **#90** feat: add MCP prompts for email workflows — after the SDK v2 migration (#291).
 - **#133** feat(auth): PKCE for the browser sign-in flow (no client secret)
 - **#123** feat: client credentials (app-only) authentication to eliminate 90-day re-auth cliff — waits for server-side confirmation (#269); work/school only.
-- **#130** feat: Places API expansion (workspace booking, check-in) — needs #240; work/school only.
+- **#130** feat: Places API expansion (workspace booking, check-in) — builds on #240 (v3.14.2); work/school only.
 - **#128** feat: Message Trace API for email delivery tracking — Exchange admins only.
 
 ## On hold
@@ -157,7 +157,7 @@ No milestone yet.
   `apply-category`, `export` and `folders`, plus `folderId`, `listFolders` and
   custom/nested folder names on `access-shared-mailbox`. It's off unless you set
   `OUTLOOK_SHARED_MAILBOX` (`read` or `true`), work/school accounts only, and
-  sending from a shared mailbox stays unsupported. `list-events` gains
+  sending from one wasn't supported until v3.14.5. `list-events` gains
   `startAfter`, `startBefore` and `subject` filters for past, current and named
   events (#193, by @taranasus). Token refresh now requests the granted scopes
   plus `offline_access` (#241). Two security fixes: resource paths reject `.`

@@ -68,13 +68,13 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 ## Delta sync
 
 1. `search-emails` with `deltaMode: true` and no token. A large first sync arrives over several pages, each returning a continuation token: keep calling with it until a delta token comes back. Pass the same `maxResults` on every page.
-2. Store the delta token. Next time, pass it as `deltaToken` to get only changes. Every verbosity lists changed messages by ID and removed ones by ID. An updated message carries only its changed properties (`changed: isRead`), with no subject or sender: read it by ID if you need them.
+2. Store the delta token. Next time, pass it as `deltaToken` to get only changes. Every verbosity lists changed messages by ID and removed ones by ID (only the first 10 removed per page unless `minimal`). An updated message carries only its changed properties (`changed: isRead`), with no subject or sender: read it by ID if you need them.
 3. Pass the token whole, exactly as returned: anything but a messages delta link is refused. It encodes its own mailbox and folder, so `folder` doesn't apply; for a shared mailbox, keep passing the same `sharedMailbox`.
 4. If the token has expired, start a fresh initial sync.
 
 ## Batches
 
-Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. For one whose change "may or may not have been made", check that message before repeating the call.
+Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. For one whose change "may or may not have been made", or marked `unconfirmed: true` in `_meta` (a timeout or server error), check that message before repeating the call: a moved one may be in the target folder under a new ID.
 
 ## Attachments and headers
 

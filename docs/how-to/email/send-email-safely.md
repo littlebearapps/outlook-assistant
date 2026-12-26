@@ -69,6 +69,8 @@ params:
 
 `send-email` is marked as destructive, so clients that honour MCP annotations (such as Claude Code with its default permissions) ask for your confirmation before sending, even without dry run. Whether you're asked depends on your client and its permission settings — see [Confirmation Prompt](#confirmation-prompt) below.
 
+If you cancel the call before the email has gone out, it isn't sent later (v3.14.6). An email that was already sent can't be recalled, so check Sent Items if you're not sure.
+
 ## Send to Multiple Recipients
 
 Use commas to separate addresses:

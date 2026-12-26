@@ -23,7 +23,7 @@ node index.js --version  # Print version and exit (also -v); --help for usage
 3. Call `auth` tool with `action=device-code-complete` → tokens saved
 
 **Browser redirect flow (alternative, localhost only):**
-1. Start the auth server: `npm run auth-server` (needs `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` env vars)
+1. Start the auth server: `npm run auth-server`. It reads `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` from its own shell or a `.env` file, never from the MCP client's `env` block. The client ID must match the MCP server's, or it refuses the link (#513), and the Azure app needs the **Web** redirect URI `http://localhost:3333/auth/callback`
 2. Call `auth` tool with `action=authenticate, method=browser` → returns a URL
 3. Open the URL → Microsoft login → grant permissions → tokens saved automatically
 
@@ -42,7 +42,7 @@ Full walkthrough: [`docs/how-to/getting-started/connect-outlook-to-claude.md`](d
 
 ## Architecture
 
-Module layout, file organisation, and the v1→v3 tool-consolidation map live in [`docs/architecture.md`](docs/architecture.md).
+File tree, request flow, the v1→v3 tool map and what each release added: [`docs/architecture.md`](docs/architecture.md).
 
 ## Safety Controls
 
@@ -55,7 +55,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 - **send-email**: `dryRun`, `checkRecipients` (mail tips), session rate limiting (`OUTLOOK_MAX_EMAILS_PER_SESSION`), recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`). With `checkRecipients`, a failed check refuses the send, and a flagged recipient (out of office, mailbox full, delivery restricted, external, group with external members, or one Graph couldn't check, #432) refuses it until `acknowledgeWarnings: true` (#272); tips never go in the `sendMail` payload
 - **draft**: `dryRun` on create, `checkRecipients` (mail tips), recipient allowlist (create/update/forward; reply/reply-all check the generated recipients and delete a refused draft; send re-checks the draft's current to/cc/bcc), rate limiting (create/update/reply/reply-all/forward). Send action shares limit with `send-email`. `update`/`send`/`delete` look the ID up first and refuse anything that isn't an unsent draft (`assertIsDraft` in `email/draft.js`). `send` also refuses a From or Sender that isn't the signed-in account (`GET /me` with `proxyAddresses`, only when either is set, cached per token; unreadable = refused; personal accounts only named) or, with `sharedMailbox`, that mailbox (`refuseOtherSender`, #476).
   A field the action doesn't take is refused by name before any request (`email/draft-fields.js`, #505); in a field the action doesn't take, and in `to`/`cc`/`bcc`/`subject` on replies and forwards, blank or false counts as left out. On `update` a blank `to`/`cc`/`bcc` clears that list (#511), and a blank `subject` or `body` empties it (a quoted thread is still kept). `cc`/`bcc`/`subject`/`importance` on a reply or forward, and `to` on a reply, are PATCHed after creation (`finishNewDraft`); a forward's `to` goes in the `createForward` request. If that fails, the draft is kept and reported with its ID and the recipients as last read, which may be out of date (`unfinishedDraft`). Only a reply draft the allowlist refuses, or whose recipients couldn't be read to check them against it, is deleted, and the result says if that delete failed or found nothing (404: gone or moved). `update` with `body` keeps the quoted thread or refuses; `replaceThread: true` replaces it (`email/quoted-thread.js`, #507). Writes that send back what was read (a kept thread, people added to a new reply, `manage-contact` update with `email` alone) carry `If-Match` and are refused when Graph gives no version, so they can't undo a newer edit; the other fields set on a new reply or forward carry it when there is one (412, `isStaleWrite`; undocumented by Graph, proven live for PATCH; ignored on DELETE). Other updates, `replaceThread: true` and `emails` included, replace what is there.
-- **Cancelled calls** (`utils/cancellation.js`, #506): after a cancel no Graph request or file starts (a token refresh, shared between calls, still finishes); GETs are cut off and a write already sent runs on. The only later request is deleting a new reply draft the allowlist refused or couldn't check. A write cancelled before sending gives its session slot back.
+- **Cancelled calls** (`utils/cancellation.js`, #506): after a cancel no Graph request or file starts (a token refresh, shared between calls, and sign-in polling carry on); GETs are cut off and a write already sent runs on. The only later request is deleting a new reply draft the allowlist refused or couldn't check. A write cancelled before sending gives its session slot back.
 - **manage-rules**: `dryRun` on create/update, rate limiting (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`), recipient allowlist on forwardTo/redirectTo, no `permanentDelete` (too dangerous for AI). An allowlist-blocked forward/redirect refuses the whole rule or update, dry runs included (`checkRuleRecipients`, #273). The limit counts real writes only: create/update (not dry runs), reorder, and delete once the rule is found (#273, #279). A `ruleName` that several rules share is refused, listing their IDs (`rules/lookup.js`, #441). Supports 14 conditions, 9 actions, and exceptions.
 - **create-event**: recipient allowlist on every attendee (rooms included; the whole call is refused, dry runs report it; `checkAttendeeAllowlist` in `calendar/attendees.js`), rate limiting (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; real creates only); a Graph `transactionId` is reused for an identical create for 5 minutes while an earlier outcome is unknown (`calendar/pending-creates.js`, #483; a create the client cancelled counts as unknown, through the `signal` that `request-handler.js` passes to handlers), so neither a 429 retry (#280) nor a repeated call books it twice
 - **Recipient allowlist scope** (`findBlockedRecipients` in `utils/safety.js`): send-email to/cc/bcc; draft create/update/forward/reply/reply-all and the draft's current to/cc/bcc on send; rule forwardTo/redirectTo; create-event attendees; the attendee list set by manage-event update. With an allowlist set, anything that isn't one plain address (exactly one `@`; no `;`, `,`, `<>`, quotes, brackets, whitespace or control/format characters) is blocked. Not covered: manage-event cancel/decline messages and organiser deletes, updates sent to attendees already on an event when other fields change, and `mailbox-settings` automatic replies
@@ -150,8 +150,8 @@ OUTLOOK_ALLOWED_RECIPIENTS=example.com     # Optional: restrict recipients and e
 OUTLOOK_READ_ONLY=true                     # Optional: refuse every non-read tool call (true|1|yes|on; unrecognised = on)
 OUTLOOK_IMMUTABLE_IDS=true                 # Optional: IDs persist through folder moves
 OUTLOOK_AUTH_METHOD=device-code            # Optional: default auth method (device-code|browser)
-OUTLOOK_AUTH_AUDIENCE=common               # Optional: common|consumers|organizations|<tenant-guid> (v3.8.0; fixes AADSTS9002331 for personal-only Azure apps)
-OUTLOOK_DEFAULT_TIMEZONE=Australia/Melbourne  # Optional: overrides hardcoded default (v3.8.0)
+OUTLOOK_AUTH_AUDIENCE=common               # Optional: common|consumers|organizations|<tenant-guid> (consumers fixes AADSTS9002331 for personal-only Azure apps)
+OUTLOOK_DEFAULT_TIMEZONE=Australia/Melbourne  # Optional: this is the default
 OUTLOOK_SHARED_MAILBOX=read                # Optional, opt-in: read|true|send (work/school only; re-auth with force=true after enabling)
 OUTLOOK_SEND_AS_MAILBOXES=team@contoso.com    # Optional, with OUTLOOK_SHARED_MAILBOX=send: the only mailboxes send-email/draft may act as (unset = any)
 OUTLOOK_SEARCH_SCAN_LIMIT=500              # Optional: client-side search fallback window (max 5000)
@@ -161,21 +161,18 @@ OUTLOOK_EXPORT_DIR=~/mail-archive          # Optional: extra folder export/attac
 OUTLOOK_CONFIRM_LEVEL=outward              # Plugin hook only, not read by the server: outward|all-writes|off (unknown = outward). Claude Code uses the confirm_level setting instead
 ```
 
-> The server reads `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` from `config.js`.
 > `MS_CLIENT_ID`/`MS_CLIENT_SECRET` are also accepted for backwards compatibility.
-> The auth server imports scopes from `config.js` (single source of truth since v3.1.0).
-> **Auth server env vars**: The auth server needs the same `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` — these are passed automatically when running via Claude Desktop/Code MCP config.
+> The auth server imports its scopes from `config.js`.
 
 **Tokens stored at**: `~/.outlook-assistant-tokens.json`
 
 **Defaults**:
 - Timezone: `Australia/Melbourne`
-- Page size: 25
-- Max results: 100
+- `search-emails`: 25 when listing, 10 when searching, at most 50
 
 ## Adding New Tools
 
-1. Create handler in module directory (e.g., `email/new-tool.js`); return errors with `toolError()` / `authRequiredError()` (`utils/tool-error.js`)
+1. Create handler in module directory (e.g., `email/new-tool.js`); return errors with `toolError()` / `authRequiredError()` (`utils/tool-error.js`), and put mail text into a table cell with `tableCell` or between backticks with `codeSpan` (`utils/response-formatter.js`, #500)
 2. Export from module `index.js`
 3. Add the module's tools to `TOOLS` in `tools.js`
 4. Classify the tool and each action in `utils/risk-classes.js`, and spread `...toolMetadata(name, title)` into the definition (never hand-write hints); then run `node scripts/sync-risk-map.js`
@@ -191,7 +188,7 @@ Common errors (auth, device code, search, timezones) and fixes live in [`docs/tr
 ## Testing
 
 ```bash
-npm test                    # Jest unit tests (195 suites / 11238 tests at v3.14.6)
+npm test                    # Jest unit tests (196 suites / 11241 tests at v3.14.6)
 npm run lint                # ESLint (0 errors expected)
 npm run format:check        # Prettier (CI runs this)
 node scripts/e2e-stdio.js <tool> '<argsJson>'  # Fresh stdio server: initialize + one tools/call
@@ -223,13 +220,14 @@ CodeRabbit is set up to review our PRs. **Action every one of its comments befor
 - Field presets in `utils/field-presets.js` optimise token usage
 - Response verbosity: `minimal`, `standard`, `full` (controls output detail); a body at `full` is capped at 40,000 characters (`DEFAULT_LIMITS.maxFullBodyChars`), and the note points to `export` for the rest
 - Delta sync uses `@odata.deltaLink` for incremental updates; `email/delta.js` remembers the phase of the 200 continuation tokens issued or used most recently (initial/incremental; unknown after a restart or once 200 newer ones push it out)
+- `query` searches (`email/search.js`): Graph takes `$search` alone (no `$filter` or `$orderby`), stops at 275 rows, newest first, and on `/messages` leaves out Junk Email and Deleted Items. So the dates go inside the `$search` (#339), an all-folders search that found nothing tries those two separately, and a `query` that `$search` and the subject step both answered with nothing skips the local scan (#371). Measured on personal accounts only (#334)
 - Raw messages are bytes: `callGraphAPIRaw` returns a Buffer (#487)
 - Batch API: `callGraphAPIBatch()` takes any number of requests and sends up to 20 per `$batch`, one batch after another (Graph runs 4 of a batch at once, Outlook's limit per mailbox); each request keeps its own path guards, headers, retries and result (`{value}` or `{error}`), in input order; two requests to one URL never share a batch; a missing sub-response is reported as unknown, never re-sent; `headers` adds a request's own. `apply-category` add/remove sends the etag it read as `If-Match`, and reads and writes a message once more after a 412. Used by `update-email` flag/unflag/complete, `apply-category` and `folders` move (#245); tests mock it with `test/helpers/graph-batch.js`
 - Immutable IDs: opt-in via `OUTLOOK_IMMUTABLE_IDS=true` — IDs persist through folder moves
 
 ## Protected Files
 
-`docs/faq/faq.md` is the upstream content source for the marketing-site help-centre `FAQPage` JSON-LD pipeline (`littlebearapps/littlebearapps.com` syncs from it). It **must not be deleted** — review and update at every release, never delete or truncate. See [`.claude/rules/faq-maintenance.md`](.claude/rules/faq-maintenance.md) for the update-trigger checklist (auth changes, new tools, safety controls, account-compatibility shifts, privacy/data-flow changes, install/update/uninstall procedure changes) and the quality bar (≥7 question-shaped H2s, complete answers, no placeholders).
+`docs/faq/faq.md` is the upstream content source for the marketing-site help-centre `FAQPage` JSON-LD pipeline (`littlebearapps/littlebearapps.com` syncs from it). It **must not be deleted or truncated**; review it at every release. Update triggers and the quality bar: [`.claude/rules/faq-maintenance.md`](.claude/rules/faq-maintenance.md).
 
 The repo ships [`.claude/hooks/faq-protection.sh`](.claude/hooks/faq-protection.sh) which enforces this when wired into your local `.claude/settings.json`. The hook blocks `rm`/`mv`/`git rm`/`git mv` of the file or `docs/faq/` directory, and rejects `Write` operations that drop below the 7-question floor. To activate, add to your `.claude/settings.json` (this file is local-only by repo convention):
 
@@ -246,18 +244,13 @@ The repo ships [`.claude/hooks/faq-protection.sh`](.claude/hooks/faq-protection.
 }
 ```
 
-Use `Edit` (not `Write`) to revise individual Q&A pairs — the `Write` guard is a backstop, not the everyday path.
+Revise it with `Edit`, not `Write`.
 
 ## See Also
 
 - [`README.md`](README.md) - Full documentation, Azure setup, tool reference
 - [`ROADMAP.md`](ROADMAP.md) - Active milestones and recent releases
 - [`CHANGELOG.md`](CHANGELOG.md) - Release notes, including `[Unreleased]` work
-- [`docs/architecture.md`](docs/architecture.md) - Module layout, file tree, tool-consolidation map, history
-- [`docs/troubleshooting.md`](docs/troubleshooting.md) - Common issues and fixes
-- [`docs/how-to/getting-started/supported-clients.md`](docs/how-to/getting-started/supported-clients.md) - What each client gets (plugin, skill, hook, server-side checks)
-- [`docs/cross-client-matrix.md`](docs/cross-client-matrix.md) - Per-client verification results
 - [`plugins/outlook-assistant/README.md`](plugins/outlook-assistant/README.md) - Plugin install, settings and hook behaviour
 - [`docs/quickrefs/tools-reference.md`](docs/quickrefs/tools-reference.md) - Tools quick reference
-- [`docs/faq/faq.md`](docs/faq/faq.md) - User-facing FAQ (feeds the help-centre `FAQPage` schema; see protection note above)
 - `.env.example` - Environment template

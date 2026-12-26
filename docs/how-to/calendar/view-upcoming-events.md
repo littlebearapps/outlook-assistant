@@ -138,5 +138,5 @@ Each event shows:
 
 - [Create Calendar Events](create-calendar-events.md) — schedule new meetings
 - [Manage Event Responses](manage-event-responses.md) — update, decline, cancel or delete events
-- [Find Meeting Rooms](../advanced/find-meeting-rooms.md) — search for available rooms
+- [Find Meeting Rooms](../advanced/find-meeting-rooms.md) — search for rooms
 - [Tools Reference — list-events](../../quickrefs/tools-reference.md#calendar-3-tools)

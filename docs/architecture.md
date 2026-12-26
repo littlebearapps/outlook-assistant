@@ -109,6 +109,10 @@ scripts/
   └── e2e-stdio.js        # Fresh stdio server: initialize + one tools/call
 ```
 
+Each module's `index.js` holds its tool definitions (`auth/` keeps them in `tools.js`), and the handlers that have no file above: all of `categories/`, `settings/`, `advanced/` and `contacts/`, and `manage-rules` reorder and delete. The `update-email` flag, unflag and complete handlers are in `advanced/index.js`.
+
+Not in the npm package: `create-notifications-rule.js`, `find-folder-ids.js`, `move-github-emails.js` and `test-pagination.js` are old one-off scripts in the root that call the signed-in mailbox (the first and third change it). They aren't tests. `debug-env.js`, `test-config.js`, `test-modular-server.sh` and `backup-logs.sh` are setup helpers.
+
 ## Plugin Layout
 
 The marketplace plugin ships the server pinned to an exact npm version, plus an agent skill and a safety hook. Each client reads its own manifest; all of them share `mcp.json`, `skills/` and `hooks/outlook-gate.js`. Hermes Agent (v3.14.5) loads the Agent Plugins files but no hook file, so a second, native plugin, `outlook-assistant-guard`, runs the same gate there: a `plugin.yaml` beside `plugin.json` would hide `mcp.json` and the skill, and native plugins can't start MCP servers.
@@ -119,6 +123,7 @@ The marketplace plugin ships the server pinned to an exact npm version, plus an 
 plugins/outlook-assistant/
   ├── .claude-plugin/plugin.json  # Claude Code: userConfig settings + inline mcpServers (${user_config.*})
   ├── plugin.json                 # Agent Plugins 1.0 manifest (GitHub Copilot CLI, VS Code, Hermes Agent); closed schema
+  ├── README.md, LICENSE, logo.png
   ├── mcp.json                    # Plain MCP launcher (pinned npx); Copilot, VS Code, Cursor and Hermes read it
   ├── .cursor-plugin/plugin.json  # Cursor (v3.14.0): no mcpServers, so Cursor uses mcp.json; points at hooks/hooks-cursor.json
   ├── com.github.copilot/hooks/hooks.json  # Copilot CLI / VS Code: PreToolUse + PostToolUse, runs the gate with `copilot`
@@ -132,6 +137,7 @@ plugins/outlook-assistant/
       └── references/             # One file per surface (sending, calendar, rules and settings, search, ...)
 
 plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), installed beside the one above
+  ├── README.md, LICENSE
   ├── plugin.yaml                 # name, version (synced), requires_hermes, provides_hooks, confirm_level setting
   ├── __init__.py                 # register(): pre_tool_call, transform_tool_result, system-prompt section; raises if a file is missing
   ├── gate.py                     # Runs hooks/outlook-gate.js with `hermes`; any failure asks ("couldn't check")

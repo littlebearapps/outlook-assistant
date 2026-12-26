@@ -18,7 +18,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "husky || true",
-    "version": "node scripts/sync-version.js && git add server.json plugins/outlook-assistant",
+    "version": "node scripts/sync-version.js && git add server.json plugins/outlook-assistant plugins/outlook-assistant-guard/plugin.yaml",
     "version:check": "node scripts/sync-version.js --check"
   },
   "lint-staged": {

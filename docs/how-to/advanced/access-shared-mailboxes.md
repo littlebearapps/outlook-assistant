@@ -26,7 +26,7 @@ Use the device-code flow (the default) to sign in. The browser flow (`npm run au
 
 If your organisation blocks user consent, an administrator has to grant consent for the shared scopes. If they won't, unset `OUTLOOK_SHARED_MAILBOX` and you'll sign in with the standard scopes again.
 
-While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made. Before v3.14.2, `access-shared-mailbox` still sent a read for a well-known folder name or folder ID with your existing sign-in; it no longer does.
+While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made.
 
 ## Read from a Shared Mailbox
 
@@ -73,7 +73,7 @@ params:
   folderId: "AAMkAGI2..."
 ```
 
-Names and nested paths are looked up in the shared mailbox's own folder tree; a `folderId` is used as given.
+Names and nested paths are looked up in the shared mailbox's own folder tree; a `folderId` is used as given, and the result names the folder it led to.
 
 ## Control the Number of Results
 
@@ -85,7 +85,7 @@ params:
   outputVerbosity: "minimal"
 ```
 
-`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives.
+`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives. In the result's `_meta`, `hasMore` is `true`.
 
 ![Shared mailbox email list with mailbox name in header](../../assets/screenshots/access-shared-mailboxes-01.png)
 
@@ -185,7 +185,7 @@ Your Microsoft account must also have been granted access (Full Access / delegat
 | `folderId` | Exact folder ID; takes precedence over `folder` | — |
 | `listFolders` | List the folder tree instead of messages | `false` |
 | `count` | Number of emails to return (max 50) | 25 |
-| `outputVerbosity` | `minimal`, `standard`, or `full` | `standard` |
+| `outputVerbosity` | `minimal`, `standard`, or `full` (also lists each message's ID) | `standard` |
 
 The shared mailbox address must be a plain email address in printable ASCII (for example `team@contoso.com`). User GUIDs aren't accepted.
 
@@ -195,10 +195,10 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 |---------|-------|-----|
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Follow [Turn On Shared-Mailbox Support](#turn-on-shared-mailbox-support) |
 | "Access denied" or 403 error | Missing `Mail.Read.Shared` (read) / `Mail.ReadWrite.Shared` (write) permission, or no delegate access | Add the permission in Azure Portal, check `auth action=about`, then re-authenticate with `force=true` |
-| "Shared mailbox … not found, or you can't access it" | Incorrect email address, or no access granted | Verify the address, then check access with your Exchange admin |
+| "Shared mailbox … not found, or you can't access it" | Usually no access to the mailbox (a mistyped address normally gives the next message) | Check access with your Exchange admin, and check the address |
 | "Microsoft Graph doesn't recognise "…" as a mailbox" (`404 ErrorInvalidUser`) | The `sharedMailbox` address is mistyped, or the mailbox is outside your organisation. Nothing was sent or changed | Correct the address; the recipients and the message, draft or folder ID aren't the problem |
 | `Invalid mailbox "…"` | The address isn't a plain printable-ASCII email address | Retype it without spaces, look-alike characters, `#`, `%` or `/` |
-| Empty results | Mailbox is empty or folder doesn't exist | Try `folder: "inbox"`, or `listFolders: true` to see what's there |
+| "No emails found in …" | The folder is empty (one that doesn't exist gives "not found" instead) | Use `listFolders: true` to see each folder's item count |
 | `404 ErrorInvalidMailboxItemId` or "folder not found" on a read, move, categorise or flag | `sharedMailbox` was omitted, so the call addressed your own mailbox where the shared ID doesn't exist | Pass the same `sharedMailbox` on every call that uses an ID from the shared mailbox |
 | 403 access denied on a move/categorise/flag with `sharedMailbox` set | Token lacks `Mail.ReadWrite.Shared` (for example `OUTLOOK_SHARED_MAILBOX=read`) or delegate access is missing — the request stays shared-mailbox-scoped and fails; it does not fall back to your own mailbox | Set `OUTLOOK_SHARED_MAILBOX=true` (or `send`, which also allows sending), add the scope in Azure, grant delegate access, and re-authenticate |
 | "Sending and drafting as a shared mailbox is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't `send` | Set it to `send`, restart, and re-authenticate with `force=true` |

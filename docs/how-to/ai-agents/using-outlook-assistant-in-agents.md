@@ -101,13 +101,15 @@ This returns only the ID, subject and sender — significantly reducing token us
 | `standard` | ~200 | Reading previews, making decisions |
 | `full` | ~500+ | Reading full content, analysis |
 
-`standard` cuts a body at 2,000 characters and `full` at 40,000. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`; there is no page cursor.
+`standard` cuts a body at 2,000 characters and `full` at 40,000. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`; there is no page cursor. `access-shared-mailbox` also sets `_meta.hasMore: true` when there may be more.
 
 ## Error Handling
 
 Every failed tool call comes back as a result with `isError: true` and a message that says what went wrong, usually with what to do next. Treat it as a failure, not as data. Calling a tool that doesn't exist is a JSON-RPC error (`-32602`), not a tool result.
 
 The server's own log (stderr) has one line per tool call (tool, action, outcome, duration) and never the call's arguments or email content. To see more while you debug an agent, set `OUTLOOK_DEBUG=true`; addresses and long IDs stay redacted, and tokens are never logged. See [Server Logs and Debug Logging](../../troubleshooting.md#server-logs-and-debug-logging).
+
+When the client cancels a call, nothing more is sent to Microsoft Graph for it, so a queued email isn't sent later, and searches, exports and bulk changes stop. A change already sent can't be recalled: check Sent Items, the calendar or the folder before repeating the call. This relies on the client sending MCP's cancellation notice.
 
 Common error patterns:
 
@@ -120,6 +122,8 @@ Common error patterns:
 | `Microsoft's sign-in service …, so the access token could not be renewed.` | The sign-in service was unreachable, slow or having problems | The user is still signed in, so don't re-authenticate. Wait a minute, then retry |
 | `The Azure Application (client) ID has changed since the last sign-in …` | The configured client ID isn't the one the user signed in with | Ask the user: sign in again with `auth` `action: authenticate`, or go back to the earlier ID if the change was a mistake |
 | ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
+| `… the change may or may not have been made`, or `unconfirmed: true` on an item in `_meta` (`update-email`, `apply-category`, `folders` move) | Graph gave no clear answer for that message | Check that message before repeating the call. A moved email may be in the target folder under a new ID |
+| `… changed somewhere else at the same moment …` (`draft` update, `manage-contact` update, `apply-category`) | Someone or something else changed the item between the read and the write; nothing was changed here | Read the item again, then repeat the change if it's still wanted |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
 | `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off | Inform the user; never reach the same people another way (draft send, rule, invitation) |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
@@ -213,7 +217,7 @@ See [Investigate Email Headers](../advanced/investigate-email-headers.md) for he
 - `search-people` ranks people across personal contacts, the organisation directory and recent communications, and is read-only; `manage-contact` action=`search` covers only the user's personal contact store
 - Use `searchExpression` (formerly `kqlQuery`) for boolean searches (`AND`/`OR`/`NOT`, `received>=…`), standard params for simple filters — since v3.14.2 KQL works on personal accounts too; structured filters match substrings and cover every folder
 - After any search, check `_meta.searchMetadata`: `finalStrategy` names the rung that answered, and `droppedFilters` lists any filter that could not be honoured. Treat a non-empty `droppedFilters` as "these results are broader than I asked for" and narrow again rather than acting on them
-- Batch operations (`ids`, `messageIds`, `emailIds`) reduce API calls
+- Batch operations (`ids`, `messageIds`, `emailIds`) reduce API calls: flags, categories and moves go up to 20 messages per request. Each message succeeds or fails by itself, so check the failures the result lists
 - IDs are mailbox-scoped: once you work in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. `send-email` and `draft` use the user's own mailbox unless you pass `sharedMailbox` (needs `OUTLOOK_SHARED_MAILBOX=send`)
 
 ## Related

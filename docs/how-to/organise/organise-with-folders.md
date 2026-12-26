@@ -77,11 +77,11 @@ params:
 
 Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (`sourceFolder` is accepted but not used).
 
-A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call.
+A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout or server error), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
 
 ### Move into a nested folder
 
-Nested subfolders are fully addressable as of v3.9.0 — earlier versions could only resolve top-level folder names. Pass the slash-separated path (case-insensitive) as `targetFolder`:
+Pass the slash-separated path (case-insensitive) as `targetFolder`:
 
 ```
 tool: folders
@@ -180,7 +180,6 @@ The preview counts up to 100 subfolders; beyond that it says "at least".
 ## Tips
 
 - Address any folder three ways: a well-known alias (`inbox`, `archive`, `sent`, `drafts`, `deleted`, `junk`, `outbox`), a slash-separated path for nested folders (`Clients/Acme`, case-insensitive), or its ID — run `folders action=list` to copy full paths and IDs
-- Nested subfolders are addressable by path as of v3.9.0; earlier versions resolved only top-level folder names
 - Use folder stats to check volume before searching a folder
 - Combine folder creation with inbox rules for automatic sorting — see [Create Inbox Rules](create-inbox-rules.md)
 - Common built-in folders: `inbox`, `sentitems`, `drafts`, `deleteditems`, `archive`, `junkemail`

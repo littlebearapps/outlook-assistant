@@ -23,6 +23,7 @@ Review the FAQ at every release for accuracy and additions. The trigger checklis
 - **Auth flow change** (device code, browser, scopes, token handling) → update the permissions, tokens and device-code-vs-browser answers.
 - **New safety controls** (rate limit, allowlist, dryRun additions, a risk-class change in `utils/risk-classes.js`, which drives the MCP annotations, read-only mode and the plugin hook; plugin skill or hook behaviour) → update the read-only-mode answer.
 - **Account-compatibility shift** (new feature gated to M365, new personal-account caveat) → update the personal-account answer.
+- **Client support change** (new client, plugin, skill or hook limits) → update the "Which AI clients..." answer.
 - **Privacy / data-flow change** → update the "Will Outlook Assistant send my email content..." answer.
 - **Install/update/uninstall procedure change** (new client config, new env var, package rename) → update the install, update and uninstall answers.
 - **Major version bumps** (3.x → 4.x) — review every question end to end.
@@ -52,6 +53,6 @@ If a future restructure genuinely requires moving or removing `docs/faq/faq.md`:
 ## References
 
 - Issue: [littlebearapps/outlook-assistant#167](https://github.com/littlebearapps/outlook-assistant/issues/167) — original scaffolding ask
-- Site-side mapping (pending): `littlebearapps/littlebearapps.com:scripts/docs-sync.config.ts`
+- Site-side mapping: `littlebearapps/littlebearapps.com:scripts/docs-sync.config.ts`
 - Hook: `.claude/hooks/faq-protection.sh`
 - Schema spec: <https://schema.org/FAQPage>

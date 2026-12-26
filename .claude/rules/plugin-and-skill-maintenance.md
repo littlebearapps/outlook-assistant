@@ -61,5 +61,5 @@ In Copilot, Cursor and Hermes modes the gate also fails closed on naming: any to
 ## After a release
 
 - Hermes Agent plugin catalog (once listed): one PR to NousResearch/hermes-agent bumping `sha` (and `version`, and the npx version in the disclosure) in `plugin-catalog/outlook-assistant.yaml` and `plugin-catalog/outlook-assistant-guard.yaml`. Drafts and the submission kit: `docs/promotion/hermes-plan.md` (gitignored, local only).
-- Move the awesome-copilot listing to the new tag and SHA. Until it is approved, edit the open submission (github/awesome-copilot#6447; #4455 was closed as stale after a maintainer question went unanswered, so reply to maintainer comments there within days); after approval, open a PR to `plugins/external.json` there.
+- Move the awesome-copilot listing (approved November 2026) to the new tag and SHA: open a PR to github/awesome-copilot changing `plugins/external.json` and `.github/plugin/marketplace.json`, and reply to maintainer comments there within days (#4455 was closed as stale after a question went unanswered).
 - Directory listings and how they refresh: `docs/promotion/marketplace-listings.md` (gitignored, local only).

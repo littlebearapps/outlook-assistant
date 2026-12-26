@@ -72,7 +72,7 @@ After configuring the MCP server (device code flow, no auth server needed):
 2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, type the email address and select **Next** (don't pick a suggested passkey on that page), then sign in and grant permissions
 3. Use the `auth` tool with `action=device-code-complete` — tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically
 
-**Browser redirect flow (alternative)**: start the auth server with `npm run auth-server` from a source checkout, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install, then call `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from the environment or a `.env` file in the directory you start it from.
+**Browser redirect flow (alternative)**: start the auth server with `npm run auth-server` from a source checkout, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install, then call `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from the environment or a `.env` file in the directory you start it from. The client ID must be the one the MCP server uses, or the auth server refuses the sign-in link.
 
 ## Optional Settings
 
@@ -133,4 +133,4 @@ After authentication, test with:
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
 | "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether you're signed in |
-| Search returns no results (personal account) | Use `from`, `subject`, `to` filters instead of `query` |
+| Search returns no results | Follow the suggestions in the result: they say what was searched. Try fewer or shorter words in `query`, or `from`, `subject` or `to` with `receivedAfter`/`receivedBefore` |

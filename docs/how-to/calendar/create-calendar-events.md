@@ -81,7 +81,7 @@ A timeout, a dropped connection or a server error can arrive after Microsoft Gra
 
 If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 
-The same applies when your AI client gives up waiting and cancels the call: if the event was booked after that, an identical call within five minutes returns it. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
+The same applies when your AI client gives up waiting and cancels the call. A create that hasn't been sent yet is dropped, but one already sent may still be booked; an identical call within five minutes then returns that event. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
 
 To book two identical events on purpose, call `create-event` twice, one after the other. Once a create has succeeded or been refused, the next identical call is a new event. Two identical calls running at the same moment count as one.
 
@@ -142,7 +142,7 @@ Times are interpreted using the server's configured timezone (default: `Australi
 - Omit the `Z` suffix on times unless you specifically mean UTC
 - `create-event` is marked destructive because attendees are sent invitations, so clients that honour MCP annotations ask before running it. Claude Code always asks before `create-event`, dry runs included, because the tool carries the `anthropic/requiresUserInteraction` flag. Use `dryRun: true` to check the guest list first
 - If `create-event` times out or fails with a server error, the event may already exist: check `list-events` before trying again. See [If a create fails partway](#if-a-create-fails-partway)
-- For finding available rooms, see [Find Meeting Rooms](../advanced/find-meeting-rooms.md)
+- To look up a room's email address, see [Find Meeting Rooms](../advanced/find-meeting-rooms.md)
 
 ## Related
 

@@ -31,9 +31,7 @@ on:
     branches: [main]
     paths: ['package.json']
 
-permissions:
-  contents: write
-  actions: write
+permissions: {} # Set per job
 
 # One at a time, so publish runs are dispatched in merge order. `queue: max`: by
 # default a third push cancels the run already waiting, and that version would
@@ -47,6 +45,9 @@ jobs:
   auto-tag:
     name: Create version tag
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # Tag, release and its SBOM
+      actions: write # Dispatch publish.yml
 
     steps:
       - name: Checkout repository

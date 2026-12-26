@@ -12,6 +12,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
+const { tableCell } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const { buildMailboxPrefix } = require('../utils/mailbox');
@@ -115,6 +116,22 @@ function formatEmail(email, verbosity = 'standard') {
 }
 
 /**
+ * What to say when Graph links to a next page (#509). It also does that when
+ * nothing is left (#486), so this never says there are more. There is no page
+ * cursor yet (#286): it names what reaches the rest today.
+ * @param {number} pageSize - Emails asked for, at most 50
+ * @param {object} oldest - The last email shown, the oldest on the page
+ * @returns {string}
+ */
+function moreEmailsNote(pageSize, oldest) {
+  const raise = pageSize < 50 ? 'raise `count` (up to 50), or ' : '';
+  const before = oldest.receivedDateTime
+    ? `\`receivedBefore: "${oldest.receivedDateTime}"\``
+    : '`receivedBefore`';
+  return `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\`, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
+}
+
+/**
  * Access shared mailbox handler.
  *
  * Refuses before signing in or any Graph request while OUTLOOK_SHARED_MAILBOX
@@ -215,6 +232,7 @@ async function handleAccessSharedMailbox(args) {
     );
 
     const messages = response.value || [];
+    const hasMore = Boolean(response['@odata.nextLink']);
 
     if (messages.length === 0) {
       return {
@@ -233,7 +251,7 @@ async function handleAccessSharedMailbox(args) {
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
-        output.push(`${i + 1}. ${msg.subject}`);
+        output.push(`${i + 1}. ${msg.subject || '(no subject)'}`);
         output.push(`   From: ${msg.from?.emailAddress?.address || 'Unknown'}`);
       });
     } else {
@@ -247,8 +265,11 @@ async function handleAccessSharedMailbox(args) {
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
+        const subject = msg.subject || '(no subject)';
+        const shortSubject =
+          subject.length > 40 ? `${subject.substring(0, 40)}...` : subject;
         output.push(
-          `| ${i + 1} | ${msg.subject?.substring(0, 40)}${msg.subject?.length > 40 ? '...' : ''}${attach} | ${from.substring(0, 20)} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(shortSubject)}${attach} | ${tableCell(from.substring(0, 20))} | ${date} | ${read} |`
         );
       });
     }
@@ -258,6 +279,12 @@ async function handleAccessSharedMailbox(args) {
       messages.forEach((msg, i) => {
         output.push(`${i + 1}. \`${msg.id}\``);
       });
+    }
+
+    if (hasMore) {
+      output.push(
+        `\n---\n_${moreEmailsNote(pageSize, messages[messages.length - 1])}_`
+      );
     }
 
     return {
@@ -271,6 +298,7 @@ async function handleAccessSharedMailbox(args) {
         sharedMailbox,
         folder: mailFolder,
         count: messages.length,
+        hasMore,
         messages: messages.map((m) => formatEmail(m, verbosity)),
       },
     };

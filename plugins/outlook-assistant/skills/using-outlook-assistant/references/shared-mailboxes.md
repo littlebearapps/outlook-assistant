@@ -19,7 +19,7 @@ When the setting is off, any `sharedMailbox` parameter, and every `access-shared
 
 ## Which tools accept it
 
-`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`).
+`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`). It returns one page: when it ends with "There may be more emails", don't report its count as the total.
 
 | Task                            | Call                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------ |

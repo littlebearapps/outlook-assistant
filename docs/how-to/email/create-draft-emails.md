@@ -109,7 +109,7 @@ params:
   id: "draft-id-from-create"
 ```
 
-The draft is sent and moved to Sent Items. **Note**: The draft ID becomes invalid after sending — the message gets a new ID in Sent Items. The result's **From** line says who it went out as.
+The draft is sent and moved to Sent Items. The result's **From** line says who it went out as. What happens to the draft ID depends on `OUTLOOK_IMMUTABLE_IDS`: an ID obtained in immutable form should find the message in Sent Items once it has been sent, though indexing can take a moment. Enabling the setting does not convert an ID that was saved earlier, so use the immutable ID from the draft lookup; without immutable IDs, the draft ID becomes invalid after sending and the message gets a new ID in Sent Items.
 
 The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
 

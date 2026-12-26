@@ -9,6 +9,7 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
+const { codeSpan, headerLine } = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -104,12 +105,7 @@ function formatHeaders(headers, options = {}) {
     for (const [groupName, groupHeaders] of Object.entries(groups)) {
       if (groupHeaders.length > 0) {
         output.push(`\n### ${groupName}`);
-        groupHeaders.forEach((h) => {
-          // Truncate very long values
-          const value =
-            h.value.length > 500 ? `${h.value.substring(0, 500)}...` : h.value;
-          output.push(`**${h.name}**: \`${value}\``);
-        });
+        groupHeaders.forEach((h) => output.push(headerLine(h, 500)));
       }
     }
   } else {
@@ -128,23 +124,12 @@ function formatHeaders(headers, options = {}) {
 
     if (importantHeaders.length > 0) {
       output.push('## Key Headers\n');
-      importantHeaders.forEach((h) => {
-        const value =
-          h.value.length > 300 ? `${h.value.substring(0, 300)}...` : h.value;
-        output.push(`**${h.name}**:`);
-        output.push('```');
-        output.push(value);
-        output.push('```\n');
-      });
+      importantHeaders.forEach((h) => output.push(headerLine(h, 300)));
     }
 
     if (includeAll && otherHeaders.length > 0) {
       output.push('\n## All Other Headers\n');
-      otherHeaders.forEach((h) => {
-        const value =
-          h.value.length > 200 ? `${h.value.substring(0, 200)}...` : h.value;
-        output.push(`- **${h.name}**: \`${value}\``);
-      });
+      otherHeaders.forEach((h) => output.push(headerLine(h, 200)));
     }
   }
 
@@ -265,7 +250,7 @@ async function handleGetEmailHeaders(args) {
       );
       output.push(`**Received**: ${email.receivedDateTime || 'unknown'}`);
       output.push(
-        `**Message-ID**: \`${email.internetMessageId || 'not available'}\``
+        `**Message-ID**: ${codeSpan(email.internetMessageId || 'not available')}`
       );
       output.push(
         `**Conversation-ID**: \`${email.conversationId || 'not available'}\``

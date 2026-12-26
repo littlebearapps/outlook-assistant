@@ -346,7 +346,7 @@ function formatEmailContent(
       output += `\n**Conversation ID:** \`${email.conversationId}\``;
     }
     if (email.internetMessageId) {
-      output += `\n**Message-ID:** \`${email.internetMessageId}\``;
+      output += `\n**Message-ID:** ${codeSpan(email.internetMessageId)}`;
     }
   }
 
@@ -479,15 +479,24 @@ function formatEmailHeaders(headers, includeAll = false) {
   if (filteredHeaders.length === 0) return '';
 
   let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  // A list, not a table: no way of writing `\|` in a table's code span shows
-  // right in marked, remark-gfm and markdown-it alike (#500).
   filteredHeaders.forEach((h) => {
-    const value = oneLine(h.value);
-    const shown = includeAll ? value : truncateText(value, 60);
-    output += `- ${codeSpan(h.name)}: ${shown ? codeSpan(shown) : '(empty)'}\n`;
+    output += `${headerLine(h, includeAll ? Infinity : 60)}\n`;
   });
 
   return output;
+}
+
+/**
+ * One email header as a list item. A list, not a table: no way of writing
+ * `\|` in a table's code span shows right in marked, remark-gfm and
+ * markdown-it alike (#500).
+ * @param {{name: string, value: string}} header
+ * @param {number} maxLength - Longest value shown
+ * @returns {string}
+ */
+function headerLine({ name, value }, maxLength) {
+  const shown = truncateText(oneLine(value), maxLength);
+  return `- ${codeSpan(name)}: ${shown ? codeSpan(shown) : '(empty)'}`;
 }
 
 /**
@@ -593,6 +602,15 @@ function oneLine(text) {
   );
 }
 
+/** The most backticks `text` has in a row. */
+function longestBacktickRun(text) {
+  let longest = 0;
+  for (const [run] of text.matchAll(/`+/g)) {
+    longest = Math.max(longest, run.length);
+  }
+  return longest;
+}
+
 /**
  * A Markdown code span that `text` can't close or run out of: one line, in
  * more backticks than it has in a row itself.
@@ -601,11 +619,20 @@ function oneLine(text) {
  */
 function codeSpan(text) {
   const line = oneLine(text);
-  const runs = (line.match(/`+/g) || []).map((run) => run.length);
-  const fence = '`'.repeat(Math.max(0, ...runs) + 1);
+  const fence = '`'.repeat(longestBacktickRun(line) + 1);
   // A backtick at either end needs a space, which Markdown doesn't show.
   const pad = /^`|`$/.test(line) ? ' ' : '';
   return `${fence}${pad}${line}${pad}${fence}`;
+}
+
+/**
+ * A fenced code block that `text` can't close, with `text` exactly as it is.
+ * @param {string} text
+ * @returns {string}
+ */
+function codeBlock(text) {
+  const fence = '`'.repeat(Math.max(3, longestBacktickRun(text) + 1));
+  return `${fence}\n${text}\n${fence}`;
 }
 
 /**
@@ -1752,6 +1779,8 @@ module.exports = {
   truncateText,
   oneLine,
   codeSpan,
+  codeBlock,
+  headerLine,
   tableCell,
   stripHtml,
   stripZeroWidth,

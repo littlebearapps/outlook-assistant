@@ -138,3 +138,65 @@ describe('odd subjects and senders', () => {
     }
   });
 });
+
+describe('an empty page', () => {
+  test('with a next page does not claim there are no emails', async () => {
+    const { text, meta } = await list([], { nextLink: NEXT });
+    expect(text).not.toMatch(/No emails found/);
+    expect(text).toContain('There may be more emails.');
+    expect(text).toContain('raise `count` (up to 50)');
+    expect(text).toContain('`search-emails`');
+    expect(text).not.toContain('receivedBefore');
+    expect(meta).toMatchObject({ count: 0, hasMore: true });
+  });
+
+  test('without one says none were found', async () => {
+    const { text, meta } = await list([]);
+    expect(text).toContain('No emails found in shared@example.com/inbox.');
+    expect(text).not.toContain('There may be more');
+    expect(meta).toMatchObject({ count: 0, hasMore: false });
+  });
+});
+
+describe('the folder reported with `folderId`', () => {
+  const read = async (folder, messages, args = {}) => {
+    callGraphAPI
+      .mockResolvedValueOnce(folder)
+      .mockResolvedValueOnce({ value: messages });
+    const result = await handleAccessSharedMailbox({
+      sharedMailbox: 'shared@example.com',
+      folderId: 'AAMk-vendors',
+      ...args,
+    });
+    expect(callGraphAPI).toHaveBeenCalledTimes(2);
+    return { text: result.content[0].text, folder: result._meta.folder };
+  };
+
+  test.each([{}, { folder: 'archive' }])(
+    'is the name Graph gave (%j)',
+    async (args) => {
+      const { text, folder } = await read(
+        { id: 'AAMk-vendors', displayName: 'Vendors' },
+        [message()],
+        args
+      );
+      expect(folder).toBe('Vendors');
+      expect(text).toContain('**Folder**: Vendors |');
+    }
+  );
+
+  test('is the ID when Graph gave no name', async () => {
+    const { text, folder } = await read({ id: 'AAMk-vendors' }, [message()]);
+    expect(folder).toBe('AAMk-vendors');
+    expect(text).toContain('**Folder**: AAMk-vendors |');
+  });
+
+  test('is named when it is empty too', async () => {
+    const { text, folder } = await read(
+      { id: 'AAMk-vendors', displayName: 'Vendors' },
+      []
+    );
+    expect(folder).toBe('Vendors');
+    expect(text).toContain('No emails found in shared@example.com/Vendors.');
+  });
+});

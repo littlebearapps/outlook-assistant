@@ -882,7 +882,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
       ...capLines(
         saved.map(
           (att) =>
-            `- \`${path.basename(att.path)}\` (${att.size.toLocaleString()} bytes)`
+            `- ${codeSpan(path.basename(att.path))} (${att.size.toLocaleString()} bytes)`
         ),
         MAX_ATTACHMENT_LINES
       )
@@ -1173,7 +1173,9 @@ async function handleExportConversation(args) {
     output.push(`**Total Size**: ${formatSize(exportStats.bytes)}`);
     output.push(`**Output Directory**: ${mime?.folder || resolvedDir}\n`);
     output.push('## Exported Files\n');
-    exportedFiles.forEach((f) => output.push(`- \`${path.basename(f)}\``));
+    exportedFiles.forEach((f) =>
+      output.push(`- ${codeSpan(path.basename(f))}`)
+    );
     if (partial) {
       output.push(
         `\n## Not Exported (${messages.length - exportedCount})\n`,

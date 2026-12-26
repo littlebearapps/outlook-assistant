@@ -121,15 +121,17 @@ function formatEmail(email, verbosity = 'standard') {
  * nothing is left (#486), so this never says there are more. There is no page
  * cursor yet (#286): it names what reaches the rest today.
  * @param {number} pageSize - Emails asked for, at most 50
- * @param {object} oldest - The last email shown, the oldest on the page
+ * @param {object} [oldest] - The last email shown, the oldest on the page
  * @returns {string}
  */
 function moreEmailsNote(pageSize, oldest) {
   const raise = pageSize < 50 ? 'raise `count` (up to 50), or ' : '';
+  const search = `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\``;
+  if (!oldest) return `${search} and this folder's name or ID as \`folder\`.`;
   const before = oldest.receivedDateTime
     ? `\`receivedBefore: "${oldest.receivedDateTime}"\``
     : '`receivedBefore`';
-  return `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\`, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
+  return `${search}, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
 }
 
 /**
@@ -184,6 +186,7 @@ async function handleAccessSharedMailbox(args) {
     // shared mailbox. A raw `folderId` (from `listFolders`) is used as-is;
     // otherwise custom and localized folder names are resolved via the tree.
     let resolvedFolder;
+    let folderLabel = mailFolder;
     try {
       const resolved = await resolveFolder(accessToken, {
         id: folderId,
@@ -192,6 +195,8 @@ async function handleAccessSharedMailbox(args) {
         params: { path: 'folder', id: 'folderId' },
       });
       resolvedFolder = resolved.id;
+      // `folderId` wins over `folder`, so name what it led to.
+      if (folderId) folderLabel = resolved.displayName || folderId;
     } catch (resolveError) {
       // Only the resolver's own not-found/ambiguous messages get the
       // discovery hint — a Graph error (access denied, 5xx) must fall
@@ -242,15 +247,24 @@ async function handleAccessSharedMailbox(args) {
         content: [
           {
             type: 'text',
-            text: `No emails found in ${sharedMailbox}/${mailFolder}.\n\nNote: Make sure you have access to this shared mailbox and the Mail.Read.Shared permission is granted.`,
+            text: hasMore
+              ? `Graph returned an empty page for ${sharedMailbox}/${folderLabel}. ${moreEmailsNote(pageSize)}`
+              : `No emails found in ${sharedMailbox}/${folderLabel}.\n\nNote: Make sure you have access to this shared mailbox and the Mail.Read.Shared permission is granted.`,
           },
         ],
+        _meta: {
+          sharedMailbox,
+          folder: folderLabel,
+          count: 0,
+          hasMore,
+          messages: [],
+        },
       };
     }
 
     const output = [];
     output.push(`# Shared Mailbox: ${sharedMailbox}`);
-    output.push(`**Folder**: ${mailFolder} | **Count**: ${messages.length}\n`);
+    output.push(`**Folder**: ${folderLabel} | **Count**: ${messages.length}\n`);
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
@@ -299,7 +313,7 @@ async function handleAccessSharedMailbox(args) {
       ],
       _meta: {
         sharedMailbox,
-        folder: mailFolder,
+        folder: folderLabel,
         count: messages.length,
         hasMore,
         messages: messages.map((m) => formatEmail(m, verbosity)),

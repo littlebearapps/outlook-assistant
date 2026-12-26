@@ -877,7 +877,7 @@ async function handleFindMeetingRooms(args) {
         if (room.building) {
           output.push(`**Building**: ${room.building}`);
         }
-        if (room.floorNumber !== undefined) {
+        if (typeof room.floorNumber === 'number') {
           output.push(`**Floor**: ${room.floorNumber}`);
         }
         if (room.floorLabel) {
@@ -894,7 +894,7 @@ async function handleFindMeetingRooms(args) {
           if (room.displayDeviceName) {
             output.push(`**Display**: ${room.displayDeviceName}`);
           }
-          if (room.isWheelChairAccessible !== undefined) {
+          if (typeof room.isWheelChairAccessible === 'boolean') {
             output.push(
               `**Wheelchair Accessible**: ${room.isWheelChairAccessible ? 'Yes' : 'No'}`
             );

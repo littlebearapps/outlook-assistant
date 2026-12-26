@@ -67,7 +67,7 @@ With `outputVerbosity: "full"`, the response includes equipment and accessibilit
 - **Audio**: conference phone or speaker system name
 - **Video**: camera or video conferencing device
 - **Display**: screen or projector details
-- **Wheelchair Accessible**: yes/no
+- **Wheelchair Accessible**: yes/no, left out when Microsoft Graph gives no value
 
 This is particularly useful when booking rooms for presentations (need a display), remote meetings (need video/audio), or when attendees have accessibility requirements.
 

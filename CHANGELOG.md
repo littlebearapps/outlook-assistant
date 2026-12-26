@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   containing one stays in its cell in the shared mailbox list, export
   summaries, `search-emails` at `full`, category lists, folder statistics and
   `auth` about.
+- **`find-meeting-rooms` leaves out details it doesn't have** (#512). A room
+  with no recorded wheelchair access showed "No", and one with no floor showed
+  "null". Both are now left out.
 
 ### Upgrade notes
 

@@ -152,7 +152,7 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
 ### Upgrade notes
 
 - **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
-  or file under `/root` to keep your sign-in, mount it under `/home/node`
+  under `/root` to keep your sign-in, mount that folder at `/home/node`
   instead, readable and writable by user ID 1000, or sign in again. A folder
   you mount for exports must be writable by that user too.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`

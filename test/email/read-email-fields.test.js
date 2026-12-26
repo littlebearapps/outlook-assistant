@@ -52,10 +52,12 @@ test('full: BCC, conversation ID and Message-ID', async () => {
 });
 
 test('standard: BCC, without the IDs', async () => {
-  const text = await read({});
+  const result = await handleReadEmail({ id: 'm1' });
+  const { text } = result.content[0];
   expect(text).toContain('**BCC:** Bo <bo@example.com>');
   expect(text).not.toContain('conv-1');
   expect(text).not.toContain('abc@example.com');
+  expect(JSON.stringify(result._meta)).not.toMatch(/conv-1|abc@example/);
 });
 
 test('groupByType lists the spam headers under Spam/Security', async () => {

@@ -58,7 +58,22 @@ const FIELD_PRESETS = {
     'hasAttachments',
     'importance',
     'isRead',
-    // Shown at full verbosity
+  ],
+
+  /** `read` with the IDs shown at full verbosity */
+  'read-full': [
+    'id',
+    'subject',
+    'from',
+    'toRecipients',
+    'ccRecipients',
+    'bccRecipients',
+    'receivedDateTime',
+    'body',
+    'bodyPreview',
+    'hasAttachments',
+    'importance',
+    'isRead',
     'conversationId',
     'internetMessageId',
   ],

@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has the messages that could be downloaded, and the result names the missing
   ones and why, as for `eml`. If none could be downloaded, no file is written.
 
+### Changed
+
+- **`eml` and `mbox` conversation exports download up to four messages at
+  once** (#264) instead of one at a time, so long threads export faster. Files
+  and messages keep the thread's order.
+
 ### Upgrade notes
 
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`

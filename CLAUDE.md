@@ -117,7 +117,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `auth/auth-errors.js` | AADSTS error → remediation hint table (shared by token-storage and the device-code path) |
 | `auth/tools.js` | Auth tool handlers; `about` diagnostics (granted scopes, shared-mailbox status) |
 | `auth/pending-code.js` | The pending device code (`~/.outlook-assistant-pending-auth.json`): a process finishes the code it was issued, else the one in the shared file, and clears only that one (#427); `sign_in_id` in the token file marks a used code (#490) |
-| `utils/graph-api.js` | All Graph API calls go through here (includes $batch); dot-segment, slash and Graph-host guards; retries 429 (POST only for waits ≤ 10 s, ≤ 20 s total) and 503/504 (not POST) honouring `Retry-After` (seconds or an HTTP date; under 1 s waits 1 s), per-attempt inactivity timeout, slow-response limit (4 KB/s, at most 2 × the timeout in hand, #506), max 4 requests in flight |
+| `utils/graph-api.js` | All Graph API calls go through here (includes $batch); dot-segment, slash and Graph-host guards; retries 429 (POST only for waits ≤ 10 s, ≤ 20 s total) and 503/504 (not POST) honouring `Retry-After` (seconds or an HTTP date; under 1 s waits 1 s), per-attempt inactivity timeout, slow-response limit (4 KB/s, at most 2 × the timeout in hand, #506), max 4 requests in flight (a `$batch` counts as one) |
 | `utils/cancellation.js` | Per-call cancel state in an AsyncLocalStorage, read by the Graph client and file writer (#506) |
 | `utils/mailbox.js` | `buildMailboxPrefix` → `me` or `users/{mailbox}`; validates addresses and enforces the `OUTLOOK_SHARED_MAILBOX` opt-in |
 | `folder/resolve.js` | Path-aware folder resolver (ID, well-known alias, `Parent/Child` path, bare name), mailbox-aware |
@@ -222,7 +222,7 @@ CodeRabbit is set up to review our PRs. **Action every one of its comments befor
 - Response verbosity: `minimal`, `standard`, `full` (controls output detail); a body at `full` is capped at 40,000 characters (`DEFAULT_LIMITS.maxFullBodyChars`), and the note points to `export` for the rest
 - Delta sync uses `@odata.deltaLink` for incremental updates; `email/delta.js` remembers the phase of the 200 continuation tokens issued or used most recently (initial/incremental; unknown after a restart or once 200 newer ones push it out)
 - Raw messages are bytes: `callGraphAPIRaw` returns a Buffer (#487)
-- Batch API: `callGraphAPIBatch()` sends up to 20 requests via `$batch` endpoint
+- Batch API: `callGraphAPIBatch()` takes any number of requests and sends up to 20 per `$batch`, one batch after another (Graph runs 4 of a batch at once, Outlook's limit per mailbox); each request keeps its own path guards, headers, retries and result (`{value}` or `{error}`), in input order; two requests to one URL never share a batch; a missing sub-response is reported as unknown, never re-sent; `headers` adds a request's own. `apply-category` add/remove sends the etag it read as `If-Match`, and reads and writes a message once more after a 412. Used by `update-email` flag/unflag/complete, `apply-category` and `folders` move (#245); tests mock it with `test/helpers/graph-batch.js`
 - Immutable IDs: opt-in via `OUTLOOK_IMMUTABLE_IDS=true` — IDs persist through folder moves
 
 ## Protected Files

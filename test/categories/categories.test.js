@@ -7,12 +7,13 @@ const {
   handleGetFocusedInboxOverrides,
   handleSetFocusedInboxOverride,
 } = require('../../categories');
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 
+const { batchThrough } = require('../helpers/graph-batch');
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 
 enableSharedMailbox();
@@ -27,6 +28,7 @@ const mockCategory = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
 });

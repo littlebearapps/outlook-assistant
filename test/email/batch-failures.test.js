@@ -12,10 +12,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../../utils/graph-api');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
+
+const { batchThrough } = require('../helpers/graph-batch');
 
 const call = createRequestHandler(TOOLS);
 const BODY = 'secret body text';
@@ -71,6 +73,7 @@ beforeEach(() => {
     }
     return Promise.resolve(MESSAGE(id || 'x'));
   });
+  callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
 });
 
 afterEach(() => {

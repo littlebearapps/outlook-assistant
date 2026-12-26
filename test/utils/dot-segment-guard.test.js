@@ -260,10 +260,11 @@ describe('an ID with a slash or backslash is never sent', () => {
       await expect(callGraphAPI('tok', method, path, {})).rejects.toThrow(
         refusal
       );
-      const url = `/me/messages/${encodeURIComponent(id)}?$select=id`;
-      await expect(
-        callGraphAPIBatch('tok', [{ id: '1', method, url }])
-      ).rejects.toThrow(refusal);
+      const batched = await callGraphAPIBatch('tok', [
+        { method, path },
+        { method, path: `${path}/attachments` },
+      ]);
+      for (const { error } of batched) expect(error.message).toMatch(refusal);
     }
     await expect(
       callGraphAPIPaginated('tok', 'GET', `${path}/attachments`)
@@ -336,59 +337,62 @@ describe('callGraphAPIRaw / callGraphAPIBatch', () => {
     expect(https.request).not.toHaveBeenCalled();
   });
 
-  // `$batch` URLs are sent as written: a literal `?` starts the query there,
-  // so what follows it is not part of the path.
-  const inPath = TRAVERSALS.filter((id) => !/^(?!\.\.\?)[^?]*\?/.test(id));
-  test.each(inPath)('$batch refuses a sub-request with %j', async (id) => {
-    await expect(
-      callGraphAPIBatch('tok', [
-        { id: '1', method: 'GET', url: '/me/messages/AAA' },
-        { id: '2', method: 'DELETE', url: `/me/messages/${id}` },
-      ])
-    ).rejects.toThrow(/Invalid resource path/);
-    expect(https.request).not.toHaveBeenCalled();
-  });
-
-  test.each(['/me/messages/A#B', '/me/messages/A B', 'me\\messages'])(
-    '$batch refuses %j, which a URL parser would change',
-    async (url) => {
-      await expect(
-        callGraphAPIBatch('tok', [{ id: '1', method: 'GET', url }])
-      ).rejects.toThrow(/Invalid resource path/);
-      expect(https.request).not.toHaveBeenCalled();
-    }
-  );
-
-  test('$batch sends a query string as written', async () => {
-    let body;
+  /** The sub-requests of every `$batch` sent. */
+  function watchBatches() {
+    const requests = [];
     mockOk({ responses: [] });
     const send = https.request.getMockImplementation();
     https.request.mockImplementation((...args) => {
       const req = send(...args);
-      req.write = (chunk) => {
-        body = JSON.parse(chunk);
-      };
+      req.write = (chunk) => requests.push(...JSON.parse(chunk).requests);
       return req;
     });
-    await callGraphAPIBatch('tok', [
-      {
-        id: '1',
-        method: 'GET',
-        url: "me/messages?$filter=subject eq '../..'&$select=id",
-      },
-      { id: '2', method: 'GET', url: '/me/messages/AAMk%3D?$select=id' },
-      {
-        id: '3',
-        method: 'PATCH',
-        url: `/me/messages/${encodeURIComponent('A+B%')}`,
-        body: {},
-      },
-    ]);
-    expect(body.requests.map((r) => r.url)).toEqual([
-      "/me/messages?$filter=subject eq '../..'&$select=id",
-      '/me/messages/AAMk%3D?$select=id',
-      '/me/messages/A%2BB%25',
-    ]);
+    return requests;
+  }
+
+  test.each(['..', '.', ...TRAVERSALS])(
+    '$batch refuses a sub-request with %j, and only that one',
+    async (id) => {
+      const requests = watchBatches();
+      const [refused, ...sent] = await callGraphAPIBatch('tok', [
+        { method: 'DELETE', path: `me/messages/${id}` },
+        { method: 'GET', path: 'me/messages/AAA' },
+        { method: 'GET', path: 'me/messages/BBB' },
+      ]);
+      expect(refused.error.message).toMatch(/Invalid resource path/);
+      expect(requests.map((r) => r.url)).toEqual([
+        '/me/messages/AAA',
+        '/me/messages/BBB',
+      ]);
+      for (const { error } of sent) {
+        expect(error.message).not.toMatch(/Invalid resource path/);
+      }
+    }
+  );
+
+  test('$batch sends the URL the same request alone would have', async () => {
+    const paths = [
+      'me/messages/AAMk=',
+      'me/messages/A+B%',
+      'me/messages/A#B',
+      'me/messages/A B',
+      'me/messages/A?B',
+      'users/a@x.com/messages/AAA/move',
+    ];
+    const queryParams = { $select: 'categories' };
+    for (const path of paths) {
+      await callGraphAPI('tok', 'GET', path, null, queryParams);
+    }
+    const alone = https.request.mock.calls.map(([url]) =>
+      url.replace('https://graph.microsoft.com/v1.0', '')
+    );
+    const requests = watchBatches();
+    await callGraphAPIBatch(
+      'tok',
+      paths.map((path) => ({ method: 'GET', path, queryParams }))
+    );
+    expect(requests.map((r) => r.url)).toEqual(alone);
+    expect(alone[1]).toMatch(/^\/me\/messages\/A%2BB%25\?/);
   });
 });
 

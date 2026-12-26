@@ -46,6 +46,7 @@ async function startGraphStub(answer) {
     const seen = {
       method: req.method,
       path: decodeURIComponent(req.url.split('?')[0]).replace('/v1.0/', ''),
+      headers: req.headers,
       closedEarly: false,
     };
     stub.requests.push(seen);
@@ -91,4 +92,53 @@ async function startGraphStub(answer) {
   return stub;
 }
 
-module.exports = { ENDPOINT, startGraphStub, json, sleep, until };
+/**
+ * An `answer` for `startGraphStub` that takes `$batch` requests apart.
+ * `answerOne({method, path, body, headers}, times)` answers each sub-request,
+ * and any request sent alone, with `{status, body, headers}`; undefined leaves
+ * a sub-request out of the answer. Header names it gets are in lower case. `times` counts that request's sendings from
+ * 1. Sub-responses come back in reverse, since Graph promises no order.
+ * `batches` collects the sub-requests of each `$batch`.
+ */
+function answerEach(answerOne) {
+  const batches = [];
+  const sendings = new Map();
+  const one = (request) => {
+    const key = `${request.method} ${request.path}`;
+    sendings.set(key, (sendings.get(key) || 0) + 1);
+    return answerOne(request, sendings.get(key));
+  };
+  const answer = (req, res) => {
+    if (req.path !== '$batch') {
+      const { status, body, headers } = one({
+        ...req,
+        body: req.body ? JSON.parse(req.body) : undefined,
+      });
+      json(res, body, status, headers);
+      return;
+    }
+    const requests = JSON.parse(req.body).requests.map((r) => ({
+      ...r,
+      headers: Object.fromEntries(
+        Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v])
+      ),
+      path: decodeURIComponent(r.url.split('?')[0]).replace(/^\//, ''),
+    }));
+    batches.push(requests);
+    const responses = requests
+      .map((r) => ({ id: r.id, ...one(r) }))
+      .filter((r) => r.status)
+      .reverse();
+    json(res, { responses });
+  };
+  return Object.assign(answer, { batches });
+}
+
+module.exports = {
+  ENDPOINT,
+  startGraphStub,
+  answerEach,
+  json,
+  sleep,
+  until,
+};

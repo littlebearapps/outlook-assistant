@@ -185,9 +185,10 @@ test('$batch, paging, MIME and full URLs use mock data whatever the token', asyn
   );
   await graph.callGraphAPI(token, 'POST', 'me/sendMail', { message: {} });
   const [batched] = await graph.callGraphAPIBatch(token, [
-    { id: '1', method: 'GET', url: '/me/messages' },
+    { method: 'GET', path: 'me/messages' },
+    { method: 'GET', path: 'me/messages/x' },
   ]);
-  expect(batched.status).toBe(200);
+  expect(batched.value.value).toEqual(expect.any(Array));
   expect(String(await graph.callGraphAPIRaw(token, 'x'))).toContain(
     'MIME-Version'
   );

@@ -6,9 +6,12 @@
  */
 jest.mock('../../utils/graph-api', () => {
   const actual = jest.requireActual('../../utils/graph-api');
+  const { batchThrough } = require('../helpers/graph-batch');
+  const callGraphAPI = jest.fn();
   return {
     ...actual,
-    callGraphAPI: jest.fn(),
+    callGraphAPI,
+    callGraphAPIBatch: jest.fn(batchThrough(callGraphAPI)),
     callGraphAPIPaginated: jest.fn(),
     callGraphAPIRaw: jest.fn(),
   };

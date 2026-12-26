@@ -22,6 +22,7 @@ const { TOOLS } = require('../../tools');
 const { classify } = require('../../utils/risk-classes');
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
+const { batchThrough } = require('../helpers/graph-batch');
 
 const call = createRequestHandler(TOOLS);
 
@@ -103,10 +104,7 @@ beforeEach(() => {
     recordGraph(method, path);
     return Promise.resolve({ value: [] });
   });
-  graph.callGraphAPIBatch.mockImplementation((_t, requests) => {
-    for (const r of requests || []) recordGraph(r.method, r.url);
-    return Promise.resolve([]);
-  });
+  graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
   graph.callGraphAPIRaw.mockResolvedValue(Buffer.from(''));
   for (const fn of ['writeFileSync', 'mkdirSync', 'openSync', 'renameSync']) {
     jest.spyOn(fs, fn).mockImplementation((p) => {

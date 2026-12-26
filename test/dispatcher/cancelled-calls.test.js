@@ -201,9 +201,10 @@ describe('a write already sent', () => {
   });
 
   test('is the last one of a call with several', async () => {
-    const ids = ['m1', 'm2', 'm3', 'm4', 'm5'];
+    // Twenty go in the first $batch; the rest would need a second (#245).
+    const ids = Array.from({ length: 25 }, (_, i) => `m${i + 1}`);
     stub.answer = (req, res) =>
-      req.path.includes('/m2/') ? hold(req, res) : json(res, { id: 'new' });
+      req.path === '$batch' ? hold(req, res) : json(res, { id: 'folder' });
     const { result, cancel } = start('folders', {
       action: 'move',
       emailIds: ids.join(','),
@@ -211,13 +212,18 @@ describe('a write already sent', () => {
     });
     await until(() => held.length === 1);
     cancel();
-    held[0].finish({ id: 'new' }, 201);
+    const { requests } = JSON.parse(held[0].req.body);
+    held[0].finish({
+      responses: requests.map(({ id }) => ({
+        id,
+        status: 201,
+        body: { id: 'new' },
+      })),
+    });
     const { _meta } = await result;
-    expect(_meta.moved).toHaveLength(2);
-    expect(stub.seen('POST', '/move').map((r) => r.path)).toEqual([
-      'me/messages/m1/move',
-      'me/messages/m2/move',
-    ]);
+    expect(_meta.moved.map((m) => m.oldId)).toEqual(ids.slice(0, 20));
+    expect(_meta.failed.map((m) => m.id)).toEqual(ids.slice(20));
+    expect(stub.seen('POST')).toHaveLength(1);
   });
 });
 

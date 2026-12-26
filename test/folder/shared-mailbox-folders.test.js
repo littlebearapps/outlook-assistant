@@ -9,13 +9,14 @@
  *     handler forwards `sharedMailbox`/`email` rather than silently operating
  *     on the signed-in account.
  */
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
+const { batchThrough } = require('../helpers/graph-batch');
 const { answerWellKnown } = require('../helpers/well-known-folders');
 
 enableSharedMailbox();
@@ -25,6 +26,7 @@ const MAILBOX = 'shared@company.com';
 
 beforeEach(() => {
   jest.resetAllMocks();
+  callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(TOKEN);
 });

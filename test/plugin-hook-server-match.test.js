@@ -22,6 +22,7 @@ const { TOOLS } = require('../tools');
 const { TOOL_RISK } = require('../utils/risk-classes');
 const { takesFreeText } = require('../utils/schema-coerce');
 const { tokenStorage } = require('../auth');
+const { batchThrough } = require('./helpers/graph-batch');
 const { wellKnownFolder } = require('./helpers/well-known-folders');
 const { enableSharedMailbox } = require('./helpers/shared-mailbox');
 const {
@@ -136,6 +137,7 @@ beforeEach(() => {
   };
   graph.callGraphAPI.mockImplementation(request);
   graph.callGraphAPIPaginated.mockImplementation(request);
+  graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
   graph.callGraphAPIRaw.mockResolvedValue(Buffer.from('Subject: Hi\r\n\r\nx'));
 });
 afterEach(() => jest.restoreAllMocks());

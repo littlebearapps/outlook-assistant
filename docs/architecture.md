@@ -70,7 +70,7 @@ advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, f
 
 utils/
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
-  ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
+  ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
   ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out

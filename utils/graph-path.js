@@ -14,9 +14,6 @@
  * without a slash comes back unchanged, and the client encodes it once.
  * Don't use it for a folder path such as `Parent/Child`: `folder/resolve.js`
  * turns that into an ID first.
- *
- * A `$batch` URL is sent as written, so there the whole ID has to be encoded:
- * use `encodeURIComponent(id)`.
  * @param {string} id
  * @returns {string}
  */

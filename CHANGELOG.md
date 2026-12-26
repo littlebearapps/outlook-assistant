@@ -99,6 +99,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same. Every `target=messages` export now stops when your sign-in is
   refused, Microsoft throttles it or keeps failing, or you cancel, instead of
   trying each remaining message, and says which ones it didn't try.
+  and messages keep the thread's order.
+- **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
+  and complete, `apply-category` and `folders` move now send up to 20 messages
+  per Microsoft Graph `$batch` request, where each message used to be a request
+  of its own. Each message still succeeds or fails by itself. When Graph is
+  busy, only the messages it turned away are sent again, and a message it gave
+  no answer for is reported as unknown, not as done. `apply-category` add and
+  remove no longer write to a message whose current categories came back
+  unreadable, which could have removed them, or over a category that was
+  changed somewhere else at the same moment.
+
+### Security
+
+- **The Docker image no longer runs as root** (#290). It runs as the `node`
+  user, and its base image is pinned by digest. Releases now carry a list of
+  the packages they include (a CycloneDX SBOM), the tool that publishes to the
+  MCP Registry is checked against a known checksum, and the project's OpenSSF
+  Scorecard is published weekly.
 
 ### Upgrade notes
 

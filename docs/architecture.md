@@ -111,7 +111,7 @@ scripts/
 
 Each module's `index.js` holds its tool definitions (`auth/` keeps them in `tools.js`), and the handlers that have no file above: all of `categories/`, `settings/`, `advanced/` and `contacts/`, and `manage-rules` reorder and delete. The `update-email` flag, unflag and complete handlers are in `advanced/index.js`.
 
-Not in the npm package: `create-notifications-rule.js`, `find-folder-ids.js`, `move-github-emails.js` and `test-pagination.js` are old one-off scripts in the root that call the signed-in mailbox (the first and third change it). They aren't tests. `debug-env.js`, `test-config.js`, `test-modular-server.sh` and `backup-logs.sh` are setup helpers.
+Not in the npm package: `find-folder-ids.js` and `test-pagination.js` are old one-off scripts in the root that read the signed-in mailbox. They aren't tests. `debug-env.js`, `test-config.js`, `test-modular-server.sh` and `backup-logs.sh` are setup helpers.
 
 ## Plugin Layout
 

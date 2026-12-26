@@ -88,7 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`eml` and `mbox` conversation exports download up to four messages at
   once** (#264) instead of one at a time, so long threads export faster. Files
-  and messages keep the thread's order.
+  and messages keep the thread's order. `target=messages` exports to `csv` do
+  the same. Every `target=messages` export now stops when your sign-in is
+  refused, Microsoft throttles it or keeps failing, or you cancel, instead of
+  trying each remaining message, and says which ones it didn't try.
 
 ### Upgrade notes
 

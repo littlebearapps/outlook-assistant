@@ -387,10 +387,10 @@ describe('reads', () => {
       format: 'csv',
       outputDir,
     });
-    await until(() => held.length === 1);
+    await until(() => held.length === REQUEST_SLOTS);
     cancel();
     expect((await result).content[0].text).toMatch(/cancelled/);
-    expect(stub.requests).toHaveLength(9);
+    expect(stub.requests).toHaveLength(8 + REQUEST_SLOTS);
     expect(fs.existsSync(outputDir)).toBe(false);
   });
 

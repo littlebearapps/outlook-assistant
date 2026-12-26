@@ -111,6 +111,7 @@ Module layout, file organisation, and the v1→v3 tool-consolidation map live in
 | `utils/scan-limit.js` | Parses `OUTLOOK_SEARCH_SCAN_LIMIT`; an unusable value is named at startup |
 | `settings/schedule.js` | Automatic-reply schedule: validation, default zone, display (#443, #444) |
 | `email/export-formats.js` | Formats each export target can write (#447) |
+| `email/export-in-order.js` | Reads an export's messages four at a time, saves them in order, and the stop rule (#264, #448) |
 | `email/conversation-html.js` | Sandboxed HTML conversation export (#453) |
 | `auth/device-code.js` | Device code flow for headless/remote authentication |
 | `auth/auth-errors.js` | AADSTS error → remediation hint table (shared by token-storage and the device-code path) |

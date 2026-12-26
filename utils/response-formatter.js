@@ -479,16 +479,12 @@ function formatEmailHeaders(headers, includeAll = false) {
   if (filteredHeaders.length === 0) return '';
 
   let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  output += '| Header | Value |\n|--------|-------|\n';
-
+  // A list, not a table: no way of writing `\|` in a table's code span shows
+  // right in marked, remark-gfm and markdown-it alike (#500).
   filteredHeaders.forEach((h) => {
     const value = oneLine(h.value);
-    // A `|` ends the cell even inside a code span, unless it is escaped.
-    const cells = [
-      oneLine(h.name),
-      codeSpan(includeAll ? value : truncateText(value, 60)),
-    ].map((cell) => cell.replace(/\|/g, '\\|'));
-    output += `| ${cells.join(' | ')} |\n`;
+    const shown = includeAll ? value : truncateText(value, 60);
+    output += `- ${codeSpan(h.name)}: ${shown ? codeSpan(shown) : '(empty)'}\n`;
   });
 
   return output;

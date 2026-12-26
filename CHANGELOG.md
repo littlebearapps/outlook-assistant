@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **A header containing `\|` is shown in full** (#500). Some Markdown viewers
+  cut it off in the email headers that `read-email` (`includeHeaders`) and
+  Markdown exports show. The headers are now a list, not a table, so a sender
+  can't hide part of a value. A header with no value shows `(empty)`.
 
 ### Upgrade notes
 

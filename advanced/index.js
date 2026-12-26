@@ -498,14 +498,18 @@ async function patchFlags(accessToken, prefix, ids, flag) {
   const results = [];
   const errors = [];
   const failures = [];
-  answers.forEach(({ error }, index) => {
+  answers.forEach(({ error, unconfirmed }, index) => {
     const id = ids[index];
     if (!error) {
       results.push({ id, success: true });
       return;
     }
     // Status and code only, never the Graph body (#408).
-    errors.push({ id, error: failureReason(error) });
+    errors.push({
+      id,
+      error: failureReason(error),
+      ...(unconfirmed && { unconfirmed }),
+    });
     failures.push({ label: `${id.substring(0, 20)}...`, error });
   });
   return { results, errors, failures };

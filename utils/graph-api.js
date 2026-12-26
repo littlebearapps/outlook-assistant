@@ -12,6 +12,7 @@ const {
   cancelledError,
   isCancelled,
   isOwnError,
+  nothingWritten,
   ownError,
 } = require('./graph-failure');
 
@@ -1086,9 +1087,10 @@ async function sendBatch(accessToken, entries, settle) {
  * @param {Array<{method: string, path: string, body?: object, queryParams?: object, headers?: object}>} requests
  *   `path` as for `callGraphAPI`, with every ID put in through `idSegment`;
  *   `headers` are extra ones, such as `If-Match`
- * @returns {Promise<Array<{value: object}|{error: Error}>>} One result per
- *   request, in the order given: Graph's answer, or what `callGraphAPI` would
- *   have thrown
+ * @returns {Promise<Array<{value: object}|{error: Error, unconfirmed?: true}>>}
+ *   One result per request, in the order given: Graph's answer, or what
+ *   `callGraphAPI` would have thrown. `unconfirmed`: a write that may have
+ *   been made all the same
  */
 async function callGraphAPIBatch(accessToken, requests) {
   const results = new Array(requests.length);
@@ -1134,7 +1136,13 @@ async function callGraphAPIBatch(accessToken, requests) {
       });
     }
   }
-  return results;
+  return results.map((result, index) =>
+    result.error &&
+    requests[index].method !== 'GET' &&
+    !nothingWritten(result.error)
+      ? { ...result, unconfirmed: true }
+      : result
+  );
 }
 
 /**

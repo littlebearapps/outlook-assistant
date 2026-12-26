@@ -175,7 +175,8 @@ async function moveEmailsToFolder(
       }))
     );
 
-    for (const [index, { value: moved, error }] of answers.entries()) {
+    for (const [index, answer] of answers.entries()) {
+      const { value: moved, error, unconfirmed } = answer;
       const emailId = emailIds[index];
       if (!error) {
         // The answer carries the moved message, whose id changes unless
@@ -192,6 +193,7 @@ async function moveEmailsToFolder(
           // Its place in `emailIds`, for the "Email N" lines (P6).
           position: index + 1,
           error: failureReason(error),
+          ...(unconfirmed && { unconfirmed }),
           cause: error,
         });
       }

@@ -391,6 +391,29 @@ describe('a `query` nothing matches costs few requests (#371)', () => {
     expect(ids).toEqual(['d5000']);
   });
 
+  test('a refused window with some matches: reads on for mail delivered up to 5 days late', async () => {
+    const mail = (id, n, extra = {}) =>
+      Object.assign(msg({ id, date: day(n), body: 'the ledger' }), extra);
+    // The first page ends a day before `receivedAfter`; the late one, sent
+    // two days before it, is on the next.
+    const box = [
+      ...Array.from({ length: 49 }, (_, i) => mail(`d6${100 + i}`, 995)),
+      mail('d6200', 989),
+      mail('d6300', 994, { sentDateTime: day(988) }),
+      mail('d6400', 980),
+    ];
+    const { ids, result, searches } = await run(
+      { query: 'ledger', receivedAfter: day(990), count: 50 },
+      failWindowed(graphError(400, 'ErrorInvalidRequest')),
+      box
+    );
+
+    expect(ids).toHaveLength(50);
+    expect(ids).toContain('d6300');
+    expect(result._meta.hasMore).toBe(false);
+    expect(searches).toHaveLength(2);
+  });
+
   test('a refused window, then a plain `$search` that answers in full: no scan', async () => {
     const { calls } = await run(
       { query: 'OA3142LTzzz', receivedAfter: day(100) },

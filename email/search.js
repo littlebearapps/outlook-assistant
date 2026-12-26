@@ -2164,12 +2164,19 @@ const NARROW_PAGE_SIZE = 50;
 const NARROW_SCAN_LIMIT = 250;
 
 /**
+ * How late a message can plausibly arrive: mail servers give up on delivery
+ * after 4 to 5 days (RFC 5321, 4.5.4.1). `$search` is ordered by sent date, so
+ * a read goes this far past `receivedAfter` before it stops.
+ */
+const LATE_DELIVERY_MS = 5 * 24 * 60 * 60 * 1000;
+
+/**
  * Read pages from a first response, keeping the rows `narrow` accepts, until
  * `maxCount` are kept, Graph has no more, NARROW_SCAN_LIMIT rows have been
- * read, or (for newest-first `$search` results) a page ends before
- * `stopBefore`, past which nothing can match. A failed follow-up page keeps
- * what was found; the failure's note covers what is unread, so `more` is
- * false then (#413).
+ * read, or (for newest-first `$search` results) a page ends more than
+ * LATE_DELIVERY_MS before `stopBefore`, past which nothing should match. A
+ * failed follow-up page keeps what was found; the failure's note covers what
+ * is unread, so `more` is false then (#413).
  *
  * @returns {Promise<{kept: Array, scanned: number, pages: number, more: boolean,
  *   crossed: boolean, cutOff: boolean, failed: boolean}>} `crossed`: stopped at
@@ -2187,7 +2194,8 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   const pastWindow = (page) =>
     stopBefore !== undefined &&
     page.length > 0 &&
-    (Date.parse(page[page.length - 1].receivedDateTime) || 0) < stopBefore;
+    (Date.parse(page[page.length - 1].receivedDateTime) || 0) <
+      stopBefore - LATE_DELIVERY_MS;
 
   while (
     kept.length < ctx.maxCount &&

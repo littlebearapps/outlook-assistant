@@ -46,7 +46,7 @@ jobs:
     name: Create version tag
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Tag, release and its SBOM
+      contents: write # Tag and release
       actions: write # Dispatch publish.yml
 
     steps:
@@ -136,24 +136,6 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
             echo "Created GitHub Release: $TAG"
-          fi
-
-      - name: Attach the SBOM
-        # Its own step, so a re-run adds it to a release that lacks it.
-        if: steps.version.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.current }}
-        run: |
-          TAG="v$VERSION"
-          SBOM="outlook-assistant-$VERSION.cdx.json"
-          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          if grep -qxF "$SBOM" <<< "$ASSETS"; then
-            echo "$TAG already has $SBOM"
-          else
-            # The packages users get with this version, from the lockfile (#290).
-            npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > "$SBOM"
-            gh release upload "$TAG" "$SBOM"
           fi
 
       - name: Trigger publish (npm + MCP Registry + website)

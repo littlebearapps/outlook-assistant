@@ -366,6 +366,7 @@ describe('a write that worked but was answered with a 503', () => {
     expect(reported(result)).toEqual({ done: [], failed: ['m1'] });
     expect(textOf(result)).toMatch(/may or may not have been made/);
     expect(textOf(result)).not.toMatch(/nothing was changed/);
+    expect(result._meta.errors[0].unconfirmed).toBe(true);
   });
 
   test('and can no longer be read: unknown, not "nothing changed"', async () => {
@@ -388,7 +389,9 @@ describe('no answer to the change', () => {
   function dropWrites() {
     const answer = stub.answer;
     stub.answer = (req, res) =>
-      /POST|PATCH/.test(JSON.stringify(req.body)) || req.method === 'PATCH'
+      /POST|PATCH/.test(JSON.stringify(req.body)) ||
+      req.method === 'PATCH' ||
+      /\/move$/.test(req.path)
         ? res.destroy()
         : answer(req, res);
   }
@@ -400,6 +403,37 @@ describe('no answer to the change', () => {
     expect(textOf(result)).toMatch(/may have been moved all the same/);
     expect(textOf(result)).toMatch(/target folder/);
     expect(textOf(result)).not.toMatch(/wait a minute/);
+  });
+
+  test.each(Object.keys(BULK))(
+    '%s: the result data says the outcome is unknown',
+    async (action) => {
+      dropWrites();
+      for (const ids of [['m1'], ['m1', 'm2']]) {
+        const { _meta } = await bulk(action, ids);
+        const failed = _meta.errors ?? _meta.failed;
+        expect(failed.map((f) => f.unconfirmed)).toEqual(ids.map(() => true));
+      }
+    }
+  );
+
+  test.each(Object.keys(BULK))(
+    '%s: and leaves that out when nothing was changed',
+    async (action) => {
+      const write = action === 'move' ? 'POST' : 'PATCH';
+      failures[`${write} gone`] = failure(404, 'ErrorItemNotFound');
+      const { _meta } = await bulk(action, ['gone', 'a/b', 'm1']);
+      const failed = _meta.errors ?? _meta.failed;
+      expect(failed.map((f) => f.id)).toEqual(['gone', 'a/b']);
+      for (const f of failed) expect(f).not.toHaveProperty('unconfirmed');
+    }
+  );
+
+  test('a message that could not be read was not written', async () => {
+    failures['GET m1'] = failure(500, 'InternalServerError');
+    const { _meta } = await bulk('add', ['m1', 'm2']);
+    expect(_meta.errors).toHaveLength(1);
+    expect(_meta.errors[0]).not.toHaveProperty('unconfirmed');
   });
 
   test('a flag or category is safe to set again', async () => {

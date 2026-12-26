@@ -77,7 +77,7 @@ What to do:
 - **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
 - **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
 
-A `body` update that keeps the quoted thread is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update. Other updates, including those with `replaceThread: true`, don't check for this: they replace the fields you pass.
+A `body` update is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update. Updates without a `body`, and those with `replaceThread: true`, don't check for this: they replace the fields you pass.
 
 If you don't need the thread, `replaceThread: true` replaces the whole body, thread included:
 

@@ -449,36 +449,46 @@ async function patchCategories(accessToken, prefix, messages) {
       ...(etag && { headers: { 'If-Match': etag } }),
     }))
   );
-  writes.forEach(({ error }, index) => {
-    if (error) messages[index].error = error;
+  writes.forEach(({ error, unconfirmed }, index) => {
+    if (error) Object.assign(messages[index], { error, unconfirmed });
   });
 }
 
 /** Graph answered 412: the message isn't the version that was read. */
 const isConflict = ({ error }) => failureDetails(error).status === 412;
 
-/** Why a message whose write conflicted wasn't updated the second time either. */
-function secondError(first, second) {
-  const { error, categories } = second;
+/**
+ * Why a message whose write conflicted wasn't updated the second time either,
+ * and whether it may have been all the same.
+ * @returns {{error: Error, unconfirmed?: boolean}}
+ */
+function secondFailure(first, second) {
+  const { error, categories, unconfirmed } = second;
   // The first attempt met a 5xx, so it may have been the change.
   const uncertain = first.error.afterServerError;
   if (isStaleWrite(error) && !uncertain) {
-    return ownError(
-      'it was changed somewhere else at the same moment, so nothing was changed here',
-      {
-        nextStep:
-          'Repeat the call for the messages listed if the change is still wanted.',
-      }
-    );
+    return {
+      error: ownError(
+        'it was changed somewhere else at the same moment, so nothing was changed here',
+        {
+          nextStep:
+            'Repeat the call for the messages listed if the change is still wanted.',
+        }
+      ),
+    };
   }
   // No later read showed whether it was.
   const readFailed = !categories;
   if (isConflict(second) || (readFailed && uncertain)) {
-    return ownError('the change may or may not have been made', {
-      nextStep: 'Check whether the change was made before repeating the call.',
-    });
+    return {
+      error: ownError('the change may or may not have been made', {
+        nextStep:
+          'Check whether the change was made before repeating the call.',
+      }),
+      unconfirmed: true,
+    };
   }
-  return error;
+  return { error, unconfirmed };
 }
 
 /**
@@ -512,8 +522,12 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
   const settled = new Map(
     conflicts.map((first, index) => {
       const second = again[index];
-      if (second.error) second.error = secondError(first, second);
-      return [first, second];
+      return [
+        first,
+        second.error
+          ? { id: second.id, ...secondFailure(first, second) }
+          : second,
+      ];
     })
   );
   return messages.map((message) => settled.get(message) || message);
@@ -588,13 +602,17 @@ async function handleApplyCategory(args) {
       categories,
       applyAction
     );
-    outcomes.forEach(({ id, categories: written, error }) => {
+    outcomes.forEach(({ id, categories: written, error, unconfirmed }) => {
       if (!error) {
         results.push({ id, success: true, categories: written });
         return;
       }
       // Status and code only, never the Graph body (#408).
-      errors.push({ id, error: failureReason(error) });
+      errors.push({
+        id,
+        error: failureReason(error),
+        ...(unconfirmed && { unconfirmed }),
+      });
       failures.push({ label: `${id.substring(0, 20)}...`, error });
     });
 

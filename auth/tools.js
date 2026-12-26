@@ -496,7 +496,7 @@ async function handleAuthenticate(args) {
   if (getClientIdSource() !== 'env') {
     lines.push(
       '',
-      'The browser flow also needs the client secret: the auth server (`npm run auth-server`) reads OUTLOOK_CLIENT_ID and OUTLOOK_CLIENT_SECRET from its own environment and does not use a saved client ID. Device-code sign-in (the default) needs only the client ID.'
+      'The browser flow also needs the client secret: the auth server (`npm run auth-server`) reads OUTLOOK_CLIENT_ID and OUTLOOK_CLIENT_SECRET from its own environment, not the saved client ID. Its client ID must be the same as the saved one, or it refuses this link. Device-code sign-in (the default) needs only the client ID.'
     );
   }
   return {

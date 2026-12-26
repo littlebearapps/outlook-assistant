@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 
 const ENTRY = path.join(__dirname, '..', '..', 'outlook-auth-server.js');
-const CLIENT_ID = '11111111-2222-3333-4444-555555555555';
+const CLIENT_ID = 'aaaaaaaa-2222-3333-4444-555555555555';
 const SECRET = 'super-secret-client-value';
 const ADDRESS = 'jane.doe@example.com';
 
@@ -156,6 +156,46 @@ test('sign-in redirect is announced without the state or secret', async () => {
   expect(output).not.toContain(state);
   expect(output).not.toContain(SECRET);
 });
+
+const OTHER_ID = '99999999-8888-7777-6666-555555555555';
+
+test.each([
+  ['another app', `client_id=${OTHER_ID}`],
+  ['one of two', `client_id=${CLIENT_ID}&client_id=${OTHER_ID}`],
+  ['markup', `client_id=${encodeURIComponent('<b>x</b>')}`],
+])(
+  'a link for a different client ID is refused: %s (#513)',
+  async (_name, query) => {
+    if (!available) return;
+    output = '';
+    const res = await get(`/auth?${query}`);
+    expect(res.statusCode).toBe(400);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.body).toMatch(/different Azure app/);
+    expect(res.body).toMatch(/OUTLOOK_CLIENT_ID/);
+    await pause(100);
+    expect(output).toMatch(/different client ID/);
+    expect(res.body + output).not.toContain(OTHER_ID);
+    expect(res.body + output).not.toContain(CLIENT_ID);
+    expect(res.body).not.toContain('<b>x');
+  }
+);
+
+test.each([
+  ['the same ID', `?client_id=${CLIENT_ID}`],
+  ['the same ID in capitals', `?client_id=${CLIENT_ID.toUpperCase()}`],
+  ['a blank ID', '?client_id='],
+  ['no ID', ''],
+])(
+  "sign-in uses the auth server's own client ID: %s (#513)",
+  async (_name, query) => {
+    if (!available) return;
+    const res = await get(`/auth${query}`);
+    expect(res.statusCode).toBe(302);
+    const sent = new URL(res.headers.location).searchParams;
+    expect(sent.get('client_id')).toBe(CLIENT_ID);
+  }
+);
 
 test('an Azure error description is redacted', async () => {
   if (!available) return;

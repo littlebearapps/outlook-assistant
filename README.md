@@ -201,7 +201,7 @@ You need a Microsoft Azure app registration to authenticate. See the **[Azure Se
 3. _(Browser flow only)_ Create a client secret and copy the **Value** (not the Secret ID). The default device-code sign-in doesn't need one
 4. Under Authentication > **Add a platform** > **Mobile and desktop applications** — check `nativeclient` URI
 5. Enable **"Allow public client flows"** in Authentication > Advanced settings
-6. _(Optional)_ Set redirect URI to `http://localhost:3333/auth/callback` — only needed for browser auth flow
+6. _(Browser flow only)_ Add a **Web** redirect URI: `http://localhost:3333/auth/callback`
 
 ### 3. Configure Your MCP Client
 

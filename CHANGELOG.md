@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **Browser sign-in uses one client ID** (#513). If the MCP server and the auth
+  server were set up with different Azure apps, sign-in went ahead and failed
+  at the last step. The auth server now refuses the link and says what to
+  change. The getting-started guide covers the **Web** redirect URI that
+  browser sign-in needs. Device code sign-in, the default, isn't affected.
 
 ### Upgrade notes
 

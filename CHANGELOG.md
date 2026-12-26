@@ -126,7 +126,8 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   and messages keep the thread's order. `target=messages` exports to `csv` do
   the same. Every `target=messages` export now stops when your sign-in is
   refused, Microsoft throttles it or keeps failing, or you cancel, instead of
-  trying each remaining message, and says which ones it didn't try.
+  trying each remaining message, and says which ones it didn't try. `_meta`
+  has the IDs: `failures` for every message that failed, `notTried` for the rest.
 - **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
   and complete, `apply-category` and `folders` move now send up to 20 messages
   per Microsoft Graph `$batch` request, where each message used to be a request
@@ -136,9 +137,9 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   marked `unconfirmed: true` in `_meta`. For a move like that, the result says
   to look in the target folder first, because a moved email has a new ID.
   `apply-category` add and remove no longer write to a message whose current
-  categories came back unreadable, which could have removed them, or over a
-  category that was changed somewhere else at the same moment: they read the
-  message again and try once more.
+  categories came back unreadable, which could have removed them. If a message
+  was changed somewhere else at the same moment, they read it again and try
+  once more, so that change is kept.
 
 ### Security
 

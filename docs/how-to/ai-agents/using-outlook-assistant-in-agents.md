@@ -109,7 +109,7 @@ Every failed tool call comes back as a result with `isError: true` and a message
 
 The server's own log (stderr) has one line per tool call (tool, action, outcome, duration) and never the call's arguments or email content. To see more while you debug an agent, set `OUTLOOK_DEBUG=true`; addresses and long IDs stay redacted, and tokens are never logged. See [Server Logs and Debug Logging](../../troubleshooting.md#server-logs-and-debug-logging).
 
-When the client cancels a call, nothing more is sent to Microsoft Graph for it, so a queued email isn't sent later, and searches, exports and bulk changes stop. The one exception is deleting a new reply draft that the recipient allowlist refused or couldn't check. A change already sent can't be recalled: check Sent Items, the calendar or the folder before repeating the call. This relies on the client sending MCP's cancellation notice.
+When the client cancels a call, nothing more is sent to Microsoft Graph for it, so a queued email isn't sent later, and searches, exports and bulk changes stop. The one exception is deleting a new reply draft that the recipient allowlist refused or couldn't check. A change already sent can't be recalled: check Sent Items, the calendar or the folder before repeating the call. An email missing from Sent Items may still be on its way, so ask the user before sending again. This relies on the client sending MCP's cancellation notice.
 
 Common error patterns:
 

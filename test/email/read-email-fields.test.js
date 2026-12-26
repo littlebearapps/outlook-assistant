@@ -72,12 +72,16 @@ test('groupByType lists the spam headers under Spam/Security', async () => {
     id: 'm1',
     groupByType: true,
   });
-  const sectionOf = (name) =>
-    content[0].text
-      .slice(0, content[0].text.indexOf(`\`${name}\``))
+  const { text } = content[0];
+  const sectionOf = (name) => {
+    const at = text.indexOf(`\`${name}\``);
+    expect(at).toBeGreaterThan(-1);
+    return text
+      .slice(0, at)
       .split('\n')
       .filter((line) => line.startsWith('### '))
       .pop();
+  };
   expect(sectionOf('X-MS-Exchange-Organization-SCL')).toMatch(/Spam\/Security/);
   expect(sectionOf('X-Microsoft-Antispam')).toMatch(/Spam\/Security/);
   expect(sectionOf('X-MS-Exchange-Transport-EndToEndLatency')).toMatch(

@@ -92,7 +92,7 @@ DMARC combines DKIM and SPF with a policy decision.
 
 | Result | Meaning |
 |--------|---------|
-| `dmarc=pass` | DKIM or SPF passed for the same domain as the From address |
+| `dmarc=pass` | DKIM or SPF passed for a domain that matches the From address (by default, a subdomain of the same organisation counts) |
 | `dmarc=fail` | Authentication failed — likely spoofed or misconfigured |
 
 A pass on all three shows which domain sent the message, not that the request in it is genuine: mail from a compromised account passes too.

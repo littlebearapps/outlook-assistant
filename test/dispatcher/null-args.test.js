@@ -22,6 +22,7 @@ const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
 const config = require('../../config');
 const graph = require('../../utils/graph-api');
+const { batchThrough } = require('../helpers/graph-batch');
 
 const dispatch = createRequestHandler(TOOLS);
 
@@ -63,6 +64,7 @@ beforeEach(() => {
     .mockResolvedValue('token');
   graph.callGraphAPI.mockResolvedValue(EVENT);
   graph.callGraphAPIPaginated.mockResolvedValue({ value: [] });
+  graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-null-args-'));
 });
 afterEach(() => {

@@ -4,12 +4,13 @@ const {
   handleClearMessageFlag,
   handleFindMeetingRooms,
 } = require('../../advanced');
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 
+const { batchThrough } = require('../helpers/graph-batch');
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 
 enableSharedMailbox();
@@ -31,6 +32,7 @@ const mockAccessToken = 'test_token';
 
 beforeEach(() => {
   jest.resetAllMocks();
+  callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
 });
@@ -927,6 +929,47 @@ describe('handleFindMeetingRooms', () => {
 
     expect(result._meta.count).toBe(1);
     expect(result._meta.rooms[0].displayName).toBe('Boardroom A');
+  });
+
+  // #512: a detail Graph leaves out, or sends as null, isn't a fact.
+  it.each([
+    [null, null],
+    [undefined, null],
+    [0, '**Floor**: 0'],
+    [-1, '**Floor**: -1'],
+    [3, '**Floor**: 3'],
+  ])('shows floor %s as %s', async (floorNumber, line) => {
+    callGraphAPI.mockResolvedValue({
+      value: [{ displayName: 'R', emailAddress: 'r@x.com', floorNumber }],
+    });
+
+    const { text } = (await handleFindMeetingRooms({})).content[0];
+
+    if (line) expect(text.split('\n')).toContain(line);
+    else expect(text).not.toContain('Floor');
+  });
+
+  it.each([
+    [null, null],
+    [undefined, null],
+    [false, '**Wheelchair Accessible**: No'],
+    [true, '**Wheelchair Accessible**: Yes'],
+  ])('shows wheelchair access %s as %s', async (value, line) => {
+    callGraphAPI.mockResolvedValue({
+      value: [
+        {
+          displayName: 'R',
+          emailAddress: 'r@x.com',
+          isWheelChairAccessible: value,
+        },
+      ],
+    });
+
+    const { text } = (await handleFindMeetingRooms({ outputVerbosity: 'full' }))
+      .content[0];
+
+    if (line) expect(text.split('\n')).toContain(line);
+    else expect(text).not.toContain('Wheelchair');
   });
 
   it('should filter by minimum capacity', async () => {

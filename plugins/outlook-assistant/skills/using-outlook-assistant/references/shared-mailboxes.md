@@ -19,7 +19,7 @@ When the setting is off, any `sharedMailbox` parameter, and every `access-shared
 
 ## Which tools accept it
 
-`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`).
+`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`). It returns one page: when it ends with "There may be more emails", don't report its count as the total.
 
 | Task                            | Call                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -32,6 +32,8 @@ When the setting is off, any `sharedMailbox` parameter, and every `access-shared
 ## IDs belong to their mailbox
 
 Message, attachment and folder IDs are scoped to the mailbox they came from. Once you start working in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. Leaving it out makes the tool look in the user's own mailbox and fails with `404 ErrorInvalidMailboxItemId`. A delta token already encodes its mailbox.
+
+`404 ErrorInvalidUser` is about the `sharedMailbox` address itself, not an ID or a recipient: check its spelling with the user, and don't guess another address.
 
 ## Sending as the shared mailbox
 

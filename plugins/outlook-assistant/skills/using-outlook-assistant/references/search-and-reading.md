@@ -28,22 +28,23 @@ Never list a whole mailbox to answer a narrow question. Every result goes into t
 
 | Input              | Work/school (Microsoft 365)                                                          | Personal Outlook.com                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `query` | Graph `$search` over subject, body and sender; a date or boolean window is applied to its results (newest first, at most 250 read). With `from`/`to`/`subject`: those as a server-side filter, `query` matched against subject, preview and sender | The same. If nothing passes: a subject substring match (every word in the subject) with the filters server-side |
+| `query` | Graph `$search` over subject, body and sender (whole words or their beginnings), with any date window inside it; boolean filters are applied to its results (newest first, at most 250 read). With `from`/`to`/`subject`: those as a server-side filter, `query` matched against subject, preview and sender | The same. If nothing passes: a subject substring match (every word in the subject) with the filters server-side |
 | `searchExpression` | Graph `$search` (KQL) over the whole message, body included, newest first | The same for expressions with `AND`/`OR`/`NOT`, `received>=…` or several words (v3.14.2). One made only of `from:`, `to:` and `subject:` terms is answered by filters (`raw-kql-translated`), which do apply the date and boolean parameters |
 | `to`               | Server-side filter                                                                   | Matched locally over the most recent messages only (500 by default). Pair with `receivedAfter`/`receivedBefore` to reach older mail |
 | Structured filters | Reliable                                                                             | The most reliable option                                                                                                            |
 
-With `searchExpression`, write the KQL plainly (`from:example.com AND subject:"quarterly report"`): the server sends it to Graph as one quoted string. Operators are upper-case (`AND`, `OR`, `NOT`); terms match whole words or their beginnings. It takes the place of the other search parameters. When `$search` answers, `receivedAfter`/`receivedBefore` and the boolean filters are not applied: they come back in `droppedFilters`. To limit by date, put it in the expression (`invoice AND received>=2026-01-01`). Because `$search` reads bodies, a hit can match on body text alone and look unrelated to the subject you expected. Across all folders, `$search` leaves out Deleted Items and Junk Email; the structured filters cover every folder.
+With `searchExpression`, write the KQL plainly (`from:example.com AND subject:"quarterly report"`): the server sends it to Graph as one quoted string. Operators are upper-case (`AND`, `OR`, `NOT`); terms match whole words or their beginnings. It takes the place of the other search parameters. When `$search` answers, `receivedAfter`/`receivedBefore` and the boolean filters are not applied: they come back in `droppedFilters`. To limit by date, put it in the expression (`invoice AND received>=2026-01-01`). Because `$search` reads bodies, a hit can match on body text alone and look unrelated to the subject you expected. Across all folders, `$search` leaves out Deleted Items and Junk Email (a `query` that finds nothing else is then run in both); the structured filters cover every folder.
 
 ## Check `_meta.searchMetadata`
 
 Every search response carries it. Read it before acting on results:
 
-- `finalStrategy` names the strategy that answered: `combined-search`, `single-term-*`, `client-side-*`, `boolean-filters-only`, `raw-kql` (a `searchExpression` answered by `$search`), `raw-kql-translated` or `recent-emails`.
+- `finalStrategy` names the strategy that answered: `combined-search`, `single-term-*`, `junk-and-deleted-search`, `client-side-*`, `boolean-filters-only`, `raw-kql` (a `searchExpression` answered by `$search`), `raw-kql-translated` or `recent-emails`.
 - `recent-emails` means no filter was applied: you are looking at recent mail, not matches.
 - `orderedWithinPage: true` means a `query` was answered by `$search`: results are newest first within what Graph returned, not across the whole mailbox.
 - `partialCoverage: true` (with `narrowedCandidates`) means filters were applied locally to that many messages and Graph may have more: other matches may exist. Narrow the search rather than reading the results as complete. Without `narrowedCandidates`, the text gives the reason, for example that message bodies were not searched for `query`.
-- `searchWindowUnreached: true` (with `searchResultsRead`) means nothing `$search` returned fell in a `query`'s date window, which may lie beyond what its paging can reach, so the results are subject matches only. To search bodies in that window, put the date in a `searchExpression` (`invoice AND received<=2025-10-01`).
+- `foundIn` means a `query` across all folders matched only in Junk Email or Deleted Items, with the number in each. Tell the user, and be careful with junk: it is the likeliest place for a phishing message.
+- `searchWindowUnreached: true` (with `searchResultsRead`) means nothing `$search` returned fell in a `query`'s date window, which may lie beyond what its paging can reach, so the results are subject matches only. It happens when `query` has a quote, bracket or backslash, or Graph refused the dates: use plain words, or put the date in a `searchExpression` (`invoice AND received<=2025-10-01`).
 - `droppedFilters` lists filters that could not be honoured. It should be empty. If it isn't, the results are broader than asked: narrow again (tighter dates, a different filter) rather than acting on them.
 - `incomplete: true` means a request to Microsoft Graph failed part-way, or Graph rejected the `searchExpression` (the text gives its reason). "No match" is then not proof of absence; run the search again, or correct the expression.
 - `unsorted: true` means Graph did not sort the search (it refused to, and `sortRefused` is `true` as well, or it was a `to` search on Microsoft 365). The results are in date order but, when there may be more, they may be the oldest matches and not the newest. Set `receivedAfter`/`receivedBefore` around the dates you want; don't page back from the oldest date shown.
@@ -52,7 +53,7 @@ Every search response carries it. Read it before acting on results:
 
 ## Paging: use date windows
 
-There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50 (a higher number is cut to 50, and 0 is refused). When a result says there may be more, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, add `from` or `subject` so the window is applied server-side.
+There is no page cursor. `count` defaults to 25 for a list and 10 for a search, with a maximum of 50 (a higher number is cut to 50, and 0 is refused). When a result says there may be more, narrow `receivedAfter`/`receivedBefore` and search window by window, rather than asking for more at once. A `query` alone reads at most 250 `$search` results for a window; for older mail, set an earlier `receivedBefore`.
 
 ## Verbosity and body length
 
@@ -73,7 +74,7 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 ## Batches
 
-Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would.
+Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. For one whose change "may or may not have been made", check that message before repeating the call.
 
 ## Attachments and headers
 

@@ -63,7 +63,7 @@ const folderTools = [
         emailIds: {
           type: 'string',
           description:
-            'Comma-separated list of email IDs to move (action=move, required)',
+            'Comma-separated list of email IDs to move, up to 20 per Graph `$batch` request (action=move, required)',
         },
         targetFolder: {
           type: 'string',

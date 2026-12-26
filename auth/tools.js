@@ -38,8 +38,9 @@ const {
   RATE_LIMITED_TOOLS,
   getRecipientAllowlist,
 } = require('../utils/safety');
-const { getSendAsMailboxes } = require('../utils/mailbox');
+const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
+const { tableCell } = require('../utils/response-formatter');
 const {
   classifyFailure,
   failureLabel,
@@ -209,18 +210,19 @@ function describeSharedMailboxStatus(granted) {
 
 /**
  * OUTLOOK_SEND_AS_MAILBOXES status for `auth about`: whether a list is set
- * and how long it is, never the addresses themselves.
+ * and how many valid addresses it has, never the addresses themselves.
  * @returns {string}
  */
 function describeSendAsMailboxes() {
-  const list = getSendAsMailboxes();
+  const list = checkSendAsMailboxes();
+  const problem = list?.problem ? `. ⚠ ${list.problem}` : '';
   if (config.SHARED_MAILBOX_MODE !== 'send') {
     return list
-      ? `${list.length} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)`
+      ? `${list.valid} listed, not in use (only with OUTLOOK_SHARED_MAILBOX=send)${problem}`
       : 'Not in use (only with OUTLOOK_SHARED_MAILBOX=send)';
   }
   return list
-    ? `${list.length} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those`
+    ? `${list.valid} listed (OUTLOOK_SEND_AS_MAILBOXES): send-email and draft may act only as those${problem}`
     : 'Not set: send-email and draft may act as any mailbox you hold Send As or Send on Behalf on (recommended: set OUTLOOK_SEND_AS_MAILBOXES)';
 }
 const NOT_SIGNED_IN = 'Not authenticated (run `auth action=authenticate`)';
@@ -351,14 +353,14 @@ async function handleAbout() {
     `## Diagnostics\n`,
     `| Setting | Value |`,
     `|---------|-------|`,
-    `| Mailbox | ${identity} |`,
+    `| Mailbox | ${tableCell(identity)} |`,
     `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
-    `| Timezone | ${config.DEFAULT_TIMEZONE} |`,
+    `| Timezone | ${tableCell(config.DEFAULT_TIMEZONE)} |`,
     `| Test Mode | ${testMode} |`,
-    `| Session limits | ${rateLimit} |`,
-    `| Recipient Allowlist | ${allowlist} |`,
+    `| Session limits | ${tableCell(rateLimit)} |`,
+    `| Recipient Allowlist | ${tableCell(allowlist)} |`,
     `| Read-only mode | ${config.READ_ONLY ? 'On (OUTLOOK_READ_ONLY): only read tools and actions run' : 'Off (set OUTLOOK_READ_ONLY=true and restart to refuse every change)'} |`,
     `| Scopes | ${scopes.length} configured |`,
     `| Shared mailboxes | ${describeSharedMailboxStatus(granted)} |`,
@@ -496,7 +498,7 @@ async function handleAuthenticate(args) {
   if (getClientIdSource() !== 'env') {
     lines.push(
       '',
-      'The browser flow also needs the client secret: the auth server (`npm run auth-server`) reads OUTLOOK_CLIENT_ID and OUTLOOK_CLIENT_SECRET from its own environment and does not use a saved client ID. Device-code sign-in (the default) needs only the client ID.'
+      'The browser flow also needs the client secret: the auth server (`npm run auth-server`) reads OUTLOOK_CLIENT_ID and OUTLOOK_CLIENT_SECRET from its own environment, not the saved client ID. Its client ID must be the same as the saved one, or it refuses this link. Device-code sign-in (the default) needs only the client ID.'
     );
   }
   return {

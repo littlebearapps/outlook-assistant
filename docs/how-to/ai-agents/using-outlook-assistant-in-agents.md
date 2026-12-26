@@ -139,6 +139,7 @@ Common error patterns:
 | `` `receivedAfter` is not a valid date `` (`search-emails`, `export` `searchQuery`) | Not an ISO 8601 date or date-time, or a day that doesn't exist (`2026-02-30`) | Resend as `2026-02-28`, `2026-02-28T09:30:00Z` or `2026-02-28T09:30:00+10:00`; nothing reached Graph |
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
 | `Sending and drafting as a shared mailbox is turned off …` or `Sending or drafting as … is not allowed: …` | `OUTLOOK_SHARED_MAILBOX` isn't `send`, or the mailbox isn't in `OUTLOOK_SEND_AS_MAILBOXES` | Inform the user; don't send from their own account or another mailbox instead unless they ask |
+| `Microsoft Graph doesn't recognise "…" as a mailbox` (404 `ErrorInvalidUser`) | The `sharedMailbox` address is mistyped, or outside the organisation | Check the address with the user; don't guess another one, change the recipients or look up new IDs |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |
 | `Invalid resource path: IDs must not contain "." or ".." path segments` | Malformed or tampered ID | Re-search for the item; never construct IDs yourself |
 | `Invalid resource path: an ID must not contain a slash or backslash…` | A folder path passed as an ID, or a malformed ID | Pass a folder path in the folder name parameter; otherwise copy the ID from the list or search |

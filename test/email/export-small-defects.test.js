@@ -183,15 +183,15 @@ describe('headers in a Markdown file', () => {
     async (_label, run) => {
       mockGraph(headers(LONG));
       expect(await exportedText(run)).toContain(
-        `| DKIM-Signature | \`${LONG}\` |\n| X-Last | \`end\` |`
+        `- \`DKIM-Signature\`: \`${LONG}\`\n- \`X-Last\`: \`end\`\n`
       );
     }
   );
 
-  test('a value cannot break the table', async () => {
+  test('a value cannot break out of its line', async () => {
     mockGraph(headers('a | b\r\n\t`c` | d'));
     expect(await exportedText(EXPORTS[0][1])).toContain(
-      '| DKIM-Signature | ``a \\| b `c` \\| d`` |\n| X-Last | `end` |'
+      '- `DKIM-Signature`: ``a | b `c` | d``\n- `X-Last`: `end`\n'
     );
   });
 });

@@ -47,6 +47,15 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publisher_version:
+        description: 'mcp-publisher release to use instead of the pinned one, e.g. v1.8.42'
+        required: false
+        type: string
+      publisher_sha256:
+        description: 'SHA-256 of its mcp-publisher_linux_amd64.tar.gz (needed with the version)'
+        required: false
+        type: string
 
 permissions: {} # Set per job
 
@@ -185,8 +194,32 @@ jobs:
 
       - name: Install mcp-publisher
         if: steps.registry.outputs.published == 'false'
+        # This job can publish as us, so the tool is pinned by version and
+        # checksum. Nothing bumps it automatically. If the Registry refuses it
+        # as too old once a version is tagged, a re-run would use the same pin:
+        # run this workflow on that tag with the two inputs instead
+        # (gh workflow run publish.yml --ref vX.Y.Z -f publisher_version=…
+        # -f publisher_sha256=…), then update the pin on main.
+        env:
+          PINNED_VERSION: v1.8.42
+          PINNED_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+          INPUT_VERSION: ${{ inputs.publisher_version }}
+          INPUT_SHA256: ${{ inputs.publisher_sha256 }}
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          PUBLISHER_VERSION=$PINNED_VERSION
+          PUBLISHER_SHA256=$PINNED_SHA256
+          if [ -n "$INPUT_VERSION$INPUT_SHA256" ]; then
+            # Both, and nothing that could lead the URL to another repository.
+            if ! [[ "$INPUT_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Give both publisher_version (vX.Y.Z) and publisher_sha256 (64 lower-case hex digits), or neither"
+              exit 1
+            fi
+            PUBLISHER_VERSION=$INPUT_VERSION
+            PUBLISHER_SHA256=$INPUT_SHA256
+          fi
+          curl -fsSL --path-as-is -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum --check --strict
+          tar xzf mcp-publisher.tar.gz mcp-publisher
           chmod +x mcp-publisher
 
       - name: Publish to MCP Registry
@@ -195,6 +228,36 @@ jobs:
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
           echo "Published to MCP Registry"
+
+  sbom:
+    name: Attach the SBOM
+    # Here, not in auto-tag, so a release published by hand gets one too, and
+    # it always describes the tag being published (#290).
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Upload to the GitHub Release
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Generate and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          SBOM="outlook-assistant-$VERSION.cdx.json"
+          # The packages users get with this version, from its lockfile.
+          npm sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > "$SBOM"
+          # --clobber: a re-run replaces it with the same list. A tag pushed by
+          # hand may have no release yet.
+          if ! gh release view "$TAG" --json tagName > /dev/null; then
+            echo "::error::$TAG has no GitHub Release to attach $SBOM to. Create it, then re-run this job."
+            exit 1
+          fi
+          gh release upload "$TAG" "$SBOM" --clobber
 
   notify-website:
     name: Notify website

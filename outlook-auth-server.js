@@ -81,6 +81,14 @@ const AUTH_CONFIG = {
   tokenEndpoint: centralAuth.tokenEndpoint,
 };
 
+/** Whether a link's client_id, which may be left out or repeated, is ours. */
+function isOwnClientId(linkId) {
+  const own = AUTH_CONFIG.clientId.trim().toLowerCase();
+  return [linkId]
+    .flat()
+    .every((id) => !id?.trim() || id.trim().toLowerCase() === own);
+}
+
 // Create HTTP server
 const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url, true);
@@ -258,9 +266,36 @@ const server = http.createServer((req, res) => {
       return;
     }
 
-    // Get client_id from query parameters or use the default
-    const query = parsedUrl.query;
-    const clientId = query.client_id || AUTH_CONFIG.clientId;
+    // The secret here only works for this server's own app, so a link made for
+    // another one would fail after the user has signed in (#513).
+    if (!isOwnClientId(parsedUrl.query.client_id)) {
+      console.error(
+        'Sign-in link refused: it was made with a different client ID'
+      );
+      res.writeHead(400, SECURITY_HEADERS);
+      res.end(`
+        <html>
+          <head>
+            <title>Different Client ID</title>
+            <style>
+              body { font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; }
+              h1 { color: #d9534f; }
+              .error-box { background-color: #f8d7da; border: 1px solid #f5c6cb; padding: 15px; border-radius: 4px; }
+              code { background: #f4f4f4; padding: 2px 4px; border-radius: 4px; }
+            </style>
+          </head>
+          <body>
+            <h1>Different Client ID</h1>
+            <div class="error-box">
+              <p>This sign-in link is for a different Azure app from the one this auth server is set up with, so signing in would fail.</p>
+              <p>Set <code>OUTLOOK_CLIENT_ID</code> and <code>OUTLOOK_CLIENT_SECRET</code> for the auth server to the same app your AI assistant uses, restart the auth server and open the link again.</p>
+              <p>Or ask your assistant to sign in with a device code, which needs neither the auth server nor a secret.</p>
+            </div>
+          </body>
+        </html>
+      `);
+      return;
+    }
 
     // Generate cryptographically secure state for CSRF protection
     const state = crypto.randomUUID();
@@ -273,7 +308,7 @@ const server = http.createServer((req, res) => {
 
     // Build the authorization URL
     const authParams = {
-      client_id: clientId,
+      client_id: AUTH_CONFIG.clientId,
       response_type: 'code',
       redirect_uri: AUTH_CONFIG.redirectUri,
       scope: AUTH_CONFIG.scopes.join(' '),

@@ -7,10 +7,11 @@ const {
   folderTools,
 } = require('../../folder');
 const { ownError } = require('../../utils/graph-failure');
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolder, listChildFolders } = require('../../folder/resolve');
 
+const { batchThrough } = require('../helpers/graph-batch');
 const { answerWellKnown } = require('../helpers/well-known-folders');
 
 jest.mock('../../utils/graph-api');
@@ -42,6 +43,7 @@ const mockFolders = [
 
 beforeEach(() => {
   jest.resetAllMocks();
+  callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
 });

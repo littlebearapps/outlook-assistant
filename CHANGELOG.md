@@ -39,15 +39,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **Browser sign-in uses one client ID** (#513). If the MCP server and the auth
+  server were set up with different Azure apps, sign-in went ahead and failed
+  at the last step. The auth server now refuses the link and says what to
+  change. The getting-started guide covers the **Web** redirect URI that
+  browser sign-in needs. Device code sign-in, the default, isn't affected.
+- **`query` with dates reaches old mail** (#339). Graph's `$search` stops
+  after a few hundred results, newest first, so a search for a common word in
+  an old date window found subject matches only. The window now goes inside
+  the `$search`, so old messages are found by their body too. A `query` with a
+  quote, bracket or backslash is searched as before, and so is any search
+  whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
+  is unverified.
+- **A `query` that matches nothing answers sooner** (#371). It sends 2
+  requests instead of 12, or 4 across all folders. The scan of your 500 most
+  recent messages is skipped once `$search` and a subject match have both
+  answered with nothing, and the result says what was searched.
+- **A `query` across all folders also finds mail in Junk Email and Deleted
+  Items** (#371). Graph's `$search` leaves those two out. If nothing matches
+  elsewhere, they are now searched too, message bodies included, and the
+  result says which of the two each match is in.
+- **A mistyped `sharedMailbox` is named as the problem** (#499, reported by
+  **@DiasonD**. Thanks!). `send-email` and `draft` used to tell you to check
+  the recipients or find a new draft ID, and the reading and organising tools
+  pointed at message or folder IDs. When Microsoft Graph doesn't know the
+  mailbox, every tool that takes `sharedMailbox` now says to check that
+  address.
+- **A warning when `OUTLOOK_SEND_AS_MAILBOXES` can't work as intended** (#515,
+  raised by **@DiasonD**. Thanks!). The server now says at startup when the
+  list is set but `OUTLOOK_SHARED_MAILBOX` isn't `send`, and when entries
+  aren't full email addresses. `auth action=about` shows both. Neither shows
+  the entries. A list with no valid address still refuses every shared
+  mailbox.
+- **`access-shared-mailbox` says when there may be more emails** (#509). It
+  lists one page, and "Count: 25" read as the total. The result now says how
+  to reach the rest, and `_meta.hasMore` is set. An email without a subject
+  shows as `(no subject)`, not `undefined`. An empty page that isn't the last
+  no longer reads as "No emails found", and with `folderId` the result names
+  the folder that was read, not "inbox".
+- **A header containing `\|` is shown in full** (#500). Some Markdown viewers
+  cut it off in the email headers that `read-email` (`includeHeaders`) and
+  Markdown exports show. The headers are now a list, not a table, so a sender
+  can't hide part of a value. A header with no value shows `(empty)`.
+- **Backticks in an email can't break out of the text around them** (#500).
+  A header, Message-ID, attachment name or raw MIME content with backticks
+  could end its code formatting early, so the rest showed as Markdown. This
+  covers `read-email` with `headersMode`, whose headers are now one line each;
+  `raw: true` still gives every value in full.
+- **A `|` no longer breaks a table row** (#509). A subject, name or path
+  containing one stays in its cell in the shared mailbox list, export
+  summaries, `search-emails` at `full`, category lists, folder statistics and
+  `auth` about.
+- **An `mbox` export keeps what it can when a message is missing** (#510).
+  One deleted message used to fail the whole conversation export. The file now
+  has the messages that could be downloaded, and the result names the missing
+  ones and why, as for `eml`. If none could be downloaded, no file is written.
+- **`find-meeting-rooms` leaves out details it doesn't have** (#512). A room
+  with no recorded wheelchair access showed "No", and one with no floor showed
+  "null". Both are now left out.
+
+### Changed
+
+- **`eml` and `mbox` conversation exports download up to four messages at
+  once** (#264) instead of one at a time, so long threads export faster. Files
+  and messages keep the thread's order. `target=messages` exports to `csv` do
+  the same. Every `target=messages` export now stops when your sign-in is
+  refused, Microsoft throttles it or keeps failing, or you cancel, instead of
+  trying each remaining message, and says which ones it didn't try.
+- **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
+  and complete, `apply-category` and `folders` move now send up to 20 messages
+  per Microsoft Graph `$batch` request, where each message used to be a request
+  of its own. Each message still succeeds or fails by itself. When Graph is
+  busy, only the messages it turned away are sent again, and a message it gave
+  no answer for is reported as unknown, not as done. `apply-category` add and
+  remove no longer write to a message whose current categories came back
+  unreadable, which could have removed them, or over a category that was
+  changed somewhere else at the same moment.
+
+### Security
+
+- **The Docker image no longer runs as root** (#290). It runs as the `node`
+  user, and its base image is pinned by digest. Releases now carry a list of
+  the packages they include (a CycloneDX SBOM), the tool that publishes to the
+  MCP Registry is checked against a known checksum, and the project's OpenSSF
+  Scorecard is published weekly.
 
 ### Upgrade notes
 
+- **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
+  or file under `/root` to keep your sign-in, mount it under `/home/node`
+  instead, readable and writable by user ID 1000, or sign in again.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or
   `bcc` now clears that list (#511). If your client fills unused fields with
   empty strings, leave them out or send `null`.
 - **`draft` create refuses `bodyFormat` without a `body`** (#505).
+- **`query` no longer finds text in the middle of a word in a sender or
+  preview** (#371), which the skipped scan could do for recent mail. Subjects
+  still match any part of a word.
 
 ## [3.14.5] - 2026-12-23
 

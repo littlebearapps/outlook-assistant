@@ -21,7 +21,7 @@ params:
   headersMode: true
 ```
 
-This returns the full set of email headers instead of the message body.
+This returns the full set of email headers instead of the message body. Each header is one line: line breaks inside a value become spaces, and long values are cut. Add `raw: true` for the complete values, as JSON.
 
 ## Show Only Important Headers
 

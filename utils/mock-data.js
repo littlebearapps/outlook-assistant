@@ -74,6 +74,7 @@ function summary({ body: _body, ...message }) {
     ccRecipients: [],
     importance: 'normal',
     isRead: false,
+    categories: [],
     ...message,
   };
 }
@@ -147,6 +148,7 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
           },
           hasAttachments: false,
           importance: 'normal',
+          categories: [],
           isRead: false,
           // A draft, so draft update/send/delete pass the draft guard in
           // test mode (they look the ID up before acting).

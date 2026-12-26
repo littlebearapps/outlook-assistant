@@ -77,7 +77,7 @@ What to do:
 - **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
 - **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
 
-An update is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update.
+A `body` update is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update. Updates without a `body`, and those with `replaceThread: true`, don't check for this: they replace the fields you pass.
 
 If you don't need the thread, `replaceThread: true` replaces the whole body, thread included:
 
@@ -170,7 +170,7 @@ params:
 
 `to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value counts as left out.
 
-These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If the draft has been moved or deleted in the meantime, the result says so and how to look for it.
+These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If Outlook answers that the draft wasn't found, the result says it may have been moved or deleted, and how to look for it. After a timeout or a server error it can't tell, so if the draft isn't in Drafts, search your other folders.
 
 ### Comment vs Body
 

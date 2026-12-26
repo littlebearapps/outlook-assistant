@@ -140,8 +140,8 @@ function formatEmailFull(email, index) {
 
 | Field | Value |
 |-------|-------|
-| From | ${from.name} <${from.address}> |
-| To | ${to} |
+| From | ${tableCell(`${from.name} <${from.address}>`)} |
+| To | ${tableCell(to)} |
 | Date | ${date} |
 | Status | ${readStatus} |
 | Importance | ${importance} |
@@ -149,7 +149,7 @@ function formatEmailFull(email, index) {
 | ID | \`${email.id}\` |`;
 
   if (cc) {
-    output += `\n| CC | ${cc} |`;
+    output += `\n| CC | ${tableCell(cc)} |`;
   }
 
   if (preview) {
@@ -175,7 +175,9 @@ function formatEmailFull(email, index) {
  *   paging back from the oldest date shown would skip it (#435);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
- *   inUse: narrowing filters already applied, left out of the advice (#368)
+ *   inUse: narrowing filters already applied, left out of the advice (#368);
+ *   searchTakesDates: a `query` whose dates go to Graph inside the `$search`,
+ *   so an earlier `receivedBefore` reaches older mail (#339)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailList(
@@ -190,6 +192,7 @@ function formatEmailList(
     mayHaveGap = false,
     sentItems = false,
     inUse = {},
+    searchTakesDates = false,
   } = {}
 ) {
   if (!emails || emails.length === 0) {
@@ -242,10 +245,11 @@ function formatEmailList(
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
-    // A `query` answered by `$search` already reads past the window it was
-    // given, so another `receivedBefore` would re-read the same messages.
-    // (#261 follow-up)
-    output += `\n\n---\n_More emails may match. To see them, ${raise}add words to \`query\` to narrow it._`;
+    // A `query` answered by `$search`. When its dates don't go to Graph (a
+    // quote or bracket in it), an earlier `receivedBefore` would re-read the
+    // same messages, so it isn't suggested. (#261 follow-up, #339)
+    const dated = searchTakesDates && older ? `${older}, or ` : '';
+    output += `\n\n---\n_More emails may match. To see them, ${raise}${dated}add words to \`query\` to narrow it._`;
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)
@@ -292,7 +296,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
     const subject = truncateText(email.subject || '(no subject)', 40);
     const shortId = `${email.id.substring(0, 20)}...`;
 
-    output += `| ${i + 1} | ${status} | ${date} | ${truncateText(from, 20)} | ${subject} | \`${shortId}\` |\n`;
+    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(truncateText(from, 20))} | ${tableCell(subject)} | \`${shortId}\` |\n`;
   });
 
   if (emails.length > DEFAULT_LIMITS.maxTableRows) {
@@ -346,7 +350,7 @@ function formatEmailContent(
       output += `\n**Conversation ID:** \`${email.conversationId}\``;
     }
     if (email.internetMessageId) {
-      output += `\n**Message-ID:** \`${email.internetMessageId}\``;
+      output += `\n**Message-ID:** ${codeSpan(email.internetMessageId)}`;
     }
   }
 
@@ -479,19 +483,24 @@ function formatEmailHeaders(headers, includeAll = false) {
   if (filteredHeaders.length === 0) return '';
 
   let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  output += '| Header | Value |\n|--------|-------|\n';
-
   filteredHeaders.forEach((h) => {
-    const value = oneLine(h.value);
-    // A `|` ends the cell even inside a code span, unless it is escaped.
-    const cells = [
-      oneLine(h.name),
-      codeSpan(includeAll ? value : truncateText(value, 60)),
-    ].map((cell) => cell.replace(/\|/g, '\\|'));
-    output += `| ${cells.join(' | ')} |\n`;
+    output += `${headerLine(h, includeAll ? Infinity : 60)}\n`;
   });
 
   return output;
+}
+
+/**
+ * One email header as a list item. A list, not a table: no way of writing
+ * `\|` in a table's code span shows right in marked, remark-gfm and
+ * markdown-it alike (#500).
+ * @param {{name: string, value: string}} header
+ * @param {number} maxLength - Longest value shown
+ * @returns {string}
+ */
+function headerLine({ name, value }, maxLength) {
+  const shown = truncateText(oneLine(value), maxLength);
+  return `- ${codeSpan(name)}: ${shown ? codeSpan(shown) : '(empty)'}`;
 }
 
 /**
@@ -597,6 +606,15 @@ function oneLine(text) {
   );
 }
 
+/** The most backticks `text` has in a row. */
+function longestBacktickRun(text) {
+  let longest = 0;
+  for (const [run] of text.matchAll(/`+/g)) {
+    longest = Math.max(longest, run.length);
+  }
+  return longest;
+}
+
 /**
  * A Markdown code span that `text` can't close or run out of: one line, in
  * more backticks than it has in a row itself.
@@ -605,11 +623,36 @@ function oneLine(text) {
  */
 function codeSpan(text) {
   const line = oneLine(text);
-  const runs = (line.match(/`+/g) || []).map((run) => run.length);
-  const fence = '`'.repeat(Math.max(0, ...runs) + 1);
+  const fence = '`'.repeat(longestBacktickRun(line) + 1);
   // A backtick at either end needs a space, which Markdown doesn't show.
   const pad = /^`|`$/.test(line) ? ' ' : '';
   return `${fence}${pad}${line}${pad}${fence}`;
+}
+
+/**
+ * A fenced code block that `text` can't close, with `text` exactly as it is.
+ * @param {string} text
+ * @returns {string}
+ */
+function codeBlock(text) {
+  const fence = '`'.repeat(Math.max(3, longestBacktickRun(text) + 1));
+  return `${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * Text as one cell of a Markdown table: one line, with every `|` escaped so
+ * it can't end the cell. Backslashes in front of a `|` are doubled, or some
+ * renderers would read them as escaping each other and not the `|` (#500).
+ * Cut the text to length first, so the cut can't split an escape. In a code
+ * span, backslashes in front of a `|` show doubled (Markdown has no way round
+ * it); a list has no such limit.
+ * @param {string} text
+ * @returns {string}
+ */
+function tableCell(text) {
+  return oneLine(text).replace(/\\+\|?|\|/g, (run) =>
+    run.endsWith('|') ? `${run.slice(0, -1).repeat(2)}\\|` : run
+  );
 }
 
 const HTML_ENTITIES = {
@@ -1740,6 +1783,9 @@ module.exports = {
   truncateText,
   oneLine,
   codeSpan,
+  codeBlock,
+  headerLine,
+  tableCell,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

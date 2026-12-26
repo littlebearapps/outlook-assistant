@@ -8,7 +8,13 @@ const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
 const { currentCall, throwIfCancelled } = require('./cancellation');
-const { cancelledError, isCancelled } = require('./graph-failure');
+const {
+  cancelledError,
+  isCancelled,
+  isOwnError,
+  nothingWritten,
+  ownError,
+} = require('./graph-failure');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
 const GRAPH_CODE_RE = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -210,26 +216,6 @@ function buildGraphUrl(path, queryParams = {}) {
   }
 
   return graphUrlFor(encodePath(path), queryString);
-}
-
-/**
- * The URL of a `$batch` sub-request, as sent: relative, with a leading slash.
- * It goes to Graph as written, so unlike `callGraphAPI`'s path it may carry a
- * query string, and the caller must already have encoded any ID in it with
- * `encodeURIComponent`, which leaves a slash in the ID for the check to find.
- * @param {string} url - e.g. `/me/messages/<id>?$select=subject`
- * @returns {string}
- * @throws {Error} If a URL parser would read a different path from it, or an
- *   ID in it has a slash
- */
-function batchUrl(url) {
-  const relative = String(url).replace(/^\//, '');
-  const mark = relative.indexOf('?');
-  const path = mark === -1 ? relative : relative.slice(0, mark);
-  assertSafeResourcePath(path);
-  assertNoSlashInSegments(path);
-  graphUrlFor(path);
-  return `/${relative}`;
 }
 
 // --- Concurrency gate -------------------------------------------------------
@@ -490,14 +476,105 @@ function sleep(ms, call) {
   });
 }
 
+/** Send once, as soon as a slot is free. Cancelling the call ends the wait. */
+async function sendInSlot(request) {
+  await acquireSlot(request.call);
+  try {
+    // The slot may have come in the same moment as the cancel.
+    throwIfCancelled(request.call);
+    return await sendOnce(request);
+  } finally {
+    releaseSlot();
+  }
+}
+
+/**
+ * The retries of one request, sent alone or in a `$batch`: 429 (all methods)
+ * and 503/504 (GET/PUT/DELETE/PATCH) up to MAX_RETRIES times, honouring
+ * Retry-After; GET also retries once on ETIMEDOUT/ECONNRESET. A POST waits out
+ * a 429 only if that delay is ≤ 10 s and its total sleep stays ≤ 20 s.
+ */
+class Retries {
+  /** An earlier attempt got a 5xx, so it may have taken effect (#431). */
+  afterServerError = false;
+  #count = 0;
+  #sleptMs = 0;
+  #networkRetryUsed = false;
+
+  /** @param {string} method - Upper case */
+  constructor(method) {
+    this.method = method;
+  }
+
+  /**
+   * How long to wait before sending the request again.
+   * @param {{response?: {status: number, headers: object}, error?: Error}} outcome
+   * @returns {number|null} Milliseconds, or null when this outcome is final
+   */
+  delayAfter({ response, error }) {
+    if (this.#count >= MAX_RETRIES) return null;
+    if (error) {
+      const retryable =
+        this.method === 'GET' &&
+        !this.#networkRetryUsed &&
+        RETRYABLE_NETWORK_CODES.has(error.code);
+      if (!retryable) return null;
+      this.#networkRetryUsed = true;
+      return backoffDelayMs(this.#count);
+    }
+
+    if (!isRetryableStatus(this.method, response.status)) return null;
+    const retryAfter = parseRetryAfterSeconds(response.headers);
+    // Fail fast rather than block for minutes
+    if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
+      return null;
+    }
+    // A zero, negative or past Retry-After keeps the normal backoff, at
+    // least 1 s, so a "retry now" never sends every attempt at once (P10).
+    let delayMs = backoffDelayMs(this.#count);
+    if (retryAfter > 0) {
+      delayMs = Math.max(RETRY_AFTER_FLOOR_MS, Math.ceil(retryAfter * 1000));
+    } else if (retryAfter === 0) {
+      delayMs = Math.max(RETRY_AFTER_FLOOR_MS, delayMs);
+    }
+    if (
+      this.method === 'POST' &&
+      (delayMs > POST_MAX_RETRY_DELAY_MS ||
+        this.#sleptMs + delayMs > POST_MAX_TOTAL_SLEEP_MS)
+    ) {
+      return null; // surface the 429 rather than outlast the client
+    }
+    return delayMs;
+  }
+
+  /** The request will be sent again after `delayMs`. */
+  retrying({ response, error }, delayMs) {
+    if (response?.status >= 500) this.afterServerError = true;
+    this.#count += 1;
+    this.#sleptMs += delayMs;
+    log.increment('graphRetries');
+    log.debug(
+      `[GRAPH-API] ${this.method} ${error ? error.code : response.status}; ` +
+        `retry ${this.#count}/${MAX_RETRIES} in ${delayMs} ms`
+    );
+  }
+
+  /**
+   * The error for a call cancelled before the request was sent (again). A
+   * write whose earlier attempt met a 5xx may have taken effect all the same.
+   */
+  cancelled() {
+    return cancelledError({
+      afterServerError: this.afterServerError && this.method !== 'GET',
+    });
+  }
+}
+
 /**
  * Send a request through the concurrency gate, retrying throttled and
- * transient failures: 429 (all methods) and 503/504 (GET/PUT/DELETE/PATCH)
- * up to MAX_RETRIES times, honouring Retry-After; GET also retries once on
- * ETIMEDOUT/ECONNRESET. A POST waits out a 429 only if that delay is
- * ≤ 10 s and its total sleep stays ≤ 20 s. The slot is released before any
- * backoff sleep. Cancelling `request.call` ends the wait for a slot or a
- * retry, and nothing is sent after it (#506).
+ * transient failures (see `Retries`). The slot is released before any backoff
+ * sleep. Cancelling `request.call` ends the wait for a slot or a retry, and
+ * nothing is sent after it (#506).
  * @param {object} request - See sendOnce (timeoutMs defaults to config)
  * @returns {Promise<{status: number, headers: object, text: string, afterServerError: boolean}>}
  *   The final response (2xx, or the last non-retried error status).
@@ -509,79 +586,27 @@ async function sendWithRetry(request) {
   const method = String(request.method).toUpperCase();
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   const { call } = request;
-  let networkRetryUsed = false;
-  let totalSleepMs = 0;
-  let afterServerError = false;
+  const retries = new Retries(method);
 
-  // A write whose earlier attempt met a 5xx may have taken effect all the same.
-  const cancelled = () =>
-    cancelledError({ afterServerError: afterServerError && method !== 'GET' });
-  /** Wait for a slot or a retry; only a cancel ends the wait early. */
-  const waitFor = (step) =>
-    step.catch(() => {
-      throw cancelled();
-    });
-
-  for (let retry = 0; ; retry++) {
-    await waitFor(acquireSlot(call));
-    let response;
-    let networkError;
+  for (;;) {
+    const outcome = {};
     try {
-      // The slot may have come in the same moment as the cancel.
-      throwIfCancelled(call);
-      response = await sendOnce({ ...request, method, timeoutMs });
+      outcome.response = await sendInSlot({ ...request, method, timeoutMs });
     } catch (error) {
-      if (isCancelled(error)) throw cancelled();
-      networkError = error;
-    } finally {
-      releaseSlot();
+      if (isCancelled(error)) throw retries.cancelled();
+      outcome.error = error;
     }
 
-    let delayMs;
-    if (networkError) {
-      const retryable =
-        method === 'GET' &&
-        !networkRetryUsed &&
-        retry < MAX_RETRIES &&
-        RETRYABLE_NETWORK_CODES.has(networkError.code);
-      if (!retryable) throw networkError;
-      networkRetryUsed = true;
-      delayMs = backoffDelayMs(retry);
-    } else {
-      response.afterServerError = afterServerError;
-      if (retry >= MAX_RETRIES || !isRetryableStatus(method, response.status)) {
-        return response;
-      }
-      if (response.status >= 500) afterServerError = true;
-      const retryAfter = parseRetryAfterSeconds(response.headers);
-      if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_SECONDS) {
-        return response; // fail fast rather than block for minutes
-      }
-      // A zero, negative or past Retry-After keeps the normal backoff, at
-      // least 1 s, so a "retry now" never sends every attempt at once (P10).
-      if (retryAfter > 0) {
-        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, Math.ceil(retryAfter * 1000));
-      } else if (retryAfter === 0) {
-        delayMs = Math.max(RETRY_AFTER_FLOOR_MS, backoffDelayMs(retry));
-      } else {
-        delayMs = backoffDelayMs(retry);
-      }
-      if (
-        method === 'POST' &&
-        (delayMs > POST_MAX_RETRY_DELAY_MS ||
-          totalSleepMs + delayMs > POST_MAX_TOTAL_SLEEP_MS)
-      ) {
-        return response; // surface the 429 rather than outlast the client
-      }
+    const delayMs = retries.delayAfter(outcome);
+    if (delayMs === null) {
+      if (outcome.error) throw outcome.error;
+      outcome.response.afterServerError = retries.afterServerError;
+      return outcome.response;
     }
-
-    log.increment('graphRetries');
-    log.debug(
-      `[GRAPH-API] ${method} ${networkError ? networkError.code : response.status}; ` +
-        `retry ${retry + 1}/${MAX_RETRIES} in ${delayMs} ms`
-    );
-    totalSleepMs += delayMs;
-    await waitFor(sleep(delayMs, call));
+    retries.retrying(outcome, delayMs);
+    await sleep(delayMs, call).catch(() => {
+      throw retries.cancelled();
+    });
   }
 }
 
@@ -651,6 +676,32 @@ function httpFailure(response, what) {
     // Not Graph's JSON error shape: the status is all there is.
   }
   return failure;
+}
+
+/** A request that got no answer, for callers to report without a status. */
+function networkFailure(error) {
+  const wrapped = new Error(`Network error during API call: ${error.message}`, {
+    cause: error,
+  });
+  wrapped.code = error.code;
+  return wrapped;
+}
+
+/**
+ * The headers a Graph request carries besides its token, alone or in a
+ * `$batch`, where Graph reads them from each sub-request.
+ * @param {object} [extra] - The caller's own, which win. `Prefer` takes
+ *   several values, so the caller's joins ours rather than replacing it.
+ */
+function requestHeaders(extra = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extra };
+  // Immutable IDs, when enabled globally
+  if (config.USE_IMMUTABLE_IDS) {
+    headers.Prefer = ['IdType="ImmutableId"', extra.Prefer]
+      .filter(Boolean)
+      .join(', ');
+  }
+  return headers;
 }
 
 /** The requests by which Graph generates a draft, returned with its new ID. */
@@ -724,26 +775,8 @@ async function callGraphAPI(
 
   const headers = {
     Authorization: `Bearer ${accessToken}`,
-    'Content-Type': 'application/json',
+    ...requestHeaders(extraHeaders),
   };
-
-  // Add immutable IDs header when enabled globally
-  if (config.USE_IMMUTABLE_IDS) {
-    headers.Prefer = 'IdType="ImmutableId"';
-  }
-
-  // Merge any extra headers (caller overrides take precedence). `Prefer`
-  // is multi-valued in HTTP (comma-separated); combine both values rather
-  // than letting a caller Prefer (e.g. outlook.timezone) clobber the global
-  // immutable-IDs Prefer, or vice versa.
-  const combinedPrefer =
-    headers.Prefer && extraHeaders.Prefer
-      ? `${headers.Prefer}, ${extraHeaders.Prefer}`
-      : null;
-  Object.assign(headers, extraHeaders);
-  if (combinedPrefer) {
-    headers.Prefer = combinedPrefer;
-  }
 
   const body =
     data && (method === 'POST' || method === 'PATCH' || method === 'PUT')
@@ -760,13 +793,7 @@ async function callGraphAPI(
       call,
     });
   } catch (error) {
-    if (isCancelled(error)) throw error;
-    const wrapped = new Error(
-      `Network error during API call: ${error.message}`,
-      { cause: error }
-    );
-    wrapped.code = error.code;
-    throw wrapped;
+    throw isCancelled(error) ? error : networkFailure(error);
   }
 
   if (response.status >= 200 && response.status < 300) {
@@ -883,57 +910,238 @@ async function callGraphAPIPaginated(
   }
 }
 
+/** Most requests Graph takes in one `$batch`. */
+const MAX_BATCH_REQUESTS = 20;
+
 /**
- * Sends multiple Graph API requests in a single batch call ($batch).
- * Supports up to 20 requests per batch (Graph API limit).
+ * Split requests into batches, in order. Requests to the same URL never share
+ * one: Graph runs up to four of a batch at a time, in any order, and two
+ * writes to one message must follow each other.
+ */
+function splitIntoBatches(entries) {
+  const batches = [];
+  for (const entry of entries) {
+    const last = batches.at(-1);
+    if (
+      !last ||
+      last.length === MAX_BATCH_REQUESTS ||
+      last.some(({ url }) => url === entry.url)
+    ) {
+      batches.push([entry]);
+    } else {
+      last.push(entry);
+    }
+  }
+  return batches;
+}
+
+/** Graph took the batch but gave no readable result for this request. */
+function unansweredError(method) {
+  const what = "Microsoft Graph's batch answer had no result for this one";
+  return method === 'GET'
+    ? ownError(what, { nextStep: 'Repeat the call for it.' })
+    : ownError(`${what}, so the change may or may not have been made`, {
+        nextStep:
+          'Check whether the change was made before repeating the call.',
+      });
+}
+
+/**
+ * The sub-responses of a batch answer by request ID, each in the shape
+ * `sendOnce` gives a response. Any order; unreadable ones are left out.
+ */
+function readBatchAnswer(text) {
+  let responses;
+  try {
+    ({ responses } = JSON.parse(text));
+  } catch (error) {
+    log.debug('[GRAPH-API] Unreadable $batch answer:', error);
+  }
+  const byId = new Map();
+  for (const sub of Array.isArray(responses) ? responses : []) {
+    if (!Number.isInteger(sub?.status)) continue;
+    byId.set(String(sub.id), {
+      status: sub.status,
+      // Node lower-cases header names; inside a batch they come as sent.
+      headers: Object.fromEntries(
+        Object.entries(sub.headers || {}).map(([k, v]) => [k.toLowerCase(), v])
+      ),
+      body: sub.body,
+      text: JSON.stringify(sub.body ?? {}),
+    });
+  }
+  return byId;
+}
+
+/**
+ * Send one `$batch`, once, in one slot of the concurrency gate.
+ * @returns {Promise<(entry: object) => {response?: object, error?: Error}>}
+ *   The outcome of each request. When the batch itself failed, that is every
+ *   request's outcome, so each is retried or reported as if sent alone.
+ * @throws {Error} `cancelledError`, when nothing was sent
+ */
+async function postBatch(accessToken, entries, call) {
+  let answer;
+  try {
+    answer = await sendInSlot({
+      url: `${config.GRAPH_API_ENDPOINT}$batch`,
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, ...requestHeaders() },
+      body: JSON.stringify({
+        requests: entries.map(({ id, method, url, body, headers }) => ({
+          id,
+          method,
+          url,
+          headers: requestHeaders(headers),
+          ...(body && { body }),
+        })),
+      }),
+      timeoutMs: config.REQUEST_TIMEOUT_MS,
+      call,
+    });
+  } catch (error) {
+    if (isCancelled(error)) throw error;
+    return () => ({ error });
+  }
+  if (answer.status < 200 || answer.status >= 300) {
+    return () => ({ response: answer });
+  }
+  const byId = readBatchAnswer(answer.text);
+  return ({ id, method }) =>
+    byId.has(id)
+      ? { response: byId.get(id) }
+      : { error: unansweredError(method) };
+}
+
+/** What the caller gets for a request's final outcome. */
+function batchResult({ method, url, retries }, { response, error }) {
+  if (error) {
+    log.note(
+      'graph',
+      `${error.code || 'no-answer'} ${method} ${graphPathShape(url)}`
+    );
+    log.debug(`[GRAPH-API] $batch: ${method} ${url} failed:`, error);
+    return { error: isOwnError(error) ? error : networkFailure(error) };
+  }
+  if (response.status >= 200 && response.status < 300) {
+    return { value: response.body ?? {} };
+  }
+  log.note('graph', `${response.status} ${method} ${graphPathShape(url)}`);
+  log.debug(
+    `[GRAPH-API] $batch: ${method} ${url} failed with ${response.status}: ${response.text}`
+  );
+  return {
+    error: httpFailure(
+      { ...response, afterServerError: retries.afterServerError },
+      'API call failed'
+    ),
+  };
+}
+
+/**
+ * Send a batch until every request in it has a final outcome. Graph never
+ * retries a throttled sub-request, so those are sent again, together, after
+ * the longest wait any of them was given. Requests that are done, or may be,
+ * are not in the next round, unless their method is one that is safe to repeat
+ * (the same rules as for a request sent alone, see `Retries`).
+ * @param {(entry: object, result: {value: object}|{error: Error}) => void} settle
+ */
+async function sendBatch(accessToken, entries, settle) {
+  const call = currentCall();
+  let pending = entries;
+  try {
+    while (pending.length > 0) {
+      const outcomeOf = await postBatch(accessToken, pending, call);
+      const again = [];
+      for (const entry of pending) {
+        const outcome = outcomeOf(entry);
+        const delayMs = entry.retries.delayAfter(outcome);
+        if (delayMs === null) settle(entry, batchResult(entry, outcome));
+        else again.push({ entry, outcome, delayMs });
+      }
+      pending = again.map(({ entry }) => entry);
+      if (pending.length === 0) return;
+      const waitMs = Math.max(...again.map(({ delayMs }) => delayMs));
+      for (const { entry, outcome } of again) {
+        entry.retries.retrying(outcome, waitMs);
+      }
+      await sleep(waitMs, call);
+    }
+  } catch (error) {
+    if (!isCancelled(error)) throw error;
+    for (const entry of pending) {
+      settle(entry, { error: entry.retries.cancelled() });
+    }
+  }
+}
+
+/**
+ * Make many independent Graph requests, up to 20 per `$batch`. Each gets the
+ * path guards, headers and retries it would get from `callGraphAPI`, and a
+ * failure stays with its own request, so this never rejects for one. Batches
+ * go one after another: Graph already runs four requests of a batch at a time,
+ * Outlook's limit for one mailbox
+ * (https://learn.microsoft.com/graph/throttling-limits, "Outlook service
+ * limits for JSON batching"). A batch of one is sent as a plain request.
  * @param {string} accessToken - The access token for authentication
- * @param {Array<{id: string, method: string, url: string, body?: object, headers?: object}>} requests - Batch requests
- * @returns {Promise<Array<{id: string, status: number, body: object}>>} - Array of responses
+ * @param {Array<{method: string, path: string, body?: object, queryParams?: object, headers?: object}>} requests
+ *   `path` as for `callGraphAPI`, with every ID put in through `idSegment`;
+ *   `headers` are extra ones, such as `If-Match`
+ * @returns {Promise<Array<{value: object}|{error: Error, unconfirmed?: true}>>}
+ *   One result per request, in the order given: Graph's answer, or what
+ *   `callGraphAPI` would have thrown. `unconfirmed`: a write that may have
+ *   been made all the same
  */
 async function callGraphAPIBatch(accessToken, requests) {
-  if (!Array.isArray(requests) || requests.length === 0) {
-    throw new Error('Batch requests must be a non-empty array');
-  }
-
-  if (requests.length > 20) {
-    throw new Error('Batch requests cannot exceed 20 (Graph API limit)');
-  }
-
-  // Test mode
-  if (config.USE_TEST_MODE) {
-    return requests.map((req) => ({
-      id: req.id,
-      status: 200,
-      body: mockData.simulateGraphAPIResponse(
-        req.method,
-        req.url,
-        req.body || null,
-        {}
-      ),
-    }));
-  }
-
-  // Batch sub-request URLs are resolved by Graph itself, so batchUrl applies
-  // the same path guards as single requests.
-  const batchPayload = {
-    requests: requests.map((req) => ({
-      id: req.id,
-      method: req.method,
-      url: batchUrl(req.url),
-      ...(req.body && { body: req.body }),
-      ...(req.headers && { headers: req.headers }),
-    })),
+  const results = new Array(requests.length);
+  const sendAlone = async (request) => {
+    const { index, method, path, body, queryParams, headers } = request;
+    try {
+      const value = await callGraphAPI(
+        accessToken,
+        method,
+        path,
+        body,
+        queryParams,
+        headers
+      );
+      results[index] = { value };
+    } catch (error) {
+      results[index] = { error };
+    }
   };
 
-  const response = await callGraphAPI(
-    accessToken,
-    'POST',
-    '$batch',
-    batchPayload
-  );
+  const entries = [];
+  for (const [index, request] of requests.entries()) {
+    try {
+      const url = buildGraphUrl(request.path, request.queryParams);
+      entries.push({
+        ...request,
+        index,
+        id: String(index),
+        url: `/${url.slice(config.GRAPH_API_ENDPOINT.length)}`,
+        retries: new Retries(request.method),
+      });
+    } catch (error) {
+      results[index] = { error };
+    }
+  }
 
-  return (response.responses || []).sort(
-    (a, b) => parseInt(a.id) - parseInt(b.id)
+  for (const batch of splitIntoBatches(entries)) {
+    if (config.USE_TEST_MODE || batch.length === 1) {
+      for (const entry of batch) await sendAlone(entry);
+    } else {
+      await sendBatch(accessToken, batch, ({ index }, result) => {
+        results[index] = result;
+      });
+    }
+  }
+  return results.map((result, index) =>
+    result.error &&
+    requests[index].method !== 'GET' &&
+    !nothingWritten(result.error)
+      ? { ...result, unconfirmed: true }
+      : result
   );
 }
 
@@ -1000,4 +1208,5 @@ module.exports = {
   callGraphAPIPaginated,
   callGraphAPIBatch,
   callGraphAPIRaw,
+  MAX_BATCH_REQUESTS,
 };

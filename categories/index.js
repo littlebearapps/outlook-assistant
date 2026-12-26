@@ -3,19 +3,26 @@
  *
  * Manages Outlook master categories and Focused Inbox overrides.
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIBatch,
+  MAX_BATCH_REQUESTS,
+} = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
+const { tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
   batchNextSteps,
   batchFailureError,
   graphFailureError,
+  isStaleWrite,
+  ownError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 
@@ -140,7 +147,9 @@ async function handleListCategories(args) {
         const colorName = COLOR_NAMES[cat.color] || cat.color;
         // F-9: emit full IDs at standard verbosity. Truncated IDs were
         // unusable downstream (the ellipsis became part of the copy).
-        output.push(`| ${cat.displayName} | ${colorName} | ${cat.id} |`);
+        output.push(
+          `| ${tableCell(cat.displayName)} | ${colorName} | ${cat.id} |`
+        );
       });
     }
 
@@ -382,6 +391,172 @@ async function findNonMasterCategories(accessToken, prefix, names) {
 }
 
 /**
+ * The categories each message should end up with. `add` and `remove` build on
+ * what the message has now, so one that can't be read gets an error instead:
+ * writing without knowing would drop the categories already there. They also
+ * carry the version read (`etag`), and whether the message is already right.
+ * @returns {Promise<Array<{id: string, categories?: string[], etag?: string, alreadyRight?: boolean, error?: Error}>>}
+ */
+async function wantedCategories(accessToken, prefix, ids, categories, action) {
+  if (action !== 'add' && action !== 'remove') {
+    return ids.map((id) => ({ id, categories }));
+  }
+  const reads = await callGraphAPIBatch(
+    accessToken,
+    ids.map((id) => ({
+      method: 'GET',
+      path: `${prefix}/messages/${idSegment(id)}`,
+      queryParams: { $select: 'categories' },
+    }))
+  );
+  return reads.map(({ value, error }, index) => {
+    const id = ids[index];
+    if (error) return { id, error };
+    const current = value?.categories;
+    if (!Array.isArray(current)) {
+      return {
+        id,
+        error: ownError(
+          "its current categories couldn't be read, so nothing was changed",
+          { nextStep: 'Retry the messages listed.' }
+        ),
+      };
+    }
+    const adding = action === 'add';
+    const wanted = adding
+      ? [...new Set([...current, ...categories])]
+      : current.filter((c) => !categories.includes(c));
+    return {
+      id,
+      categories: wanted,
+      etag: value['@odata.etag'],
+      alreadyRight: categories.every((c) => current.includes(c) === adding),
+    };
+  });
+}
+
+/**
+ * Write each message's categories, if it is still the version that was read.
+ * A failure is put on its message.
+ */
+async function patchCategories(accessToken, prefix, messages) {
+  const writes = await callGraphAPIBatch(
+    accessToken,
+    messages.map(({ id, categories, etag }) => ({
+      method: 'PATCH',
+      path: `${prefix}/messages/${idSegment(id)}`,
+      body: { categories },
+      ...(etag && { headers: { 'If-Match': etag } }),
+    }))
+  );
+  writes.forEach(({ error, unconfirmed }, index) => {
+    if (error) Object.assign(messages[index], { error, unconfirmed });
+  });
+}
+
+/** Graph answered 412: the message isn't the version that was read. */
+const isConflict = ({ error }) => failureDetails(error).status === 412;
+
+/**
+ * Why a message whose write conflicted wasn't updated the second time either,
+ * and whether it may have been all the same.
+ * @returns {{error: Error, unconfirmed?: boolean}}
+ */
+function secondFailure(first, second) {
+  const { error, categories, unconfirmed } = second;
+  // The first attempt met a 5xx, so it may have been the change.
+  const uncertain = first.error.afterServerError;
+  if (isStaleWrite(error) && !uncertain) {
+    return {
+      error: ownError(
+        'it was changed somewhere else at the same moment, so nothing was changed here',
+        {
+          nextStep:
+            'Repeat the call for the messages listed if the change is still wanted.',
+        }
+      ),
+    };
+  }
+  // No later read showed whether it was.
+  const readFailed = !categories;
+  if (isConflict(second) || (readFailed && uncertain)) {
+    return {
+      error: ownError('the change may or may not have been made', {
+        nextStep:
+          'Check whether the change was made before repeating the call.',
+      }),
+      unconfirmed: true,
+    };
+  }
+  return { error, unconfirmed };
+}
+
+/**
+ * Write categories to at most one batch of messages. A message that changed
+ * between its read and its write is read and written once more: only its
+ * categories matter here, and it may just have been marked as read. The
+ * change can also be this call's own, when the first attempt took effect but
+ * was answered with a 5xx and sent again; then the second read shows it done.
+ */
+async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
+  const messages = await wantedCategories(accessToken, prefix, ids, ...change);
+  await patchCategories(
+    accessToken,
+    prefix,
+    messages.filter(({ error }) => !error)
+  );
+
+  const conflicts = messages.filter(isConflict);
+  if (conflicts.length === 0) return messages;
+  const again = await wantedCategories(
+    accessToken,
+    prefix,
+    conflicts.map(({ id }) => id),
+    ...change
+  );
+  await patchCategories(
+    accessToken,
+    prefix,
+    again.filter(({ error, alreadyRight }) => !error && !alreadyRight)
+  );
+  const settled = new Map(
+    conflicts.map((first, index) => {
+      const second = again[index];
+      return [
+        first,
+        second.error
+          ? { id: second.id, ...secondFailure(first, second) }
+          : second,
+      ];
+    })
+  );
+  return messages.map((message) => settled.get(message) || message);
+}
+
+/**
+ * Write categories to every message (#245), a batch of messages at a time, so
+ * that little time passes between reading a message and writing it.
+ * @returns {Promise<Array<{id: string, categories?: string[], error?: Error}>>}
+ *   One per ID, in order; with an `error`, the message wasn't updated or may
+ *   not have been
+ */
+async function writeCategories(accessToken, prefix, ids, categories, action) {
+  const outcomes = [];
+  for (let start = 0; start < ids.length; start += MAX_BATCH_REQUESTS) {
+    outcomes.push(
+      ...(await writeCategoryBatch(
+        accessToken,
+        prefix,
+        ids.slice(start, start + MAX_BATCH_REQUESTS),
+        categories,
+        action
+      ))
+    );
+  }
+  return outcomes;
+}
+
+/**
  * Apply category to message(s) handler
  */
 async function handleApplyCategory(args) {
@@ -420,47 +595,26 @@ async function handleApplyCategory(args) {
     const errors = [];
     const failures = [];
 
-    for (const id of ids) {
-      try {
-        let newCategories = categories;
-
-        // If adding or removing, get current categories first
-        if (applyAction === 'add' || applyAction === 'remove') {
-          const current = await callGraphAPI(
-            accessToken,
-            'GET',
-            `${prefix}/messages/${idSegment(id)}`,
-            null,
-            { $select: 'categories' }
-          );
-
-          const currentCategories = current.categories || [];
-
-          if (applyAction === 'add') {
-            newCategories = [...new Set([...currentCategories, ...categories])];
-          } else if (applyAction === 'remove') {
-            newCategories = currentCategories.filter(
-              (c) => !categories.includes(c)
-            );
-          }
-        }
-
-        await callGraphAPI(
-          accessToken,
-          'PATCH',
-          `${prefix}/messages/${idSegment(id)}`,
-          {
-            categories: newCategories,
-          }
-        );
-
-        results.push({ id, success: true, categories: newCategories });
-      } catch (err) {
-        // Status and code only, never the Graph body (#408).
-        errors.push({ id, error: failureReason(err) });
-        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
+    const outcomes = await writeCategories(
+      accessToken,
+      prefix,
+      ids,
+      categories,
+      applyAction
+    );
+    outcomes.forEach(({ id, categories: written, error, unconfirmed }) => {
+      if (!error) {
+        results.push({ id, success: true, categories: written });
+        return;
       }
-    }
+      // Status and code only, never the Graph body (#408).
+      errors.push({
+        id,
+        error: failureReason(error),
+        ...(unconfirmed && { unconfirmed }),
+      });
+      failures.push({ label: `${id.substring(0, 20)}...`, error });
+    });
 
     // Every message failed: an error with the failures' next step (#420).
     const failureOptions = {
@@ -845,7 +999,7 @@ const categoriesTools = [
   {
     name: 'apply-category',
     description:
-      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: one request per message). Any name is applied; the result notes names missing from the target mailbox's master category list, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
+      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: up to 20 messages per Graph `$batch` request). Any name is applied; the result notes names missing from the target mailbox's master category list, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
     ...toolMetadata('apply-category', 'Apply Categories'),
     inputSchema: {
       type: 'object',

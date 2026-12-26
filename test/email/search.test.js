@@ -828,6 +828,12 @@ describe('handleSearchEmails — client-side to filter', () => {
 // ──────────────────────────────────────────────────
 // handleSearchEmails — Bug 3: Client-side query search
 // ──────────────────────────────────────────────────
+// `$search` answering with nothing settles a `query` (#371): the local scan is
+// for when Graph refuses or fails it.
+const SEARCH_REFUSED = new Error(
+  'API call failed with status 400: {"error":{"code":"SearchWithFilter"}}'
+);
+
 describe('handleSearchEmails — client-side query search', () => {
   test('should use client-side body search when subject search returns empty', async () => {
     const matchingEmail = mockEmail({
@@ -842,8 +848,8 @@ describe('handleSearchEmails — client-side query search', () => {
     });
 
     callGraphAPIPaginated
-      // Combined search empty
-      .mockResolvedValueOnce({ value: [] })
+      // Combined search refused
+      .mockRejectedValueOnce(SEARCH_REFUSED)
       // Single-term 'query' contains(subject) empty
       .mockResolvedValueOnce({ value: [] })
       // Client-side body search fetch
@@ -865,8 +871,8 @@ describe('handleSearchEmails — client-side query search', () => {
     });
 
     callGraphAPIPaginated
-      // Combined search empty
-      .mockResolvedValueOnce({ value: [] })
+      // Combined search refused
+      .mockRejectedValueOnce(SEARCH_REFUSED)
       // Single-term 'query' empty
       .mockResolvedValueOnce({ value: [] })
       // Client-side body search — no match
@@ -898,8 +904,8 @@ describe('handleSearchEmails — cross-folder search (#169 V37-F-2)', () => {
     });
 
     callGraphAPIPaginated
-      // combined-search ($search) empty
-      .mockResolvedValueOnce({ value: [] })
+      // combined-search ($search) refused
+      .mockRejectedValueOnce(SEARCH_REFUSED)
       // single-term query (AND contains(subject)) empty
       .mockResolvedValueOnce({ value: [] })
       // client-side scan returns the match
@@ -929,9 +935,7 @@ describe('handleSearchEmails — cross-folder search (#169 V37-F-2)', () => {
     callGraphAPIPaginated
       // combined-search empty
       .mockResolvedValueOnce({ value: [] })
-      // single-term query — inspect its $filter, then return empty
-      .mockResolvedValueOnce({ value: [] })
-      // client-side scan empty (we only care about the single-term params here)
+      // single-term query — inspect its $filter
       .mockResolvedValueOnce({ value: [] });
 
     await handleSearchEmails({ query: 'github token' });
@@ -1020,7 +1024,7 @@ describe('handleSearchEmails — client-side fallback hardening (#169)', () => {
     });
 
     callGraphAPIPaginated
-      .mockResolvedValueOnce({ value: [] }) // combined
+      .mockRejectedValueOnce(SEARCH_REFUSED) // combined
       .mockResolvedValueOnce({ value: [] }) // single-term query
       .mockResolvedValueOnce({ value: [readInvoice, unreadInvoice] }); // scan
 
@@ -1043,7 +1047,7 @@ describe('handleSearchEmails — client-side fallback hardening (#169)', () => {
     });
 
     callGraphAPIPaginated
-      .mockResolvedValueOnce({ value: [] }) // combined
+      .mockRejectedValueOnce(SEARCH_REFUSED) // combined
       .mockResolvedValueOnce({ value: [] }) // single-term
       .mockResolvedValueOnce({ value: [nonMatching] }); // scan — no 'zebra'
 
@@ -1062,7 +1066,7 @@ describe('handleSearchEmails — client-side fallback hardening (#169)', () => {
 
   test('does not double-scan when the client-side fetch itself throws', async () => {
     callGraphAPIPaginated
-      .mockResolvedValueOnce({ value: [] }) // combined
+      .mockRejectedValueOnce(SEARCH_REFUSED) // combined
       .mockResolvedValueOnce({ value: [] }) // single-term query
       .mockRejectedValueOnce(new Error('network blip')); // scan throws
 
@@ -3009,7 +3013,7 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     expect(result.content[0].text).toContain('Partial coverage');
   });
 
-  test('the more-available footer for a $search result suggests count, not the date parameters', async () => {
+  test('the more-available footer for a $search result suggests count and an earlier receivedBefore (#339)', async () => {
     callGraphAPIPaginated.mockResolvedValueOnce({
       value: [mockEmail({ id: 'f1', subject: 'invoice' })],
       hasMore: true,
@@ -3021,7 +3025,8 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     const text = result.content[0].text;
     expect(result._meta.hasMore).toBe(true);
     expect(text).toContain('raise `count`');
-    expect(text).not.toContain('receivedBefore');
+    expect(text).toContain('set `receivedBefore` to the oldest date shown');
+    expect(text).not.toContain('receivedAfter');
   });
 });
 

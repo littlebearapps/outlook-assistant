@@ -58,6 +58,13 @@ function dockerCopySources() {
 }
 
 describe('Dockerfile (#320)', () => {
+  const dockerfile = fs.readFileSync(path.join(ROOT, 'Dockerfile'), 'utf8');
+
+  test('pins the base image and drops root before starting (#290)', () => {
+    expect(dockerfile).toMatch(/^FROM node:\S+@sha256:[0-9a-f]{64}$/m);
+    expect(dockerfile).toMatch(/^USER node\s+ENTRYPOINT /m);
+  });
+
   const copied = new Set(dockerCopySources());
   const runtime = files.filter((f) => f.endsWith('.js') || f.endsWith('/'));
 

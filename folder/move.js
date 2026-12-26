@@ -1,7 +1,7 @@
 /**
  * Move emails functionality
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const { callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
@@ -67,7 +67,14 @@ async function handleMoveEmails(args) {
       return toolError(result.message, { nextStep: result.nextStep });
     }
     const { successful, failed } = result.results;
-    const failureOptions = { sharedMailbox, refused: 'move' };
+    const failureOptions = {
+      sharedMailbox,
+      refused: 'move',
+      // A lost answer to a batch leaves up to 20 moves unknown, and a moved
+      // email has a new ID, so repeating the call isn't the next step (#245).
+      uncertainNextStep:
+        'An email whose move got no clear answer may have been moved all the same, which changes its ID: look in the target folder with `search-emails` first, and move only those still in the old folder.',
+    };
     // Every email failed: an error with the failures' next step (#420).
     if (successful.length === 0 && failed.length > 0) {
       return {
@@ -159,24 +166,26 @@ async function moveEmailsToFolder(
       failed: [],
     };
 
-    // Process each email one by one to handle errors independently
-    for (const [index, emailId] of emailIds.entries()) {
-      try {
-        // Move the email. The response carries the moved message, whose id
-        // changes unless immutable IDs are enabled — keep it, the old id is
-        // dead afterwards.
-        const moved = await callGraphAPI(
-          accessToken,
-          'POST',
-          `${prefix}/messages/${idSegment(emailId)}/move`,
-          { destinationId: targetFolderId }
-        );
+    const answers = await callGraphAPIBatch(
+      accessToken,
+      emailIds.map((emailId) => ({
+        method: 'POST',
+        path: `${prefix}/messages/${idSegment(emailId)}/move`,
+        body: { destinationId: targetFolderId },
+      }))
+    );
 
+    for (const [index, answer] of answers.entries()) {
+      const { value: moved, error, unconfirmed } = answer;
+      const emailId = emailIds[index];
+      if (!error) {
+        // The answer carries the moved message, whose id changes unless
+        // immutable IDs are enabled — keep it, the old id is dead afterwards.
         results.successful.push({
           oldId: emailId,
           newId: moved?.id || emailId,
         });
-      } catch (error) {
+      } else {
         log.debug(`Error moving email ${emailId}: ${redact(error?.message)}`);
         // Status and code only, never the Graph body (#408).
         results.failed.push({
@@ -184,6 +193,7 @@ async function moveEmailsToFolder(
           // Its place in `emailIds`, for the "Email N" lines (P6).
           position: index + 1,
           error: failureReason(error),
+          ...(unconfirmed && { unconfirmed }),
           cause: error,
         });
       }

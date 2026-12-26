@@ -70,7 +70,8 @@ describe('the read cap stopped the search', () => {
 
 describe('nothing found within the read cap', () => {
   test('the no-results note gives no advice to raise count', async () => {
-    // 400 invoices, all newer than the window: the `$search` read stops at
+    // 400 invoices, all newer than the window, and a Graph that refuses the
+    // window inside `$search` (#339): the read stops at
     // its 250 cap without reaching it, whatever `count` is. 600 older notes
     // fill the window past the local scan's 500, so it isn't settled there.
     const box = [
@@ -81,7 +82,11 @@ describe('nothing found within the read cap', () => {
         msg({ id: `n${i}`, date: day(1000 + i), subject: `Note ${i}` })
       ),
     ];
-    graph = makeGraph(box, { select: true, searchCap: 400 });
+    graph = makeGraph(box, {
+      select: true,
+      searchCap: 400,
+      noReceived: true,
+    });
     callGraphAPIPaginated.mockImplementation(graph);
 
     const result = await handleSearchEmails({

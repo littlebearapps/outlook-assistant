@@ -182,19 +182,19 @@ test('an error carries no note about the maximum', async () => {
   expect(text).not.toMatch(/over the maximum/);
 });
 
-// 0 has always meant "the default" for these; a negative number reached
-// Graph as `$top`, or cut the end off the local matches.
-describe('other tools refuse a negative count before sign-in', () => {
+// These now require a whole count of at least 1 (#582): 0 is refused, not
+// treated as the default, and a negative number never reaches Graph as `$top`.
+describe('other tools refuse an unusable count before sign-in', () => {
   test.each([
     ['manage-contact', { action: 'list' }],
     ['manage-contact', { action: 'search', query: 'x' }],
     ['search-people', { query: 'x' }],
   ])('%s %j', async (name, args) => {
-    const { text, isError } = await run({ ...args, count: -5 }, name);
-    expect(isError).toBe(true);
-    expect(text).toMatch(/count: must be at least 0/);
-    expect(signIn).not.toHaveBeenCalled();
-
-    expect((await run({ ...args, count: 0 }, name)).isError).toBeUndefined();
+    for (const count of [-5, 0]) {
+      const { text, isError } = await run({ ...args, count }, name);
+      expect(isError).toBe(true);
+      expect(text).toMatch(/count: must be at least 1/);
+      expect(signIn).not.toHaveBeenCalled();
+    }
   });
 });

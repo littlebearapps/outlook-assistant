@@ -152,17 +152,46 @@ function formatContact(contact, verbosity = 'standard') {
 const MAX_LIST_COUNT = 100;
 
 /**
+ * A whole-number page size, or null when the value is not one. `0` is
+ * refused rather than treated as absent (#582).
+ */
+function pageSize(value, fallback, max) {
+  if (value === undefined || value === null) return fallback;
+  if (!Number.isInteger(value) || value < 1) return null;
+  return Math.min(value, max);
+}
+
+function refuseCount(value, max) {
+  return toolError(
+    `\`count\` must be a whole number of at least 1 (got ${value}).`,
+    {
+      nextStep: `Pass a whole number from 1 to ${max}, or leave \`count\` out.`,
+    }
+  );
+}
+
+/**
  * List contacts handler
  */
 async function handleListContacts(args) {
-  const count = Math.min(args.count || 50, MAX_LIST_COUNT);
+  const count = pageSize(args.count, 50, MAX_LIST_COUNT);
+  if (count === null) return refuseCount(args.count, MAX_LIST_COUNT);
   const verbosity = args.outputVerbosity || 'standard';
   // null = default contacts folder; an empty string means not given. An
   // empty or blank folderName is refused (resolveContactFolderName).
   let folder = args.folder || null;
   const folderName = args.folderName ?? undefined;
 
-  const skip = args.skip || 0;
+  const skip = args.skip ?? 0;
+  if (!Number.isInteger(skip) || skip < 0) {
+    return toolError(
+      `\`skip\` must be a whole number of at least 0 (got ${args.skip}).`,
+      {
+        nextStep:
+          'Pass 0 or a whole number from the previous page response, or leave `skip` out.',
+      }
+    );
+  }
 
   // One way to pick the folder (#250)
   if (folder !== null && folderName !== undefined) {
@@ -481,7 +510,19 @@ async function scanContacts(accessToken, query, fields) {
       c.displayName?.toLowerCase().includes(q) ||
       someAddress(c, (address) => address.includes(q))
   );
-  return { matches, scanned: value.length, truncated };
+  const exact = FULL_ADDRESS.test(query) ? q : null;
+  if (exact) {
+    matches.sort(
+      (a, b) =>
+        Number(someAddress(b, (address) => address === exact)) -
+        Number(someAddress(a, (address) => address === exact))
+    );
+  }
+  const partial = exact
+    ? matches.filter((c) => !someAddress(c, (address) => address === exact))
+        .length
+    : 0;
+  return { matches, scanned: value.length, truncated, partial };
 }
 
 /** The "Found" lines of a filtered search, which found something. */
@@ -507,22 +548,29 @@ function describeFiltered({ matches, hasMore, moreSeen }, query, count) {
 }
 
 /** The "Found" lines of a local scan: never "0" flat when it stopped early. */
-function describeScan({ matches, scanned, truncated }, shown) {
+function describeScan({ matches, scanned, truncated, partial = 0 }, shown) {
   const showing = matches.length > shown ? ` (showing the first ${shown})` : '';
+  const lines = [];
   if (truncated) {
     const consequence =
       matches.length === 0
         ? 'the contact may still be in the address book'
         : 'there may be more matches';
-    return [
-      `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
-      `**Note**: Contacts were matched here one page at a time, because Microsoft Graph's own search didn't answer this query, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`,
-    ];
-  }
-  const lines = [`**Found**: ${matches.length}${showing}`];
-  if (matches.length === 0) {
     lines.push(
-      '**Note**: only the default Contacts folder is searched. action=`list-folders` shows any others, and action=`list` with `folder` lists one.'
+      `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
+      `**Note**: Contacts were matched here one page at a time, because Microsoft Graph's own search didn't answer this query, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`
+    );
+  } else {
+    lines.push(`**Found**: ${matches.length}${showing}`);
+    if (matches.length === 0) {
+      lines.push(
+        '**Note**: only the default Contacts folder is searched. action=`list-folders` shows any others, and action=`list` with `folder` lists one.'
+      );
+    }
+  }
+  if (partial > 0) {
+    lines.push(
+      '**Note**: some results matched only part of the address; exact matches are listed first.'
     );
   }
   return lines;
@@ -534,7 +582,8 @@ function describeScan({ matches, scanned, truncated }, shown) {
  */
 async function handleSearchContacts(args) {
   const query = searchText(args.query);
-  const count = Math.min(args.count || 25, MAX_SEARCH_COUNT);
+  const count = pageSize(args.count, 25, MAX_SEARCH_COUNT);
+  if (count === null) return refuseCount(args.count, MAX_SEARCH_COUNT);
   const verbosity = args.outputVerbosity || 'standard';
 
   if (!query) {
@@ -573,7 +622,11 @@ async function handleSearchContacts(args) {
         hasMore: scan
           ? scan.truncated || scan.matches.length > contacts.length
           : filtered.hasMore,
-        ...(scan && { scanned: scan.scanned, truncated: scan.truncated }),
+        ...(scan && {
+          scanned: scan.scanned,
+          truncated: scan.truncated,
+          partialAddressMatches: scan.partial,
+        }),
       },
     };
   } catch (error) {
@@ -955,7 +1008,8 @@ async function handleDeleteContact(args) {
  */
 async function handleSearchPeople(args) {
   const query = args.query;
-  const count = Math.min(args.count || 25, 50);
+  const count = pageSize(args.count, 25, 50);
+  if (count === null) return refuseCount(args.count, 50);
 
   if (!query) {
     return toolError('Search query is required.');
@@ -998,7 +1052,9 @@ async function handleSearchPeople(args) {
       if (person.scoredEmailAddresses?.length > 0) {
         output.push(`**Email**: ${person.scoredEmailAddresses[0].address}`);
       } else if (person.userPrincipalName) {
-        output.push(`**Email**: ${person.userPrincipalName}`);
+        output.push(
+          `**Sign-in name**: ${person.userPrincipalName} (no email address was given)`
+        );
       }
 
       // Company info
@@ -1056,13 +1112,14 @@ const contactsTools = [
         },
         // list params
         count: {
-          type: 'number',
-          minimum: 0,
+          type: 'integer',
+          minimum: 1,
           description:
             'Number of results (action=list default: 50, max: 100; action=search default: 25, max: 50)',
         },
         skip: {
           type: 'integer',
+          minimum: 0,
           description:
             'Pagination offset for action=list (default: 0). Use the value suggested by the previous page response.',
         },
@@ -1188,8 +1245,8 @@ const contactsTools = [
           description: 'Search query (name, email, company)',
         },
         count: {
-          type: 'number',
-          minimum: 0,
+          type: 'integer',
+          minimum: 1,
           description: 'Maximum results to return (default: 25, max: 50)',
         },
       },

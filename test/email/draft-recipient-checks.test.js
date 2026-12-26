@@ -208,7 +208,7 @@ describe('draft action=reply/reply-all checks the generated recipients', () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('eve@outside.test');
     expect(result.content[0].text).toContain('reply-draft-1');
-    expect(result.content[0].text).toContain('could not be deleted');
+    expect(result.content[0].text).toContain('may not have been deleted');
     expect(result.content[0].text).toContain('action=delete');
   });
 
@@ -434,7 +434,7 @@ describe('draft rate limit covers reply, reply-all and forward', () => {
       });
     });
     const refused = await handleDraft({ action: 'reply', id: 'msg-1' });
-    expect(refused.content[0].text).toMatch(/could not be deleted/);
+    expect(refused.content[0].text).toMatch(/may not have been deleted/);
 
     const next = await handleDraft({
       action: 'create',

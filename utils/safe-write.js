@@ -23,6 +23,10 @@
  * that the folder is the one that was confined (assertInPlace), and a new file
  * is checked once more before anything is written to it (assertOpenedInPlace).
  *
+ * No file or directory is created for a tool call that was cancelled (#506).
+ * Writes are synchronous, so a cancel never interrupts one: files already
+ * written are whole and are kept, as when a later message fails.
+ *
  * Files are created with mode 0600 and directories the server creates with
  * 0700, set explicitly so the umask can't widen or narrow them; existing
  * directories keep their mode, and a replaced file keeps the mode it had.
@@ -32,6 +36,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { ownError } = require('./graph-failure');
+const { currentCall, throwIfCancelled } = require('./cancellation');
 const { fitFileName } = require('./file-name');
 
 /** Our own write refusals are shown to the caller as they are (#408). */
@@ -388,6 +393,7 @@ function forceMode(chmod) {
  * @param {number} [mode]
  */
 function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
+  throwIfCancelled(currentCall());
   assertInPlace(path.dirname(filePath));
   const fd = fs.openSync(filePath, 'wx', mode);
   try {
@@ -412,6 +418,7 @@ function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
  * @throws {OutputPathError} When a file is in the way
  */
 function ensureOutputDir(dir) {
+  throwIfCancelled(currentCall());
   const target = path.resolve(dir);
   const missing = [];
   let current = target;
@@ -649,6 +656,7 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
  * @returns {string} - Absolute path of the directory created
  */
 function makeClaimedDir(outputDir, base) {
+  throwIfCancelled(currentCall());
   const root = path.resolve(outputDir);
   for (let suffix = 0; suffix < MAX_ATTEMPTS; suffix++) {
     const candidate = candidatePath(root, base, '', suffix);

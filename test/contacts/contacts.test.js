@@ -458,6 +458,289 @@ describe('handleUpdateContact', () => {
       expect(result._meta.updatedFields).toEqual(['emails', 'jobTitle']);
     });
   });
+
+  describe('email alone replaces only the first address (#508)', () => {
+    const WORK = { name: 'Jane Smith', address: 'jane@work.example' };
+    const HOME = { name: 'Jane at home', address: 'jane@home.example' };
+    const CLUB = { name: 'Club', address: 'jane@club.example' };
+    const NEW = 'jane@new.example';
+
+    /** Answer the read with `current`, and the PATCH with what it was sent. */
+    function contactWith(current) {
+      callGraphAPI.mockImplementation((_token, method, _path, body) =>
+        Promise.resolve(
+          method === 'GET'
+            ? {
+                id: 'contact-1',
+                '@odata.etag': 'W/"v1"',
+                emailAddresses: current,
+              }
+            : { ...mockContact, ...body }
+        )
+      );
+    }
+    const writes = () =>
+      callGraphAPI.mock.calls.filter(([, method]) => method !== 'GET');
+    const sent = () => writes()[0][3];
+    const update = async (fields) => {
+      const result = await handleUpdateContact({ id: 'contact-1', ...fields });
+      return { ...result, text: result.content[0].text };
+    };
+
+    it('keeps the other addresses, with their names, in order', async () => {
+      contactWith([WORK, HOME, CLUB]);
+      const { text, isError } = await update({ email: NEW });
+
+      expect(isError).toBeUndefined();
+      expect(callGraphAPI.mock.calls[0]).toEqual([
+        mockAccessToken,
+        'GET',
+        'me/contacts/contact-1',
+        null,
+        { $select: 'emailAddresses' },
+      ]);
+      expect(sent()).toEqual({
+        emailAddresses: [{ name: 'Jane Smith', address: NEW }, HOME, CLUB],
+      });
+      expect(text).toContain(
+        '**Email addresses**: jane@new.example replaced jane@work.example as the first address. Kept: jane@home.example, jane@club.example.'
+      );
+    });
+
+    it('drops a name made from the old address', async () => {
+      contactWith([
+        { name: 'Jane (Jane@Work.example)', address: 'jane@work.example' },
+        HOME,
+      ]);
+      await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([{ address: NEW }, HOME]);
+    });
+
+    it('says so when there was no other address', async () => {
+      contactWith([WORK]);
+      const { text } = await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([
+        { name: 'Jane Smith', address: NEW },
+      ]);
+      expect(text).toContain(
+        'jane@new.example replaced jane@work.example, the only address.'
+      );
+    });
+
+    it('adds the address to a contact with none', async () => {
+      contactWith([]);
+      const { text } = await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([{ address: NEW }]);
+      expect(text).toContain(
+        'jane@new.example was added; the contact had no address.'
+      );
+    });
+
+    it('moves an address already on the contact to the front, losing none', async () => {
+      contactWith([WORK, HOME, CLUB]);
+      const { text } = await update({ email: 'JANE@Club.example' });
+      expect(sent().emailAddresses).toEqual([
+        { name: 'Club', address: 'JANE@Club.example' },
+        WORK,
+        HOME,
+      ]);
+      expect(text).toContain(
+        'JANE@Club.example was already on the contact and is now the first address. Kept: jane@work.example, jane@home.example.'
+      );
+    });
+
+    it('changes nothing else when it is already the first address', async () => {
+      contactWith([WORK, HOME]);
+      const { text } = await update({ email: ' Jane@Work.example ' });
+      expect(sent().emailAddresses).toEqual([
+        { name: 'Jane Smith', address: 'Jane@Work.example' },
+        HOME,
+      ]);
+      expect(text).toContain(
+        'Jane@Work.example was already the first address. Kept: jane@home.example.'
+      );
+    });
+
+    it.each([[undefined], [null], ['']])(
+      'keeps an entry with a name but no address (%j), and does not count it as the first address',
+      async (address) => {
+        const nameOnly = { name: 'Reception', address };
+        contactWith([nameOnly, WORK, HOME]);
+        const { text } = await update({ email: NEW });
+        expect(sent().emailAddresses).toEqual([
+          { name: 'Jane Smith', address: NEW },
+          nameOnly,
+          HOME,
+        ]);
+        expect(text).toContain(
+          'replaced jane@work.example as the first address. Kept: "Reception" (a name with no address), jane@home.example.'
+        );
+      }
+    );
+
+    it('adds the address when every entry is only a name', async () => {
+      contactWith([{ name: 'Reception' }]);
+      const { text } = await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([
+        { address: NEW },
+        { name: 'Reception' },
+      ]);
+      expect(text).toContain(
+        'jane@new.example was added; the contact had no address. Kept: "Reception" (a name with no address).'
+      );
+    });
+
+    it('sends the other fields in the same write', async () => {
+      contactWith([WORK, HOME]);
+      const result = await update({ email: NEW, jobTitle: 'CTO' });
+      expect(writes()).toHaveLength(1);
+      expect(sent()).toEqual({
+        emailAddresses: [{ name: 'Jane Smith', address: NEW }, HOME],
+        jobTitle: 'CTO',
+      });
+      expect(result._meta.updatedFields).toEqual(['emails', 'jobTitle']);
+    });
+
+    it('keeps a second entry with the same address', async () => {
+      const again = { name: 'Reception', address: NEW.toUpperCase() };
+      contactWith([WORK, { address: NEW }, again]);
+      await update({ email: NEW });
+      expect(sent().emailAddresses).toEqual([{ address: NEW }, WORK, again]);
+    });
+
+    it('writes nothing without a version to hold the write to', async () => {
+      callGraphAPI.mockResolvedValue({ emailAddresses: [WORK, HOME] });
+      const { isError, text } = await update({ email: NEW });
+      expect(isError).toBe(true);
+      expect(text).toMatch(/^Nothing was changed.*gave no version/);
+      expect(writes()).toEqual([]);
+    });
+
+    it('never writes over a newer edit', async () => {
+      callGraphAPI.mockImplementation(async (_token, method) => {
+        if (method === 'GET') {
+          return { '@odata.etag': 'W/"v1"', emailAddresses: [WORK, HOME] };
+        }
+        throw Object.assign(new Error('API call failed with status 412: {}'), {
+          status: 412,
+        });
+      });
+      const { isError, text } = await update({ email: NEW });
+      expect(writes()[0].slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
+      expect(isError).toBe(true);
+      expect(text).toMatch(/changed somewhere else.*nothing was changed/);
+      expect(text).toContain('Next step:');
+    });
+
+    it('writes nothing when the read fails', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('API call failed with status 503: secret'), {
+          status: 503,
+        })
+      );
+      const { text, isError } = await update({ email: NEW, jobTitle: 'CTO' });
+      expect(isError).toBe(true);
+      expect(text).toMatch(
+        /^Nothing was changed: the contact's current email addresses couldn't be read \(503 ServiceUnavailable\)\.\n\nNext step: /
+      );
+      expect(text).not.toContain('secret');
+      expect(writes()).toEqual([]);
+    });
+
+    it('points a stale ID at the contact list', async () => {
+      callGraphAPI.mockRejectedValue(
+        Object.assign(new Error('API call failed with status 404: x'), {
+          status: 404,
+        })
+      );
+      const { text } = await update({ email: NEW });
+      expect(text).toMatch(/Take a current contact ID/);
+      expect(writes()).toEqual([]);
+    });
+
+    it.each([[undefined], [null], ['x']])(
+      'writes nothing when Graph answers without the list (%j)',
+      async (current) => {
+        contactWith(current);
+        const { text, isError } = await update({ email: NEW });
+        expect(isError).toBe(true);
+        expect(text).toMatch(/^Nothing was changed: .*\n\nNext step: /s);
+        expect(writes()).toEqual([]);
+      }
+    );
+
+    it.each([[''], ['  ']])(
+      'refuses a blank email (%j) rather than clearing the addresses',
+      async (email) => {
+        const { text, isError } = await update({ email, jobTitle: 'CTO' });
+        expect(isError).toBe(true);
+        expect(text).toMatch(/`email` is blank.*nothing was changed/s);
+        expect(text).toMatch(/Next step: .*`emails: \[\]`/s);
+        expect(ensureAuthenticated).not.toHaveBeenCalled();
+        expect(callGraphAPI).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe('emails replaces the whole list (#508)', () => {
+    const update = async (fields) => {
+      callGraphAPI.mockResolvedValue(mockContact);
+      const result = await handleUpdateContact({ id: 'contact-1', ...fields });
+      return result.content[0].text;
+    };
+    const sent = () =>
+      callGraphAPI.mock.calls[0][3].emailAddresses.map((e) => e.address);
+
+    it('says every earlier address was replaced, without a read', async () => {
+      const text = await update({
+        emails: ['a@example.invalid', 'b@example.invalid'],
+      });
+      expect(callGraphAPI).toHaveBeenCalledTimes(1);
+      expect(callGraphAPI.mock.calls[0][1]).toBe('PATCH');
+      expect(text).toContain(
+        '**Email addresses**: the whole list was replaced with a@example.invalid, b@example.invalid. Any other address the contact had was removed.'
+      );
+    });
+
+    it('says the addresses were removed for an empty list', async () => {
+      expect(await update({ emails: [] })).toContain(
+        '**Email addresses**: every address was removed.'
+      );
+    });
+
+    it('sends an address given twice once, ignoring case', async () => {
+      await update({
+        email: 'a@example.invalid',
+        emails: ['A@example.invalid', 'b@example.invalid', 'B@Example.invalid'],
+      });
+      expect(sent()).toEqual(['a@example.invalid', 'b@example.invalid']);
+    });
+
+    it('ignores a blank email next to emails', async () => {
+      await update({ email: '', emails: ['b@example.invalid'] });
+      expect(sent()).toEqual(['b@example.invalid']);
+    });
+
+    it('says nothing about addresses when none was passed', async () => {
+      expect(await update({ jobTitle: 'CTO' })).not.toContain(
+        '**Email addresses**'
+      );
+    });
+  });
+
+  it('describes what email and emails do to the other addresses (#508)', () => {
+    const tool = contactsTools.find((t) => t.name === 'manage-contact');
+    const { email, emails } = tool.inputSchema.properties;
+    expect(tool.description).toMatch(
+      /`email` replaces the first address and keeps the others; `emails` replaces them all/
+    );
+    expect(email.description).toMatch(
+      /On update, replaces only the first address and keeps the others/
+    );
+    expect(emails.description).toMatch(
+      /On update, replaces every address the contact has/
+    );
+  });
 });
 
 describe('handleDeleteContact', () => {

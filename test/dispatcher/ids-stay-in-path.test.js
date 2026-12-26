@@ -18,6 +18,7 @@ jest.mock('https');
 const config = require('../../config');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
+const { takesArg } = require('../helpers/draft-args');
 const { tokenStorage } = require('../../auth');
 
 const call = createRequestHandler(TOOLS);
@@ -189,6 +190,7 @@ function baseArgs(tool, action, only) {
     if (['email', 'sharedMailbox', 'dryRun'].includes(name)) continue;
     if (/dir|path/i.test(name)) continue; // no file writes in this test
     if ((DROP[tool.name] || []).includes(name)) continue;
+    if (!takesArg(tool.name, action, name)) continue;
     if (only && !only.includes(name) && !required.includes(name)) continue;
     args[name] = sampleValue(name, schema);
   }

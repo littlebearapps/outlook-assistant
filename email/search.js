@@ -26,6 +26,7 @@ const {
   failureDetails,
   failureLabel,
   isLongThrottle,
+  isCancelled,
   throttleWait,
   forbiddenError,
   graphFailureError,
@@ -181,6 +182,8 @@ async function graphPage(...args) {
     return response;
   } catch (error) {
     if (error instanceof SearchAbort) throw error;
+    // Nothing more is sent for a cancelled call (#506), whatever was read.
+    if (isCancelled(error)) throw new SearchAbort('cancelled', error);
     const kind = classifyFailure(error);
     const read = error?.partial?.pages > 0 ? error.partial : null;
     if (tally && read) tally.succeeded += read.pages;
@@ -422,6 +425,11 @@ async function handleSearchEmails(args) {
     // search term, that was the one request applying the date or boolean
     // filters (or a plain listing): report it as those paths always have.
     const noSearchTerm = !(query || from || to || subject || kqlQuery);
+    if (kind === 'cancelled') {
+      return toolError('Search stopped: the call was cancelled.', {
+        nextStep: 'Repeat the search if it is still wanted.',
+      });
+    }
     if (kind === 'unanswered' && noSearchTerm) {
       const filters = activeWindowFilters({
         hasAttachments,
@@ -2196,7 +2204,7 @@ function graphErrorMessage(error) {
 /** A failure the ladder must not absorb: the handler turns it into a tool error. */
 class SearchAbort extends Error {
   /**
-   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'|'refused'} kind
+   * @param {'auth'|'forbidden'|'unfilterable'|'unanswered'|'refused'|'cancelled'} kind
    * @param {Error} [cause]
    * @param {string[]} [filters] - for `unfilterable`: the filters left unapplied
    */

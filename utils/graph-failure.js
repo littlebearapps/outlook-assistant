@@ -250,6 +250,43 @@ function isOwnError(error) {
   return error instanceof Error && error.ownMessage === true;
 }
 
+/**
+ * The error for a request or file that was not started because the client had
+ * cancelled the tool call (#506).
+ * @param {{afterServerError?: boolean}} [options] - An earlier attempt at the
+ *   same request got a 5xx, so it may have taken effect
+ * @returns {Error}
+ */
+function cancelledError({ afterServerError = false } = {}) {
+  const error = afterServerError
+    ? ownError(
+        'the call was cancelled before a failed request was tried again; the first attempt may have taken effect',
+        {
+          nextStep:
+            'Check whether the change was made before repeating the call.',
+        }
+      )
+    : ownError('the call was cancelled, so this was not sent or saved', {
+        nextStep: 'Repeat the call if it is still wanted.',
+      });
+  return Object.assign(error, { cancelled: true, afterServerError });
+}
+
+/** Whether `error` came from `cancelledError`. */
+function isCancelled(error) {
+  return error?.cancelled === true;
+}
+
+/**
+ * Whether Graph refused a write sent with `If-Match` because the item had
+ * changed since it was read: nothing was written. Graph doesn't document
+ * If-Match for messages or contacts, but honours it (live test, Dec 2026).
+ * Not after a 5xx on the same request, which may itself be the change.
+ */
+function isStaleWrite(error) {
+  return failureDetails(error).status === 412 && !error.afterServerError;
+}
+
 /** Longest Retry-After the Graph client waits out itself (utils/graph-api.js). */
 const CLIENT_MAX_RETRY_AFTER_SECONDS = 60;
 
@@ -324,7 +361,7 @@ function mayHaveHappened(status, error) {
 
 /**
  * Whether a failed write provably changed nothing (#431): a request the client
- * refused to send, or a 4xx. Not a 408, nor a 4xx on a retry after a 5xx: an
+ * refused to send, one cancelled before it was sent (#506), or a 4xx. Not a 408, nor a 4xx on a retry after a 5xx: an
  * earlier attempt may have gone through. Anything unrecognised counts as
  * maybe written.
  * @param {unknown} error - The failure of the write
@@ -332,7 +369,7 @@ function mayHaveHappened(status, error) {
  */
 function nothingWritten(error) {
   if (error?.afterServerError) return false;
-  if (localRefusal(error)) return true;
+  if (localRefusal(error) || isCancelled(error)) return true;
   const { status } = failureDetails(error);
   return status >= 400 && status < 500 && status !== 408;
 }
@@ -607,6 +644,9 @@ module.exports = {
   batchFailureError,
   ownError,
   isOwnError,
+  cancelledError,
+  isCancelled,
+  isStaleWrite,
   shortLabel,
   failureReason,
   failureNextStep,

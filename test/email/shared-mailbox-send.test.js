@@ -691,7 +691,7 @@ describe('draft as a shared mailbox', () => {
     });
     const text = result.content[0].text;
     expect(result.isError).toBe(true);
-    expect(text).toContain(`still in the Drafts of ${SHARED}`);
+    expect(text).toContain(`may still be in the Drafts of ${SHARED}`);
     expect(text).toContain(
       `draft action=delete id=reply-1 sharedMailbox=${SHARED}`
     );
@@ -706,7 +706,7 @@ describe('draft as a shared mailbox', () => {
     );
     const result = await handleDraft({ action: 'reply', id: 'msg-1' });
     const text = result.content[0].text;
-    expect(text).toContain('still in Drafts with ID');
+    expect(text).toContain('may still be in Drafts with ID');
     expect(text).toContain('draft action=delete id=reply-1 (or in Outlook)');
   });
 

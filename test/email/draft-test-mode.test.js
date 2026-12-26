@@ -25,6 +25,9 @@ afterEach(() => {
 describe('draft actions in USE_TEST_MODE', () => {
   test.each([
     ['update', { subject: 'Updated in mock mode' }],
+    ['update', { body: 'A new body in mock mode' }],
+    ['reply', { comment: 'Hi', cc: 'cc@example.com', subject: 'S' }],
+    ['forward', { to: 'a@example.com', bcc: 'bcc@example.com' }],
     ['delete', {}],
     ['send', {}],
   ])('%s is not refused by the draft guard', async (action, extra) => {
@@ -39,4 +42,16 @@ describe('draft actions in USE_TEST_MODE', () => {
     expect(text).not.toContain('is not a draft');
     expect(text).not.toContain('Draft not found');
   });
+});
+
+test('manage-contact update by email works in USE_TEST_MODE', async () => {
+  const { contactsTools } = require('../../contacts');
+  const tool = contactsTools.find((t) => t.name === 'manage-contact');
+  const result = await tool.handler({
+    action: 'update',
+    id: 'c-1',
+    email: 'new@example.com',
+  });
+  expect(result.isError).toBeUndefined();
+  expect(result.content[0].text).toContain('Kept: contact.home@example.com');
 });

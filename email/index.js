@@ -345,7 +345,7 @@ const emailTools = [
   {
     name: 'draft',
     description:
-      "Draft lifecycle for review-before-send workflows (destructive: covers `send` and `delete`). action=`create` saves a new draft and returns its id (`dryRun: true` previews without saving; `checkRecipients: true` runs mail-tips first). action=`update` patches a draft by `id` (only fields passed change; see `sharedMailbox`). action=`send` sends a draft and counts against the `send-email` session limit (0 refuses every send). action=`delete` moves a draft to Recoverable Items. update/send/delete refuse any `id` that is not an unsent draft. action=`reply`/`reply-all` creates a reply draft from a message `id` (`comment` prepends text; not with `body`). action=`forward` creates a forward draft (needs `id` and `to`). The recipient allowlist (OUTLOOK_ALLOWED_RECIPIENTS) applies to create/update/forward, to the draft's current to/cc/bcc on send, and to reply/reply-all, whose draft is deleted if a recipient is not allowed. `sharedMailbox`: act in and as a shared mailbox. Returns the draft, or a status on send/delete.",
+      'Draft lifecycle for review before sending (destructive: covers `send` and `delete`). A field an action does not take is refused by name. action=`create` saves a new draft and returns its id. action=`update` changes only the fields passed: `to`/`cc`/`bcc` replace that list ("" clears it), and `body` replaces your text but keeps the quoted thread of a reply or forward, or is refused (see `replaceThread`). action=`send` counts against the `send-email` session limit (0 refuses every send). action=`delete` moves a draft to Recoverable Items. update/send/delete refuse any `id` that is not an unsent draft. action=`reply`/`reply-all`/`forward` creates a draft from a message `id`; `comment` goes above the quoted original (not with `body`). Replies add `to`/`cc`/`bcc` to the original\'s people; forward needs `to`. The recipient allowlist (OUTLOOK_ALLOWED_RECIPIENTS) covers every action but delete; a reply draft that fails it is deleted. `sharedMailbox`: act in and as a shared mailbox. Returns the draft or a status.',
     ...toolMetadata('draft', 'Draft Operations'),
     inputSchema: {
       type: 'object',
@@ -366,33 +366,37 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Draft or message ID. Required for update/send/delete/reply/reply-all/forward. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
+            'Draft or message ID. Required for every action but create. send and delete take only this. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
         },
         to: {
           type: 'string',
           description:
-            'Comma-separated recipient email addresses (optional for create/update, required for forward)',
+            'Comma-separated recipient email addresses (required for forward). `update` replaces the whole list and a blank value CLEARS it, so omit it to keep the list. `reply`/`reply-all` add these people to the ones filled in from the message.',
         },
         cc: {
           type: 'string',
-          description: 'Comma-separated CC email addresses',
+          description:
+            'Comma-separated CC email addresses. `update` replaces the whole list and a blank value CLEARS it, so omit it to keep the list. `reply`/`reply-all` add these people.',
         },
         bcc: {
           type: 'string',
-          description: 'Comma-separated BCC email addresses',
+          description:
+            'Comma-separated BCC email addresses. `update` replaces the whole list and a blank value CLEARS it, so omit it to keep the list. `reply`/`reply-all` add these people.',
         },
         subject: {
           type: 'string',
-          description: 'Email subject',
+          description:
+            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in.',
         },
         body: {
           type: 'string',
-          description: 'Email body (plain text or HTML)',
+          description:
+            'Email body (plain text or HTML). On `update` of a reply or forward, pass only your own text: it replaces the text above the quoted thread, and the thread is kept.',
         },
         bodyFormat: {
           type: 'string',
           enum: BODY_FORMATS,
-          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Needs a \`body\` or \`comment\`: without one, \`create\` ignores it and \`update\`, \`reply\`, \`reply-all\` and \`forward\` refuse it.`,
+          description: `${BODY_FORMAT_DESCRIPTION} Applies to \`comment\` too. Needs a \`body\` or \`comment\`: a call without one is refused.`,
         },
         importance: {
           type: 'string',
@@ -402,7 +406,12 @@ const emailTools = [
         comment: {
           type: 'string',
           description:
-            'Comment for reply/forward, plain text or HTML (prepended to original message). Cannot combine with body.',
+            'Text for reply/reply-all/forward, plain or HTML, put above the quoted original. Cannot combine with body.',
+        },
+        replaceThread: {
+          type: 'boolean',
+          description:
+            'action=update with `body`: true replaces the whole body, quoted thread included. Default false: the thread is kept, and the update is refused if it cannot be told apart from the rest.',
         },
         dryRun: {
           type: 'boolean',
@@ -412,7 +421,7 @@ const emailTools = [
         checkRecipients: {
           type: 'boolean',
           description:
-            'Check recipients for out-of-office, delivery restrictions before saving (action=create, default: false)',
+            'Check recipients for out-of-office, delivery restrictions before saving (action=create only, default: false)',
         },
         sharedMailbox: {
           type: 'string',

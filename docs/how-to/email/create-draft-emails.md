@@ -55,9 +55,46 @@ params:
   body: "Hi Sarah and team,\n\nUpdated content..."
 ```
 
-You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed. A new `body` replaces the whole old one.
+You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed.
 
-`bodyFormat` (`text` or `html`) says how a `body` is saved, on `create`, `update`, `reply`, `reply-all` and `forward`. It covers the `comment` on a reply or forward too. Leave it out and it's guessed from the tags; the result shows the format either way. See [Plain Text or HTML](send-email-safely.md#plain-text-or-html). An `update` with `bodyFormat` but no `body` is refused, because it would change nothing. So is `bodyFormat` on a reply or forward that has neither `body` nor `comment`.
+- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out.
+- **Body of an ordinary draft**: a new `body` replaces the whole old one, and the result says so.
+- **Body of a reply or forward**: a new `body` replaces your own text and keeps the quoted thread below it. Pass only the new text, not the thread.
+- **Nothing to change**: an update without any of these is refused. `sharedMailbox` on its own is fine, because it sets the From.
+
+> **Blank recipients:** some AI clients fill every unused field with an empty string. On `update`, that clears the draft's `to`, `cc` and `bcc` (a blank `subject` or `body` empties those too). Read the **To**, **Cc** and **Bcc** lines of the result before you send. Nothing is sent by an update, so a list cleared by mistake can be put back with another one.
+
+### When the Quoted Thread Can't Be Kept
+
+An update is refused, and the draft left as it was, when:
+
+- the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently)
+- your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
+- the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
+
+What to do:
+
+- **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
+- **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
+
+An update is also refused if the draft was changed somewhere else, such as in Outlook, at the same moment. Read it again, then repeat the update.
+
+If you don't need the thread, `replaceThread: true` replaces the whole body, thread included:
+
+```
+tool: draft
+params:
+  action: "update"
+  id: "reply-draft-id"
+  body: "Thanks, that works for me."
+  replaceThread: true
+```
+
+Before v3.14.6 an update always replaced the whole body, without a warning.
+
+### Text or HTML
+
+`bodyFormat` (`text` or `html`) says how a `body` is saved, on `create`, `update`, `reply`, `reply-all` and `forward`. It covers the `comment` on a reply or forward too. Leave it out and it's guessed from the tags; the result shows the format either way. See [Plain Text or HTML](send-email-safely.md#plain-text-or-html). An `update` with `bodyFormat` but no `body` is refused, because it would change nothing. So is `bodyFormat` on a new draft without `body`, and on a reply or forward that has neither `body` nor `comment`.
 
 The `id` must be an unsent draft. If it points at a received or sent message, the update is refused and nothing is changed; an ID that no longer exists returns "Draft not found".
 
@@ -77,6 +114,8 @@ The draft is sent and moved to Sent Items. **Note**: The draft ID becomes invali
 The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
 
 A draft goes out as whoever its From says, which can be changed in Outlook. `send` therefore refuses a draft in your own mailbox whose From or Sender isn't an address of your account (aliases count as yours), names that address, and leaves the draft in Drafts. Set the From back to yours in Outlook, or send it from there. To send as a shared mailbox, create the draft with `sharedMailbox` instead. On personal Outlook.com accounts nothing is refused, because those can only send from their own addresses: the **From** line just shows which one was used.
+
+`send` takes only the `id` (and `sharedMailbox`). A `subject` or `cc` given with it is refused, and nothing is sent: make the change with `update` first.
 
 ## Delete a Draft
 
@@ -115,12 +154,30 @@ params:
   comment: "Thanks everyone."
 ```
 
+### Add People or Change the Subject
+
+> "Reply to Sarah, copy in Marcus, and mark it important"
+
+```
+tool: draft
+params:
+  action: "reply"
+  id: "original-message-id"
+  cc: "marcus@company.com"
+  importance: "high"
+  comment: "Thanks Sarah. Marcus will take this from here."
+```
+
+`to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value counts as left out.
+
+These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If the draft has been moved or deleted in the meantime, the result says so and how to look for it.
+
 ### Comment vs Body
 
 - `comment` — short note, plain text or HTML, prepended above the quoted original message (most common)
-- `body` — full HTML or text body replacing the default reply content (advanced)
+- `body` — full HTML or text body replacing the default reply content, quoted original included (advanced)
 
-These are mutually exclusive — use one or the other, not both. `bodyFormat` says whether either is `text` or `html`. A plain-text `comment` keeps its line breaks and anything in angle brackets (before v3.14.5 both were lost). If you use `body`, check in the draft that the quoted original is still there.
+These are mutually exclusive — use one or the other, not both. `bodyFormat` says whether either is `text` or `html`. A plain-text `comment` keeps its line breaks and anything in angle brackets (before v3.14.5 both were lost). With `body`, Outlook leaves the quoted original out of the draft.
 
 ## Forward as Draft
 
@@ -135,7 +192,7 @@ params:
   comment: "FYI — relevant to our discussion yesterday."
 ```
 
-Forward requires a `to` recipient. The original message content and attachments are included automatically.
+Forward requires a `to` recipient. It also takes `cc`, `bcc`, `subject` and `importance`. The original message content and attachments are included automatically.
 
 ## Find Your Drafts
 
@@ -164,7 +221,20 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 
 `create` with `checkRecipients: true` returns the mail tips with the saved draft and never refuses because of them, since nothing is sent. If the check itself fails, a draft in your own mailbox is still saved, but one as a shared mailbox isn't. `send` doesn't check mail tips at all, so it won't stop for an out-of-office reply, a full mailbox or an external recipient the way `send-email` does with `checkRecipients: true`. Run [`get-mail-tips`](check-recipients-before-sending.md) on the draft's recipients before you send it.
 
-With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the recipients Graph fills in from the original message; if any isn't allowed, the new draft is deleted and the call is refused. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
+With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message; if any of those isn't allowed, the new draft is deleted and the call is refused. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
+
+## Fields Each Action Takes
+
+Every field is either applied or refused by name, before anything is changed.
+
+| Action | Fields |
+|--------|--------|
+| `create` | `to`, `cc`, `bcc`, `subject`, `body`, `bodyFormat`, `importance`, `checkRecipients`, `dryRun` |
+| `update` | `id`, `to`, `cc`, `bcc`, `subject`, `body`, `bodyFormat`, `importance`, `replaceThread` |
+| `reply`, `reply-all`, `forward` | `id`, `to`, `cc`, `bcc`, `subject`, `comment` or `body`, `bodyFormat`, `importance` |
+| `send`, `delete` | `id` |
+
+All of them also take `sharedMailbox`.
 
 ## Tips
 

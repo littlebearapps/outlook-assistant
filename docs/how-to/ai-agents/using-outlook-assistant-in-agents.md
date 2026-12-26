@@ -125,6 +125,8 @@ Common error patterns:
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
 | `Rule refused` or `Rule update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules`) | A `forwardTo`/`redirectTo` address isn't on the allowlist, so the whole rule was refused | Inform the user; remove the blocked address only if they ask |
 | `Event refused` / `Event update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee …` | An attendee isn't on the allowlist, so nothing was created or changed | Inform the user; remove the attendee only if they ask |
+| `draft action=… does not take …` | That action can't use a field you passed, so nothing was changed | Drop the field; to change a draft, use `update` before `send` |
+| `Draft not updated: … quoted thread …` | The new `body` could have removed or run into the quoted thread; nothing was changed | Retry with `bodyFormat: "text"`; pass `replaceThread: true` only if the user agrees to lose the thread |
 | `Draft not sent: it is addressed to …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
 | `Draft not sent: its From is …` (or `its Sender is …`, or `it is from …, not …`) (`draft`) | The draft would go out as someone other than the signed-in account, or than the `sharedMailbox` named | Show it to the user and let them decide; the "Next step" says how to correct it |
 | `… The event may already exist, with its invitations sent …` (`create-event`) | A timeout or server error, which can come after Graph created the event | Check `list-events` around its date first. If it isn't there, repeat the call with exactly the same details within the time the message gives |
@@ -185,7 +187,10 @@ See [Monitor Your Inbox with Delta Sync](monitor-inbox-with-delta-sync.md) for a
 1. `draft` with `action: "create"`, `dryRun: true` → preview
 2. `draft` with `action: "create"` → save draft, get ID
 3. Present draft to user for review
-4. `draft` with `action: "send"` → send when approved
+4. `draft` with `action: "update"` → make any changes they ask for, then show it again
+5. `draft` with `action: "send"` → send when approved
+
+On `update`, pass only the fields that change. A blank `to`, `cc` or `bcc` **clears** that list, so never fill unused fields with `""`: leave them out or pass `null`. Check the To, Cc and Bcc lines of each result; `none (cleared)` means the list is now empty. On a reply or forward, pass only the new text as `body`: the quoted thread is kept.
 
 Safer than `send-email` for automated contexts — the draft exists in Outlook and can be reviewed in the app before sending.
 

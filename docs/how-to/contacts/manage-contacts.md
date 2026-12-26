@@ -57,7 +57,21 @@ params:
   email: "jane.smith@newcompany.com"
 ```
 
-Only the fields you specify are updated — existing fields are preserved. To clear `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`; to remove every email address, pass `emails: []`. `null` counts as left out, so it clears nothing.
+Only the fields you specify are updated — existing fields are preserved. If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, or the contact is changed somewhere else at the same moment, nothing is changed.
+
+`emails` replaces every address the contact has, along with the names stored with them, so include the ones to keep:
+
+```
+tool: manage-contact
+params:
+  action: "update"
+  id: "contact-id..."
+  emails: ["jane.smith@newcompany.com", "jane@home.example"]
+```
+
+If you pass both, the list is replaced and `email` goes first in it.
+
+To clear `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`; to remove every email address, pass `emails: []` (a blank `email` on its own is refused). `null` counts as left out, so it clears nothing.
 
 ## Delete a Contact
 
@@ -84,8 +98,8 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `id` | Contact ID | `get`, `update`, `delete` |
 | `displayName` | Full name | `create`, `update` |
 | `firstName`, `lastName` | Given name and surname (combined into `displayName` when that's left out) | `create`, `update` |
-| `email` | Primary email address | `create`, `update` |
-| `emails` | Several email addresses; the first is primary | `create`, `update` |
+| `email` | Primary email address. On `update`, replaces only the first address and keeps the others | `create`, `update` |
+| `emails` | Several email addresses; the first is primary. On `update`, replaces every address the contact has | `create`, `update` |
 | `mobilePhone` | Mobile phone number | `create`, `update` |
 | `companyName` | Company name | `create`, `update` |
 | `jobTitle` | Job title | `create`, `update` |

@@ -27,6 +27,8 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── search.js           # search-emails: the search ladder ($search, OData filters, local scan) and its notes on what was read
   ├── list.js, read.js, send.js, mark-as-read.js  # List mode, read-email, send-email, read status
   ├── draft.js            # Draft create/update/send/delete/reply/forward; recipient allowlist on each (send re-checks the draft's current to/cc/bcc)
+  ├── draft-fields.js     # Which fields each draft action takes; any other is refused by name
+  ├── quoted-thread.js    # Puts a new body above a reply or forward draft's quoted thread, or refuses when it can't be sure
   ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
   ├── folder-utils.js     # Folder name → ID resolution (delegates to folder/resolve.js)
@@ -58,6 +60,7 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── sequence.js         # Checks a requested sequence; reads the stored one back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
 contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  ├── email-addresses.js  # Address list an update sends: `email` replaces the first, `emails` all of them
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
@@ -66,7 +69,8 @@ advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, f
 
 utils/
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
-  ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, timeout, concurrency gate
+  ├── graph-api.js        # Graph API client with OData encoding, $batch, immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
+  ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
   ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out
   ├── validate-args.js    # Checks coerced arguments against the published schema with Ajv: nested fields, ranges, formats

@@ -46,12 +46,17 @@ function mockThread(count) {
   }));
 }
 
-/** Answer each download with `answer(number)`: a status (default 200). */
-function answerDownloads(statusOf = () => 200, delayOf = () => 0) {
+/**
+ * Answer each download with `answer(number)`: a status (default 200). Only
+ * downloads sent with `token` count: one an earlier export cut off can still
+ * arrive after the next has started.
+ */
+function answerDownloads(statusOf = () => 200, delayOf = () => 0, token = 't') {
   let running = 0;
   stub.answer = async (req, res) => {
     if (!isDownload(req)) return json(res, { value: messages });
     const n = numberOf(req);
+    if (req.headers.authorization !== `Bearer ${token}`) return respond(res, n);
     mostAtOnce = Math.max(mostAtOnce, ++running);
     await sleep(delayOf(n));
     running--;
@@ -255,9 +260,12 @@ describe.each(['eml', 'mbox'])('%s', (format) => {
       mockThread(count);
       const statuses = messages.map(pick);
       const delays = messages.map(() => Math.floor(random() * 6));
+      const token = `round-${round}`;
+      ensureAuthenticated.mockResolvedValue(token);
       answerDownloads(
         (n) => statuses[n - 1],
-        (n) => delays[n - 1]
+        (n) => delays[n - 1],
+        token
       );
       const expected = oneByOne(statuses);
 

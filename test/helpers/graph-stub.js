@@ -46,6 +46,7 @@ async function startGraphStub(answer) {
     const seen = {
       method: req.method,
       path: decodeURIComponent(req.url.split('?')[0]).replace('/v1.0/', ''),
+      headers: req.headers,
       closedEarly: false,
     };
     stub.requests.push(seen);
@@ -95,7 +96,7 @@ async function startGraphStub(answer) {
  * An `answer` for `startGraphStub` that takes `$batch` requests apart.
  * `answerOne({method, path, body, headers}, times)` answers each sub-request,
  * and any request sent alone, with `{status, body, headers}`; undefined leaves
- * a sub-request out of the answer. `times` counts that request's sendings from
+ * a sub-request out of the answer. Header names it gets are in lower case. `times` counts that request's sendings from
  * 1. Sub-responses come back in reverse, since Graph promises no order.
  * `batches` collects the sub-requests of each `$batch`.
  */
@@ -118,6 +119,9 @@ function answerEach(answerOne) {
     }
     const requests = JSON.parse(req.body).requests.map((r) => ({
       ...r,
+      headers: Object.fromEntries(
+        Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v])
+      ),
       path: decodeURIComponent(r.url.split('?')[0]).replace(/^\//, ''),
     }));
     batches.push(requests);

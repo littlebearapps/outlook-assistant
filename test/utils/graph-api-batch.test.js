@@ -172,6 +172,22 @@ describe('batches', () => {
     expect(requests[1]).not.toHaveProperty('body');
   });
 
+  test("a request's own headers go with it, in a batch and alone", async () => {
+    config.USE_IMMUTABLE_IDS = true;
+    const headers = { 'If-Match': 'W/"1"', Prefer: 'x=y' };
+    await run([{ ...patch('a'), headers }, patch('b')]);
+    await run([{ ...patch('a'), headers }]);
+    const [a, b] = batches()[0].requests;
+    const expected = {
+      'Content-Type': 'application/json',
+      'If-Match': 'W/"1"',
+      Prefer: 'IdType="ImmutableId", x=y',
+    };
+    expect(a.headers).toEqual(expected);
+    expect(b.headers).not.toHaveProperty('If-Match');
+    expect(sent.at(-1).options.headers).toMatchObject(expected);
+  });
+
   test('one request, or one left over, is sent alone', async () => {
     const [only] = await run([patch('a')]);
     expect(only).toEqual({ value: {} });

@@ -31,6 +31,16 @@ let server;
 let mailbox;
 /** Failures by `METHOD id`. */
 let failures;
+/** How often each message was changed: its etag. */
+let versions;
+/** Someone else's change, made right after a message is read. */
+let afterRead;
+
+const etagOf = (id) => `W/"${id}-${versions[id] || 0}"`;
+const change = (id, categories) => {
+  mailbox[id] = categories;
+  versions[id] = (versions[id] || 0) + 1;
+};
 
 const idOf = (p) => /messages\/([^/]+)/.exec(p)?.[1];
 const failure = (status, code, headers) => ({
@@ -40,16 +50,26 @@ const failure = (status, code, headers) => ({
 });
 
 /** A small mailbox: reads and writes categories, and moves with a new ID. */
-function answerOne({ method, path: p, body }) {
+function answerOne({ method, path: p, body, headers }) {
   const id = idOf(p);
   if (!id) return { status: 200, body: { id: 'F1', displayName: 'Done' } };
   const planned = failures[`${method} ${id}`];
   if (planned) return planned === 'missing' ? {} : planned;
   if (method === 'GET') {
-    return { status: 200, body: { id, categories: mailbox[id] ?? [] } };
+    const read = {
+      id,
+      '@odata.etag': etagOf(id),
+      categories: mailbox[id] ?? [],
+    };
+    afterRead(id);
+    return { status: 200, body: read };
   }
   if (method === 'POST') return { status: 201, body: { id: `new-${id}` } };
-  if (body.categories) mailbox[id] = body.categories;
+  const expected = headers['if-match'];
+  if (expected && expected !== etagOf(id)) {
+    return failure(412, 'ErrorIrresolvableConflict');
+  }
+  if (body.categories) change(id, body.categories);
   return { status: 200, body: { id } };
 }
 
@@ -60,6 +80,8 @@ beforeEach(async () => {
   config.GRAPH_API_ENDPOINT = ENDPOINT;
   mailbox = {};
   failures = {};
+  versions = {};
+  afterRead = () => {};
   server = answerEach((request) => answerOne(request));
   stub = await startGraphStub(server);
 });
@@ -231,6 +253,129 @@ describe('apply-category reads before it writes', () => {
       expect(mailbox.bad).toEqual(['Keep']);
     }
   );
+});
+
+describe.each([
+  ['alone', ['m1']],
+  ['in a batch', ['m1', 'm2', 'm3']],
+])('a message changed between the read and the write, %s', (_label, ids) => {
+  const writesTo = (id) =>
+    [
+      ...server.batches.flat(),
+      ...stub.requests.filter((r) => r.path !== '$batch'),
+    ].filter((r) => r.method === 'PATCH' && idOf(r.path) === id);
+
+  test('is read again, and keeps both changes', async () => {
+    mailbox = { m1: ['Red', 'X'], m2: ['X'], m3: ['X'] };
+    let changed = false;
+    afterRead = (id) => {
+      if (id !== 'm1' || changed) return;
+      changed = true;
+      change('m1', ['Red', 'X', 'Theirs']);
+    };
+    const removed = await bulk('remove', ids);
+    expect(reported(removed)).toEqual({ done: ids, failed: [] });
+    expect(mailbox.m1).toEqual(['Red', 'Theirs']);
+    expect(removed._meta.results[0].categories).toEqual(['Red', 'Theirs']);
+    expect(writesTo('m1')).toHaveLength(2);
+    expect(writesTo('m2').length).toBe(ids.length > 1 ? 1 : 0);
+
+    changed = false;
+    afterRead = (id) => {
+      if (id !== 'm1' || changed) return;
+      changed = true;
+      change('m1', ['Later']);
+    };
+    await bulk('add', ids);
+    expect(mailbox.m1).toEqual(['Later', 'X']);
+  });
+
+  test('twice: reported as changed elsewhere, nothing written', async () => {
+    let n = 0;
+    afterRead = (id) => {
+      if (id === 'm1') change('m1', [`Theirs ${(n += 1)}`]);
+    };
+    const result = await bulk('add', ids);
+    expect(reported(result)).toEqual({ done: ids.slice(1), failed: ['m1'] });
+    expect(Boolean(result.isError)).toBe(ids.length === 1);
+    expect(textOf(result)).toMatch(/changed somewhere else.*nothing was/);
+    expect(textOf(result)).toMatch(/Next step: Repeat the call/);
+    expect(textOf(result)).not.toMatch(/412|Check the IDs/i);
+    expect(mailbox.m1).toEqual(['Theirs 2']);
+    expect(writesTo('m1')).toHaveLength(2);
+  });
+
+  test('gone by the second read: that failure is reported', async () => {
+    afterRead = (id) => {
+      if (id !== 'm1') return;
+      change('m1', []);
+      failures['GET m1'] = failure(404, 'ErrorItemNotFound');
+    };
+    const result = await bulk('add', ids);
+    expect(reported(result).failed).toEqual(['m1']);
+    expect(textOf(result)).toMatch(/404 ErrorItemNotFound/);
+  });
+});
+
+describe('a write that worked but was answered with a 503', () => {
+  /** The first write to m1 takes effect, then its retry gets a 412. */
+  function appliedThen503() {
+    let first = true;
+    server = answerEach((request) => {
+      const answered = answerOne(request);
+      if (request.method !== 'PATCH' || idOf(request.path) !== 'm1' || !first) {
+        return answered;
+      }
+      first = false;
+      return failure(503, 'ServiceUnavailable', { 'Retry-After': '1' });
+    });
+    stub.answer = server;
+  }
+
+  test.each([[['m1']], [['m1', 'm2']]])(
+    '%j: the second read shows it is done',
+    async (ids) => {
+      mailbox = { m1: ['Red'], m2: [] };
+      appliedThen503();
+      const result = await bulk('add', ids);
+      expect(reported(result)).toEqual({ done: ids, failed: [] });
+      expect(result._meta.results[0].categories).toEqual(['Red', 'X']);
+      expect(mailbox.m1).toEqual(['Red', 'X']);
+      expect(versions.m1).toBe(1);
+    }
+  );
+
+  test('and can no longer be read: unknown, not "nothing changed"', async () => {
+    appliedThen503();
+    let reads = 0;
+    afterRead = (id) => {
+      reads += id === 'm1' ? 1 : 0;
+      failures['GET m1'] = failure(404, 'ErrorItemNotFound');
+    };
+    const result = await bulk('add', ['m1', 'm2']);
+    expect(reads).toBe(1);
+    expect(reported(result)).toEqual({ done: ['m2'], failed: ['m1'] });
+    expect(textOf(result)).toMatch(/may or may not have been made/);
+    expect(textOf(result)).toMatch(/Check whether the change was made/);
+  });
+});
+
+test('no etag in the read: written without a check, as before', async () => {
+  failures['GET m1'] = { status: 200, body: { id: 'm1', categories: ['A'] } };
+  const result = await bulk('add', ['m1', 'm2']);
+  expect(reported(result).done).toEqual(['m1', 'm2']);
+  expect(mailbox.m1).toEqual(['A', 'X']);
+  const [m1, m2] = server.batches[1];
+  expect(m1.headers).not.toHaveProperty('if-match');
+  expect(m2.headers['if-match']).toBe('W/"m2-0"');
+});
+
+test('set replaces everything on purpose, so it has no check', async () => {
+  await bulk('set', ['m1', 'm2']);
+  await bulk('set', ['m1']);
+  for (const { headers } of [...server.batches.flat(), ...sentAlone('PATCH')]) {
+    expect(headers).not.toHaveProperty('if-match');
+  }
 });
 
 test('a move reports the new ID of the right message', async () => {

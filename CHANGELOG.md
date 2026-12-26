@@ -88,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   busy, only the messages it turned away are sent again, and a message it gave
   no answer for is reported as unknown, not as done. `apply-category` add and
   remove no longer write to a message whose current categories came back
-  unreadable, which could have removed them.
+  unreadable, which could have removed them, or over a category that was
+  changed somewhere else at the same moment.
 
 ### Security
 

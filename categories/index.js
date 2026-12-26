@@ -21,6 +21,7 @@ const {
   batchNextSteps,
   batchFailureError,
   graphFailureError,
+  isStaleWrite,
   ownError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -392,8 +393,9 @@ async function findNonMasterCategories(accessToken, prefix, names) {
 /**
  * The categories each message should end up with. `add` and `remove` build on
  * what the message has now, so one that can't be read gets an error instead:
- * writing without knowing would drop the categories already there.
- * @returns {Promise<Array<{id: string, categories?: string[], error?: Error}>>}
+ * writing without knowing would drop the categories already there. They also
+ * carry the version read (`etag`), and whether the message is already right.
+ * @returns {Promise<Array<{id: string, categories?: string[], etag?: string, alreadyRight?: boolean, error?: Error}>>}
  */
 async function wantedCategories(accessToken, prefix, ids, categories, action) {
   if (action !== 'add' && action !== 'remove') {
@@ -420,19 +422,105 @@ async function wantedCategories(accessToken, prefix, ids, categories, action) {
         ),
       };
     }
+    const wanted =
+      action === 'add'
+        ? [...new Set([...current, ...categories])]
+        : current.filter((c) => !categories.includes(c));
     return {
       id,
-      categories:
-        action === 'add'
-          ? [...new Set([...current, ...categories])]
-          : current.filter((c) => !categories.includes(c)),
+      categories: wanted,
+      etag: value['@odata.etag'],
+      alreadyRight: wanted.length === current.length,
     };
   });
 }
 
 /**
- * Write categories to every message (#245), at most one batch of messages at
- * a time, so that little time passes between reading a message and writing it.
+ * Write each message's categories, if it is still the version that was read.
+ * A failure is put on its message.
+ */
+async function patchCategories(accessToken, prefix, messages) {
+  const writes = await callGraphAPIBatch(
+    accessToken,
+    messages.map(({ id, categories, etag }) => ({
+      method: 'PATCH',
+      path: `${prefix}/messages/${idSegment(id)}`,
+      body: { categories },
+      ...(etag && { headers: { 'If-Match': etag } }),
+    }))
+  );
+  writes.forEach(({ error }, index) => {
+    if (error) messages[index].error = error;
+  });
+}
+
+/** Graph answered 412: the message isn't the version that was read. */
+const isConflict = ({ error }) => failureDetails(error).status === 412;
+
+/** Why a message whose write conflicted wasn't updated the second time either. */
+function secondError(first, second) {
+  const { error, categories } = second;
+  if (isStaleWrite(error)) {
+    return ownError(
+      'it was changed somewhere else at the same moment, so nothing was changed here',
+      {
+        nextStep:
+          'Repeat the call for the messages listed if the change is still wanted.',
+      }
+    );
+  }
+  // An attempt met a 5xx, which may have been the change, and no later read
+  // showed whether it was.
+  const readFailed = !categories;
+  if (isConflict(second) || (readFailed && first.error.afterServerError)) {
+    return ownError('the change may or may not have been made', {
+      nextStep: 'Check whether the change was made before repeating the call.',
+    });
+  }
+  return error;
+}
+
+/**
+ * Write categories to at most one batch of messages. A message that changed
+ * between its read and its write is read and written once more: only its
+ * categories matter here, and it may just have been marked as read. The
+ * change can also be this call's own, when the first attempt took effect but
+ * was answered with a 5xx and sent again; then the second read shows it done.
+ */
+async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
+  const messages = await wantedCategories(accessToken, prefix, ids, ...change);
+  await patchCategories(
+    accessToken,
+    prefix,
+    messages.filter(({ error }) => !error)
+  );
+
+  const conflicts = messages.filter(isConflict);
+  if (conflicts.length === 0) return messages;
+  const again = await wantedCategories(
+    accessToken,
+    prefix,
+    conflicts.map(({ id }) => id),
+    ...change
+  );
+  await patchCategories(
+    accessToken,
+    prefix,
+    again.filter(({ error, alreadyRight }) => !error && !alreadyRight)
+  );
+  const settled = new Map(
+    conflicts.map((first, index) => {
+      const second = again[index];
+      if (second.error) second.error = secondError(first, second);
+      return [first, second];
+    })
+  );
+  return messages.map((message) => settled.get(message) || message);
+}
+
+/**
+ * Write categories to every message (#245), a batch of messages at a time, so
+ * that little time passes between reading a message and writing it.
  * @returns {Promise<Array<{id: string, categories?: string[], error?: Error}>>}
  *   One per ID, in order; with an `error`, the message wasn't updated or may
  *   not have been
@@ -440,26 +528,15 @@ async function wantedCategories(accessToken, prefix, ids, categories, action) {
 async function writeCategories(accessToken, prefix, ids, categories, action) {
   const outcomes = [];
   for (let start = 0; start < ids.length; start += MAX_BATCH_REQUESTS) {
-    const wanted = await wantedCategories(
-      accessToken,
-      prefix,
-      ids.slice(start, start + MAX_BATCH_REQUESTS),
-      categories,
-      action
+    outcomes.push(
+      ...(await writeCategoryBatch(
+        accessToken,
+        prefix,
+        ids.slice(start, start + MAX_BATCH_REQUESTS),
+        categories,
+        action
+      ))
     );
-    const writable = wanted.filter(({ error }) => !error);
-    const writes = await callGraphAPIBatch(
-      accessToken,
-      writable.map((message) => ({
-        method: 'PATCH',
-        path: `${prefix}/messages/${idSegment(message.id)}`,
-        body: { categories: message.categories },
-      }))
-    );
-    writes.forEach(({ error }, index) => {
-      if (error) writable[index].error = error;
-    });
-    outcomes.push(...wanted);
   }
   return outcomes;
 }

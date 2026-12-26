@@ -6,8 +6,9 @@
  */
 const batchThrough = (callGraphAPI) => async (token, requests) => {
   const results = [];
-  for (const { method, path, body, queryParams } of requests) {
+  for (const { method, path, body, queryParams, headers } of requests) {
     const rest = queryParams ? [body ?? null, queryParams] : [body];
+    if (headers) rest.push(...(queryParams ? [headers] : [{}, headers]));
     try {
       results.push({ value: await callGraphAPI(token, method, path, ...rest) });
     } catch (error) {

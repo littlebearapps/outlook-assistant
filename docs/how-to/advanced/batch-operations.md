@@ -10,7 +10,7 @@ Process multiple emails in a single operation — flag them, move them, export t
 
 > **Since v3.14.6** (#245), batch flag/unflag/complete, `apply-category` and `folders` move send up to 20 messages in one Microsoft Graph `$batch` request. Before that, each message was a request of its own. Batches go one after another, and `apply-category` with `add` or `remove` needs two per 20 messages, because it reads their categories first. A batch `export` still reads the messages one by one.
 >
-> Each message succeeds or fails by itself, and the result lists the ones that failed. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no answer: check it before repeating the call.
+> Each message succeeds or fails by itself, and the result lists the ones that failed. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no answer: check it before repeating the call. With `apply-category` `add` or `remove`, a message that changes between the read and the write is read again and tried once more; if it changes again, nothing is written and the result says it was changed somewhere else.
 
 ## Batch Flag Emails
 

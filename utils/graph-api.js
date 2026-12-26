@@ -687,15 +687,20 @@ function networkFailure(error) {
 }
 
 /**
- * The headers every Graph request carries besides its token, alone or in a
+ * The headers a Graph request carries besides its token, alone or in a
  * `$batch`, where Graph reads them from each sub-request.
+ * @param {object} [extra] - The caller's own, which win. `Prefer` takes
+ *   several values, so the caller's joins ours rather than replacing it.
  */
-function commonHeaders() {
-  return {
-    'Content-Type': 'application/json',
-    // Immutable IDs, when enabled globally
-    ...(config.USE_IMMUTABLE_IDS && { Prefer: 'IdType="ImmutableId"' }),
-  };
+function requestHeaders(extra = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extra };
+  // Immutable IDs, when enabled globally
+  if (config.USE_IMMUTABLE_IDS) {
+    headers.Prefer = ['IdType="ImmutableId"', extra.Prefer]
+      .filter(Boolean)
+      .join(', ');
+  }
+  return headers;
 }
 
 /** The requests by which Graph generates a draft, returned with its new ID. */
@@ -769,21 +774,8 @@ async function callGraphAPI(
 
   const headers = {
     Authorization: `Bearer ${accessToken}`,
-    ...commonHeaders(),
+    ...requestHeaders(extraHeaders),
   };
-
-  // Merge any extra headers (caller overrides take precedence). `Prefer`
-  // is multi-valued in HTTP (comma-separated); combine both values rather
-  // than letting a caller Prefer (e.g. outlook.timezone) clobber the global
-  // immutable-IDs Prefer, or vice versa.
-  const combinedPrefer =
-    headers.Prefer && extraHeaders.Prefer
-      ? `${headers.Prefer}, ${extraHeaders.Prefer}`
-      : null;
-  Object.assign(headers, extraHeaders);
-  if (combinedPrefer) {
-    headers.Prefer = combinedPrefer;
-  }
 
   const body =
     data && (method === 'POST' || method === 'PATCH' || method === 'PUT')
@@ -993,13 +985,13 @@ async function postBatch(accessToken, entries, call) {
     answer = await sendInSlot({
       url: `${config.GRAPH_API_ENDPOINT}$batch`,
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, ...commonHeaders() },
+      headers: { Authorization: `Bearer ${accessToken}`, ...requestHeaders() },
       body: JSON.stringify({
-        requests: entries.map(({ id, method, url, body }) => ({
+        requests: entries.map(({ id, method, url, body, headers }) => ({
           id,
           method,
           url,
-          headers: commonHeaders(),
+          headers: requestHeaders(headers),
           ...(body && { body }),
         })),
       }),
@@ -1091,22 +1083,25 @@ async function sendBatch(accessToken, entries, settle) {
  * (https://learn.microsoft.com/graph/throttling-limits, "Outlook service
  * limits for JSON batching"). A batch of one is sent as a plain request.
  * @param {string} accessToken - The access token for authentication
- * @param {Array<{method: string, path: string, body?: object, queryParams?: object}>} requests
- *   `path` as for `callGraphAPI`, with every ID put in through `idSegment`
+ * @param {Array<{method: string, path: string, body?: object, queryParams?: object, headers?: object}>} requests
+ *   `path` as for `callGraphAPI`, with every ID put in through `idSegment`;
+ *   `headers` are extra ones, such as `If-Match`
  * @returns {Promise<Array<{value: object}|{error: Error}>>} One result per
  *   request, in the order given: Graph's answer, or what `callGraphAPI` would
  *   have thrown
  */
 async function callGraphAPIBatch(accessToken, requests) {
   const results = new Array(requests.length);
-  const sendAlone = async ({ index, method, path, body, queryParams }) => {
+  const sendAlone = async (request) => {
+    const { index, method, path, body, queryParams, headers } = request;
     try {
       const value = await callGraphAPI(
         accessToken,
         method,
         path,
         body,
-        queryParams
+        queryParams,
+        headers
       );
       results[index] = { value };
     } catch (error) {

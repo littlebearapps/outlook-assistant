@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut it off in the email headers that `read-email` (`includeHeaders`) and
   Markdown exports show. The headers are now a list, not a table, so a sender
   can't hide part of a value. A header with no value shows `(empty)`.
+- **Backticks in an email can't break out of the text around them** (#500).
+  A header, Message-ID, attachment name or raw MIME content with backticks
+  could end its code formatting early, so the rest showed as Markdown. This
+  covers `read-email` with `headersMode`, whose headers are now one line each;
+  `raw: true` still gives every value in full.
 - **A `|` no longer breaks a table row** (#509). A subject, name or path
   containing one stays in its cell in the shared mailbox list, export
   summaries, `search-emails` at `full`, category lists, folder statistics and

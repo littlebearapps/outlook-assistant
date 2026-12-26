@@ -226,7 +226,7 @@ async function handleExportEmail(args) {
     if (attachmentsSaved.length > 0) {
       resultText += `\n### Attachments (${attachmentsSaved.length})\n\n`;
       for (const att of attachmentsSaved) {
-        resultText += `- \`${att.filename}\` (${att.size.toLocaleString()} bytes)\n`;
+        resultText += `- ${codeSpan(att.filename)} (${att.size.toLocaleString()} bytes)\n`;
       }
     }
     resultText += attachmentProblemsText(attachmentOutcome);
@@ -1028,7 +1028,7 @@ async function saveAttachments(
     saved,
     skipped,
     failed,
-    error: failed.map((f) => `\`${f.filename}\`: ${f.reason}`).join('; '),
+    error: failed.map((f) => `${codeSpan(f.filename)}: ${f.reason}`).join('; '),
     nextStep: steps.length > 0 ? steps : null,
     causes: failed.map((f) => f.cause),
   };
@@ -1063,7 +1063,9 @@ function attachmentProblemsText({
     // Each attachment that couldn't be written; the others were saved (#418).
     const tried = saved.length + failed.length;
     text += `\n> ${failed.length} of ${tried} attachment${tried === 1 ? '' : 's'} ${failed.length === 1 ? 'was' : 'were'} not saved (the message itself was exported). To get ${failed.length === 1 ? 'it' : 'them'}, use the \`attachments\` tool:\n`;
-    for (const f of failed) text += `> - \`${f.filename}\`: ${f.reason}\n`;
+    for (const f of failed) {
+      text += `> - ${codeSpan(f.filename)}: ${f.reason}\n`;
+    }
   } else if (error) {
     text += `\n> Some or all attachments were not saved: ${error}. The message itself was exported. To get them, use the \`attachments\` tool.\n`;
   }

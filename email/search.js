@@ -9,6 +9,7 @@ const { ensureAuthenticated } = require('../auth');
 const { resolveFolderPath } = require('./folder-utils');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
+  codeSpan,
   formatEmailList,
   VERBOSITY,
   DEFAULT_LIMITS,
@@ -3598,7 +3599,7 @@ async function handleSearchByMessageId(args) {
         content: [
           {
             type: 'text',
-            text: `## No Email Found\n\nNo email found with Message-ID: \`${messageId}\`\n\n**Tips:**\n- Ensure the full Message-ID is provided including angle brackets\n- Message-ID format: \`<unique-id@domain.com>\`\n- The email may have been deleted or not yet synced`,
+            text: `## No Email Found\n\nNo email found with Message-ID: ${codeSpan(messageId)}\n\n**Tips:**\n- Ensure the full Message-ID is provided including angle brackets\n- Message-ID format: \`<unique-id@domain.com>\`\n- The email may have been deleted or not yet synced`,
           },
         ],
       };
@@ -3606,7 +3607,7 @@ async function handleSearchByMessageId(args) {
 
     // Format results
     let resultText = `## Message-ID Search Results\n\n`;
-    resultText += `**Query:** \`${messageId}\`\n`;
+    resultText += `**Query:** ${codeSpan(messageId)}\n`;
     resultText += `**Found:** ${emails.length} email(s)\n\n`;
 
     // Use formatEmailList for consistent output

@@ -9,6 +9,7 @@ const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
+const { codeBlock } = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -226,7 +227,7 @@ async function handleGetMimeContent(args) {
                   `# MIME Content (Headers Only - Content Truncated)\n\n` +
                   `**Size**: ${stats.formattedSize} (exceeds ${maxSize} byte limit)\n` +
                   `**Lines**: ${stats.lines}\n\n` +
-                  `## MIME Headers\n\n\`\`\`\n${headerText}\n\`\`\``,
+                  `## MIME Headers\n\n${codeBlock(headerText)}`,
               },
             ],
             _meta: {
@@ -248,7 +249,7 @@ async function handleGetMimeContent(args) {
                 `**Size**: ${stats.formattedSize}\n` +
                 `**Limit**: ${(maxSize / 1024).toFixed(0)} KB\n\n` +
                 `Use \`headersOnly: true\` to get just headers, or increase \`maxSize\` parameter.\n\n` +
-                `## MIME Headers Preview\n\n\`\`\`\n${parsed.headerSection.substring(0, 2000)}${parsed.headerSection.length > 2000 ? '\n...' : ''}\n\`\`\``,
+                `## MIME Headers Preview\n\n${codeBlock(`${parsed.headerSection.substring(0, 2000)}${parsed.headerSection.length > 2000 ? '\n...' : ''}`)}`,
             },
           ],
           _meta: {
@@ -303,17 +304,10 @@ async function handleGetMimeContent(args) {
 
       output.push('\n---\n');
 
-      if (returnBase64) {
-        output.push('## Base64 Encoded Content\n');
-        output.push('```');
-        output.push(content);
-        output.push('```');
-      } else {
-        output.push('## Raw MIME Content\n');
-        output.push('```');
-        output.push(content);
-        output.push('```');
-      }
+      output.push(
+        returnBase64 ? '## Base64 Encoded Content\n' : '## Raw MIME Content\n',
+        codeBlock(content)
+      );
 
       return {
         content: [

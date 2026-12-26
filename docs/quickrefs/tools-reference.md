@@ -98,7 +98,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | `html` | Formatted — visual archival of threads, `target=conversation` only; scripts don't run and nothing remote is loaded when it's opened |
 | `csv` | Spreadsheet-friendly metadata export |
 
-> **Partial exports**: `target=messages` exports and `eml`/`mbox` conversations read up to four messages at once and keep the order. A message that can't be read is reported and the rest go on. The export stops early when sign-in is refused, Graph throttles, or two failures in a row aren't about one message; `_meta.notTried` then has the IDs it didn't reach.
+> **Partial exports**: `target=messages` exports and `eml`/`mbox` conversations read up to four messages at once and keep the order. A message that can't be read is reported and the rest go on. The export stops early when sign-in is refused, Graph throttles, or two failures in a row aren't about one message; `_meta.notTried` then has the IDs it didn't reach, not the ones that failed.
 
 > **Content-type handling**: The `attachments` tool handles text and binary content types. Text attachments (text/\*, application/json, application/xml) are displayed inline; binary attachments require download. The `contentType` field is included in attachment listings.
 

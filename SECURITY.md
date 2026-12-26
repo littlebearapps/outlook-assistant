@@ -163,7 +163,7 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 ### Cancelled Calls and Edits Made Elsewhere
 
 - **Cancelled calls:** once your client cancels a call, the server starts no further Microsoft Graph request or file write for it, so an email still waiting to be sent or retried doesn't go out. A change already sent can't be recalled. Three things still go ahead: deleting a new reply draft that the recipient allowlist refused, waiting for you to finish signing in, and renewing the sign-in.
-- **Edits made elsewhere:** some writes send back content the server has just read, so they carry the version it read, and Microsoft Graph refuses them if the item has changed since. This covers a `draft` update with a new `body` (unless `replaceThread` is `true`), the fields set on a new reply or forward draft, a `manage-contact` update of `email` without `emails`, and `apply-category` add and remove, which read the message again and try once more. Other writes have no such check.
+- **Edits made elsewhere:** some writes send back content the server has just read, so they carry the version it read, and Microsoft Graph refuses them if the item has changed since. This covers a `draft` update with a new `body` (unless `replaceThread` is `true`), the fields set on a new reply or forward draft, a `manage-contact` update of `email` without `emails`, and `apply-category` add and remove, which read the message again and try once more. If Microsoft Graph gives no version, a `body` update that keeps a quoted thread, adding people to a reply and that contact update are refused; the others go ahead without the check. Other writes have no such check.
 
 ### Input and File Hardening
 

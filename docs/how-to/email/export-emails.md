@@ -111,7 +111,7 @@ params:
 
 A batch export takes at most 100 messages per call, and a search stops at `maxResults` (default 25, max 100). When a limit leaves messages out, the result says so: export the remaining IDs in another call, or export a search in date ranges with `receivedAfter`/`receivedBefore`. A search that matches nothing says "No emails matched the search query; nothing was exported."
 
-One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, up to four messages are read at once in every format, and the export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied). What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs, to pass as `emailIds` in another call).
+One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, up to four messages are read at once in every format, and the export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied). What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs). To get the rest, fix the cause, then pass those IDs and the ones listed under "Failed Exports" as `emailIds` in another call.
 
 ## Export as CSV (For Spreadsheets)
 

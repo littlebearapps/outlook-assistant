@@ -7,6 +7,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
+const { parseRecipientList } = require('../utils/recipients');
 const {
   graphFailureError,
   sharedSendError,
@@ -245,29 +246,8 @@ async function handleGetMailTips(
     return toolError('At least one recipient email address is required.');
   }
 
-  // Normalise recipients to a clean array of email strings
-  let recipientList;
-  if (Array.isArray(recipients)) {
-    recipientList = recipients.map((e) => String(e).trim());
-  } else if (typeof recipients === 'string') {
-    // Handle JSON array strings like '["a@b.com","c@d.com"]' from MCP clients
-    const trimmed = recipients.trim();
-    if (trimmed.startsWith('[')) {
-      try {
-        recipientList = JSON.parse(trimmed).map((e) => String(e).trim());
-      } catch (_e) {
-        // Fall through to comma-split
-      }
-    }
-    if (!recipientList) {
-      recipientList = trimmed.split(',').map((e) => e.trim());
-    }
-  } else {
-    recipientList = [String(recipients).trim()];
-  }
-
-  // Filter out empty strings
-  recipientList = recipientList.filter((e) => e.length > 0);
+  // Normalise recipients to the same clean address list send-email and draft use
+  const recipientList = parseRecipientList(recipients);
 
   if (recipientList.length === 0) {
     return toolError('At least one valid recipient email address is required.');

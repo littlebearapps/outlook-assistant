@@ -50,11 +50,13 @@ const MOCK_OK = {
 
 jest.mock('../../utils/graph-api', () => {
   const actual = jest.requireActual('../../utils/graph-api');
+  const { batchThrough } = require('../helpers/graph-batch');
+  const callGraphAPI = jest.fn(() => Promise.resolve({ ...MOCK_OK }));
   return {
     ...actual,
-    callGraphAPI: jest.fn(() => Promise.resolve({ ...MOCK_OK })),
+    callGraphAPI,
     callGraphAPIPaginated: jest.fn(() => Promise.resolve({ value: [] })),
-    callGraphAPIBatch: jest.fn(() => Promise.resolve([])),
+    callGraphAPIBatch: jest.fn(batchThrough(callGraphAPI)),
     callGraphAPIRaw: jest.fn(() =>
       Promise.resolve(
         Buffer.from('Subject: s\r\nMessage-ID: <m@example.com>\r\n\r\nbody')

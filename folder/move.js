@@ -1,7 +1,7 @@
 /**
  * Move emails functionality
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const { callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
@@ -159,24 +159,25 @@ async function moveEmailsToFolder(
       failed: [],
     };
 
-    // Process each email one by one to handle errors independently
-    for (const [index, emailId] of emailIds.entries()) {
-      try {
-        // Move the email. The response carries the moved message, whose id
-        // changes unless immutable IDs are enabled — keep it, the old id is
-        // dead afterwards.
-        const moved = await callGraphAPI(
-          accessToken,
-          'POST',
-          `${prefix}/messages/${idSegment(emailId)}/move`,
-          { destinationId: targetFolderId }
-        );
+    const answers = await callGraphAPIBatch(
+      accessToken,
+      emailIds.map((emailId) => ({
+        method: 'POST',
+        path: `${prefix}/messages/${idSegment(emailId)}/move`,
+        body: { destinationId: targetFolderId },
+      }))
+    );
 
+    for (const [index, { value: moved, error }] of answers.entries()) {
+      const emailId = emailIds[index];
+      if (!error) {
+        // The answer carries the moved message, whose id changes unless
+        // immutable IDs are enabled — keep it, the old id is dead afterwards.
         results.successful.push({
           oldId: emailId,
           newId: moved?.id || emailId,
         });
-      } catch (error) {
+      } else {
         log.debug(`Error moving email ${emailId}: ${redact(error?.message)}`);
         // Status and code only, never the Graph body (#408).
         results.failed.push({

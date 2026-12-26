@@ -73,7 +73,7 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 ## Batches
 
-Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would.
+Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. For one whose change "may or may not have been made", check that message before repeating the call.
 
 ## Attachments and headers
 

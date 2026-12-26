@@ -65,6 +65,8 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 | `unflag` | Clear flag | `id` or `ids` (batch) |
 | `complete` | Mark flag as complete | `id` or `ids` (batch) |
 
+`ids` go out up to 20 per Graph `$batch` request, and the result lists each message that failed.
+
 Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept as that exact instant (sent to Graph in UTC); one without a zone is read in the configured timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne). Date-only or unparseable values are refused before any change. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows each date in UTC and in the configured timezone.
 
 > **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, and the `body` or `comment` of reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies and draft comments too. Dry runs and results show the format. It's refused on an update or a new draft without `body`, and on a reply or forward with neither `body` nor `comment`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
@@ -130,7 +132,7 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
 | `manage-category` | CRUD: `list` (default), `create`, `update`/`set` (deprecated alias; the result says so), `delete` | **destructive** (`delete`) | `action`, `displayName`, `color`, `id` (or deprecated alias `categoryId`), `outputVerbosity` (list) |
-| `apply-category` | Apply/add/remove categories on messages (`messageIds`: one request per message). Any name is applied; names missing from the mailbox's master list are noted (shown without a colour; `manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
+| `apply-category` | Apply/add/remove categories on messages (`messageIds`: up to 20 messages per Graph `$batch` request). Any name is applied; names missing from the mailbox's master list are noted (shown without a colour; `manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
 | `manage-focused-inbox` | Focused Inbox overrides: `list` (default), `set`, `delete` | **destructive** (`delete`) | `action`, `emailAddress`, `name`, `classifyAs`, `outputVerbosity` |
 
 ### Category colours

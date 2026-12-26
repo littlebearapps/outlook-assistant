@@ -14,6 +14,7 @@ const { folderTools } = require('../folder');
 const { contactsTools } = require('../contacts');
 const { settingsTools } = require('../settings');
 const graph = require('../utils/graph-api');
+const { batchThrough } = require('./helpers/graph-batch');
 const { ensureAuthenticated } = require('../auth');
 const { wellKnownFolder } = require('./helpers/well-known-folders');
 
@@ -106,10 +107,7 @@ beforeEach(() => {
   graph.callGraphAPIPaginated.mockImplementation((_t, method, path) =>
     Promise.resolve(respond(method, path))
   );
-  graph.callGraphAPIBatch.mockImplementation((_t, requests) => {
-    for (const r of requests || []) respond(r.method, r.url);
-    return Promise.resolve([]);
-  });
+  graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
 });
 
 afterEach(() => {

@@ -8,7 +8,7 @@
  * Note: Message flag handlers are still exported from here but their tool
  * definitions have moved to the email module's `update-email` tool.
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
@@ -435,6 +435,35 @@ function describeFlagTime(envelope) {
 }
 
 /**
+ * Set the same flag on every message (#245). Each ID is reported once, in
+ * order, whether it worked or not.
+ */
+async function patchFlags(accessToken, prefix, ids, flag) {
+  const answers = await callGraphAPIBatch(
+    accessToken,
+    ids.map((id) => ({
+      method: 'PATCH',
+      path: `${prefix}/messages/${idSegment(id)}`,
+      body: { flag },
+    }))
+  );
+  const results = [];
+  const errors = [];
+  const failures = [];
+  answers.forEach(({ error }, index) => {
+    const id = ids[index];
+    if (!error) {
+      results.push({ id, success: true });
+      return;
+    }
+    // Status and code only, never the Graph body (#408).
+    errors.push({ id, error: failureReason(error) });
+    failures.push({ label: `${id.substring(0, 20)}...`, error });
+  });
+  return { results, errors, failures };
+}
+
+/**
  * update-email flag, unflag or complete without a message: in the names that
  * tool takes (#288).
  */
@@ -497,28 +526,12 @@ async function handleSetMessageFlag(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Process all messages
-    const results = [];
-    const errors = [];
-    const failures = [];
-
-    for (const id of ids) {
-      try {
-        await callGraphAPI(
-          accessToken,
-          'PATCH',
-          `${prefix}/messages/${idSegment(id)}`,
-          {
-            flag,
-          }
-        );
-        results.push({ id, success: true });
-      } catch (err) {
-        // Status and code only, never the Graph body (#408).
-        errors.push({ id, error: failureReason(err) });
-        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
-      }
-    }
+    const { results, errors, failures } = await patchFlags(
+      accessToken,
+      prefix,
+      ids,
+      flag
+    );
 
     const output = [];
 
@@ -587,28 +600,12 @@ async function handleClearMessageFlag(args) {
       };
     }
 
-    // Process all messages
-    const results = [];
-    const errors = [];
-    const failures = [];
-
-    for (const id of ids) {
-      try {
-        await callGraphAPI(
-          accessToken,
-          'PATCH',
-          `${prefix}/messages/${idSegment(id)}`,
-          {
-            flag,
-          }
-        );
-        results.push({ id, success: true });
-      } catch (err) {
-        // Status and code only, never the Graph body (#408).
-        errors.push({ id, error: failureReason(err) });
-        failures.push({ label: `${id.substring(0, 20)}...`, error: err });
-      }
-    }
+    const { results, errors, failures } = await patchFlags(
+      accessToken,
+      prefix,
+      ids,
+      flag
+    );
 
     const action = markComplete ? 'marked complete' : 'cleared';
     const output = [];

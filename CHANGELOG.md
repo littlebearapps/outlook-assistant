@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **Bulk changes take far fewer requests** (#245). `update-email` flag, unflag
+  and complete, `apply-category` and `folders` move now send up to 20 messages
+  per Microsoft Graph `$batch` request, where each message used to be a request
+  of its own. Each message still succeeds or fails by itself. When Graph is
+  busy, only the messages it turned away are sent again, and a message it gave
+  no answer for is reported as unknown, not as done. `apply-category` add and
+  remove no longer write to a message whose current categories came back
+  unreadable, which could have removed them.
 
 ### Upgrade notes
 

@@ -85,6 +85,8 @@ params:
   outputVerbosity: "minimal"
 ```
 
+`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives.
+
 ![Shared mailbox email list with mailbox name in header](../../assets/screenshots/access-shared-mailboxes-01.png)
 
 ## Search, Read and Export Shared Mail

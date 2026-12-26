@@ -40,6 +40,7 @@ const {
 } = require('../utils/safety');
 const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
+const { tableCell } = require('../utils/response-formatter');
 const {
   classifyFailure,
   failureLabel,
@@ -352,14 +353,14 @@ async function handleAbout() {
     `## Diagnostics\n`,
     `| Setting | Value |`,
     `|---------|-------|`,
-    `| Mailbox | ${identity} |`,
+    `| Mailbox | ${tableCell(identity)} |`,
     `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
-    `| Timezone | ${config.DEFAULT_TIMEZONE} |`,
+    `| Timezone | ${tableCell(config.DEFAULT_TIMEZONE)} |`,
     `| Test Mode | ${testMode} |`,
-    `| Session limits | ${rateLimit} |`,
-    `| Recipient Allowlist | ${allowlist} |`,
+    `| Session limits | ${tableCell(rateLimit)} |`,
+    `| Recipient Allowlist | ${tableCell(allowlist)} |`,
     `| Read-only mode | ${config.READ_ONLY ? 'On (OUTLOOK_READ_ONLY): only read tools and actions run' : 'Off (set OUTLOOK_READ_ONLY=true and restart to refuse every change)'} |`,
     `| Scopes | ${scopes.length} configured |`,
     `| Shared mailboxes | ${describeSharedMailboxStatus(granted)} |`,

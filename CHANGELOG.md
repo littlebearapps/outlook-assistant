@@ -64,6 +64,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aren't full email addresses. `auth action=about` shows both. Neither shows
   the entries. A list with no valid address still refuses every shared
   mailbox.
+- **A header containing `\|` is shown in full** (#500). Some Markdown viewers
+  cut it off in the email headers that `read-email` (`includeHeaders`) and
+  Markdown exports show. The headers are now a list, not a table, so a sender
+  can't hide part of a value. A header with no value shows `(empty)`.
+- **`access-shared-mailbox` says when there may be more emails** (#509). It
+  lists one page, and "Count: 25" read as the total. The result now says how
+  to reach the rest, and `_meta.hasMore` is set. An email without a subject
+  shows as `(no subject)`, not `undefined`.
+- **A `|` no longer breaks a table row** (#509). A subject, name or path
+  containing one stays in its cell in the shared mailbox list, export
+  summaries, `search-emails` at `full`, category lists, folder statistics and
+  `auth` about.
+- **`find-meeting-rooms` leaves out details it doesn't have** (#512). A room
+  with no recorded wheelchair access showed "No", and one with no floor showed
+  "null". Both are now left out.
 
 ### Upgrade notes
 

@@ -62,7 +62,7 @@ test.each(['markdown', 'json', 'eml'])('%s', async (format) => {
   expect(callGraphAPI.mock.calls).toHaveLength(singleRequests * 2);
   if (format === 'markdown') {
     for (const name of ['Message-ID', 'List-Unsubscribe', 'X-Custom']) {
-      expect(batched).toContain(`| ${name} |`);
+      expect(batched).toContain(`\n- \`${name}\`: `);
     }
   }
 });

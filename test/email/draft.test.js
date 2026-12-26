@@ -1,6 +1,7 @@
 const handleDraft = require('../../email/draft');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
+const config = require('../../config');
 
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
@@ -125,6 +126,18 @@ describe('action=create', () => {
     expect(result.content[0].text).toContain('Draft NOT saved');
     expect(result.content[0].text).toContain('Draft NOT saved');
     expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  it('should show (no subject) in a dry-run preview when the draft has none', async () => {
+    const result = await handleDraft({
+      action: 'create',
+      to: 'user@example.com',
+      body: 'Test body',
+      dryRun: true,
+    });
+
+    expect(result.content[0].text).toContain('Subject: (no subject)');
+    expect(result.content[0].text).not.toContain('Subject: undefined');
   });
 
   it('should handle auth error', async () => {
@@ -287,6 +300,27 @@ describe('action=send', () => {
       'POST',
       'me/messages/draft-123/send'
     );
+  });
+
+  it('should keep the ID usable in the note when immutable IDs are enabled', async () => {
+    const previous = config.USE_IMMUTABLE_IDS;
+    config.USE_IMMUTABLE_IDS = true;
+    try {
+      callGraphAPI
+        .mockResolvedValueOnce({ id: 'draft-123', isDraft: true })
+        .mockResolvedValueOnce(undefined); // 202 no body
+
+      const result = await handleDraft({
+        action: 'send',
+        id: 'draft-123',
+      });
+
+      expect(result.content[0].text).toContain('immutable IDs enabled');
+      expect(result.content[0].text).toContain('Sent Items');
+      expect(result.content[0].text).not.toContain('no longer valid');
+    } finally {
+      config.USE_IMMUTABLE_IDS = previous;
+    }
   });
 
   it('should require id for send', async () => {

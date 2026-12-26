@@ -304,7 +304,7 @@ function formatDryRunPreview(emailObject, bodyFormat) {
   preview += `To: ${to}\n`;
   if (cc) preview += `CC: ${cc}\n`;
   if (bcc) preview += `BCC: ${bcc}\n`;
-  preview += `Subject: ${msg.subject}\n`;
+  preview += `Subject: ${msg.subject || '(no subject)'}\n`;
   preview += `Importance: ${msg.importance || 'normal'}\n`;
   preview += `Content-Type: ${bodyFormat ? bodyFormatLabel(bodyFormat) : 'text'}\n`;
   // A draft is never "saved to Sent", so its preview leaves this out.

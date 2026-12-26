@@ -925,6 +925,27 @@ describe('handleAbout — F-1/F-2/F-48', () => {
         const text = (await handleAbout()).content[0].text;
         expect(text).toMatch(/Send-as mailboxes \| 1 listed, not in use/);
       });
+
+      test.each([
+        ['send', 'secret-typo', /\| 0 listed .*no valid address, so .*refuse/],
+        ['send', ',', /\| 0 listed .*no valid address, so .*refuse/],
+        ['send', 'team@x.co, secret-typo', /\| 1 listed .*1 of 2 entries is/],
+        ['read', 'team@x.co, secret-typo', /\| 1 listed, not in use .*1 of 2/],
+      ])('%s mode warns about invalid entries in %j (#515)', async (...row) => {
+        const [mode, list, expected] = row;
+        config.SHARED_MAILBOX_MODE = mode;
+        process.env.OUTLOOK_SEND_AS_MAILBOXES = list;
+        const text = (await handleAbout()).content[0].text;
+        const line = text.split('\n').find((l) => l.includes('Send-as'));
+        expect(line).toMatch(expected);
+        expect(line).not.toMatch(/secret-typo|team@/);
+      });
+
+      test('a blank list counts as not set', async () => {
+        process.env.OUTLOOK_SEND_AS_MAILBOXES = '  ';
+        const text = (await handleAbout()).content[0].text;
+        expect(text).toMatch(/Send-as mailboxes \| Not set:/);
+      });
     });
   });
 

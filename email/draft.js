@@ -19,6 +19,10 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
+const {
+  formatRecipients,
+  hasInvalidRecipientList,
+} = require('../utils/recipients');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
@@ -82,18 +86,6 @@ function draftSendRetryNextStep(sharedMailbox) {
   return `A timeout or server error can come after the draft was sent: check Sent Items (\`search-emails\` with ${where}) before retrying.`;
 }
 
-/**
- * Format comma-separated email string into Graph API recipient objects
- * @param {string} recipientString - Comma-separated email addresses
- * @returns {Array<{emailAddress: {address: string}}>}
- */
-function formatRecipients(recipientString) {
-  if (!recipientString?.trim()) return [];
-  return recipientString.split(',').map((email) => ({
-    emailAddress: { address: email.trim() },
-  }));
-}
-
 /** The Graph field each recipient argument fills. */
 const RECIPIENT_ARGS = {
   to: 'toRecipients',
@@ -102,6 +94,17 @@ const RECIPIENT_ARGS = {
 };
 /** Graph fields holding a message's recipients. */
 const RECIPIENT_FIELDS = Object.values(RECIPIENT_ARGS);
+
+/** A non-blank recipient list with no address, e.g. ",", or null. */
+function invalidRecipientError(args) {
+  const field = Object.keys(RECIPIENT_ARGS).find((name) =>
+    hasInvalidRecipientList(args[name])
+  );
+  if (!field) return null;
+  return toolError(`Recipient list (${field}) has no email address.`, {
+    nextStep: `Pass one or more addresses in ${field}, or leave it out.`,
+  });
+}
 
 /**
  * Every to/cc/bcc recipient on a Graph message.
@@ -403,6 +406,8 @@ async function handleDraft(args) {
  */
 async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   const { dryRun = false, checkRecipients: doCheckRecipients = false } = args;
+  const invalidRecipients = invalidRecipientError(args);
+  if (invalidRecipients) return invalidRecipients;
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
     return unusedBodyFormat(
@@ -525,6 +530,9 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   if (!id) {
     return toolError('Draft ID (id) is required for update.');
   }
+
+  const invalidRecipients = invalidRecipientError(args);
+  if (invalidRecipients) return invalidRecipients;
 
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
@@ -866,6 +874,9 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       `Message ID (id) is required for ${endpoint === 'createReplyAll' ? 'reply-all' : 'reply'}.`
     );
   }
+
+  const invalidRecipients = invalidRecipientError(args);
+  if (invalidRecipients) return invalidRecipients;
 
   if (comment && body) {
     return toolError(
@@ -1227,6 +1238,9 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   if (!to?.trim()) {
     return toolError('Forward recipient (to) is required for forward.');
   }
+
+  const invalidRecipients = invalidRecipientError(args);
+  if (invalidRecipients) return invalidRecipients;
 
   if (comment && body) {
     return toolError(

@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Patch release: every open bug fix, plus faster searches, exports and bulk
 changes (milestone #7). Drafts keep what you ask for: a reply or forward
-applies every field (#505), and a new body keeps the quoted thread (#507). An
-email whose call you cancel is no longer sent later (#506), and changing a
-contact's email keeps the other addresses (#508). A `query` with dates reaches
+applies every field (#505), and a new body keeps the quoted thread (#507). A
+queued email is no longer sent after you cancel its call (#506), and changing
+a contact's email keeps the other addresses (#508). A `query` with dates reaches
 old mail (#339), one that matches nothing answers in a fraction of the time
 (#371), and flagging, categorising or moving many emails takes far fewer
 requests (#245). Read the upgrade notes if you run the Docker image or script
@@ -43,7 +43,8 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
 - **Cancelled calls stop, and trickling responses end** (#506). Once your AI
   client cancels a call, nothing more is sent to Microsoft Graph for it, so a
   queued email no longer goes out later. The one exception is deleting a new
-  reply draft that the recipient allowlist refused. Searches and exports stop
+  reply draft that the recipient allowlist refused. Waiting for you to finish
+  signing in, and renewing the sign-in, carry on too: they don't touch mail. Searches and exports stop
   too. A change already sent can't be recalled. A response that only
   trickles in (under 4 KB a second) is ended instead of blocking other
   requests; large downloads that keep coming still finish.

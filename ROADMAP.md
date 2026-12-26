@@ -61,7 +61,8 @@ No milestone yet.
 
 - **v3.14.6** (Dec 2026) — **Fixes & enhancements** (milestone #7, 18 issues).
   `draft` replies and forwards apply every field (#505) and a new body keeps
-  the quoted thread (#507); a cancelled call sends nothing more (#506); a
+  the quoted thread (#507); a queued email is
+  no longer sent after its call is cancelled (#506); a
   contact keeps its other addresses (#508); a mistyped shared mailbox is named
   as the problem (#499, reported by @DiasonD). A `query` with dates reaches old
   mail (#339), a search with no match answers sooner and also covers Junk Email

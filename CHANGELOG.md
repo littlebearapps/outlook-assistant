@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.6] - 2026-12-26
+
+Patch release: every open bug fix, plus faster searches, exports and bulk
+changes (milestone #7). Drafts keep what you ask for: a reply or forward
+applies every field (#505), and a new body keeps the quoted thread (#507). An
+email whose call you cancel is no longer sent later (#506), and changing a
+contact's email keeps the other addresses (#508). A `query` with dates reaches
+old mail (#339), one that matches nothing answers in a fraction of the time
+(#371), and flagging, categorising or moving many emails takes far fewer
+requests (#245). Read the upgrade notes if you run the Docker image or script
+`draft` calls.
+
 ### Fixed
 
 - **The sign-in message warns about passkeys** (#480). Picking a personal

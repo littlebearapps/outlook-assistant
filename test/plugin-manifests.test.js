@@ -233,7 +233,7 @@ describe('scripts/sync-version.js', () => {
       edit(file, from, to);
       await expect(sync('--check')).rejects.toMatchObject({
         code: 1,
-        stderr: expect.stringContaining(file.replace('../', '')),
+        stderr: expect.stringContaining(file.replaceAll('../', '')),
       });
     },
     30000

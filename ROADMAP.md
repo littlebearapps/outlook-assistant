@@ -1,41 +1,8 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-25, with v3.14.5 live). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-26, for v3.14.6). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
-
-## v3.14.6 — Fixes & enhancements
-
-The next release, a patch: every open bug fix, plus improvements to what already works. No new tools, scopes or output formats.
-
-**Fixes**
-
-- **#505** fix(email): draft reply and forward ignore cc, bcc and subject but report success
-- **#506** fix(graph): a cancelled send can still go out, and requests have no overall time limit — split from #287; doesn't need SDK v2.
-- **#507** fix(email): draft update with a body replaces the quoted thread without warning — split from #358.
-- **#508** fix(contacts): updating a contact's email replaces all of its addresses
-- **#509** fix(shared): access-shared-mailbox doesn't say when there are more emails
-- **#510** fix(export): one missing message fails a whole mbox conversation export — with #264.
-- **#511** fix(email): draft update reports success when nothing changes, and cannot clear recipients
-- **#512** fix(calendar): find-meeting-rooms shows missing details as facts
-- **#513** fix(auth): browser sign-in guide misses the redirect URI, and client IDs can be mixed
-- **#515** fix(shared): no startup warning when OUTLOOK_SEND_AS_MAILBOXES has no effect — raised by @DiasonD.
-- **#499** fix(shared): a mistyped sharedMailbox gets advice about recipients or draft IDs — reported by @DiasonD.
-- **#500** fix(email): a header containing `\|` is cut off in the email headers table — display only; the tool's text output keeps the full value.
-
-**Enhancements**
-
-- **#339** feat(search): push the date window into the $search expression instead of paging for it
-- **#371** perf(search): a `query` with no match reads 12 pages (8–19 s) — with #339.
-- **#264** perf(conversations): eml/mbox conversation export downloads MIME sequentially (up to 1000 requests) — bounded parallel downloads.
-- **#245** perf(email): use $batch for bulk flag/read/category updates
-- **#93** docs: audit and improve all tool descriptions — the test that keeps descriptions and schemas in step landed with #243 (v3.14.5).
-- **#290** ci: supply-chain hardening (image digests, SBOM, OpenSSF Scorecard)
-
-**Checks that need a person or an outside account** (these don't hold up the release)
-
-- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
-- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
 
 ## v3.15.0 — Structured outputs & paging
 
@@ -45,6 +12,11 @@ Machine-readable results and real paging, ahead of the new tools in v3.16.0 so t
 - **#406** feat: outputSchema + structuredContent for write tools (#285 phase 2)
 - **#286** feat: real cursor pagination for search-emails, list-events and access-shared-mailbox — after #339, which changes the search requests a cursor wraps.
 - **#289** chore: parameter naming consistency and alias deprecation — deprecated aliases keep working until v4.0.0.
+
+**Checks that need a person or an outside account** (these don't hold up the release)
+
+- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
+- **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
 
 ## v3.16.0 — Calendar, tasks & contacts
 
@@ -87,6 +59,17 @@ No milestone yet.
 
 ## Recently shipped
 
+- **v3.14.6** (Dec 2026) — **Fixes & enhancements** (milestone #7, 18 issues).
+  `draft` replies and forwards apply every field (#505) and a new body keeps
+  the quoted thread (#507); a cancelled call sends nothing more (#506); a
+  contact keeps its other addresses (#508); a mistyped shared mailbox is named
+  as the problem (#499, reported by @DiasonD). A `query` with dates reaches old
+  mail (#339), a search with no match answers sooner and also covers Junk Email
+  and Deleted Items (#371), bulk changes use Graph `$batch` (#245), and exports
+  download four messages at a time (#264) and keep what they could get (#510).
+  Releases carry an SBOM, and the Docker image no longer runs as root (#290).
+  **Upgrade note:** Docker users who keep their sign-in in a volume mount it
+  under `/home/node`.
 - **v3.14.5** (Dec 2026) — **Audit fixes, shared-mailbox sending & Hermes**
   (milestone #13). `list-events` shows recurring meetings and works in dated
   windows (#239); a whole series changes only with `scope: "series"` (#405);

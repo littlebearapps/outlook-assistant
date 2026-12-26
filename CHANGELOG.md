@@ -79,6 +79,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`find-meeting-rooms` leaves out details it doesn't have** (#512). A room
   with no recorded wheelchair access showed "No", and one with no floor showed
   "null". Both are now left out.
+- **An `mbox` export keeps what it can when a message is missing** (#510).
+  One deleted message used to fail the whole conversation export. The file now
+  has the messages that could be downloaded, and the result names the missing
+  ones and why, as for `eml`. If none could be downloaded, no file is written.
+
+### Changed
+
+- **`eml` and `mbox` conversation exports download up to four messages at
+  once** (#264) instead of one at a time, so long threads export faster. Files
+  and messages keep the thread's order.
 
 ### Upgrade notes
 

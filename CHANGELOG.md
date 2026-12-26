@@ -31,7 +31,9 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   `bcc`, `subject` and `importance` (and `to` on replies) were ignored while
   the result reported success. People you add join the ones Outlook fills in,
   and the recipient allowlist covers them. If the fields can't be set, the new
-  draft is kept, and the error says what is missing and how to finish it.
+  draft is kept, and the error says what is missing and how to finish it. If
+  creating a draft times out, the error now says to look in Drafts before
+  repeating the call, so you don't end up with two.
 - **A new `body` keeps the quoted thread** (#507). `draft` update used to
   replace the whole body of a reply or forward, thread included, without
   saying so. It now replaces only the text above the thread, or refuses if it
@@ -50,8 +52,9 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   requests; large downloads that keep coming still finish.
 - **`manage-contact` update keeps a contact's other addresses** (#508).
   `email` used to replace every address without saying so. It now replaces
-  only the first, and the result says what happened to the rest. A blank
-  `email` is refused. `emails` still replaces the whole list.
+  only the first, and the result says what happened to the rest. If the
+  contact was changed somewhere else at the same moment, nothing is written. A
+  blank `email` is refused. `emails` still replaces the whole list.
 - **Browser sign-in uses one client ID** (#513). If the MCP server and the auth
   server were set up with different Azure apps, sign-in went ahead and failed
   at the last step. The auth server now refuses the link and says what to
@@ -62,8 +65,9 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   an old date window found subject matches only. The window now goes inside
   the `$search`, so old messages are found by their body too. A `query` with a
   quote, bracket or backslash is searched as before, and so is any search
-  whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
-  is unverified.
+  whose dates Graph refuses. Those searches now read on past `receivedAfter`,
+  so mail sent up to about five days before it and delivered late isn't skipped.
+  Tested on personal accounts only; Microsoft 365 is unverified.
 - **A `query` that matches nothing answers sooner** (#371). It sends 2
   requests instead of 12, or 4 across all folders. The scan of your 500 most
   recent messages is skipped once `$search` and a subject match have both
@@ -103,6 +107,10 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   containing one stays in its cell in the shared mailbox list, export
   summaries, `search-emails` at `full`, category lists, folder statistics and
   `auth` about.
+- **`read-email` shows BCC, and at `full` the conversation ID and
+  Message-ID.** It had lines for them but never asked Microsoft Graph for them.
+  Outlook gives BCC only on mail you sent or drafted. With `headersMode` and
+  `groupByType`, the spam score is now under Spam/Security, not Delivery.
 - **An `mbox` export keeps what it can when a message is missing** (#510).
   One deleted message used to fail the whole conversation export. The file now
   has the messages that could be downloaded, and the result names the missing
@@ -123,25 +131,29 @@ requests (#245). Read the upgrade notes if you run the Docker image or script
   and complete, `apply-category` and `folders` move now send up to 20 messages
   per Microsoft Graph `$batch` request, where each message used to be a request
   of its own. Each message still succeeds or fails by itself. When Graph is
-  busy, only the messages it turned away are sent again, and a message it gave
-  no answer for is reported as unknown, not as done. `apply-category` add and
-  remove no longer write to a message whose current categories came back
-  unreadable, which could have removed them, or over a category that was
-  changed somewhere else at the same moment.
+  busy, only the messages it turned away are sent again. A change that may have
+  been made although Graph gave no clear answer is listed with the failures and
+  marked `unconfirmed: true` in `_meta`. For a move like that, the result says
+  to look in the target folder first, because a moved email has a new ID.
+  `apply-category` add and remove no longer write to a message whose current
+  categories came back unreadable, which could have removed them, or over a
+  category that was changed somewhere else at the same moment: they read the
+  message again and try once more.
 
 ### Security
 
 - **The Docker image no longer runs as root** (#290). It runs as the `node`
-  user, and its base image is pinned by digest. Releases now carry a list of
-  the packages they include (a CycloneDX SBOM), the tool that publishes to the
-  MCP Registry is checked against a known checksum, and the project's OpenSSF
-  Scorecard is published weekly.
+  user, and its base image is pinned by digest. Each GitHub Release now comes
+  with a CycloneDX SBOM, a list of the production packages in that version's
+  lockfile. The tool that publishes to the MCP Registry is checked against a
+  known checksum, and the project's OpenSSF Scorecard is published weekly.
 
 ### Upgrade notes
 
 - **Docker: sign-in files move to `/home/node`** (#290). If you mount a volume
   or file under `/root` to keep your sign-in, mount it under `/home/node`
-  instead, readable and writable by user ID 1000, or sign in again.
+  instead, readable and writable by user ID 1000, or sign in again. A folder
+  you mount for exports must be writable by that user too.
 - **`draft` refuses fields an action doesn't take** (#505), such as `subject`
   on `send` or `comment` on `create`, instead of ignoring them. Blank values
   still count as left out, except on `update`, where a blank `to`, `cc` or

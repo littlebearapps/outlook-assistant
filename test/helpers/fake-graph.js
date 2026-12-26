@@ -7,6 +7,9 @@
  *   before that cap; a stray bracket beside them gives no rows and no error, a
  *   stray `"` swallows them (#339). With `noReceived` they are a 400, so a
  *   `query` gets its rows by paging alone, as one with quotes or brackets does;
+ * - `$search` on `…/messages` leaves out Junk Email and Deleted Items
+ *   (messages made with `folder: 'junkemail'` or `'deleteditems'`); on either
+ *   folder's own path it finds them. `$filter` on `…/messages` covers both;
  * - `$orderby` needs `receivedDateTime` to lead the `$filter` (400 InefficientFilter);
  * - the recipient lambda is refused (400 ErrorInvalidUrlQueryFilter) unless `lambdaOk`;
  * - `$orderby=receivedDateTime asc|desc` sorts (refused for asc with `noAsc`);
@@ -148,6 +151,12 @@ function makeGraph(mailbox, opts = {}) {
       return page(p.rows, p.top, max, p.select);
     }
     const top = Number(params.$top) || 10;
+    const named = /\/mailFolders\/(junkemail|deleteditems)\//i.exec(endpoint);
+    const inScope = (m) => {
+      if (named) return m.folder === named[1].toLowerCase();
+      const everywhere = !/mailFolders/i.test(endpoint) && !params.$search;
+      return everywhere || !m.folder;
+    };
     if (params.$search) {
       if (params.$filter) throw bad('SearchWithFilter');
       if (params.$orderby) throw bad('SearchWithOrderBy');
@@ -168,6 +177,7 @@ function makeGraph(mailbox, opts = {}) {
       const rows = mailbox
         .filter(
           (m) =>
+            inScope(m) &&
             kql.inWindow(m) &&
             words.every((w) =>
               `${m.subject} ${m.body || m.bodyPreview || ''}`
@@ -179,7 +189,7 @@ function makeGraph(mailbox, opts = {}) {
         .slice(0, opts.searchCap || 275);
       return page(rows, top, max, params.$select);
     }
-    let rows = mailbox;
+    let rows = mailbox.filter(inScope);
     if (params.$filter) {
       const clauses = params.$filter.split(' and ');
       if (!opts.lambdaOk && /toRecipients\/any/.test(params.$filter)) {
@@ -253,6 +263,7 @@ function msg(o = {}) {
     receivedDateTime: o.date || '2026-01-01T00:00:00Z',
     isRead: o.isRead ?? true,
     hasAttachments: o.att ?? false,
+    ...(o.folder && { folder: o.folder }),
   };
 }
 const day = (n) => new Date(Date.UTC(2015, 0, 1) + n * 86400000).toISOString(); // n days after 2015-01-01

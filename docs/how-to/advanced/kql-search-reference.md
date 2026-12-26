@@ -133,7 +133,7 @@ Field names are case-insensitive (`hasAttachment:true` and `hasattachments:true`
 
 ## What `$search` covers
 
-- **Folders.** With `searchAllFolders: true`, Graph `$search` leaves out **Deleted Items and Junk Email**. On the test mailbox, six messages in Deleted Items were found by the same expression only when `folder: "deleteditems"` was named, and none of the first 50 hits for four broad expressions sat in either folder (708 and 604 messages). The structured filters (`from`, `to`, `subject`, dates) are OData `$filter` and do cover every folder.
+- **Folders.** With `searchAllFolders: true`, Graph `$search` leaves out **Deleted Items and Junk Email** (a `query` that finds nothing else is run in those two as well, v3.14.6; a `searchExpression` isn't). On the test mailbox, six messages in Deleted Items were found by the same expression only when `folder: "deleteditems"` was named, and none of the first 50 hits for four broad expressions sat in either folder (708 and 604 messages). The structured filters (`from`, `to`, `subject`, dates) are OData `$filter` and do cover every folder.
 - **Order.** Results come back newest first.
 - **How far back.** On the test mailbox Graph stopped after 275 results, so a common word reached back only months. A `received` condition in the expression chooses which mail those 275 come from.
 - **Body matches.** An unscoped term matches the whole message including the body, so a hit can have an unrelated-looking subject.

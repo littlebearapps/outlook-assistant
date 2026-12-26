@@ -1036,6 +1036,8 @@ async function runSearchLadder(
   // own retries (503/504/429, a timeout). A single-term step that would send
   // exactly that request goes on to its next shape instead (N6).
   let failedCombinedRequest = null;
+  // Asks the two folders an all-folders `$search` leaves out the same thing.
+  let leftOutSearch = null;
 
   // 1. Try combined search (most specific) — skip if only boolean filters
   if (
@@ -1091,6 +1093,7 @@ async function runSearchLadder(
         }
       }
       const windowSent = Boolean(response);
+      const sent = windowSent ? { ...params, $search: windowed } : params;
       try {
         response = response || (await sendCombined());
       } catch (firstError) {
@@ -1125,6 +1128,11 @@ async function runSearchLadder(
         searchAttempts,
         scanState,
         windowSent,
+        // Whether dates given with these words reach Graph: an earlier
+        // `receivedBefore` then finds older mail (#339).
+        datesReachGraph:
+          !UNSAFE_BESIDE_CLAUSE.test(searchTerms.query || '') &&
+          Boolean(windowSent || !windowed),
       };
       // A narrowing read a failed page cut short below `count` is held, as
       // a single-term read is: the later steps run and are merged (#413).
@@ -1136,6 +1144,11 @@ async function runSearchLadder(
         return null;
       };
       if (params.$search) {
+        leftOutSearch = () =>
+          searchLeftOutFolders(endpoint, sent, {
+            ...narrowCtx,
+            readTo: narrows ? pageSize : maxCount,
+          });
         const fromSearch = await narrowSearchPage(response, narrowCtx);
         const done = fromSearch && finishOrHold(fromSearch);
         if (done) return done;
@@ -1455,12 +1468,15 @@ async function runSearchLadder(
       scanState.candidatesScanned !== undefined &&
       !scanState.scanStopped;
     // `query` alone: every match `$search` has was read, and Graph found the
-    // words in no subject either. The scan (and the date/boolean step) could
-    // add only the middle of a word in a sender or preview, or, across all
-    // folders, a sender or preview in the two `$search` leaves out, for ten
-    // more requests (#371).
+    // words in no subject either. Once the two folders an all-folders
+    // `$search` leaves out are searched too, the scan (and the date/boolean
+    // step) could add only the middle of a word in a sender or preview, for
+    // ten more requests (#371).
     if (term === 'query' && scanState.searchComplete && answeredEmpty) {
       scanState.searchSettled = true;
+      const found =
+        !/\/mailFolders\//i.test(endpoint) && (await leftOutSearch());
+      if (found) return found;
       break;
     }
     if ((term === 'to' || term === 'query') && !scannedAlready) {
@@ -1676,7 +1692,11 @@ async function runSearchLadder(
         // Whether `query` really went through `$search` (#492).
         ...(scanState.searchAnswered && { searchAnswered: true }),
         // `$search` and the subject step settled it: no local scan ran (#371).
-        ...(scanState.searchSettled && { searchSettled: true }),
+        ...(scanState.searchSettled && {
+          searchSettled: true,
+          leftOutSearched: scanState.leftOutSearched,
+          leftOutUnread: scanState.leftOutUnread,
+        }),
         // The terms a local scan actually matched; a scan that failed is
         // left out (#413).
         locallyMatched: scanState.locallyMatched || [],
@@ -2297,6 +2317,13 @@ function unreadBeyond(collected) {
   return Boolean(collected.more);
 }
 
+/** `['a', 'b', 'a']` → `{a: 2, b: 1}` */
+function countBy(names) {
+  const counts = {};
+  for (const name of names) counts[name] = (counts[name] || 0) + 1;
+  return counts;
+}
+
 /** Whether Graph may have rows beyond the page it returned (#486). */
 function hadMore(response) {
   return Boolean(response?.hasMore || response?.['@odata.nextLink']);
@@ -2490,9 +2517,134 @@ async function narrowSearchPage(response, ctx) {
     orderedWithinPage: true,
     searchPageSize: collected.scanned,
     searchPages: collected.pages,
+    datesReachGraph: ctx.datesReachGraph,
   };
   if (collected.failed) response._readFailed = true;
   return response;
+}
+
+/**
+ * The folders Graph leaves out of a `$search` on `…/messages`, though a
+ * `$search` on the folder itself finds their mail, bodies and dates included
+ * (measured on a personal mailbox). Whether that covers their sub-folders is
+ * untested.
+ */
+const LEFT_OUT_FOLDERS = [
+  { path: 'junkemail', name: 'Junk Email' },
+  { path: 'deleteditems', name: 'Deleted Items' },
+];
+
+/**
+ * After an all-folders `$search` and the subject step found nothing: send the
+ * `$search` Graph answered to the two folders it leaves out, side by side, and
+ * narrow what comes back in the same way. A folder that fails or isn't read to
+ * its end leaves the search partial; one the mailbox doesn't have (404) is
+ * skipped. (#371)
+ *
+ * @param {string} endpoint - `me/messages` or `users/{mailbox}/messages`
+ * @param {object} request - The `$search` request that was answered
+ * @param {object} ctx - As for narrowSearchPage, plus `readTo`, the rows the
+ *   first read asks for
+ * @returns {Promise<object|null>} - The matches, or null when there are none
+ */
+async function searchLeftOutFolders(endpoint, request, ctx) {
+  const { filterTerms, scanState, searchAttempts, maxCount } = ctx;
+  searchAttempts.push('junk-and-deleted-search');
+  const after = Date.parse(filterTerms.receivedAfter || '');
+  const narrow = (rows) => applyBooleanDateFilters(rows, filterTerms);
+  // Settled, not raced: neither is left running once the search has ended.
+  const reads = await Promise.allSettled(
+    LEFT_OUT_FOLDERS.map(async ({ path }) => {
+      const first = await graphPage(
+        ctx.accessToken,
+        'GET',
+        endpoint.replace(/messages$/, `mailFolders/${path}/messages`),
+        request,
+        ctx.readTo
+      );
+      return collectNarrowed(
+        first,
+        narrow,
+        ctx,
+        Number.isNaN(after) ? undefined : after
+      );
+    })
+  );
+
+  const folderOf = new Map();
+  const total = { kept: [], scanned: 0, pages: 0, more: false };
+  let capped = false;
+  scanState.leftOutSearched = [];
+  reads.forEach(({ reason, value: read }, i) => {
+    const { name } = LEFT_OUT_FOLDERS[i];
+    if (reason) {
+      if (failureDetails(reason).status === 404) return;
+      noteFailure(scanState, reason);
+      // A refusal too: this folder was not searched.
+      scanState.incomplete = true;
+      scanState.failure = failureLabel(reason);
+      return;
+    }
+    scanState.leftOutSearched.push(name);
+    read.kept.forEach((m) => folderOf.set(m.id, name));
+    total.kept.push(...read.kept);
+    total.scanned += read.scanned;
+    total.pages += read.pages;
+    if (unreadBeyond(read)) {
+      total.more = true;
+      capped = capped || read.scanned >= NARROW_SCAN_LIMIT;
+    }
+  });
+
+  if (total.kept.length === 0) {
+    scanState.leftOutUnread = total.more;
+    recordNarrowingMiss(
+      scanState,
+      total.scanned,
+      total.more,
+      false,
+      undefined,
+      capped
+    );
+    return null;
+  }
+
+  const response = {};
+  finishNarrowed(response, total, maxCount, true);
+  if (response._partialNarrowing) response._partialNarrowing.capped = capped;
+  const localFilters = activeWindowFilters(filterTerms);
+  response._searchInfo = {
+    attemptsCount: searchAttempts.length,
+    strategies: searchAttempts,
+    originalTerms: ctx.searchTerms,
+    filterTerms,
+    appliedTerms: ['query'],
+    ...(localFilters.length > 0 && { clientSideTerms: localFilters }),
+    orderedWithinPage: true,
+    searchPageSize: total.scanned,
+    searchPages: total.pages,
+    datesReachGraph: ctx.datesReachGraph,
+    foundIn: response.value.map((m) => folderOf.get(m.id)),
+  };
+  return response;
+}
+
+/**
+ * Which of the results are in Junk Email and which in Deleted Items, by their
+ * number in the list. (#371)
+ * @param {string[]} foundIn - Each result's folder, in order
+ * @returns {string}
+ */
+function foundInNote(foundIn) {
+  const parts = LEFT_OUT_FOLDERS.map(({ name }) => {
+    const numbers = foundIn.flatMap((f, i) => (f === name ? [i + 1] : []));
+    if (numbers.length === 0) return null;
+    const last = numbers.pop();
+    return numbers.length > 0
+      ? `${name} (results ${numbers.join(', ')} and ${last})`
+      : `${name} (result ${last})`;
+  }).filter(Boolean);
+  return `Found in ${parts.join(' and ')}`;
 }
 
 /**
@@ -3150,6 +3302,19 @@ function queryNote(searchInfo) {
 }
 
 /**
+ * What an all-folders `query` that found nothing went through. (#371)
+ * @param {string[]} names - The left-out folders searched on their own
+ * @returns {string}
+ */
+function searchedTooNote(names) {
+  const too =
+    names.length > 0
+      ? `, and separately in ${names.join(' and ')}, which it leaves out`
+      : '';
+  return `Graph \`$search\` was run across all folders${too}`;
+}
+
+/**
  * Build no-results guidance from what the caller actually supplied and what the
  * progressive-search ladder actually attempted, rather than printing the same
  * four lines on every empty search. (#231)
@@ -3214,9 +3379,7 @@ function buildNoResultsSuggestions(
   } else if (searchAllFolders && searchInfo.incomplete) {
     // Nothing to add to the lead: all folders were tried.
   } else if (searchAllFolders && searchInfo.searchSettled) {
-    suggestions.push(
-      'All folders were searched, but Graph `$search` across all folders leaves out Deleted Items and Junk Email, so in those two only subjects were checked (name the folder to search inside one)'
-    );
+    suggestions.push(searchedTooNote(searchInfo.leftOutSearched || []));
   } else if (searchAllFolders && bodyUnchecked) {
     suggestions.push(
       'All folders were searched, but `query` was matched locally against the subject, preview and sender only, so a match only in a message body may still exist'
@@ -3481,9 +3644,12 @@ function formatSearchResults(
         partialCoverage: true,
         searchResultsRead: response._searchInfo.searchWindowPartlyRead,
       }),
-      // `$search` across all folders leaves two of them out (#371).
-      ...(response._searchInfo.searchSettled &&
-        searchAllFolders && { partialCoverage: true }),
+      // Junk Email or Deleted Items wasn't read to its end (#371).
+      ...(response._searchInfo.leftOutUnread && { partialCoverage: true }),
+      // How many of the results are in each of those two.
+      ...(response._searchInfo.foundIn && {
+        foundIn: countBy(response._searchInfo.foundIn),
+      }),
       // Surface client-side scan coverage so callers can tell when a fallback
       // result may be incomplete (older matches beyond the scan budget). (#169)
       ...(response._searchInfo.candidatesScanned !== undefined && {
@@ -3628,6 +3794,10 @@ function formatSearchResults(
     }
   }
 
+  if (response._searchInfo?.foundIn) {
+    searchNote += `\n\n> **Note**: ${foundInNote(response._searchInfo.foundIn)}.`;
+  }
+
   if (sentItemsFrom) searchNote += `\n\n> **Hint**: ${SENT_ITEMS_FROM_HINT}.`;
 
   // Format results using shared formatter
@@ -3647,6 +3817,7 @@ function formatSearchResults(
       ),
       sentItems,
       inUse,
+      searchTakesDates: Boolean(response._searchInfo?.datesReachGraph),
     }
   );
 

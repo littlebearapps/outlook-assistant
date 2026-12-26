@@ -52,17 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose dates Graph refuses. Tested on personal accounts only; Microsoft 365
   is unverified.
 - **A `query` that matches nothing answers sooner** (#371). It sends 2
-  requests instead of 12. The scan of your 500 most recent messages is skipped
-  once `$search` and a subject match have both answered with nothing, and the
-  result says what was searched.
-
-### Security
-
-- **The Docker image no longer runs as root** (#290). It runs as the `node`
-  user, and its base image is pinned by digest. Releases now carry a list of
-  the packages they include (a CycloneDX SBOM), the tool that publishes to the
-  MCP Registry is checked against a known checksum, and the project's OpenSSF
-  Scorecard is published weekly.
+  requests instead of 12, or 4 across all folders. The scan of your 500 most
+  recent messages is skipped once `$search` and a subject match have both
+  answered with nothing, and the result says what was searched.
+- **A `query` across all folders also finds mail in Junk Email and Deleted
+  Items** (#371). Graph's `$search` leaves those two out. If nothing matches
+  elsewhere, they are now searched too, message bodies included, and the
+  result says which of the two each match is in.
 - **A mistyped `sharedMailbox` is named as the problem** (#499, reported by
   **@DiasonD**. Thanks!). `send-email` and `draft` used to tell you to check
   the recipients or find a new draft ID, and the reading and organising tools
@@ -95,6 +91,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has the messages that could be downloaded, and the result names the missing
   ones and why, as for `eml`. If none could be downloaded, no file is written.
 
+### Security
+
+- **The Docker image no longer runs as root** (#290). It runs as the `node`
+  user, and its base image is pinned by digest. Releases now carry a list of
+  the packages they include (a CycloneDX SBOM), the tool that publishes to the
+  MCP Registry is checked against a known checksum, and the project's OpenSSF
+  Scorecard is published weekly.
+
 ### Changed
 
 - **`eml` and `mbox` conversation exports download up to four messages at
@@ -114,9 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`draft` create refuses `bodyFormat` without a `body`** (#505).
 - **`query` no longer finds text in the middle of a word in a sender or
   preview** (#371), which the skipped scan could do for recent mail. Subjects
-  still match any part of a word. Across all folders, Graph's `$search` leaves
-  out Deleted Items and Junk Email, so there only subjects are checked. Name
-  one of them as `folder` to search inside it.
+  still match any part of a word.
 
 ## [3.14.5] - 2026-12-23
 

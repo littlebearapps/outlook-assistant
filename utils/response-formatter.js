@@ -175,7 +175,9 @@ function formatEmailFull(email, index) {
  *   paging back from the oldest date shown would skip it (#435);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
- *   inUse: narrowing filters already applied, left out of the advice (#368)
+ *   inUse: narrowing filters already applied, left out of the advice (#368);
+ *   searchTakesDates: a `query` whose dates go to Graph inside the `$search`,
+ *   so an earlier `receivedBefore` reaches older mail (#339)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailList(
@@ -190,6 +192,7 @@ function formatEmailList(
     mayHaveGap = false,
     sentItems = false,
     inUse = {},
+    searchTakesDates = false,
   } = {}
 ) {
   if (!emails || emails.length === 0) {
@@ -242,10 +245,11 @@ function formatEmailList(
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
-    // A `query` answered by `$search`: no date advice, because the dates don't
-    // go to Graph when it has a quote or bracket (#339), and an earlier
-    // `receivedBefore` would then re-read the same messages. (#261 follow-up)
-    output += `\n\n---\n_More emails may match. To see them, ${raise}add words to \`query\` to narrow it._`;
+    // A `query` answered by `$search`. When its dates don't go to Graph (a
+    // quote or bracket in it), an earlier `receivedBefore` would re-read the
+    // same messages, so it isn't suggested. (#261 follow-up, #339)
+    const dated = searchTakesDates && older ? `${older}, or ` : '';
+    output += `\n\n---\n_More emails may match. To see them, ${raise}${dated}add words to \`query\` to narrow it._`;
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
     // paging back from the oldest date shown would skip mail. (#342)

@@ -194,6 +194,7 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Follow [Turn On Shared-Mailbox Support](#turn-on-shared-mailbox-support) |
 | "Access denied" or 403 error | Missing `Mail.Read.Shared` (read) / `Mail.ReadWrite.Shared` (write) permission, or no delegate access | Add the permission in Azure Portal, check `auth action=about`, then re-authenticate with `force=true` |
 | "Shared mailbox … not found, or you can't access it" | Incorrect email address, or no access granted | Verify the address, then check access with your Exchange admin |
+| "Microsoft Graph doesn't recognise "…" as a mailbox" (`404 ErrorInvalidUser`) | The `sharedMailbox` address is mistyped, or the mailbox is outside your organisation. Nothing was sent or changed | Correct the address; the recipients and the message, draft or folder ID aren't the problem |
 | `Invalid mailbox "…"` | The address isn't a plain printable-ASCII email address | Retype it without spaces, look-alike characters, `#`, `%` or `/` |
 | Empty results | Mailbox is empty or folder doesn't exist | Try `folder: "inbox"`, or `listFolders: true` to see what's there |
 | `404 ErrorInvalidMailboxItemId` or "folder not found" on a read, move, categorise or flag | `sharedMailbox` was omitted, so the call addressed your own mailbox where the shared ID doesn't exist | Pass the same `sharedMailbox` on every call that uses an ID from the shared mailbox |

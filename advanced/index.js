@@ -33,6 +33,7 @@ const {
   batchNextSteps,
   batchFailureError,
   isOwnError,
+  isUnknownMailbox,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 
@@ -183,7 +184,9 @@ async function handleAccessSharedMailbox(args) {
       // well-known folder this mailbox lacks) is a folder problem too,
       // reported by status and code.
       const folderGone =
-        (folderId || folder) && failureDetails(resolveError).status === 404;
+        (folderId || folder) &&
+        failureDetails(resolveError).status === 404 &&
+        !isUnknownMailbox(resolveError, sharedMailbox);
       if (!isOwnError(resolveError) && !folderGone) {
         throw resolveError;
       }
@@ -277,7 +280,10 @@ async function handleAccessSharedMailbox(args) {
   } catch (error) {
     // By the Graph status, never by text in the message; a 401/403 gets
     // the shared access error, anything else status and code only (#408).
-    if (failureDetails(error).status === 404) {
+    if (
+      failureDetails(error).status === 404 &&
+      !isUnknownMailbox(error, sharedMailbox)
+    ) {
       return toolError(
         `Shared mailbox "${sharedMailbox}" not found, or you can't access it. Please verify the email address.`,
         {

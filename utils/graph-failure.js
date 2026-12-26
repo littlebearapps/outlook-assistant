@@ -169,6 +169,26 @@ const NOT_FOUND_NEXT_STEP =
   'It may have been moved or deleted: look up a current ID with the matching list or search tool, then retry.';
 
 /**
+ * Whether Graph refused the shared mailbox the call named, not the message,
+ * draft or folder in it (#499): 404 ErrorInvalidUser. Other 404s say nothing
+ * about the address. False for a call on the signed-in mailbox.
+ * @param {unknown} error - The failure
+ * @param {string|null} [sharedMailbox] - The shared mailbox the call targeted
+ * @returns {boolean}
+ */
+function isUnknownMailbox(error, sharedMailbox) {
+  const named = String(sharedMailbox || '').trim();
+  if (!named || named === 'me') return false;
+  const { status, code } = failureDetails(error);
+  return status === 404 && code === 'ErrorInvalidUser';
+}
+
+/** Next step for `isUnknownMailbox`. */
+function unknownMailboxNextStep(sharedMailbox) {
+  return `Microsoft Graph doesn't recognise "${sharedMailbox}" as a mailbox: check the spelling of \`sharedMailbox\` with the user, and that the mailbox is in the signed-in account's organisation, then retry with the correct address.`;
+}
+
+/**
  * Next step for a folder ID Graph answered 404 or 400 for (P4, #416): the
  * parameter that carried it, and where to find current IDs.
  * @param {string|null} [param] - The caller's parameter, e.g. `folderId`
@@ -441,6 +461,7 @@ function failureNextStep(error) {
  *   error made by `ownError` (our own text, e.g. "Folder … not found") →
  *   "<what>: <message>";
  * - 401/403 → `accessError` (403 names `refused` and the shared mailbox);
+ * - a shared mailbox Graph doesn't know → its address is the next step;
  * - everything else → "<what> (<label>)." plus a next step: `byCode[code]`,
  *   then `byStatus[status]`, then `nextStep`, then a default by status.
  *
@@ -451,7 +472,7 @@ function failureNextStep(error) {
  * @param {unknown} error - The caught failure
  * @param {string} what - Lead phrase, e.g. "Failed to update rule"
  * @param {object} [options]
- * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 text)
+ * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 and unknown-mailbox text)
  * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
  * @param {string} [options.nextStep] - Next step for an unclassified failure
  * @param {string} [options.uncertainNextStep] - Next step when the request
@@ -506,6 +527,8 @@ function failureParts(
   }
 
   let step =
+    (isUnknownMailbox(error, sharedMailbox) &&
+      unknownMailboxNextStep(sharedMailbox)) ||
     (code && byCode[code]) ||
     (status && byStatus[status]) ||
     (uncertainNextStep && mayHaveHappened(status, error)
@@ -639,6 +662,7 @@ module.exports = {
   nothingWritten,
   forbiddenError,
   accessError,
+  isUnknownMailbox,
   graphFailureError,
   batchNextSteps,
   batchFailureError,

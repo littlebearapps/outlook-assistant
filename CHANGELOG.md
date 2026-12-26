@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `email` used to replace every address without saying so. It now replaces
   only the first, and the result says what happened to the rest. A blank
   `email` is refused. `emails` still replaces the whole list.
+- **A mistyped `sharedMailbox` is named as the problem** (#499, reported by
+  **@DiasonD**. Thanks!). `send-email` and `draft` used to tell you to check
+  the recipients or find a new draft ID, and the reading and organising tools
+  pointed at message or folder IDs. When Microsoft Graph doesn't know the
+  mailbox, every tool that takes `sharedMailbox` now says to check that
+  address.
 
 ### Upgrade notes
 

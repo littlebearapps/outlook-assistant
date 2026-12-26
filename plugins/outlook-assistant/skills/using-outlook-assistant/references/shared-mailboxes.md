@@ -33,6 +33,8 @@ When the setting is off, any `sharedMailbox` parameter, and every `access-shared
 
 Message, attachment and folder IDs are scoped to the mailbox they came from. Once you start working in a shared mailbox, pass the same `sharedMailbox` on every follow-up call for those IDs. Leaving it out makes the tool look in the user's own mailbox and fails with `404 ErrorInvalidMailboxItemId`. A delta token already encodes its mailbox.
 
+`404 ErrorInvalidUser` is about the `sharedMailbox` address itself, not an ID or a recipient: check its spelling with the user, and don't guess another address.
+
 ## Sending as the shared mailbox
 
 - Only with `OUTLOOK_SHARED_MAILBOX=send`. In any other mode `send-email` and `draft` refuse `sharedMailbox`; relay the setup steps, and never send from the user's own address instead without asking.

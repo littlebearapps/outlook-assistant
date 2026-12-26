@@ -59,7 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`access-shared-mailbox` says when there may be more emails** (#509). It
   lists one page, and "Count: 25" read as the total. The result now says how
   to reach the rest, and `_meta.hasMore` is set. An email without a subject
-  shows as `(no subject)`, not `undefined`.
+  shows as `(no subject)`, not `undefined`. An empty page that isn't the last
+  no longer reads as "No emails found", and with `folderId` the result names
+  the folder that was read, not "inbox".
 - **A header containing `\|` is shown in full** (#500). Some Markdown viewers
   cut it off in the email headers that `read-email` (`includeHeaders`) and
   Markdown exports show. The headers are now a list, not a table, so a sender

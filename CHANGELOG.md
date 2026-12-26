@@ -83,14 +83,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with no recorded wheelchair access showed "No", and one with no floor showed
   "null". Both are now left out.
 
-### Security
-
-- **The Docker image no longer runs as root** (#290). It runs as the `node`
-  user, and its base image is pinned by digest. Releases now carry a list of
-  the packages they include (a CycloneDX SBOM), the tool that publishes to the
-  MCP Registry is checked against a known checksum, and the project's OpenSSF
-  Scorecard is published weekly.
-
 ### Changed
 
 - **`eml` and `mbox` conversation exports download up to four messages at

@@ -66,6 +66,27 @@ function getSendAsMailboxes() {
 }
 
 /**
+ * How many entries of OUTLOOK_SEND_AS_MAILBOXES are addresses a call could
+ * name, and what is wrong with the rest (#515). Counts only: an entry may be
+ * someone's address, and this goes to the startup log and `auth about`.
+ * @returns {{valid: number, problem: string|null}|null} null when unset or blank
+ */
+function checkSendAsMailboxes() {
+  const list = getSendAsMailboxes();
+  if (!list) return null;
+  const valid = list.filter((entry) => MAILBOX_PATTERN.test(entry)).length;
+  const invalid = list.length - valid;
+  const fix = 'List full email addresses, separated by commas.';
+  let problem = null;
+  if (valid === 0) {
+    problem = `OUTLOOK_SEND_AS_MAILBOXES has no valid address, so send-email and draft refuse every shared mailbox. ${fix}`;
+  } else if (invalid > 0) {
+    problem = `OUTLOOK_SEND_AS_MAILBOXES: ${invalid} of ${list.length} entries ${invalid === 1 ? 'is' : 'are'} not valid, so no mailbox matches ${invalid === 1 ? 'it' : 'them'}. ${fix}`;
+  }
+  return { valid, problem };
+}
+
+/**
  * Validate a mailbox and build its Graph resource prefix, WITHOUT checking
  * whether shared-mailbox support is enabled. Only use at validation sites;
  * any tool making Graph requests must call buildMailboxPrefix instead.
@@ -195,6 +216,7 @@ module.exports = {
   assertSharedMailboxEnabled,
   buildMailboxPrefix,
   buildSendMailboxPrefix,
+  checkSendAsMailboxes,
   getSendAsMailboxes,
   resolveSendMailbox,
   sharedFrom,

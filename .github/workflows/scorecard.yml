@@ -1,0 +1,41 @@
+# OpenSSF Scorecard: rates the repo's supply-chain practices each week and
+# publishes the result at https://scorecard.dev (#290).
+#
+# The Scorecard API rejects results unless this file has no top-level `env`,
+# `defaults` or write permissions, and the job uses only approved actions with
+# no `run` steps:
+# https://github.com/ossf/scorecard-action#workflow-restrictions
+
+name: OpenSSF Scorecard
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 7 * * 1' # Weekly Monday 7am UTC
+
+permissions: {} # Set per job
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # Upload SARIF results
+      id-token: write # Prove to the Scorecard API where the result came from
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: results.sarif
+          category: scorecard

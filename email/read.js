@@ -20,6 +20,7 @@ const {
   failureLabel,
   accessError,
   graphFailureError,
+  isUnknownMailbox,
   RETRY_NEXT_STEP,
   FRESH_MESSAGE_ID_NEXT_STEP: FRESH_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -43,10 +44,12 @@ function invalidMessageIdError() {
  * `graphFailureError`. A 400 or the client's own refusal (a bad ID, sent
  * nowhere) points at a fresh ID; everything else at a retry.
  * @param {unknown} error - The failure
+ * @param {string|null} sharedMailbox - The shared mailbox read, if any
  * @returns {object} The tool error
  */
-function readFailedError(error) {
+function readFailedError(error, sharedMailbox) {
   return graphFailureError(error, 'Failed to read email', {
+    sharedMailbox,
     nextStep: RETRY_NEXT_STEP,
     byStatus: { 400: FRESH_ID_NEXT_STEP },
   });
@@ -160,16 +163,16 @@ async function handleReadEmail(args) {
         );
       } else if (status === 400 && code === 'ErrorInvalidIdMalformed') {
         return invalidMessageIdError();
-      } else if (status === 404) {
+      } else if (status === 404 && !isUnknownMailbox(error, sharedMailbox)) {
         // The status comes from the Graph client's error, never from other
         // text in the message (#341).
         return messageNotFoundError();
       } else {
-        return readFailedError(error);
+        return readFailedError(error, sharedMailbox);
       }
     }
   } catch (error) {
-    return readFailedError(error);
+    return readFailedError(error, sharedMailbox);
   }
 }
 

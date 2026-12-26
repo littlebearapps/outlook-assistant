@@ -1,4 +1,5 @@
-FROM node:22-alpine
+# Pinned by digest; Dependabot moves it (.github/dependabot.yml).
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 
 LABEL org.opencontainers.image.title="Outlook Assistant"
 LABEL org.opencontainers.image.description="MCP server for Microsoft Outlook — 22 tools for email, calendar, contacts, and settings via Graph API"
@@ -21,5 +22,8 @@ COPY rules/ rules/
 COPY settings/ settings/
 COPY advanced/ advanced/
 COPY utils/ utils/
+
+# Sign-in files go to this user's home, /home/node.
+USER node
 
 ENTRYPOINT ["node", "index.js"]

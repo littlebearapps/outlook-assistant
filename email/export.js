@@ -16,6 +16,7 @@ const {
   formatEmailsAsCSV,
   codeSpan,
   oneLine,
+  tableCell,
   VERBOSITY,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
@@ -214,12 +215,12 @@ async function handleExportEmail(args) {
     let resultText = `## Export Complete\n\n`;
     resultText += `| Property | Value |\n`;
     resultText += `|----------|-------|\n`;
-    resultText += `| File | \`${finalPath}\` |\n`;
+    resultText += `| File | ${tableCell(codeSpan(finalPath))} |\n`;
     if (replaced) resultText += `| Replaced | yes (existing file) |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
     resultText += `| Size | ${sizeBytes.toLocaleString()} bytes |\n`;
-    resultText += `| Subject | ${email.subject} |\n`;
-    resultText += `| From | ${email.from?.emailAddress?.name || email.from?.emailAddress?.address} |\n`;
+    resultText += `| Subject | ${tableCell(email.subject || '(no subject)')} |\n`;
+    resultText += `| From | ${tableCell(email.from?.emailAddress?.name || email.from?.emailAddress?.address || 'Unknown')} |\n`;
     resultText += `| Date | ${new Date(email.receivedDateTime).toLocaleString('en-AU')} |\n`;
 
     if (attachmentsSaved.length > 0) {
@@ -434,7 +435,7 @@ async function handleBatchExportEmails(args) {
       resultText += `| Total | ${idsToExport.length} |\n`;
       resultText += `| Successful | ${emails.length} |\n`;
       resultText += `| Failed | ${failed.length} |\n`;
-      resultText += `| Output File | \`${csvPath}\` |\n`;
+      resultText += `| Output File | ${tableCell(codeSpan(csvPath))} |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
       resultText += batchNotes;
@@ -494,7 +495,7 @@ async function handleBatchExportEmails(args) {
     resultText += `| Total | ${results.length} |\n`;
     resultText += `| Successful | ${successful.length} |\n`;
     resultText += `| Failed | ${failed.length} |\n`;
-    resultText += `| Output Directory | \`${outputDir}\` |\n`;
+    resultText += `| Output Directory | ${tableCell(codeSpan(outputDir))} |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
 
     // Total size

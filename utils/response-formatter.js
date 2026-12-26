@@ -140,8 +140,8 @@ function formatEmailFull(email, index) {
 
 | Field | Value |
 |-------|-------|
-| From | ${from.name} <${from.address}> |
-| To | ${to} |
+| From | ${tableCell(`${from.name} <${from.address}>`)} |
+| To | ${tableCell(to)} |
 | Date | ${date} |
 | Status | ${readStatus} |
 | Importance | ${importance} |
@@ -149,7 +149,7 @@ function formatEmailFull(email, index) {
 | ID | \`${email.id}\` |`;
 
   if (cc) {
-    output += `\n| CC | ${cc} |`;
+    output += `\n| CC | ${tableCell(cc)} |`;
   }
 
   if (preview) {
@@ -292,7 +292,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
     const subject = truncateText(email.subject || '(no subject)', 40);
     const shortId = `${email.id.substring(0, 20)}...`;
 
-    output += `| ${i + 1} | ${status} | ${date} | ${truncateText(from, 20)} | ${subject} | \`${shortId}\` |\n`;
+    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(truncateText(from, 20))} | ${tableCell(subject)} | \`${shortId}\` |\n`;
   });
 
   if (emails.length > DEFAULT_LIMITS.maxTableRows) {
@@ -479,16 +479,12 @@ function formatEmailHeaders(headers, includeAll = false) {
   if (filteredHeaders.length === 0) return '';
 
   let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  output += '| Header | Value |\n|--------|-------|\n';
-
+  // A list, not a table: no way of writing `\|` in a table's code span shows
+  // right in marked, remark-gfm and markdown-it alike (#500).
   filteredHeaders.forEach((h) => {
     const value = oneLine(h.value);
-    // A `|` ends the cell even inside a code span, unless it is escaped.
-    const cells = [
-      oneLine(h.name),
-      codeSpan(includeAll ? value : truncateText(value, 60)),
-    ].map((cell) => cell.replace(/\|/g, '\\|'));
-    output += `| ${cells.join(' | ')} |\n`;
+    const shown = includeAll ? value : truncateText(value, 60);
+    output += `- ${codeSpan(h.name)}: ${shown ? codeSpan(shown) : '(empty)'}\n`;
   });
 
   return output;
@@ -610,6 +606,22 @@ function codeSpan(text) {
   // A backtick at either end needs a space, which Markdown doesn't show.
   const pad = /^`|`$/.test(line) ? ' ' : '';
   return `${fence}${pad}${line}${pad}${fence}`;
+}
+
+/**
+ * Text as one cell of a Markdown table: one line, with every `|` escaped so
+ * it can't end the cell. Backslashes in front of a `|` are doubled, or some
+ * renderers would read them as escaping each other and not the `|` (#500).
+ * Cut the text to length first, so the cut can't split an escape. In a code
+ * span, backslashes in front of a `|` show doubled (Markdown has no way round
+ * it); a list has no such limit.
+ * @param {string} text
+ * @returns {string}
+ */
+function tableCell(text) {
+  return oneLine(text).replace(/\\+\|?|\|/g, (run) =>
+    run.endsWith('|') ? `${run.slice(0, -1).repeat(2)}\\|` : run
+  );
 }
 
 const HTML_ENTITIES = {
@@ -1740,6 +1752,7 @@ module.exports = {
   truncateText,
   oneLine,
   codeSpan,
+  tableCell,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

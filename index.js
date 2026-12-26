@@ -95,6 +95,7 @@ const { setToolCount } = require('./auth');
 const { TOOLS } = require('./tools');
 const { installProcessHandlers, trackCalls } = require('./utils/lifecycle');
 const { isDebugEnabled } = require('./utils/logger');
+const { checkSendAsMailboxes } = require('./utils/mailbox');
 const { readScanLimit } = require('./utils/scan-limit');
 const {
   blockedTools,
@@ -132,6 +133,14 @@ if (process.env.OUTLOOK_ALLOWED_RECIPIENTS && !allowlistSet) {
     '⚠ OUTLOOK_ALLOWED_RECIPIENTS is set but names no address or domain, so it restricts nothing: email can go to anyone. List the addresses or domains to allow, or unset it.'
   );
 }
+// #515: the refusals this list causes don't say that the list is the problem.
+const sendAsList = checkSendAsMailboxes();
+if (sendAsList && config.SHARED_MAILBOX_MODE !== 'send') {
+  console.error(
+    `⚠ OUTLOOK_SEND_AS_MAILBOXES is set (valid addresses: ${sendAsList.valid}) but has no effect: sending as a shared mailbox is off. Set OUTLOOK_SHARED_MAILBOX=send to use it, or unset the list.`
+  );
+}
+if (sendAsList?.problem) console.error(`⚠ ${sendAsList.problem}`);
 const scanLimitWarning = readScanLimit().warning;
 if (scanLimitWarning) console.error(scanLimitWarning);
 // #302: say plainly when a session limit of 0 switches a tool off.

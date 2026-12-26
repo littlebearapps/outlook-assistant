@@ -27,6 +27,21 @@ updates:
     labels:
       - 'dependencies'
 
+  # Dockerfile base image
+  - package-ecosystem: 'docker'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    commit-message:
+      prefix: 'chore(deps):'
+    ignore:
+      # Node majors are a deliberate change, not a routine bump.
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major']
+    labels:
+      - 'dependencies'
+
   # GitHub Actions
   - package-ecosystem: 'github-actions'
     directory: '/'

@@ -460,7 +460,9 @@ const isConflict = ({ error }) => failureDetails(error).status === 412;
 /** Why a message whose write conflicted wasn't updated the second time either. */
 function secondError(first, second) {
   const { error, categories } = second;
-  if (isStaleWrite(error)) {
+  // The first attempt met a 5xx, so it may have been the change.
+  const uncertain = first.error.afterServerError;
+  if (isStaleWrite(error) && !uncertain) {
     return ownError(
       'it was changed somewhere else at the same moment, so nothing was changed here',
       {
@@ -469,10 +471,9 @@ function secondError(first, second) {
       }
     );
   }
-  // An attempt met a 5xx, which may have been the change, and no later read
-  // showed whether it was.
+  // No later read showed whether it was.
   const readFailed = !categories;
-  if (isConflict(second) || (readFailed && first.error.afterServerError)) {
+  if (isConflict(second) || (readFailed && uncertain)) {
     return ownError('the change may or may not have been made', {
       nextStep: 'Check whether the change was made before repeating the call.',
     });

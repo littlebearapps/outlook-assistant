@@ -2,7 +2,7 @@
  * A fake Microsoft Graph for `callGraphAPIPaginated`, with the rules measured
  * on a personal mailbox, so ladder tests fail when a request breaks one:
  * - `$search` goes alone (400 SearchWithFilter / SearchWithOrderBy otherwise),
- *   returns newest first and stops after `searchCap` rows (275 live);
+ *   returns newest first (by `sentDateTime`, if a message has one) and stops after `searchCap` rows (275 live);
  * - `received<=`/`received>=` clauses ending a quoted `$search` choose the rows
  *   before that cap; a stray bracket beside them gives no rows and no error, a
  *   stray `"` swallows them (#339). With `noReceived` they are a 400, so a
@@ -35,6 +35,7 @@ function makeGraph(mailbox, opts = {}) {
   const bad = (code) =>
     new Error(`API call failed with status 400: {"error":{"code":"${code}"}}`);
   const t = (m) => Date.parse(m.receivedDateTime);
+  const sent = (m) => Date.parse(m.sentDateTime || m.receivedDateTime);
   function evalClause(c, m) {
     c = c.trim();
     let x;
@@ -185,7 +186,7 @@ function makeGraph(mailbox, opts = {}) {
                 .includes(w)
             )
         )
-        .sort((a, b) => t(b) - t(a))
+        .sort((a, b) => sent(b) - sent(a))
         .slice(0, opts.searchCap || 275);
       return page(rows, top, max, params.$select);
     }

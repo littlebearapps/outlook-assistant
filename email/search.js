@@ -2171,7 +2171,9 @@ const NARROW_SCAN_LIMIT = 250;
  * what was found; the failure's note covers what is unread, so `more` is
  * false then (#413).
  *
- * @returns {Promise<{kept: Array, scanned: number, pages: number, more: boolean}>}
+ * @returns {Promise<{kept: Array, scanned: number, pages: number, more: boolean,
+ *   crossed: boolean, cutOff: boolean, failed: boolean}>} `crossed`: stopped at
+ *   `stopBefore`; `cutOff`: with pages left after it
  */
 async function collectNarrowed(first, narrow, ctx, stopBefore) {
   let rows = first.value || [];
@@ -2225,10 +2227,13 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     more = Boolean(next?.hasMore || nextLink);
     if (next?._pageFailure) failed = true;
   }
-  // `$search` is newest first: rows past the window's start can't match.
+  // `$search` is newest first by sent date: rows past the window's start are
+  // taken as no match.
   const crossed = pastWindow(rows);
   if (crossed) more = false;
-  return { kept, scanned, pages, more, crossed, failed };
+  // They can, though, if they were sent before the window and delivered in it.
+  const cutOff = crossed && Boolean(nextLink);
+  return { kept, scanned, pages, more, crossed, cutOff, failed };
 }
 
 /**
@@ -2456,9 +2461,9 @@ async function narrowSearchPage(response, ctx) {
   const after = filterTerms.receivedAfter
     ? Date.parse(filterTerms.receivedAfter)
     : NaN;
-  // Graph returns `$search` results newest first by sent date; a message is
-  // received after it is sent, so once a page ends before `receivedAfter`,
-  // later pages hold nothing in the window.
+  // Graph returns `$search` results newest first by sent date, so once a page
+  // ends before `receivedAfter`, later pages hold nothing in the window but
+  // mail that was delivered late.
   const collected = await collectNarrowed(
     response,
     narrow,
@@ -2476,7 +2481,10 @@ async function narrowSearchPage(response, ctx) {
         collected.scanned >= NARROW_SCAN_LIMIT
       );
     }
-    scanState.searchComplete = !collected.failed && !unreadBeyond(collected);
+    // Not when it stopped at `receivedAfter`: a message sent before then and
+    // delivered late is further on, and the local scan can still find it.
+    scanState.searchComplete =
+      !collected.failed && !collected.cutOff && !unreadBeyond(collected);
     // Graph's `$search` stream is newest first and stops after a few hundred
     // rows, so a window older than what was read can't be reached by paging.
     // (Not when the read stopped because it had passed `receivedAfter`:
@@ -2591,7 +2599,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
     total.kept.push(...read.kept);
     total.scanned += read.scanned;
     total.pages += read.pages;
-    if (unreadBeyond(read)) {
+    if (unreadBeyond(read) || (read.cutOff && read.kept.length === 0)) {
       total.more = true;
       capped = capped || read.scanned >= NARROW_SCAN_LIMIT;
     }

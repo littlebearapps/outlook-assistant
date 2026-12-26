@@ -374,6 +374,23 @@ describe('a `query` nothing matches costs few requests (#371)', () => {
     expect(scanned(out)).toBe(true);
   });
 
+  test('a refused window and a late delivery past the stopping point: the scan finds it', async () => {
+    // Sent on day 50, received on day 990: `$search` lists it by when it was
+    // sent, after pages that end before `receivedAfter`.
+    const late = Object.assign(
+      msg({ id: 'd5000', date: day(990), subject: 'Late', body: 'the ledger' }),
+      { sentDateTime: day(50), bodyPreview: 'the ledger' }
+    );
+    const box = [...BOX.slice(700, 900), late];
+    const { ids } = await run(
+      { query: 'ledger', receivedAfter: day(980) },
+      failWindowed(graphError(400, 'ErrorInvalidRequest')),
+      box
+    );
+
+    expect(ids).toEqual(['d5000']);
+  });
+
   test('a refused window, then a plain `$search` that answers in full: no scan', async () => {
     const { calls } = await run(
       { query: 'OA3142LTzzz', receivedAfter: day(100) },

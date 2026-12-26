@@ -319,7 +319,7 @@ describe.each([
 
 describe('a write that worked but was answered with a 503', () => {
   /** The first write to m1 takes effect, then its retry gets a 412. */
-  function appliedThen503() {
+  function appliedThen503(next = () => {}) {
     let first = true;
     server = answerEach((request) => {
       const answered = answerOne(request);
@@ -327,6 +327,7 @@ describe('a write that worked but was answered with a 503', () => {
         return answered;
       }
       first = false;
+      next();
       return failure(503, 'ServiceUnavailable', { 'Retry-After': '1' });
     });
     stub.answer = server;
@@ -344,6 +345,28 @@ describe('a write that worked but was answered with a 503', () => {
       expect(versions.m1).toBe(1);
     }
   );
+
+  test('and is then changed elsewhere twice: unknown, not "nothing changed"', async () => {
+    // The write is in, then someone else takes X off again, and edits the
+    // message once more right after the second read.
+    mailbox = { m1: ['Red'] };
+    appliedThen503(() => change('m1', ['Red', 'Y']));
+    let reads = 0;
+    afterRead = () => {
+      reads += 1;
+      if (reads === 2) change('m1', ['Red', 'Y']);
+    };
+    const result = await run('apply-category', {
+      action: 'add',
+      messageIds: ['m1'],
+      categories: ['X', 'Y'],
+    });
+    expect(reads).toBe(2);
+    expect(mailbox.m1).toEqual(['Red', 'Y']);
+    expect(reported(result)).toEqual({ done: [], failed: ['m1'] });
+    expect(textOf(result)).toMatch(/may or may not have been made/);
+    expect(textOf(result)).not.toMatch(/nothing was changed/);
+  });
 
   test('and can no longer be read: unknown, not "nothing changed"', async () => {
     appliedThen503();

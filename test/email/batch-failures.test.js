@@ -353,7 +353,8 @@ describe('a batch export where every message failed (review)', () => {
       const ids = Array.from({ length: 150 }, (_, n) => `AAMkBAD${n}`);
       failing = {
         ids: new Set(ids),
-        make: () => graphError(500, 'InternalServerError'),
+        // Not an outage, which would end the export early (#264).
+        make: () => graphError(404, 'ErrorItemNotFound'),
       };
       const result = await run('export', {
         target: 'messages',

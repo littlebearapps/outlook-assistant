@@ -30,6 +30,7 @@ const {
   safeAttachmentFilename,
 } = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
+const { exportInOrder } = require('./export-in-order');
 const {
   writeClaimedFile,
   writeExplicitFile,
@@ -375,43 +376,40 @@ async function handleBatchExportEmails(args) {
 
     // Limit batch size (per plan: max 100), and say so in the result (#279)
     const maxBatch = 100;
-    const limitNote = batchLimitNote(idsToExport.length, emailIds, searchQuery);
-    const batchNotes = limitNote + repeatedNote(repeated);
+    const found = idsToExport.length;
+    const limitNote = (notTried) =>
+      batchLimitNote(found, emailIds, searchQuery, notTried.length > 0);
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
     }
+    const messages = idsToExport.map((id) => ({ id }));
 
     // CSV batch export: aggregate all emails into a single CSV file
     if (format === EXPORT_FORMATS.CSV) {
       const selectFields = getEmailFields('export');
       const emails = [];
-      const failed = [];
-
-      for (const emailId of idsToExport) {
-        try {
-          const email = await callGraphAPI(
+      const { failed, notTried } = await exportInOrder(
+        messages,
+        ({ id }) =>
+          callGraphAPI(
             accessToken,
             'GET',
-            `${prefix}/messages/${idSegment(emailId)}`,
+            `${prefix}/messages/${idSegment(id)}`,
             null,
             { $select: selectFields }
-          );
-          emails.push(email);
-        } catch (error) {
-          // Per-message reason by status and code only (#408).
-          failed.push({ emailId, error: failureReason(error), cause: error });
-        }
-      }
+          ),
+        (email) => emails.push(email)
+      );
 
-      // Every message failed: nothing to write, an error (#420).
+      // No message could be read: nothing to write, an error (#420).
       if (emails.length === 0) {
         return exportFailedError(
-          failed,
+          { failed, notTried },
           mailbox,
-          { outputDir, format, total: idsToExport.length },
+          { outputDir, format, total: messages.length },
           emailIds.length,
-          limitNote
+          limitNote(notTried)
         );
       }
 
@@ -429,26 +427,19 @@ async function handleBatchExportEmails(args) {
       );
       const totalBytes = Buffer.byteLength(csvContent, 'utf8');
 
-      let resultText = `## Batch Export Complete\n\n`;
+      let resultText = batchHeading(notTried);
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
-      resultText += `| Total | ${idsToExport.length} |\n`;
+      resultText += `| Total | ${messages.length} |\n`;
       resultText += `| Successful | ${emails.length} |\n`;
       resultText += `| Failed | ${failed.length} |\n`;
+      resultText += notTriedRow(notTried);
       resultText += `| Output File | ${tableCell(codeSpan(csvPath))} |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-      resultText += batchNotes;
+      resultText += limitNote(notTried) + repeatedNote(repeated);
 
-      if (failed.length > 0) {
-        resultText += `\n### Failed Exports\n\n`;
-        for (const f of failed.slice(0, 10)) {
-          resultText += `- ID \`${f.emailId}\`: ${f.error}\n`;
-        }
-        if (failed.length > 10) {
-          resultText += `- ... and ${failed.length - 10} more\n`;
-        }
-      }
+      resultText += failedExportsText(failed, notTried);
       resultText += batchNextStep([exportFailuresStep(failed, mailbox)]);
 
       return {
@@ -456,45 +447,46 @@ async function handleBatchExportEmails(args) {
         _meta: {
           outputDir,
           format,
-          total: idsToExport.length,
+          total: messages.length,
           successful: emails.length,
           failed: failed.length,
+          ...(notTried.length > 0 && { notTried }),
           totalBytes,
         },
       };
     }
 
-    // Export emails with concurrency limit (4 concurrent per Graph API limits)
-    const results = await exportWithConcurrency(
-      accessToken,
-      idsToExport,
-      format,
-      outputDir,
-      includeAttachments,
-      4, // Max concurrent
-      prefix
+    // Paths claimed so far, so that no two messages get the same one.
+    const claimedPaths = new Set();
+    const successful = [];
+    const { failed, notTried } = await exportInOrder(
+      messages,
+      ({ id }) =>
+        readForBatch(accessToken, id, format, includeAttachments, prefix),
+      (parts, { id }) =>
+        successful.push(
+          writeForBatch(parts, id, format, outputDir, claimedPaths)
+        )
     );
 
-    // Build response
-    const successful = results.filter((r) => r.success);
-    const failed = results.filter((r) => !r.success);
-    // Every message failed: an error with the failures' next step (#420).
-    if (successful.length === 0 && failed.length > 0) {
+    // No message could be exported: an error with a next step (#420).
+    if (successful.length === 0) {
       return exportFailedError(
-        failed,
+        { failed, notTried },
         mailbox,
-        { outputDir, format, total: results.length },
+        { outputDir, format, total: messages.length },
         emailIds.length,
-        limitNote
+        limitNote(notTried)
       );
     }
 
-    let resultText = `## Batch Export Complete\n\n`;
+    let resultText = batchHeading(notTried);
     resultText += `| Metric | Value |\n`;
     resultText += `|--------|-------|\n`;
-    resultText += `| Total | ${results.length} |\n`;
+    resultText += `| Total | ${messages.length} |\n`;
     resultText += `| Successful | ${successful.length} |\n`;
     resultText += `| Failed | ${failed.length} |\n`;
+    resultText += notTriedRow(notTried);
     resultText += `| Output Directory | ${tableCell(codeSpan(outputDir))} |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
 
@@ -504,7 +496,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += batchNotes;
+    resultText += limitNote(notTried) + repeatedNote(repeated);
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -543,15 +535,7 @@ async function handleBatchExportEmails(args) {
       resultText += `\n> ${attachmentsSkipped} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link).\n`;
     }
 
-    if (failed.length > 0) {
-      resultText += `\n### Failed Exports\n\n`;
-      for (const f of failed.slice(0, 10)) {
-        resultText += `- ID \`${f.emailId}\`: ${f.error}\n`;
-      }
-      if (failed.length > 10) {
-        resultText += `- ... and ${failed.length - 10} more\n`;
-      }
-    }
+    resultText += failedExportsText(failed, notTried);
     // One step for the failed messages and attachments together, so
     // throttles share the longest wait (P3).
     resultText += batchNextStep(
@@ -574,9 +558,10 @@ async function handleBatchExportEmails(args) {
       _meta: {
         outputDir: outputDir,
         format: format,
-        total: results.length,
+        total: messages.length,
         successful: successful.length,
         failed: failed.length,
+        ...(notTried.length > 0 && { notTried }),
         totalBytes: totalBytes,
         ...(includeAttachments && { attachmentsSaved }),
         ...(attachmentErrors.length > 0 && { attachmentErrors }),
@@ -635,9 +620,44 @@ function exportFailuresStep(failed, mailbox) {
   );
 }
 
+/** A batch export's heading: whether it got through every message. */
+const batchHeading = (notTried) =>
+  `## Batch Export ${notTried.length > 0 ? 'Stopped Early' : 'Complete'}\n\n`;
+
+/** The table row counting the messages not tried, or '' when all were. */
+const notTriedRow = (notTried) =>
+  notTried.length > 0 ? `| Not Tried | ${notTried.length} |\n` : '';
+
 /**
- * The tool error for a batch export in which every message failed (#420).
- * @param {Array<{emailId: string, cause: unknown}>} failed
+ * Says which messages weren't tried, or ''. They are always the last ones, so
+ * the first ID and the count name them all.
+ * @param {string[]} notTried - IDs, in the order exported
+ */
+function notTriedText(notTried) {
+  if (notTried.length === 0) return '';
+  const which =
+    notTried.length === 1
+      ? `1 message (ID \`${notTried[0]}\`) was`
+      : `${notTried.length} messages, from ID \`${notTried[0]}\` on, were`;
+  return `${which} not tried after that failure.`;
+}
+
+/** The section on the messages a batch export is missing, or ''. */
+function failedExportsText(failed, notTried) {
+  if (failed.length === 0) return '';
+  let text = `\n### Failed Exports\n\n`;
+  for (const f of failed.slice(0, 10)) {
+    // By status and code only (#408).
+    text += `- ID \`${f.emailId}\`: ${failureReason(f.cause)}\n`;
+  }
+  if (failed.length > 10) text += `- ... and ${failed.length - 10} more\n`;
+  if (notTried.length > 0) text += `- ${notTriedText(notTried)}\n`;
+  return text;
+}
+
+/**
+ * The tool error for a batch export that wrote nothing (#420).
+ * @param {{failed: Array<{emailId: string, cause: unknown}>, notTried: string[]}} run
  * @param {string|null} mailbox
  * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
  * @param {number} requested - IDs the caller passed; past the 100-message
@@ -646,25 +666,31 @@ function exportFailuresStep(failed, mailbox) {
  *   stopped at `searchQuery.maxResults` still says so (P7)
  */
 function exportFailedError(
-  failed,
+  { failed, notTried },
   mailbox,
   meta,
   requested = 0,
   limitNote = ''
 ) {
+  const { total } = meta;
   const summary =
-    failed.length === 1
+    total === 1
       ? "Couldn't export the message; no file was written"
-      : `Couldn't export any of the ${failed.length} messages; no file was written`;
-  const untried = requested - failed.length;
+      : `Couldn't export any of the ${total} messages; no file was written`;
+  const overLimit = requested - total;
   // The ID-cap note is said in its own words below; a search's note is
   // kept, without its Markdown quote marker.
   const searchNote =
     requested === 0 ? limitNote.trim().replace(/^>\s*/, '') : '';
-  const note =
-    untried > 0
-      ? `Only the first ${failed.length} of ${requested} requested messages were tried (limit 100 per call); the remaining ${untried} IDs need another call.`
+  const covered =
+    notTried.length > 0
+      ? `This call covered the first ${total} of ${requested} requested messages`
+      : `Only the first ${total} of ${requested} requested messages were tried`;
+  const limit =
+    overLimit > 0
+      ? `${covered} (limit 100 per call); the remaining ${overLimit} IDs need another call.`
       : searchNote;
+  const note = [notTriedText(notTried), limit].filter(Boolean).join('\n\n');
   return {
     ...batchFailureError(
       summary,
@@ -672,7 +698,12 @@ function exportFailedError(
       exportFailureOptions(mailbox),
       note
     ),
-    _meta: { ...meta, successful: 0, failed: failed.length },
+    _meta: {
+      ...meta,
+      successful: 0,
+      failed: failed.length,
+      ...(notTried.length > 0 && { notTried }),
+    },
   };
 }
 
@@ -683,12 +714,14 @@ function exportFailedError(
  * @param {number} found - IDs given or matched before the cap
  * @param {string[]} emailIds - IDs the caller passed (empty for a search)
  * @param {object} searchQuery - The search used when emailIds is empty
+ * @param {boolean} stopped - Some of the messages within the limit weren't
+ *   tried, so they aren't all said to be exported
  * @returns {string} - Markdown note, or '' when nothing was left out
  */
-function batchLimitNote(found, emailIds, searchQuery) {
+function batchLimitNote(found, emailIds, searchQuery, stopped) {
   if (emailIds.length > 0) {
     if (found <= 100) return '';
-    return `\n> Exported the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
+    return `\n> ${stopped ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
   }
   const searchLimit = Math.min(searchQuery.maxResults || 25, 100);
   if (found < searchLimit) return '';
@@ -761,55 +794,6 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 }
 
 /**
- * Export emails with concurrency limit. Results are in the order of
- * `emailIds`, whichever finishes first.
- */
-async function exportWithConcurrency(
-  accessToken,
-  emailIds,
-  format,
-  outputDir,
-  includeAttachments,
-  maxConcurrent,
-  prefix = 'me'
-) {
-  const results = [];
-  const inProgress = new Set();
-  // Shared across the batch so concurrent exports cannot claim the same path.
-  const claimedPaths = new Set();
-  let index = 0;
-
-  while (index < emailIds.length || inProgress.size > 0) {
-    // Start new exports up to concurrency limit
-    while (index < emailIds.length && inProgress.size < maxConcurrent) {
-      const position = index;
-      const promise = exportSingleForBatch(
-        accessToken,
-        emailIds[position],
-        format,
-        outputDir,
-        includeAttachments,
-        prefix,
-        claimedPaths
-      ).then((result) => {
-        inProgress.delete(promise);
-        results[position] = result;
-        return result;
-      });
-      inProgress.add(promise);
-      index++;
-    }
-
-    // Wait for at least one to complete
-    if (inProgress.size > 0) {
-      await Promise.race(inProgress);
-    }
-  }
-
-  return results;
-}
-
-/**
  * The contents of one message's file. Single and batch exports share it, so
  * a message exports the same either way (#485).
  * @param {string} accessToken
@@ -838,87 +822,77 @@ function messageContent(accessToken, email, emailId, format, prefix) {
 }
 
 /**
- * Export single email for batch operation
+ * Everything the batch export of one message needs from Graph.
+ * @returns {Promise<{email: object, content: string|Buffer,
+ *   attachments: object|null}>} `attachments` is `listAttachments`' result,
+ *   null when none are wanted
  */
-async function exportSingleForBatch(
+async function readForBatch(
   accessToken,
   emailId,
   format,
-  outputDir,
   includeAttachments,
-  prefix = 'me',
+  prefix
+) {
+  const email = await callGraphAPI(
+    accessToken,
+    'GET',
+    `${prefix}/messages/${idSegment(emailId)}`,
+    null,
+    { $select: getEmailFields('export') }
+  );
+  const content = await messageContent(
+    accessToken,
+    email,
+    emailId,
+    format,
+    prefix
+  );
+  const attachments =
+    includeAttachments && email.hasAttachments
+      ? await listAttachments(accessToken, emailId, prefix)
+      : null;
+  return { email, content, attachments };
+}
+
+/**
+ * Write what `readForBatch` gave: the message's file, then its attachments.
+ * @returns {object} What was written, for the batch result
+ */
+function writeForBatch(
+  { email, content, attachments },
+  emailId,
+  format,
+  outputDir,
   claimedPaths
 ) {
-  try {
-    const selectFields = getEmailFields('export');
-    const email = await callGraphAPI(
-      accessToken,
-      'GET',
-      `${prefix}/messages/${idSegment(emailId)}`,
-      null,
-      { $select: selectFields }
-    );
-
-    const timestamp = filenameTimestamp(email.receivedDateTime);
-    const safeSubject = sanitizeFilename(email.subject || 'no-subject');
-    const extension = FORMAT_EXTENSIONS[format];
-
-    const content = await messageContent(
-      accessToken,
-      email,
-      emailId,
-      format,
-      prefix
-    );
-
-    const base = `${timestamp}_${safeSubject}`;
-    const filePath = writeInDir(outputDir, () =>
-      writeClaimedFile(
+  const timestamp = filenameTimestamp(email.receivedDateTime);
+  const safeSubject = sanitizeFilename(email.subject || 'no-subject');
+  const extension = FORMAT_EXTENSIONS[format];
+  const base = `${timestamp}_${safeSubject}`;
+  const filePath = writeInDir(outputDir, () =>
+    writeClaimedFile(outputDir, base, extension, claimedPaths, content, 'utf8')
+  );
+  const outcome = attachments
+    ? writeAttachments(
+        attachments,
         outputDir,
-        base,
-        extension,
         claimedPaths,
-        content,
-        'utf8'
+        messageTag(emailId)
       )
-    );
+    : { saved: [], skipped: [] };
 
-    // Handle attachments if requested
-    let attachmentOutcome = { saved: [], skipped: [] };
-    if (includeAttachments && email.hasAttachments) {
-      attachmentOutcome = await saveAttachments(
-        accessToken,
-        emailId,
-        outputDir,
-        prefix,
-        claimedPaths
-      );
-    }
-
-    return {
-      success: true,
-      emailId: emailId,
-      filePath: filePath,
-      // The writer adds a suffix when the name it was asked for is taken.
-      renamed: path.basename(filePath) !== `${base}.${extension}`,
-      sizeBytes: Buffer.byteLength(content, 'utf8'),
-      attachments: attachmentOutcome.saved.length,
-      attachmentsSkipped: attachmentOutcome.skipped,
-      ...(attachmentOutcome.error && {
-        attachmentError: attachmentOutcome.error,
-      }),
-      ...(attachmentOutcome.causes && {
-        attachmentCauses: attachmentOutcome.causes,
-      }),
-    };
-  } catch (error) {
-    return {
-      success: false,
-      emailId: emailId,
-      error: failureReason(error),
-      cause: error,
-    };
-  }
+  return {
+    emailId,
+    filePath,
+    // The writer adds a suffix when the name it was asked for is taken.
+    renamed: path.basename(filePath) !== `${base}.${extension}`,
+    sizeBytes: Buffer.byteLength(content, 'utf8'),
+    attachments: outcome.saved.length,
+    attachmentsSkipped: outcome.skipped,
+    ...(outcome.error && { attachmentError: outcome.error }),
+    ...(outcome.causes && { attachmentCauses: outcome.causes }),
+  };
 }
 
 /** Longest name shown for an attachment that isn't a file. */
@@ -947,22 +921,43 @@ async function saveAttachments(
   claimedPaths,
   tag = messageTag(emailId)
 ) {
+  const listed = await listAttachments(accessToken, emailId, prefix);
+  return writeAttachments(listed, outputDir, claimedPaths, tag);
+}
+
+/**
+ * A message's attachments, contents included.
+ * @returns {Promise<{list?: object[], error?: unknown}>} `error` when Graph
+ *   didn't give the list
+ */
+async function listAttachments(accessToken, emailId, prefix) {
+  try {
+    // No $select: `contentBytes` exists only on fileAttachment, and Graph
+    // rejects it on the base attachment type with a 400 (#365).
+    const response = await callGraphAPI(
+      accessToken,
+      'GET',
+      `${prefix}/messages/${idSegment(emailId)}/attachments`
+    );
+    return { list: response?.value || [] };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/**
+ * Write listed attachments to files: see `saveAttachments`.
+ * @param {{list?: object[], error?: unknown}} listed - `listAttachments` result
+ */
+function writeAttachments(listed, outputDir, claimedPaths, tag) {
   const saved = [];
   const skipped = [];
   // Attachments that couldn't be written: each is reported and the rest are
   // still saved (#418).
   const failed = [];
 
-  let response;
-  try {
-    // No $select: `contentBytes` exists only on fileAttachment, and Graph
-    // rejects it on the base attachment type with a 400 (#365).
-    response = await callGraphAPI(
-      accessToken,
-      'GET',
-      `${prefix}/messages/${idSegment(emailId)}/attachments`
-    );
-  } catch (error) {
+  if (!listed.list) {
+    const { error } = listed;
     // A Graph failure: status and code only in the result, the detail in
     // the debug log (#408).
     log.debug(`Failed to list attachments: ${redact(error?.message)}`);
@@ -976,7 +971,7 @@ async function saveAttachments(
     };
   }
 
-  for (const att of response?.value || []) {
+  for (const att of listed.list) {
     const buffer = attachmentBytes(att);
     if (!buffer && !isFileAttachment(att)) {
       // Display only: a forwarded item is named after its subject.

@@ -206,7 +206,6 @@ describePosix('the output folder is checked again for attachments', () => {
   test.each([
     ['message', (dir) => handleExportEmail({ id: 'm1', outputDir: dir })],
     ['message to a savePath file', saveTo()],
-    ['messages', batch({ includeAttachments: true })],
     ['conversation markdown', thread('markdown')],
     [
       'conversation eml',
@@ -234,6 +233,17 @@ describePosix('the output folder is checked again for attachments', () => {
       expect(fs.readdirSync(path.join(outside, own))).toEqual([]);
     }
   );
+
+  // A batch reads a message's attachments before it writes its file (#264).
+  test('messages: refuses the message too', async () => {
+    duringRequest(/\/attachments$/, () => replaceWithLink(folder));
+
+    const result = await batch({ includeAttachments: true })(folder);
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(REFUSED);
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
 });
 
 describePosix('each step checks the folder', () => {

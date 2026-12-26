@@ -35,6 +35,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── attachments.js      # List, download, view attachments
   ├── export.js           # Message, batch, conversation and MIME export (writes confined to allowed folders; savePath replaced only with overwrite)
   ├── export-formats.js   # Which formats each export target can write, their extensions, and the refusal for any other
+  ├── export-in-order.js  # Conversation and batch exports: reads messages four at a time, saves them in order, and stops when Graph stops answering
   ├── conversation-html.js # The html conversation export: escaped fields, each HTML body in a sandboxed frame, CSP that fetches nothing
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval

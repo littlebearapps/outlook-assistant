@@ -389,9 +389,12 @@ async function handleBatchExportEmails(args) {
     // Limit batch size (per plan: max 100), and say so in the result (#279)
     const maxBatch = 100;
     const found = idsToExport.length;
-    // Going on by date would skip the messages that weren't written (#530).
-    const nextDate = ({ failed, notTried }) =>
-      failed.length + notTried.length > 0 ? null : older;
+    // Going on by date would skip the messages that weren't written (#530),
+    // or whose attachments weren't tried (#532).
+    const nextDate = ({ failed, notTried, attachments }) =>
+      failed.length + notTried.length + (attachments?.notTried.length || 0) > 0
+        ? null
+        : older;
     const searchedRow = searchedIn
       ? `| Folder searched | ${tableCell(searchedIn)} |\n`
       : '';
@@ -479,7 +482,8 @@ async function handleBatchExportEmails(args) {
           resultText += `| Attachments Folder | ${tableCell(codeSpan(attachments.folder))} |\n`;
         }
       }
-      resultText += limitNote({ failed, notTried }) + repeatedNote(repeated);
+      const run = { failed, notTried, attachments };
+      resultText += limitNote(run) + repeatedNote(repeated);
 
       if (attachments) resultText += batchAttachmentsText(attachments);
       resultText += failedExportsText(failed, notTried);
@@ -501,7 +505,7 @@ async function handleBatchExportEmails(args) {
           ...failuresMeta(failed),
           ...(notTried.length > 0 && { notTried }),
           totalBytes,
-          ...(nextDate({ failed, notTried })?.before && {
+          ...(nextDate(run)?.before && {
             nextReceivedBefore: older.before,
           }),
           ...(attachments && csvAttachmentsMeta(attachments)),
@@ -877,8 +881,8 @@ function olderThanExported(found, searchQuery) {
  * @param {number} found - IDs given or matched before the cap
  * @param {string[]} emailIds - IDs the caller passed (empty for a search)
  * @param {object} searchQuery - The search used when emailIds is empty
- * @param {{failed: Array<object>, notTried: string[]}} run - What this call
- *   missed: not said to be exported, and to be exported first
+ * @param {{failed: Array<object>, notTried: string[], attachments?: object|null}} run -
+ *   What this call missed: not said to be exported, and to be exported first
  * @param {object|null} older - From `olderThanExported`; null when any was
  * @returns {string} - Markdown note, or '' when nothing was left out
  */
@@ -896,11 +900,15 @@ function batchLimitNote(found, emailIds, searchQuery, run, older) {
   const next = older
     ? older.advice
     : 'export in date ranges with `searchQuery.receivedAfter`/`receivedBefore`';
-  const missed =
-    run.failed.length + run.notTried.length > 0
-      ? 'first export those this call missed (`emailIds`; their IDs are in `_meta`), then '
-      : '';
-  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${missed}${raise}${next}.\n`;
+  const missed = [
+    run.failed.length + run.notTried.length > 0 &&
+      'those this call missed (`emailIds`; their IDs are in `_meta`)',
+    run.attachments?.notTried.length > 0 &&
+      'those whose attachments were not tried (`emailIds`; their IDs are in `_meta.attachmentsNotTried`)',
+  ].filter(Boolean);
+  const first =
+    missed.length > 0 ? `first export ${missed.join(' and ')}, then ` : '';
+  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${first}${raise}${next}.\n`;
 }
 
 /** Says that IDs given more than once were counted once, or ''. */

@@ -224,11 +224,16 @@ describe('a batch export at `maxResults`', () => {
   });
   afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
 
-  /** Export the newest `maxResults`; reading an ID in `errors` fails. */
-  async function exportNewest(maxResults, format, errors = {}) {
+  /**
+   * Export the newest `maxResults`; reading an ID in `errors` fails. With
+   * `listOf`, every message has attachments, and it answers for their list.
+   */
+  async function exportNewest(maxResults, format, errors = {}, listOf = null) {
     serve(box);
     const list = graph.callGraphAPI.getMockImplementation();
     graph.callGraphAPI.mockImplementation((token, method, endpoint, b, p) => {
+      const listed = /messages\/(\w+)\/attachments$/.exec(endpoint)?.[1];
+      if (listed) return listOf(listed);
       const id = /messages\/(\w+)$/.exec(endpoint)?.[1];
       if (!id) return list(token, method, endpoint, b, p);
       return errors[id]
@@ -238,7 +243,10 @@ describe('a batch export at `maxResults`', () => {
               { status: errors[id] }
             )
           )
-        : Promise.resolve(box.find((m) => m.id === id));
+        : Promise.resolve({
+            ...box.find((m) => m.id === id),
+            hasAttachments: Boolean(listOf),
+          });
     });
     const result = await dispatch({
       method: 'tools/call',
@@ -249,6 +257,7 @@ describe('a batch export at `maxResults`', () => {
           searchQuery: { maxResults },
           format,
           outputDir,
+          includeAttachments: Boolean(listOf),
         },
       },
       id: 1,
@@ -288,6 +297,56 @@ describe('a batch export at `maxResults`', () => {
       meta.nextReceivedBefore
     );
     expect(text).not.toContain('this call missed');
+  });
+
+  describe('a CSV whose attachments were not all tried', () => {
+    const refused = (status) =>
+      Promise.reject(
+        Object.assign(new Error(`API call failed with status ${status}: {}`), {
+          status,
+        })
+      );
+    const none = Promise.resolve({ value: [] });
+    const withAttachments = (errors, listOf) =>
+      exportNewest(25, 'csv', errors, listOf);
+
+    test('no date: going on from there would skip them', async () => {
+      const { text, meta } = await withAttachments({}, (id) =>
+        id === 'd27' ? refused(429) : none
+      );
+
+      expect(meta).toMatchObject({ successful: 25, failed: 0 });
+      expect(meta.attachmentsNotTried).toHaveLength(22);
+      expect(meta).not.toHaveProperty('nextReceivedBefore');
+      expect(dateIn(text, 'searchQuery.receivedBefore')).toBeUndefined();
+      expect(text).toContain('The search stopped at 25 messages');
+      expect(text).toContain(
+        'To get the rest, first export those whose attachments were not tried (`emailIds`; their IDs are in `_meta.attachmentsNotTried`), then raise'
+      );
+    });
+
+    test('messages missed as well: both are named', async () => {
+      const { text, meta } = await withAttachments({ d20: 429 }, () => none);
+
+      expect(meta.notTried.length).toBeGreaterThan(0);
+      expect(meta.attachmentsNotTried.length).toBeGreaterThan(0);
+      expect(meta).not.toHaveProperty('nextReceivedBefore');
+      expect(text).toContain(
+        'first export those this call missed (`emailIds`; their IDs are in `_meta`) and those whose attachments were not tried (`emailIds`; their IDs are in `_meta.attachmentsNotTried`), then raise'
+      );
+    });
+
+    test('all tried, one refused: the date, as every message was read', async () => {
+      const { text, meta } = await withAttachments({}, (id) =>
+        id === 'd27' ? refused(404) : none
+      );
+
+      expect(meta.attachmentErrors).toHaveLength(1);
+      expect(dateIn(text, 'searchQuery.receivedBefore')).toBe(
+        meta.nextReceivedBefore
+      );
+      expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(5)));
+    });
   });
 
   test('`maxResults: 1`: only to raise it', async () => {

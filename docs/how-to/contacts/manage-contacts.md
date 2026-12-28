@@ -17,6 +17,12 @@ params:
   id: "contact-id..."
 ```
 
+The result has every field that is filled in: all the names, addresses, phone numbers of each kind, categories, dates and notes. Empty fields are left out. Notes are shown exactly as stored, up to 40,000 characters. Longer ones are cut and the result says how many characters are missing; open the contact in Outlook to see the rest.
+
+`list`, `search`, and the results of `create` and `update` show only the first 200 characters of the notes, on one line, and say so when that isn't all of them.
+
+To add to someone's notes, read them with `get` first: `update` replaces the notes whole, so the new `notes` must include the old ones.
+
 ## Create a New Contact
 
 > "Add a contact for Jane Smith at jane@company.com"
@@ -119,13 +125,13 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `mobilePhone` | Mobile phone number | `create`, `update` |
 | `companyName` | Company name. On `update` without `displayName`, Outlook rebuilds the display name from the first and last name | `create`, `update` |
 | `jobTitle` | Job title | `create`, `update` |
-| `notes` | Personal notes | `create`, `update` |
+| `notes` | Personal notes. On `update`, replaces all the notes stored | `create`, `update` |
 | `query` | Search text | `search` |
 | `count` | Number of results, a whole number from 1 (default 50, up to 100, for `list`; default 25, up to 50, for `search`). A higher number is cut to the maximum and the result says so | `list`, `search` |
 | `skip` | Paging offset, a whole number from 0; use the value the previous page suggests | `list` |
 | `folder` | Contact folder ID from `list-folders` (default: the Contacts folder) | `list` |
 | `folderName` | Contact folder name, matched exactly in any letter case; use this or `folder`, not both | `list` |
-| `outputVerbosity` | `minimal`, `standard` (default) or `full` | `list`, `search` |
+| `outputVerbosity` | `minimal` (name, email addresses and ID), `standard` (default: adds phone numbers, job title and company) or `full` (adds every other field, with notes up to 200 characters) | `list`, `search` |
 | `dryRun` | Preview which contact would be deleted, without deleting it | `delete` |
 
 ## Tips

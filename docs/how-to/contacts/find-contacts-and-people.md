@@ -73,6 +73,8 @@ params:
 
 `count` must be a whole number of at least 1, here and in both searches; 0, a negative number or a fraction is refused. The most you can get at once is 100 for `list` and 50 for a search: a higher number is cut to that, and the result says so.
 
+Each contact shows its name, email addresses, phone numbers, job title, company and ID. `outputVerbosity: "minimal"` leaves it at name, addresses and ID, and `"full"` adds every other field, with the first 200 characters of the notes. `action: "get"` with the ID shows the whole notes.
+
 ## Which Tool Should I Use?
 
 | Tool | Searches | Best for |

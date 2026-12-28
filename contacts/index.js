@@ -10,7 +10,6 @@ const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
-const { clipWithMark } = require('../utils/clip-text');
 const { oneLine } = require('../utils/response-formatter');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { pageSizePastLimit } = require('../utils/scan-limit');
@@ -36,118 +35,11 @@ const {
   resolveContactFolderName,
   listContactFolders,
 } = require('./folders');
+const { contactFields, formatContact, notesCut } = require('./format');
 const {
   replaceFirstAddress,
   replaceAllAddresses,
 } = require('./email-addresses');
-
-/**
- * Contact field presets for different use cases
- */
-const CONTACT_FIELDS = {
-  minimal: ['id', 'displayName', 'emailAddresses'],
-  list: [
-    'id',
-    'displayName',
-    'emailAddresses',
-    'mobilePhone',
-    'businessPhones',
-  ],
-  full: [
-    'id',
-    'displayName',
-    'givenName',
-    'surname',
-    'emailAddresses',
-    'mobilePhone',
-    'businessPhones',
-    'homePhones',
-    'companyName',
-    'jobTitle',
-    'department',
-    'officeLocation',
-    'businessAddress',
-    'homeAddress',
-    'birthday',
-    'personalNotes',
-    'categories',
-    'createdDateTime',
-    'lastModifiedDateTime',
-  ],
-};
-
-/**
- * Format contact for display
- * @param {object} contact - Contact object from Graph API
- * @param {string} verbosity - Output verbosity level
- * @returns {string} - Formatted contact string
- */
-function formatContact(contact, verbosity = 'standard') {
-  const lines = [];
-
-  lines.push(`### ${contact.displayName || '(No name)'}`);
-
-  // Email addresses
-  const emails = (contact.emailAddresses || [])
-    .map((e) => e.address)
-    .filter(Boolean); // an entry can be only a name
-  if (emails.length > 0) lines.push(`**Email**: ${emails.join(', ')}`);
-
-  // Skip phone/company/ID at minimal verbosity
-  if (verbosity !== 'minimal') {
-    // Phone numbers
-    const phones = [];
-    if (contact.mobilePhone) phones.push(`Mobile: ${contact.mobilePhone}`);
-    if (contact.businessPhones?.length > 0) {
-      phones.push(`Work: ${contact.businessPhones[0]}`);
-    }
-    if (contact.homePhones?.length > 0) {
-      phones.push(`Home: ${contact.homePhones[0]}`);
-    }
-    if (phones.length > 0) {
-      lines.push(`**Phone**: ${phones.join(' | ')}`);
-    }
-
-    // Job title and company info — F-40: previously squashed into a
-    // single 'Company' label which mislabeled jobTitle-only contacts.
-    if (contact.jobTitle) lines.push(`**Job Title**: ${contact.jobTitle}`);
-    if (contact.companyName) lines.push(`**Company**: ${contact.companyName}`);
-  }
-
-  // Full verbosity extras
-  if (verbosity === 'full') {
-    if (contact.department) lines.push(`**Department**: ${contact.department}`);
-    if (contact.officeLocation) {
-      lines.push(`**Office**: ${contact.officeLocation}`);
-    }
-    if (contact.birthday) lines.push(`**Birthday**: ${contact.birthday}`);
-
-    // Addresses
-    if (contact.businessAddress?.city) {
-      const addr = contact.businessAddress;
-      lines.push(
-        `**Business Address**: ${[addr.street, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', ')}`
-      );
-    }
-    if (contact.homeAddress?.city) {
-      const addr = contact.homeAddress;
-      lines.push(
-        `**Home Address**: ${[addr.street, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', ')}`
-      );
-    }
-
-    if (contact.personalNotes) {
-      lines.push(`**Notes**: ${clipWithMark(contact.personalNotes, 200)}`);
-    }
-  }
-
-  if (verbosity !== 'minimal') {
-    lines.push(`*ID: \`${contact.id}\`*`);
-  }
-  lines.push('');
-
-  return lines.join('\n');
-}
 
 /** The highest `count` (page size) of a listing. */
 const MAX_LIST_COUNT = 100;
@@ -213,13 +105,13 @@ async function listContacts(args) {
       folderNote = resolved.note;
     }
 
-    const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
+    const fields = contactFields(verbosity);
     const endpoint = folder
       ? `me/contactFolders/${idSegment(folder)}/contacts`
       : 'me/contacts';
 
     const queryParams = {
-      $select: fields.join(','),
+      $select: fields,
       $top: count,
       $orderby: 'displayName',
       $count: 'true', // Surface true total so callers know if more pages exist
@@ -446,7 +338,7 @@ async function filterContacts(accessToken, query, fields, count) {
   let response;
   try {
     response = await callGraphAPI(accessToken, 'GET', 'me/contacts', null, {
-      $select: fields.join(','),
+      $select: fields,
       $filter: filter,
       $top: count + 1, // one extra shows whether there are more
     });
@@ -487,7 +379,7 @@ async function scanContacts(accessToken, query, fields) {
     'GET',
     'me/contacts',
     {
-      $select: fields.join(','),
+      $select: fields,
       $top: pageSizePastLimit(CONTACT_SCAN_LIMIT, 100),
       $orderby: 'displayName',
     },
@@ -594,7 +486,7 @@ async function searchContacts(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
+    const fields = contactFields(verbosity);
     const filtered = await filterContacts(accessToken, query, fields, count);
     const scan = filtered
       ? null
@@ -652,7 +544,7 @@ async function handleGetContact(args) {
 
     const endpoint = `me/contacts/${idSegment(contactId)}`;
     const queryParams = {
-      $select: CONTACT_FIELDS.full.join(','),
+      $select: contactFields('full'),
     };
 
     const contact = await callGraphAPI(
@@ -663,11 +555,14 @@ async function handleGetContact(args) {
       queryParams
     );
 
-    const output = formatContact(contact, 'full');
+    const output = formatContact(contact, 'full', { allNotes: true });
 
     return {
       content: [{ type: 'text', text: `# Contact Details\n\n${output}` }],
-      _meta: { contactId: contact.id },
+      _meta: {
+        contactId: contact.id,
+        ...(notesCut(contact) && { notesCut: true }),
+      },
     };
   } catch (error) {
     return graphFailureError(error, 'Error getting contact', {
@@ -1196,7 +1091,7 @@ const contactsTools = [
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
           description:
-            'Output detail level (action=list/search, default: standard)',
+            'Output detail level (action=list/search, default: standard). minimal: name, email addresses and ID; standard: adds phone numbers, job title and company; full: adds every other field, with notes up to 200 characters (action=get shows up to 40,000).',
         },
         // search params
         query: {
@@ -1254,7 +1149,7 @@ const contactsTools = [
         notes: {
           type: 'string',
           description:
-            'Personal notes (action=create/update). On update, "" clears it.',
+            'Personal notes (action=create/update). On update, replaces all the notes stored (action=get shows them). On update, "" clears it.',
         },
         dryRun: {
           type: 'boolean',

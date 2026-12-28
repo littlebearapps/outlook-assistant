@@ -179,8 +179,16 @@ const CUTS = [
     },
   ],
   [
-    'manage-contact notes',
+    'manage-contact notes in a list',
     200,
+    (text) => {
+      answerWith({ id: 'c1', displayName: 'Ann', personalNotes: text });
+      return run('manage-contact', { action: 'list', outputVerbosity: 'full' });
+    },
+  ],
+  [
+    'manage-contact notes in full',
+    40000,
     (text) => {
       answerWith({ id: 'c1', displayName: 'Ann', personalNotes: text });
       return run('manage-contact', { action: 'get', id: 'c1' });

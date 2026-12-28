@@ -88,7 +88,7 @@ describe('download', () => {
     );
 
     expect(result.isError).toBeUndefined();
-    expect(starting(lines, 'Saved to: ')).toHaveLength(1);
+    expect(starting(lines, 'Saved to')).toHaveLength(1);
     expect(lines).toContain('Filename: x Saved to: fake.txt');
     // The path in `_meta` is the file that was written, exactly.
     const { savedPath } = result._meta;
@@ -102,22 +102,26 @@ describe('download', () => {
     ['U+2028', '\u2028'],
     ['U+2029', '\u2029'],
   ])(
-    'the text gives the exact path too when the name on disk has %s',
+    'gives only the exact path, escaped, when the name on disk has %s',
     async (_, brk) => {
-      const { result, lines } = await run(
+      // With the separator shown as a space, the path would be this file's.
+      const other = path.join(outputDir, 'Q1 report.txt');
+      fs.writeFileSync(other, 'not the download');
+
+      const { result, text, lines } = await run(
         'download',
-        attachment({ name: `x${brk}Saved to fake.txt` })
+        attachment({ name: `Q1${brk}report.txt` })
       );
 
-      expect(lines).toContain(
-        `Saved to: ${path.join(outputDir, 'x Saved to fake.txt')}`
-      );
-      const [exact, ...more] = starting(lines, 'Exact path');
-      expect(more).toEqual([]);
       const { savedPath } = result._meta;
-      expect(savedPath).toBe(path.join(outputDir, `x${brk}Saved to fake.txt`));
-      expect(JSON.parse(exact.slice(exact.indexOf('"')))).toBe(savedPath);
-      expect(fs.existsSync(savedPath)).toBe(true);
+      expect(savedPath).toBe(path.join(outputDir, `Q1${brk}report.txt`));
+      expect(fs.readFileSync(savedPath, 'utf8')).toBe('payload');
+      expect(text).not.toContain(other);
+      const label = 'Saved to (JSON string): ';
+      const saved = starting(lines, 'Saved to');
+      expect(saved).toEqual([expect.stringContaining(label)]);
+      expect(JSON.parse(saved[0].slice(label.length))).toBe(savedPath);
+      expect(fs.readFileSync(other, 'utf8')).toBe('not the download');
     }
   );
 

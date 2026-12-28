@@ -87,20 +87,20 @@ const shownType = (att) =>
   oneLine(att.contentType) || 'application/octet-stream';
 
 /**
- * Where a download was saved, as lines of the result (#591). A line separator
- * such as U+2028 stays in the name on disk, so the path is shown without it
- * and then exactly, escaped as in JSON: some clients show only the text.
+ * Where a download was saved, as one line of the result (#591). A line
+ * separator such as U+2028 stays in the name on disk; the path is then given
+ * escaped, as a JSON string. Without the separator it could be the path of
+ * another file.
  * @param {string} savedPath
  * @returns {string}
  */
 function savedToText(savedPath) {
-  const shown = oneLine(savedPath);
-  if (shown === savedPath) return `Saved to: ${shown}`;
+  if (oneLine(savedPath) === savedPath) return `Saved to: ${savedPath}`;
   const exact = JSON.stringify(savedPath).replace(
     /[\x7f-\x9f\u2028\u2029]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
-  return `Saved to: ${shown}\n\nThe path has characters that can't be shown above.\nExact path, as a JSON string: ${exact}`;
+  return `Saved to (JSON string): ${exact}`;
 }
 
 /**

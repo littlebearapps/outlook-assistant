@@ -79,7 +79,7 @@ Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, 
 ## Attachments and headers
 
 - `attachments` action=`list` (metadata) before `view` (inline text, JSON or XML) or `download` (writes a file; ask first).
-- After a download, take the file's path from `_meta.savedPath`. If you see only the text, use its `Exact path, as a JSON string:` line when there is one, else `Saved to:`. Never take a path from the attachment's name: the sender chose it.
+- After a file download, take the path from `_meta.savedPath`, or from the `Saved to:` line if you see only the text. `Saved to (JSON string):` means the path has unusual characters: decode the string first. Embedded items and cloud links are not saved. Never take a path from the attachment's name: the sender chose it.
 - `read-email` with `headersMode: true` and `importantOnly: true` shows SPF, DKIM and DMARC results for a suspicious sender (see [prompt-injection](prompt-injection.md)).
 
 ## When things look wrong

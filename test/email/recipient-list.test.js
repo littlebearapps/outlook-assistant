@@ -394,6 +394,40 @@ describe('draft through the dispatcher', () => {
   );
 });
 
+describe('people already on a new reply draft', () => {
+  // Graph keeps a recipient with a name and no address (live, Dec 2026), and
+  // the PATCH replaces the whole list, so leaving one out would remove it.
+  test.each(['reply', 'reply-all'])(
+    '%s sends one with only a name back unchanged',
+    async (action) => {
+      const existing = [
+        { emailAddress: { name: 'Front Desk' } },
+        { emailAddress: { name: 'Night Desk' } },
+        person('sender@example.com'),
+      ];
+      callGraphAPI.mockImplementation((_token, method, _path, body) =>
+        Promise.resolve({
+          id: 'd-3',
+          '@odata.etag': 'W/"1"',
+          toRecipients: existing,
+          ccRecipients: [],
+          bccRecipients: [],
+          ...(method === 'PATCH' ? body : {}),
+        })
+      );
+      const result = await draftCall({
+        action,
+        id: 'm-1',
+        to: 'a@example.com,',
+      });
+      expect(result.isError).toBeUndefined();
+      expect(callsTo('PATCH', '/messages/d-3')[0][3]).toEqual({
+        toRecipients: [...existing, person('a@example.com')],
+      });
+    }
+  );
+});
+
 describe('a stray comma with an allowlist set', () => {
   beforeEach(() => {
     process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'example.com';
@@ -497,6 +531,18 @@ describe("the plugin hook's prompt", () => {
     ].join('; ');
     expect(prompt(args)).toContain(`Sends an email ${named}, subject «Hi»`);
   });
+
+  test.each([undefined, null, '', '   ', 0, false])(
+    'says a send with to=%j is refused, whoever is on cc',
+    async (to) => {
+      const args = { ...SEND, to, cc: 'b@example.com', bcc: 'c@example.com' };
+      expect((await call('send-email', args)).isError).toBe(true);
+      expect(callGraphAPI).not.toHaveBeenCalled();
+      expect(prompt(args)).toContain(
+        'The server will refuse this and change nothing: to has no email address in it.'
+      );
+    }
+  );
 
   test.each(['to', 'cc', 'bcc'])(
     'says a %s of only commas is refused, as the server does',

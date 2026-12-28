@@ -537,16 +537,18 @@ function describe(tool, action, input) {
   }
   switch (`${tool}:${action ?? ''}`) {
     case 'send-email:': {
-      // Only commas, say: the server refuses it rather than leave it out
+      // The server needs an address in `to`. A blank cc or bcc counts as left
+      // out, but one of only commas, say, is refused.
       const empty = ['to', 'cc', 'bcc'].find(
-        (field) => present(input[field]) && !listItems(input[field]).length
+        (field) =>
+          (field === 'to' || present(input[field])) &&
+          !listItems(input[field]).length
       );
       if (empty) return refusal(`${empty} has no email address in it`);
-      const to = recipients(input) ?? 'to the recipients given';
       const copy = falsy(input.saveToSentItems)
         ? ', and it asks for no copy in Sent Items'
         : '';
-      return `Sends an email${mailbox(tool, input, 'as')} ${to}, subject ${quoted(input.subject, '(none)')}. It can't be unsent${copy}.`;
+      return `Sends an email${mailbox(tool, input, 'as')} ${recipients(input)}, subject ${quoted(input.subject, '(none)')}. It can't be unsent${copy}.`;
     }
     case 'draft:send':
       return `Sends ${named('draft', input, ['id'])}${mailbox(tool, input, 'as')} to everyone on it. It can't be unsent.`;

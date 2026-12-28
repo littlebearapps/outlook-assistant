@@ -332,8 +332,14 @@ async function handleUpdateCategory(args) {
     if (displayName) requested.push(nameStored);
     const applied = requested.some(Boolean);
 
-    const colorName = COLOR_NAMES[fresh.color] || fresh.color;
-    let text = `${applied ? 'Category updated!' : 'Category update was not applied.'}\n\n**Name**: ${fresh.displayName}\n**Color**: ${colorName} (${fresh.color})\n**ID**: ${fresh.id || id}`;
+    const { color: storedColor, displayName: storedName } = fresh;
+    const lines = [
+      storedName && `**Name**: ${storedName}`,
+      storedColor &&
+        `**Color**: ${COLOR_NAMES[storedColor] || storedColor} (${storedColor})`,
+      `**ID**: ${fresh.id || id}`,
+    ].filter(Boolean);
+    let text = `${applied ? 'Category updated!' : 'Category update was not applied.'}\n\n${lines.join('\n')}`;
     if (warnings.length > 0) {
       text += `\n\n**⚠ Warning**:\n${warnings.map((w) => `- ${w}`).join('\n')}`;
     }
@@ -1084,9 +1090,10 @@ const categoriesTools = [
         case 'create':
           return handleCreateCategory(args);
         case 'set': {
-          // Deprecated alias: works, but say so (#306).
+          // Deprecated alias: works, but say so (#306), also when Graph took
+          // the update and stored nothing of it (only then has an error _meta).
           const result = await handleUpdateCategory(args);
-          if (!result.isError && result.content?.[0]?.text) {
+          if ((!result.isError || result._meta) && result.content?.[0]?.text) {
             result.content[0].text +=
               '\n\nNote: action=`set` is a deprecated alias for `update`; use `update`.';
           }

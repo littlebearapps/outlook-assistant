@@ -415,16 +415,27 @@ function extraSpaces(text) {
 /**
  * The Focused Inbox override a delete names. The server ignores spaces around
  * the address, except that an old override saved with the same ones goes
- * first (categories/index.js, #583).
+ * first (categories/index.js, #583), so those are shown, in quotes.
  */
 function overrideTarget(address) {
-  if (!present(address)) return 'the Focused Inbox override for a sender';
+  const what = 'the Focused Inbox override for';
+  if (!present(address)) return `${what} a sender`;
   const text = String(address);
-  const spaces =
-    text === text.trim()
-      ? extraSpaces(text)
-      : ' (typed with extra spaces: an override saved with the same spaces is removed first, otherwise the one for the address itself)';
-  return `the Focused Inbox override for ${quoted(text)}${spaces}`;
+  if (text === text.trim()) {
+    return `${what} ${quoted(text)}${extraSpaces(text)}`;
+  }
+  const before = visibleSpaces(text.slice(0, -text.trimStart().length));
+  const after = visibleSpaces(text.slice(text.trimEnd().length));
+  return `${what} ${wrap(`"${before}${clip(text)}${after}"`)} (typed with extra spaces: an override saved with the same spaces is removed first, otherwise the one for the address itself)`;
+}
+
+/** Whitespace as it is, with any but a plain space as its code, or counted. */
+function visibleSpaces(run) {
+  if (run.length > 10) return `[${run.length} spaces]`;
+  return run.replace(
+    /[^ ]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
 }
 
 /**

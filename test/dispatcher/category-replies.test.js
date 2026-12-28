@@ -91,6 +91,25 @@ describe('manage-category update', () => {
     expect(result.text).not.toContain('Warning');
   });
 
+  test.each([
+    ['name', { id: 'cat-1', color: 'preset7' }, { color: 'preset7' }],
+    ['colour', { id: 'cat-1', displayName: 'X' }, { displayName: 'X' }],
+  ])('a %s left out of the read-back is not shown', async (_, reply, args) => {
+    stored = reply;
+    const { text } = await update(args);
+    expect(text).toMatch(/^Category updated!/);
+    expect(text).not.toContain('undefined');
+    expect(text.match(/^\*\*(Name|Color|ID)\*\*/gm)).toHaveLength(2);
+  });
+
+  test.each([
+    ['applied', { displayName: 'Team' }],
+    ['not applied', { displayName: 'X' }],
+  ])('action=set says it is deprecated when %s', async (_, args) => {
+    const { text } = await update({ action: 'set', ...args });
+    expect(text).toMatch(/action=`set` is a deprecated alias for `update`/);
+  });
+
   test('a name stored with spaces that were not asked for was not applied', async () => {
     stored.displayName = ' Team ';
     const result = await update({ displayName: 'Team' });

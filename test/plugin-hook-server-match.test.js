@@ -377,8 +377,8 @@ const NAMES = {
   r1: ['r1', 'Tidy'],
   r3: ['r3', 'Two spaces'],
   f1: ['f1', 'Temp', '/Temp/'],
-  o1: ['news@example.com'],
-  o2: ['news@example.com'],
+  o1: ['news@example.com', '"news@example.com  "'],
+  o2: ['" news@example.com"'],
 };
 const ID_FIELDS = [
   'id',

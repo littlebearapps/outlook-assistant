@@ -1354,6 +1354,22 @@ describe('0 and false for free text are left out, as on the server (#299)', () =
     }
   });
 
+  test('spaces around an override address show in the prompt (#583)', () => {
+    const NEWS = 'news@example.com';
+    const prompt = (emailAddress) =>
+      reason(pre('manage-focused-inbox', { action: 'delete', emailAddress }));
+    expect(prompt(NEWS)).toContain(`for «${NEWS}».`);
+    expect(prompt(` ${NEWS}`)).toContain(`for «" ${NEWS}"» (`);
+    expect(prompt(`${NEWS} `)).toContain(`for «"${NEWS} "» (`);
+    expect(prompt(`\u00a0${NEWS}\t`)).toContain(
+      `for «"\\u00a0${NEWS}\\u0009"» (`
+    );
+    // A long run is counted, so it can't push the rest out of sight.
+    expect(prompt(`${' '.repeat(500)}${NEWS}`)).toContain(
+      `for «"[500 spaces]${NEWS}"» (`
+    );
+  });
+
   test('the prompt names what the server acts on', () => {
     expect(
       reason(

@@ -5,6 +5,7 @@
  * to protect against unintended destructive actions.
  */
 const { bodyFormatLabel } = require('./body-format');
+const { codeBlock, inlineText } = require('./response-formatter');
 const { toolError } = require('./tool-error');
 const { nothingWritten } = require('./graph-failure');
 
@@ -302,18 +303,21 @@ function formatDryRunPreview(emailObject, bodyFormat) {
     .join(', ');
 
   let preview = `Email NOT sent.\n\n`;
-  if (msg.from) preview += `From: ${msg.from.emailAddress.address}\n`;
-  preview += `To: ${to}\n`;
-  if (cc) preview += `CC: ${cc}\n`;
-  if (bcc) preview += `BCC: ${bcc}\n`;
-  preview += `Subject: ${msg.subject || '(no subject)'}\n`;
+  if (msg.from) {
+    preview += `From: ${inlineText(msg.from.emailAddress.address)}\n`;
+  }
+  preview += `To: ${inlineText(to)}\n`;
+  if (cc) preview += `CC: ${inlineText(cc)}\n`;
+  if (bcc) preview += `BCC: ${inlineText(bcc)}\n`;
+  preview += `Subject: ${inlineText(msg.subject) || '(no subject)'}\n`;
   preview += `Importance: ${msg.importance || 'normal'}\n`;
   preview += `Content-Type: ${bodyFormat ? bodyFormatLabel(bodyFormat) : 'text'}\n`;
   // A draft is never "saved to Sent", so its preview leaves this out.
   if (!emailObject.isDraft) {
     preview += `Save to Sent: ${emailObject.saveToSentItems !== false}\n`;
   }
-  preview += `\n--- Body ---\n${msg.body?.content || '(empty)'}\n--- End Body ---`;
+  const body = msg.body?.content;
+  preview += `\n--- Body ---\n${body ? codeBlock(body) : '(empty)'}\n--- End Body ---`;
 
   return {
     content: [{ type: 'text', text: preview }],

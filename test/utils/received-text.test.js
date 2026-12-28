@@ -22,6 +22,10 @@ describe('inlineText', () => {
     ['<!--a@example.com', '&lt;!--a@example.com'],
     ['<javascript:a>', '&lt;javascript:a>'],
     ['one\r\n## two\u2028three', 'one ## two three'],
+    ['Sam`', 'Sam&#96;'],
+    ['``a`` b', '&#96;&#96;a&#96;&#96; b'],
+    ['\\`a`', '\\&#96;a&#96;'],
+    ['https://example.com/`a`', 'https://example.com/&#96;a&#96;'],
   ])('%j', (text, shown) => {
     expect(inlineText(text)).toBe(shown);
   });
@@ -35,6 +39,7 @@ describe('inlineText', () => {
     '<mailto:a@example.com>',
     'https://example.com/a',
     '日本語 😀 `code`',
+    '`a` and `b c`',
   ])('%j is not changed', (text) => {
     expect(inlineText(text)).toBe(text);
   });
@@ -60,6 +65,7 @@ test.each([
   ['\\<b', 100000],
   ['`', 200000],
   ['` ', 100000],
+  ['`a', 100000],
   ['\n', 200000],
   ['\r', 200000],
 ])('%j many times over is written in linear time', (part, times) => {

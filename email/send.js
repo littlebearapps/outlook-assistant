@@ -243,7 +243,7 @@ async function handleSendEmail(args) {
       callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
     );
 
-    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nBody Format: ${bodyFormatLabel(format)}\nMessage Length: ${body.length} characters`;
+    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${inlineText(subject)}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nBody Format: ${bodyFormatLabel(format)}\nMessage Length: ${body.length} characters`;
 
     if (!mailTips) {
       return { content: [{ type: 'text', text: sentText }] };

@@ -13,7 +13,7 @@ const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { bodyFormatLabel } = require('../utils/body-format');
-const { inlineText } = require('../utils/response-formatter');
+const { codeBlock, inlineText } = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
@@ -170,7 +170,7 @@ function recipientLines({ people, resources }) {
 
 function messageLine(comment) {
   return typeof comment === 'string' && comment.trim() !== ''
-    ? `Message: "${comment}"`
+    ? `Message:\n${codeBlock(comment)}`
     : 'No message (no `comment` given).';
 }
 
@@ -291,7 +291,7 @@ async function previewCreateEvent(event, bodyFormat) {
   const summary = summariseAttendees(attendees, own);
 
   const when = createWhen(start, end);
-  const head = `Creates '${subject}' ${when} in your calendar`;
+  const head = `Creates '${inlineText(subject)}' ${when} in your calendar`;
   const totals = emailedTotals(summary);
   let lines;
   if (summary.people.length > 0) {

@@ -713,9 +713,8 @@ const MARKUP =
   /<(?=[A-Za-z/!?])(?!https?:\/\/|mailto:|[\w.+'-]+@)|!\[|\](?=[(:])/g;
 
 /**
- * `<` becomes an entity, not `\<`: in `https://example.com/a\<b>`,
- * GitHub-style Markdown takes the backslash into the link, and then `<b>` is
- * a tag again.
+ * How it is written instead. `<` is an entity, because a backslash can become
+ * part of a web address in front of it.
  */
 const MARKUP_AS_TEXT = { '<': '&lt;', '![': '!\\[', ']': ']\\' };
 
@@ -725,15 +724,42 @@ function escapeMarkup(text) {
 }
 
 /**
+ * Backticks that pair up within the text whatever is around it, as in
+ * "Fix `foo`": single ones, in twos. Not with a backslash or an address in
+ * it, which Markdown can read before a code span.
+ */
+const PAIRED_BACKTICKS = /^[^`\\]*(?:`[^`\\]+`(?!`)[^`\\]*)*$/;
+const ADDRESS = /:\/\/|www\.|mailto:/i;
+
+/**
  * Text from someone else (a subject, a name) for a line of a result or a
  * Markdown file: on one line, and shown as text. Most text, square brackets
- * included, comes back as it was. Cut it to length first; in a table, put the
+ * included, comes back as it was. A backtick that could pair with one of ours
+ * further on is an entity. Cut the text to length first; in a table, put the
  * outcome through `tableCell`.
  * @param {string} text
  * @returns {string} '' when there is nothing to show
  */
 function inlineText(text) {
-  return escapeMarkup(oneLine(text));
+  const line = oneLine(text);
+  const kept = PAIRED_BACKTICKS.test(line) && !ADDRESS.test(line);
+  return escapeMarkup(kept ? line : line.replace(/`/g, '&#96;'));
+}
+
+/** JSON's own escape for the character that ends or starts the markup. */
+const MARKUP_IN_JSON = { '<': '\\u003c', '![': '!\\u005b' };
+
+/**
+ * A value as indented JSON for a result. Markup in its strings is escaped the
+ * way JSON has for any character, so it parses to the same value.
+ * @param {*} value
+ * @returns {string}
+ */
+function jsonText(value) {
+  return JSON.stringify(value, null, 2).replace(
+    /<|!\[|\](?=\()/g,
+    (found) => MARKUP_IN_JSON[found] || '\\u005d'
+  );
 }
 
 /**
@@ -1955,6 +1981,7 @@ module.exports = {
   codeSpan,
   codeBlock,
   inlineText,
+  jsonText,
   quoteBlock,
   headerLine,
   tableCell,

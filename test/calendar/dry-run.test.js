@@ -225,7 +225,7 @@ describe('manage-event cancel dryRun', () => {
       /Cancels 'Team sync' on 3 Apr 2026, 9:00 am .* and emails a cancellation to 7 recipients \(2 external\): 6 attendees, 1 room or resource/
     );
     expect(text).toContain('room@company.com');
-    expect(text).toContain('Message: "Moving to next week"');
+    expect(text).toContain('Message:\n```\nMoving to next week\n```');
     expect(result._meta).toMatchObject({
       dryRun: true,
       eventId: 'evt-1',
@@ -296,7 +296,7 @@ describe('manage-event decline dryRun', () => {
     expect(text).toMatch(
       /Declines 'Team sync' on 3 Apr 2026.* and emails your response to the organiser, Alice Partner <alice@partner\.org> \(external\)/
     );
-    expect(text).toContain('Message: "Can\'t make it"');
+    expect(text).toContain("Message:\n```\nCan't make it\n```");
     expect(result._meta).toMatchObject({ dryRun: true, notified: 1 });
   });
 

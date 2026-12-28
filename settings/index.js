@@ -16,8 +16,12 @@ const {
   acceptedUnconfirmed,
   retryNextStep,
 } = require('../utils/graph-failure');
-const { clipText, clipWithMark } = require('../utils/clip-text');
-const { codeSpan } = require('../utils/response-formatter');
+const {
+  characterCount,
+  clipText,
+  clipWithMark,
+} = require('../utils/clip-text');
+const { codeBlock, codeSpan } = require('../utils/response-formatter');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
@@ -81,6 +85,19 @@ const withoutMissing = (text) =>
     .filter((line) => !line.endsWith(NOT_GIVEN))
     .join('\n');
 
+/** Where a stored reply message stops, in UTF-16 units. */
+const STORED_REPLY_CHARS = 500;
+
+/** A stored reply message as it is, in a fence, with a note when it is cut. */
+function storedReply(message) {
+  const shown = clipText(message, { units: STORED_REPLY_CHARS });
+  if (shown.length === message.length) return codeBlock(shown);
+  const [first, all] = [shown, message].map((text) =>
+    characterCount(text).toLocaleString('en-AU')
+  );
+  return `${codeBlock(shown)}\n_Reply cut at ${first} of ${all} characters. Outlook has the rest, and a new message replaces all of it._`;
+}
+
 /**
  * Format automatic replies for display
  */
@@ -109,13 +126,13 @@ function formatAutomaticReplies(reply) {
 
     if (settings.internalReplyMessage) {
       lines.push(
-        `\n**Internal Reply**:\n${codeSpan(clipWithMark(settings.internalReplyMessage, 500))}`
+        `\n**Internal Reply**:\n${storedReply(settings.internalReplyMessage)}`
       );
     }
 
     if (settings.externalReplyMessage) {
       lines.push(
-        `\n**External Reply**:\n${codeSpan(clipWithMark(settings.externalReplyMessage, 500))}`
+        `\n**External Reply**:\n${storedReply(settings.externalReplyMessage)}`
       );
     }
 

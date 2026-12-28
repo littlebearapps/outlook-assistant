@@ -34,9 +34,9 @@ const SECOND_MESSAGE = [
   '---',
   '',
   '## Message 2 of 2',
-  '# Re: Approved',
+  '# Another subject',
   '',
-  '**From:** Boss <boss@example.com>',
+  '**From:** Kim <kim@example.com>',
 ].join('\n');
 
 let outputDir;
@@ -66,7 +66,7 @@ describe('a thread result', () => {
       '## Message 1 of 1',
       '# Planning day',
     ]);
-    expect(linesLike(text, /Boss|Thanks/)).toEqual([]);
+    expect(linesLike(text, /Kim|Thanks/)).toEqual([]);
     expect(text).toContain(SECOND_MESSAGE);
   });
 
@@ -141,8 +141,59 @@ describe('subjects and names in results', () => {
     expect(linesLike(text, /^#* ?Message 2 of 2|^## Message 2/)).toEqual([]);
   });
 
+  test.each([
+    ['one backtick', 'Sam`'],
+    ['one after a link', 'https://example.com/a`'],
+    ['one after a backslash', 'Sam\\`'],
+    ['two that differ', '`` Sam `'],
+  ])(
+    'a name with %s leaves the code spans below it alone',
+    async (_n, name) => {
+      serve(
+        message({
+          subject: name,
+          from: person(name, 'sam@example.com'),
+          internetMessageId: `<"${IMAGE}"@example.com>`,
+          internetMessageHeaders: [{ name: 'Received', value: IMAGE }],
+        })
+      );
+      for (const args of [
+        {},
+        { headersMode: true },
+        { includeHeaders: true },
+      ]) {
+        const { text } = await run('read-email', {
+          id: 'm1',
+          outputVerbosity: 'full',
+          ...args,
+        });
+        expect(text).toContain(IMAGE);
+        expectNothingLive(text);
+      }
+      const saved = await run('export', { id: 'm1', format: 'markdown' });
+      expectNothingLive(saved.text);
+      expectNothingLive(fs.readFileSync(saved.meta.filePath, 'utf8'));
+    }
+  );
+
+  test('headers as JSON parse to the same values', async () => {
+    const value = `${LOUD} [a](b) \\< "q" ]: \\`;
+    const internetMessageHeaders = [{ name: 'Subject', value }];
+    serve(message({ subject: value, internetMessageHeaders }));
+    const { text } = await run('read-email', {
+      id: 'm1',
+      headersMode: true,
+      raw: true,
+    });
+    const parsed = JSON.parse(text);
+    expect(parsed.subject).toBe(value);
+    expect(parsed.headers).toEqual(internetMessageHeaders);
+    expectNothingLive(text);
+  });
+
   test('ordinary ones are not changed', async () => {
-    const subject = '[JIRA-123] Fix *login* & a_b (v2), 3 < 4';
+    const subject =
+      '[JIRA-123] Fix *login* & a_b (v2), 3 < 4, `npm ci` and `x`';
     serve(message({ subject }));
     for (const args of [{}, { outputVerbosity: 'minimal' }]) {
       const { text } = await run('search-emails', args);
@@ -244,7 +295,7 @@ describe('a Markdown export', () => {
     const { file } = await save([message({ body })]);
 
     const own = file.split(/\r\n?|[\n\u2028]/).filter((l) => !/^>/.test(l));
-    expect(own.filter((l) => /Boss|two|three|Thanks|one$/.test(l))).toEqual([]);
+    expect(own.filter((l) => /Kim|two|three|Thanks|one$/.test(l))).toEqual([]);
     expect(file).toContain('> ## Message 2 of 2\n');
   });
 

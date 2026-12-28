@@ -72,14 +72,53 @@ function outsideFences(text) {
 const linesLike = (text, pattern) =>
   outsideFences(text).filter((line) => pattern.test(line));
 
+/**
+ * `text` without its code spans, paired as a Markdown reader pairs them:
+ * a run of backticks closes at the next run of the same length, on the same
+ * line or a later one of the paragraph. One after a backslash doesn't open.
+ */
+function withoutCodeSpans(text) {
+  const runs = [...text.matchAll(/\\`|`+/g)];
+  let shown = '';
+  let from = 0;
+  for (let i = 0; i < runs.length; i += 1) {
+    const [ticks] = runs[i];
+    const close = ticks.startsWith('\\')
+      ? -1
+      : runs.findIndex(
+          (other, k) => k > i && other[0].replace('\\', '') === ticks
+        );
+    if (close === -1) continue;
+    shown += text.slice(from, runs[i].index);
+    from = runs[close].index + runs[close][0].length;
+    i = close;
+  }
+  return shown + text.slice(from);
+}
+
+/**
+ * The blocks a code span can't reach out of: paragraphs, headings, list
+ * items, quoted lines and table rows.
+ */
+function blocksOf(lines) {
+  const blocks = [[]];
+  for (const line of lines) {
+    const alone = /^(?:#{1,6} |\||>|---$)/.test(line);
+    if (!line.trim() || alone || /^\s*(?:-|\d+\.) /.test(line)) blocks.push([]);
+    blocks.at(-1).push(line);
+    if (alone) blocks.push([]);
+  }
+  return blocks.map((block) => block.join('\n'));
+}
+
 /** No image, inline link or tag can start in what a reader takes as Markdown. */
 function expectNothingLive(text) {
-  const shown = outsideFences(text)
-    .join('\n')
-    .replace(/(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, '');
-  expect(shown).not.toMatch(/!\[/);
-  expect(shown).not.toMatch(/\]\(/);
-  expect(shown).not.toMatch(/<(?:img|script|!--|\/)/i);
+  for (const block of blocksOf(outsideFences(text))) {
+    const shown = withoutCodeSpans(block);
+    expect(shown).not.toMatch(/!\[/);
+    expect(shown).not.toMatch(/\]\(/);
+    expect(shown).not.toMatch(/<(?:img|script|!--|\/)/i);
+  }
 }
 
 module.exports = {

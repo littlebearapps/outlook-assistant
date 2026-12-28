@@ -12,6 +12,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   codeSpan,
   headerLine,
+  jsonText,
   inlineText,
 } = require('../utils/response-formatter');
 const {
@@ -225,17 +226,13 @@ async function handleGetEmailHeaders(args) {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(
-                {
-                  id: email.id,
-                  subject: email.subject,
-                  internetMessageId: email.internetMessageId,
-                  conversationId: email.conversationId,
-                  headers: filteredHeaders,
-                },
-                null,
-                2
-              ),
+              text: jsonText({
+                id: email.id,
+                subject: email.subject,
+                internetMessageId: email.internetMessageId,
+                conversationId: email.conversationId,
+                headers: filteredHeaders,
+              }),
             },
           ],
           _meta: {

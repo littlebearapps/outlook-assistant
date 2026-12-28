@@ -11,12 +11,23 @@ const { toolError } = require('../utils/tool-error');
 const { refuseStrayFields } = require('../utils/action-fields');
 const { SETTINGS_ACTION_FIELDS } = require('./action-fields');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  acceptedUnconfirmed,
+  retryNextStep,
+} = require('../utils/graph-failure');
 const { clipText, clipWithMark } = require('../utils/clip-text');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the settings as sent: check the values (dates, times, time zone; personal accounts support fewer options), preview with dryRun: true where offered, then retry.';
+/** How to see what is stored when a change couldn't be confirmed (#535). */
+const CHECK_REPLIES =
+  'Run `mailbox-settings` with action=get and section=automaticRepliesSetting before repeating the change, and tell the user what it shows. If that fails too, they can look in Outlook on the web (Settings > Mail > Automatic replies).';
+const CHECK_HOURS =
+  'Run `mailbox-settings` with action=get and section=workingHours before repeating the change. If that fails too, the user can look in Outlook on the web (Settings > Calendar > Work hours and location).';
+/** A write with no clear answer (a server error, a timeout, a lost reply). */
+const MAYBE_CHANGED = 'The change may have been made. ';
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { formatScheduleTime, readSchedule } = require('./schedule');
 
@@ -141,6 +152,49 @@ function describeReply(message, unchanged) {
 function describeSchedule(start, end) {
   if (!start?.dateTime || !end?.dateTime) return 'scheduled';
   return `scheduled, from ${formatScheduleTime(start)} to ${formatScheduleTime(end)}`;
+}
+
+/**
+ * What an accepted but unconfirmed set-auto-replies may have started, and
+ * what was sent (#535). Only fields the call set are named: the rest may
+ * hold anything.
+ * @param {object} sent - The automaticRepliesSetting in the PATCH
+ * @param {string|null} zoneNote - Which zone a time without one was read in
+ */
+function describeSentReplies(sent, zoneNote) {
+  const { status, externalAudience: audience } = sent;
+  const start = formatScheduleTime(sent.scheduledStartDateTime);
+  const end = formatScheduleTime(sent.scheduledEndDateTime);
+  const effect = {
+    alwaysEnabled:
+      'Automatic replies may be on now and going to other people, with no end date.',
+    scheduled: `Automatic replies may go to other people from ${start} to ${end}.`,
+    disabled: 'Automatic replies may still be on and going to other people.',
+  }[status];
+  const lines = [
+    `**${effect || 'If automatic replies are on, other people may already be getting them with this change.'}**`,
+    '',
+    '**Sent**:',
+  ];
+  if (status) lines.push(`- Status: ${status}`);
+  if (audience) {
+    lines.push(
+      `- External audience: ${EXTERNAL_AUDIENCE_LABELS[audience]} (${audience})`
+    );
+  }
+  for (const [label, message] of [
+    ['Internal', sent.internalReplyMessage],
+    ['External', sent.externalReplyMessage],
+  ]) {
+    if (message !== undefined) {
+      lines.push(
+        `- ${label} reply: ${message ? quoteReply(message) : 'empty'}`
+      );
+    }
+  }
+  if (zoneNote) lines.push('', `**Time zone**: ${zoneNote}`);
+  if (status && status !== 'disabled') lines.push('', PERSONAL_DELIVERY_NOTE);
+  return lines.join('\n');
 }
 
 /**
@@ -407,6 +461,10 @@ async function handleSetAutomaticReplies(args) {
   } = buildAutomaticReplies(args);
   if (refusal) return refusal;
   const requestedStatus = settings.status || null;
+  // Whether the PATCH was tried, and whether Graph accepted it: a failure
+  // means something else each time (#535).
+  let attempted = false;
+  let accepted = false;
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -426,9 +484,11 @@ async function handleSetAutomaticReplies(args) {
     }
 
     // Apply settings
+    attempted = true;
     await callGraphAPI(accessToken, 'PATCH', 'me/mailboxSettings', {
       automaticRepliesSetting: settings,
     });
+    accepted = true;
 
     // Get updated settings
     const updated = await callGraphAPI(
@@ -436,6 +496,7 @@ async function handleSetAutomaticReplies(args) {
       'GET',
       'me/mailboxSettings/automaticRepliesSetting'
     );
+    if (!updated?.status) throw new Error('the read-back has no status');
 
     const output = [];
     if (requestedStatus) {
@@ -507,12 +568,22 @@ async function handleSetAutomaticReplies(args) {
       },
     };
   } catch (error) {
+    if (accepted) {
+      return acceptedUnconfirmed(error, 'The automatic replies change', {
+        details: describeSentReplies(settings, zoneNote),
+        nextStep: CHECK_REPLIES,
+        meta: { requested: settings },
+      });
+    }
     const zoneStep = uncheckedZone
       ? `Check OUTLOOK_DEFAULT_TIMEZONE first: it is "${uncheckedZone}", and only Microsoft Graph can tell whether that is a time zone. An IANA name such as Australia/Melbourne, or an offset on both times, avoids the question. `
       : '';
     return graphFailureError(error, 'Error setting automatic replies', {
       refused: 'settings update',
       byStatus: { 400: `${zoneStep}${SETTINGS_REFUSED_NEXT_STEP}` },
+      uncertainNextStep: attempted
+        ? `${MAYBE_CHANGED}${CHECK_REPLIES}`
+        : undefined,
     });
   }
 }
@@ -555,6 +626,11 @@ async function handleSetWorkingHours(args) {
     }
   }
 
+  // The whole workingHours of the PATCH, once it is tried, and whether Graph
+  // accepted it (#535)
+  let workingHours = null;
+  let accepted = false;
+
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -564,11 +640,12 @@ async function handleSetWorkingHours(args) {
       'GET',
       'me/mailboxSettings/workingHours'
     );
+    if (!current) throw new Error('the current working hours came back empty');
 
     // Build update
     const padTime = (t) =>
       t.length === 5 ? `${t}:00.0000000` : `${t}.0000000`;
-    const workingHours = {
+    workingHours = {
       startTime: startTime ? padTime(startTime) : current.startTime,
       endTime: endTime ? padTime(endTime) : current.endTime,
       daysOfWeek: daysOfWeek
@@ -581,6 +658,7 @@ async function handleSetWorkingHours(args) {
     await callGraphAPI(accessToken, 'PATCH', 'me/mailboxSettings', {
       workingHours,
     });
+    accepted = true;
 
     // Get updated settings
     const updated = await callGraphAPI(
@@ -588,6 +666,10 @@ async function handleSetWorkingHours(args) {
       'GET',
       'me/mailboxSettings/workingHours'
     );
+    const asked = { startTime, endTime, daysOfWeek, timeZone };
+    if (Object.keys(asked).some((key) => asked[key] && !updated?.[key])) {
+      throw new Error('the read-back left out a requested value');
+    }
 
     const output = [];
     output.push('Working hours updated!\n');
@@ -605,9 +687,23 @@ async function handleSetWorkingHours(args) {
       },
     };
   } catch (error) {
+    if (accepted) {
+      return acceptedUnconfirmed(error, 'The working hours change', {
+        details: `**Sent**:\n${formatWorkingHours(workingHours)}`,
+        nextStep: CHECK_HOURS,
+        meta: { requested: stripODataKeys(workingHours) },
+      });
+    }
+    if (!workingHours) {
+      return graphFailureError(error, 'Error setting working hours', {
+        refused: 'read of the current working hours, so nothing was changed',
+        nextStep: `Nothing was changed: the current working hours couldn't be read first. ${retryNextStep(error)}`,
+      });
+    }
     return graphFailureError(error, 'Error setting working hours', {
       refused: 'settings update',
       byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
+      uncertainNextStep: `${MAYBE_CHANGED}${CHECK_HOURS}`,
     });
   }
 }

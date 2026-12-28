@@ -73,6 +73,7 @@ A field that belongs to another action, such as `startDateTime` or `enabled`, is
 ## Tips
 
 - Working hours affect scheduling suggestions and free/busy visibility
+- "The working hours change was accepted, but it could not be confirmed" means only the check afterwards failed. Look at `action: "get"` before you repeat the change
 - Time uses 24-hour format: `"09:00"` (or `"09:00:00"`), not `"9:00 AM"`
 - Day names are case-insensitive (`"monday"` or `"Monday"`); an unknown day is refused with the list of valid ones
 

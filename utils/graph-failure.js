@@ -501,7 +501,15 @@ function graphFailureError(error, what, options = {}) {
  * @returns {{content: Array<{type: 'text', text: string}>, _meta: object}}
  */
 function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
-  const label = shortLabel(error);
+  const label = isCancelled(error)
+    ? 'the call was cancelled'
+    : shortLabel(error);
+  let first = '';
+  if (classifyFailure(error) === 'auth') {
+    first = 'Sign in with the `auth` tool with action=authenticate first. ';
+  } else if (isLongThrottle(error)) {
+    first = `Wait at least ${throttleWait(error.retryAfter)} first, as Microsoft Graph asked. `;
+  }
   log.debug(
     `${what}: the read-back failed: ${redact(String(error?.message || error))}`
   );
@@ -509,7 +517,7 @@ function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
     `${what} was accepted, but it could not be confirmed.`,
     details,
     `**⚠ Warning**: Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`,
-    nextStepText(nextStep),
+    nextStepText(`${first}${nextStep}`),
   ]
     .filter(Boolean)
     .join('\n\n');

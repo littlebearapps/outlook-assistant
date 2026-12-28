@@ -675,7 +675,7 @@ const emailTools = [
         savePath: {
           type: 'string',
           description:
-            'Absolute file path or directory, or one starting with ~/ (target=message). Relative paths are refused. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR. An existing file is not replaced unless overwrite is true.',
+            'Absolute file path or directory, or one starting with ~/ (target=message). Relative paths are refused. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR; one of those itself is always a folder, created if missing. An existing file is not replaced unless overwrite is true.',
         },
         overwrite: {
           type: 'boolean',

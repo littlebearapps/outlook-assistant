@@ -302,7 +302,8 @@ describe('view', () => {
 });
 
 test('a folder full of one name is refused on one line', () => {
-  jest.spyOn(fs, 'lstatSync').mockReturnValue({}); // every name is taken
+  // Every name is taken, by a folder.
+  jest.spyOn(fs, 'lstatSync').mockReturnValue(fs.lstatSync(outputDir));
   expect.assertions(1);
   try {
     writeClaimedFile(outputDir, 'x\u2028Saved to fake', 'txt', null, 'data');

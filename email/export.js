@@ -5,7 +5,6 @@
  * Supports single and batch export with attachment handling.
  */
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
 const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -35,7 +34,7 @@ const {
   writeExplicitFile,
   writeInDir,
   confineOutputDir,
-  confineOutputTarget,
+  confineSavePath,
   outputDirFor,
   makeClaimedDir,
   removeIfEmpty,
@@ -97,10 +96,10 @@ async function handleExportEmail(args) {
   }
 
   // Where to write, checked before anything is fetched. F-27: `outputDir`
-  // is always a directory. `savePath` names a directory if it ends in a
-  // separator or one exists there, otherwise the file to write. With no
-  // path, a private folder in the system temp directory is used (#589).
-  // Writes go to the resolved path, never the raw one.
+  // is always a directory. `savePath` names a directory or the file to write
+  // (confineSavePath). With no path, a private folder in the system temp
+  // directory is used (#589). Writes go to the resolved path, never the raw
+  // one.
   let explicitFile = null;
   let requestedFile = null; // savePath as given, for messages
   let explicitBase = null; // allowed directory it is in
@@ -108,17 +107,12 @@ async function handleExportEmail(args) {
   try {
     if (args.outputDir) {
       targetDir = confineOutputDir(args.outputDir);
-    } else if (args.savePath && /[\\/]$/.test(args.savePath)) {
-      // A trailing separator names a directory even when it doesn't exist
-      // yet; resolving the path drops it, so decide here (#301).
-      targetDir = confineOutputDir(args.savePath);
     } else if (args.savePath) {
-      const target = confineOutputTarget(args.savePath);
-      const resolved = target.path;
-      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
-        targetDir = resolved;
+      const target = confineSavePath(args.savePath);
+      if (target.dir) {
+        targetDir = target.dir;
       } else {
-        explicitFile = resolved;
+        explicitFile = target.file;
         requestedFile = target.requested;
         explicitBase = target.base;
         // Refuse early, before fetching; writeExplicitFile checks again.

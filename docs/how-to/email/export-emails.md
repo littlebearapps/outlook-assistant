@@ -40,7 +40,7 @@ params:
 
 An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
 
-To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name.
+To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name. `~/Downloads`, `~/Documents`, your `OUTLOOK_EXPORT_DIR` folder and the temp directory are always folders, so `savePath: "~/Downloads"` works with or without the `/`, even on a server that has no such folder yet. (Before v3.14.7, a missing one without the `/` was taken as a file name.) Any other path that doesn't exist yet and has no `/` at the end is the name of the file.
 
 ## Export a Full Conversation Thread
 
@@ -208,7 +208,7 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `target` | `message`, `messages`, `conversation`, or `mime` | All |
 | `id` | Email ID | `message`, `mime` |
 | `format` | Output format (see table above) | `message`, `messages`, `conversation` |
-| `savePath` | File path, or a folder (an existing directory, or a path ending in `/`, created if missing) for a single export | `message` |
+| `savePath` | File path, or a folder (an existing directory, or a path ending in `/` or one of the [allowed folders](#where-exports-can-be-written) itself, created if missing) for a single export | `message` |
 | `overwrite` | Replace an existing file at `savePath` (default: false) | `message` |
 | `outputDir` | Directory for the export (also accepted for `message`, where it is always treated as a directory) | `message`, `messages`, `conversation` |
 | `emailIds` | Array of email IDs | `messages` |
@@ -263,7 +263,7 @@ Every export path (`savePath`, `outputDir`, and the `attachments` tool's `output
 
 The path is resolved first, so `..` and symlinked folders count as wherever they really lead. A `savePath` that is itself a symlink to a file isn't followed: it's refused, with or without `overwrite: true`. Nothing is written to a dotfile or into a dot-directory (a name starting with `.`) below those folders; a dot in the `OUTLOOK_EXPORT_DIR` folder itself (for example `~/.mail-exports`) is fine. Anything else is refused with an error that lists the allowed folders.
 
-An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched.
+An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched. So is any path in or at one of the folders above when a file has taken that folder's place, such as a file called `Downloads` in your home directory, which versions before v3.14.7 could save an email as. That file is never replaced or deleted, not even with `overwrite: true`: move or rename it, then export again.
 
 ### The default folder
 

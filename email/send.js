@@ -20,6 +20,7 @@ const {
   sharedSendError,
 } = require('../utils/graph-failure');
 const { resolveSendMailbox, sharedFrom } = require('../utils/mailbox');
+const { formatRecipients } = require('../utils/recipients');
 
 /**
  * A send may have gone through before a timeout or a server error. A shared
@@ -89,7 +90,8 @@ async function handleSendEmail(args) {
   } = args;
 
   // Validate required parameters
-  if (!to) {
+  const toRecipients = formatRecipients(to);
+  if (toRecipients.length === 0) {
     return toolError('Recipient (to) is required.');
   }
 
@@ -112,37 +114,9 @@ async function handleSendEmail(args) {
   }
 
   try {
-    // Format recipients
-    const toRecipients = to.split(',').map((email) => {
-      email = email.trim();
-      return {
-        emailAddress: {
-          address: email,
-        },
-      };
-    });
-
-    const ccRecipients = cc
-      ? cc.split(',').map((email) => {
-          email = email.trim();
-          return {
-            emailAddress: {
-              address: email,
-            },
-          };
-        })
-      : [];
-
-    const bccRecipients = bcc
-      ? bcc.split(',').map((email) => {
-          email = email.trim();
-          return {
-            emailAddress: {
-              address: email,
-            },
-          };
-        })
-      : [];
+    // Filter empty entries from stray commas so checked, sent and counted match
+    const ccRecipients = formatRecipients(cc);
+    const bccRecipients = formatRecipients(bcc);
 
     // Check recipient allowlist (all recipients combined)
     const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients];

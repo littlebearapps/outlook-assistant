@@ -432,6 +432,10 @@ describe('caller paths must be absolute or start with ~', () => {
     );
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/must be absolute/);
+    // There is no default folder for a batch to fall back on.
+    expect(result.content[0].text).toMatch(
+      /batch export, which needs a folder/
+    );
     expect(callGraphAPI).not.toHaveBeenCalled();
     expect(fs.readdirSync(tmp)).toEqual([]);
   });

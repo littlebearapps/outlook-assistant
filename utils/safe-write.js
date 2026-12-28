@@ -188,7 +188,7 @@ function confineOutputTarget(target) {
   if (typeof absolute !== 'string' || !path.isAbsolute(absolute)) {
     throw new OutputPathError(
       `Refusing to write to ${JSON.stringify(target)}: output paths must be absolute (or start with ~/ for the home directory). A relative path would land in the server's working directory.`,
-      'Pass an absolute path, or omit the path to use a private folder in the system temp directory.'
+      'Pass an absolute path. Unless this is a batch export, which needs a folder, you can also omit the path to use a private folder in the system temp directory.'
     );
   }
   const requested = path.resolve(absolute);
@@ -198,7 +198,7 @@ function confineOutputTarget(target) {
   } catch (error) {
     throw new OutputPathError(
       `Cannot use output path ${JSON.stringify(target)}: ${error.message}`,
-      'Pass a plain absolute path, or omit the path to use a private folder in the system temp directory.'
+      'Pass a plain absolute path. Unless this is a batch export, which needs a folder, you can also omit the path to use a private folder in the system temp directory.'
     );
   }
   const bases = allowedOutputBases();

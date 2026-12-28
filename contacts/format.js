@@ -53,20 +53,19 @@ const address = (label, field) => ({
   },
 });
 
-const comparable = (text) => oneLine(text).toLowerCase();
-
 /**
- * One entry in full: its address, and its name where that says more. Graph
- * gives an entry without a name its address as the name.
+ * One entry in full: its address, and its name unless that only repeats the
+ * address or the contact's name. Graph gives an entry without a name its
+ * address as the name, and Outlook writes "Name (address)".
  */
 function emailEntry(entry, contact) {
   const name = oneLine(entry?.name);
   const shown = oneLine(entry?.address);
   if (!shown) return name && `"${name}" (a name with no address)`;
-  const known =
-    comparable(name) === comparable(contact.displayName) ||
-    comparable(name).includes(comparable(shown));
-  return name && !known ? `${shown} ("${name}")` : shown;
+  const repeats = [shown, oneLine(contact.displayName)].some(
+    (known) => name === known || name === `${known} (${shown})`
+  );
+  return name && !repeats ? `${shown} ("${name}")` : shown;
 }
 
 const EMAILS = {
@@ -163,22 +162,40 @@ function contactFields(verbosity) {
 
 const count = (n) => n.toLocaleString('en-AU');
 
-/** The start of the notes on one line, and where the rest is. */
+/**
+ * The part of the notes action=get shows, and both lengths in whole
+ * characters, for the text around it.
+ */
+function notesInGet(notes) {
+  const shown = clipText(notes, { units: DEFAULT_LIMITS.maxFullBodyChars });
+  return {
+    shown,
+    first: count(characterCount(shown)),
+    all: count(characterCount(notes)),
+  };
+}
+
+/** The start of the notes on one line, what that leaves out, and where it is. */
 function shortNotes(notes) {
+  const { first, all } = notesInGet(notes);
+  if (!notes.trim()) {
+    return `**Notes**: only spaces or line breaks (${all} characters)`;
+  }
   const start = oneLine(clipText(notes, { units: SHORT_NOTES }));
-  const cut = notes.length > SHORT_NOTES ? '...' : '';
-  const more =
-    cut || start !== notes.trim()
-      ? ` (shortened; action=\`get\` shows the stored notes, ${count(characterCount(notes))} characters)`
-      : '';
-  return `**Notes**: ${start}${cut}${more}`;
+  if (start === notes) return `**Notes**: ${start}`;
+  const cut = notes.length > SHORT_NOTES;
+  const how = cut ? 'shortened' : 'spaces or line breaks left out';
+  const where = notesCut({ personalNotes: notes })
+    ? `the first ${first} of ${all} characters, and Outlook the rest`
+    : `all ${all} characters`;
+  return `**Notes**: ${start}${cut ? '...' : ''} (${how}; action=\`get\` shows ${where})`;
 }
 
 /** The notes exactly as stored, up to the limit for one body in the chat. */
 function wholeNotes(notes) {
-  const shown = clipText(notes, { units: DEFAULT_LIMITS.maxFullBodyChars });
+  const { shown, first, all } = notesInGet(notes);
   const cut = notesCut({ personalNotes: notes })
-    ? `\n_Notes cut at ${count(characterCount(shown))} of ${count(characterCount(notes))} characters. Only Outlook shows the rest: open the contact there. An update with \`notes\` replaces all of them, so sending this part back would lose the rest._`
+    ? `\n_Notes cut at ${first} of ${all} characters. Only Outlook shows the rest: open the contact there. An update with \`notes\` replaces all of them, so sending this part back would lose the rest._`
     : '';
   return `**Notes**:\n${codeBlock(shown)}${cut}`;
 }
@@ -209,7 +226,7 @@ function formatContact(
   return [
     `### ${oneLine(contact.displayName) || '(No name)'}`,
     ...linesFor(verbosity).map(({ show }) => show(contact, verbosity)),
-    notes && notes.trim() && (allNotes ? wholeNotes : shortNotes)(notes),
+    notes && (allNotes ? wholeNotes : shortNotes)(notes),
     `*ID: \`${contact.id}\`*`,
   ]
     .filter(isText)

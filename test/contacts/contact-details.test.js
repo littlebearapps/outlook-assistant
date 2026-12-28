@@ -158,17 +158,22 @@ describe('get shows every field that is filled in', () => {
     );
   });
 
-  test("a name made from the address, or the contact's own, is not repeated", async () => {
+  test('only a name that repeats the address or the heading is left out', async () => {
+    const entry = (name, n) => ({ name, address: `j${n}@example.invalid` });
     graphHolds({
       ...FULL,
       emailAddresses: [
-        { name: 'JANE@example.invalid', address: 'jane@example.invalid' },
-        { name: 'dr jane smith', address: 'j2@example.invalid' },
-        { name: 'Jane (j3@example.invalid)', address: 'j3@example.invalid' },
+        entry('j1@example.invalid', 1),
+        entry('Dr Jane Smith', 2),
+        entry('Dr Jane Smith (j3@example.invalid)', 3),
+        entry('j4@example.invalid (j4@example.invalid)', 4),
+        entry('Accounts (j5@example.invalid)', 5),
+        entry('dr jane smith', 6),
+        { address: 'j7@example.invalid' },
       ],
     });
     expect((await get()).text).toContain(
-      '**Email**: jane@example.invalid, j2@example.invalid, j3@example.invalid\n'
+      '**Email**: j1@example.invalid, j2@example.invalid, j3@example.invalid, j4@example.invalid, j5@example.invalid ("Accounts (j5@example.invalid)"), j6@example.invalid ("dr jane smith"), j7@example.invalid\n'
     );
   });
 
@@ -243,7 +248,7 @@ describe('notes', () => {
       withNotes(`${'n'.repeat(1200)}TAIL`);
       const { text } = await run(args);
       expect(text).toContain(
-        `**Notes**: ${'n'.repeat(200)}... (shortened; action=\`get\` shows the stored notes, 1,204 characters)\n`
+        `**Notes**: ${'n'.repeat(200)}... (shortened; action=\`get\` shows all 1,204 characters)\n`
       );
       expect(text).not.toContain('n'.repeat(201));
     }
@@ -262,10 +267,42 @@ describe('notes', () => {
     async (_label, args) => {
       withNotes('One\nTwo');
       expect((await run(args)).text).toContain(
-        '**Notes**: One Two (shortened; action=`get` shows the stored notes, 7 characters)\n'
+        '**Notes**: One Two (spaces or line breaks left out; action=`get` shows all 7 characters)\n'
       );
     }
   );
+
+  test.each(SHORT)('%s: notes longer than get shows', async (_label, args) => {
+    withNotes('n'.repeat(52000));
+    expect((await run(args)).text).toContain(
+      '... (shortened; action=`get` shows the first 40,000 of 52,000 characters, and Outlook the rest)\n'
+    );
+  });
+
+  test.each(SHORT)(
+    '%s: spaces around the notes are not lost',
+    async (_label, args) => {
+      withNotes(' x\n');
+      expect((await run(args)).text).toContain(
+        '**Notes**: x (spaces or line breaks left out; action=`get` shows all 3 characters)\n'
+      );
+    }
+  );
+
+  test.each(SHORT)(
+    '%s: notes of only spaces are not passed off as none',
+    async (_label, args) => {
+      withNotes('   ');
+      expect((await run(args)).text).toContain(
+        '**Notes**: only spaces or line breaks (3 characters)\n'
+      );
+    }
+  );
+
+  test('get shows notes of only spaces', async () => {
+    withNotes('   ');
+    expect((await get()).text).toContain('**Notes**:\n```\n   \n```\n');
+  });
 
   test('a list of 100 long notes stays short', async () => {
     graphHolds(

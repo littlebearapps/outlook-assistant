@@ -8,7 +8,7 @@
  * - Response metadata (_meta blocks)
  */
 const { WINDOWS_1252 } = require('./windows-1252');
-const { clipText } = require('./clip-text');
+const { characterCount, clipText, wellFormed } = require('./clip-text');
 
 /**
  * Verbosity levels for response formatting
@@ -42,9 +42,8 @@ const DEFAULT_LIMITS = {
  * @returns {object|string} - Truncated content with metadata or original text
  */
 function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
-  if (!text || text.length <= maxChars) {
-    return text;
-  }
+  if (!text) return text;
+  if (text.length <= maxChars) return wellFormed(text);
 
   return {
     content: clipText(text, { units: maxChars }),
@@ -58,26 +57,23 @@ function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
  * parameters: read-email at outputVerbosity=full, then export for anything
  * longer than the full-body cap.
  * @param {object} email - Email object from Graph API
- * @param {number} shown - Characters shown
- * @param {number} fullLength - Characters in the whole body
+ * @param {string} shown - The part shown
+ * @param {string} body - The whole body
  * @param {object} context
  * @param {boolean} context.atFull - Whether this was already full verbosity
  * @param {string} [context.sharedMailbox] - Mailbox the email came from, if shared
  * @returns {string} - Markdown note
  */
-function bodyTruncationNote(
-  email,
-  shown,
-  fullLength,
-  { atFull, sharedMailbox }
-) {
+function bodyTruncationNote(email, shown, body, { atFull, sharedMailbox }) {
   const id = email.id ? `id=\`${email.id}\`` : 'the same id';
   const mailbox = sharedMailbox ? `, sharedMailbox=${sharedMailbox}` : '';
   const exportHint = `For the whole message, call export with target=message, ${id}${mailbox} and format=markdown (or eml), which writes it to a file.`;
-  let note = `Body truncated at ${shown.toLocaleString('en-AU')} of ${fullLength.toLocaleString('en-AU')} characters.`;
+  const count = (text) => characterCount(text).toLocaleString('en-AU');
+  let note = `Body truncated at ${count(shown)} of ${count(body)} characters.`;
   if (!atFull) {
     note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${DEFAULT_LIMITS.maxFullBodyChars.toLocaleString('en-AU')} characters).`;
-    if (fullLength > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
+    // The limits themselves are in UTF-16 units, as `length` is
+    if (body.length > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
   } else {
     note += ` ${exportHint}`;
   }
@@ -386,15 +382,10 @@ function formatEmailContent(
   const truncated = maxChars ? truncateWithMeta(body, maxChars) : body;
   if (truncated && typeof truncated === 'object') {
     output += truncated.content;
-    output += bodyTruncationNote(
-      email,
-      truncated.content.length,
-      truncated._fullLength,
-      {
-        atFull: verbosity === VERBOSITY.FULL,
-        sharedMailbox: options.sharedMailbox,
-      }
-    );
+    output += bodyTruncationNote(email, truncated.content, body, {
+      atFull: verbosity === VERBOSITY.FULL,
+      sharedMailbox: options.sharedMailbox,
+    });
   } else {
     output += body;
   }
@@ -593,7 +584,7 @@ function formatRecipients(recipients) {
  */
 function truncateText(text, maxLength) {
   if (!text) return '';
-  if (text.length <= maxLength) return text;
+  if (text.length <= maxLength) return wellFormed(text);
   return `${clipText(text, { units: maxLength - 3 })}...`;
 }
 

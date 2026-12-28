@@ -362,6 +362,20 @@ describe('callGraphAPI', () => {
       expect(error.graphCode).toBeUndefined();
     });
 
+    // The message quotes the first 200 units of the reply (#529).
+    it('never quotes half an emoji from a failed reply', async () => {
+      for (let at = 197; at <= 201; at += 1) {
+        mockHttpsRequest(400, `${'a'.repeat(at)}😀${'b'.repeat(50)}`);
+        const error = await callGraphAPI('token', 'GET', 'me').catch((e) => e);
+        const quoted = error.message.split('status 400: ')[1];
+        expect(quoted).toBe(
+          at <= 198
+            ? `${'a'.repeat(at)}😀${'b'.repeat(198 - at)}`
+            : 'a'.repeat(Math.min(at, 200))
+        );
+      }
+    });
+
     it('marks UNAUTHORIZED with status 401', async () => {
       mockHttpsRequest(401, '{"error":{"code":"InvalidAuthenticationToken"}}');
 

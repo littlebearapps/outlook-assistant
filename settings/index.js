@@ -10,7 +10,7 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
 const { graphFailureError } = require('../utils/graph-failure');
-const { clipWithMark } = require('../utils/clip-text');
+const { clipText, clipWithMark } = require('../utils/clip-text');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
@@ -35,7 +35,7 @@ const DAYS_OF_WEEK = [
 function formatTime(timeString) {
   if (!timeString) return 'Not set';
   // Graph API returns time in ISO format like "08:00:00.0000000"
-  return timeString.substring(0, 5);
+  return clipText(timeString, { units: 5 });
 }
 
 /**

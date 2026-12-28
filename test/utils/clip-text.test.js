@@ -8,6 +8,10 @@ const {
   wellFormed,
   wellFormedValue,
 } = require('../../utils/clip-text');
+const {
+  truncateText,
+  truncateWithMeta,
+} = require('../../utils/response-formatter');
 
 const LONE = /\p{Surrogate}/u;
 const HIGH = '\ud83d';
@@ -63,6 +67,30 @@ describe('clipText', () => {
     for (let i = 0; i < 50; i += 1) clipText(long, { units: 40000 });
     expect(Date.now() - start).toBeLessThan(1000);
   });
+});
+
+test.each([
+  ['at the cut', `x${HIGH}y`, 2, 'x\ufffd'],
+  ['before the cut', `${LOW}xyz`, 2, '\ufffdx'],
+  ['in text that fits', `x${HIGH}y`, 3, `x\ufffdy`],
+  ['next to an emoji at the cut', `${HIGH}😀y`, 2, '\ufffd'],
+])(
+  'a lone surrogate already in the text, %s',
+  (_name, text, units, clipped) => {
+    expect(clipText(text, { units })).toBe(clipped);
+    expect(clipText(text, { bytes: 100, units })).toBe(clipped);
+    const mark = text.length > units ? '...' : '';
+    expect(clipWithMark(text, units)).toBe(`${clipped}${mark}`);
+  }
+);
+
+test('the formatters repair one too, cut or not', () => {
+  const text = `x${HIGH}yz`;
+  expect(truncateWithMeta(text, 2).content).toBe('x\ufffd');
+  expect(truncateWithMeta(text, 4)).toBe('x\ufffdyz');
+  expect(truncateText(text, 3)).toBe('...');
+  expect(truncateText(`${text}1234`, 5)).toBe('x\ufffd...');
+  expect(truncateText(text, 4)).toBe('x\ufffdyz');
 });
 
 test('clipWithMark adds the mark only when it cut something', () => {

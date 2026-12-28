@@ -37,6 +37,10 @@ const run = (name, args) =>
     id: 1,
   });
 
+/** The handler alone, without the dispatcher's last check. */
+const runUnchecked = (name, args) =>
+  TOOLS.find((tool) => tool.name === name).handler(args, {});
+
 const messageOf = (fn) => {
   try {
     fn();
@@ -286,6 +290,16 @@ const DIRECT = [
     (text) => failureReason(ownError(text.padEnd(260, 'c'))),
   ],
   [
+    'the time working hours start',
+    5,
+    async (text) => {
+      answerWith({ startTime: text, endTime: '17:00:00.0000000' });
+      const section = 'workingHours';
+      const args = { action: 'get', section };
+      return (await runUnchecked('mailbox-settings', args)).content[0].text;
+    },
+  ],
+  [
     'an unfinished tag in a quoted thread',
     20 - '<b '.length,
     (text) => fragmentProblem(`<b ${text}`),
@@ -338,12 +352,12 @@ describe('an emoji on either side of a limit is shown whole or not at all', () =
   });
 });
 
-test.each(DIRECT)('the same for %s', (_name, limit, cut) => {
+test.each(DIRECT)('the same for %s', async (_name, limit, cut) => {
   for (let at = limit - 3; at <= limit + 1; at += 1) {
-    const text = cut(emojiAt(at));
+    const text = await cut(emojiAt(at));
     expect(text).toContain('a'.repeat(Math.min(at, limit) - 1));
     expect(LONE.test(text)).toBe(false);
-    expect(text).not.toMatch(/\\ud83d/i);
+    expect(text).not.toMatch(/\ufffd|\\ud83d/i);
   }
 });
 
@@ -364,6 +378,25 @@ describe('marks and counts after a cut', () => {
     expect(plain).toContain(
       `Body truncated at ${limit.toLocaleString('en-AU')} of `
     );
+  });
+
+  // An emoji is one character to a reader, though it takes two of the units the
+  // limit is counted in.
+  test.each([
+    ['😀'.repeat(1001), {}, '1,000 of 1,001'],
+    [`${'😀'.repeat(500)}${'a'.repeat(1500)}`, {}, '1,500 of 2,000'],
+    [emojiAt(1999), {}, '1,999 of 2,060'],
+    ['a'.repeat(2061), {}, '2,000 of 2,061'],
+    ['😀'.repeat(25000), { outputVerbosity: 'full' }, '20,000 of 25,000'],
+  ])('both counts are in characters (%#)', async (content, args, counts) => {
+    const { text } = (await read(content, args)).content[0];
+    expect(text).toContain(`Body truncated at ${counts} characters.`);
+  });
+
+  test('a body too long for full verbosity still names export', async () => {
+    // 25,000 characters, but over the 40,000-unit limit of a full read
+    const { text } = (await read('😀'.repeat(25000))).content[0];
+    expect(text).toContain('call export with target=message');
   });
 
   const grouped = async (bodyPreview) => {

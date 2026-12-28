@@ -32,10 +32,21 @@ function unitsWithin(text, bytes) {
 }
 
 /**
+ * `text` with U+FFFD for each lone surrogate, as `toWellFormed` gives (that
+ * needs Node 20). Good text comes back as it is.
+ * @param {string} text
+ * @returns {string}
+ */
+function wellFormed(text) {
+  return text.replace(/\p{Surrogate}/gu, '\ufffd');
+}
+
+/**
  * Cut `text` to at most `units` UTF-16 units and `bytes` UTF-8 bytes, never
  * inside a character as a reader sees it (an accented letter, a flag, a joined
  * emoji): half of one is valid text, but shows something else. A character too
  * long for that is cut between code points, so a surrogate pair is never split.
+ * A lone surrogate already in the text becomes U+FFFD, cut or not.
  * @param {string} text
  * @param {{units?: number, bytes?: number}} limits
  * @returns {string}
@@ -45,16 +56,18 @@ function clipText(text, { units = Infinity, bytes = Infinity }) {
   if (bytes < Infinity && byteLength(text) > bytes) {
     end = Math.min(end, unitsWithin(text, bytes));
   }
-  if (end >= text.length) return text;
+  if (end >= text.length) return wellFormed(text);
   if (end <= 0) return '';
 
   // The character the cut falls in or before: whether it starts there depends
   // only on what comes earlier and on the one code point after the cut.
   const { index } = graphemes.segment(text.slice(0, end + 2)).containing(end);
-  if (index > 0 && end - index <= MAX_STEP_BACK) return text.slice(0, index);
+  if (index > 0 && end - index <= MAX_STEP_BACK) {
+    return wellFormed(text.slice(0, index));
+  }
 
   const splitsPair = text.codePointAt(end - 1) > 0xffff;
-  return text.slice(0, splitsPair ? end - 1 : end);
+  return wellFormed(text.slice(0, splitsPair ? end - 1 : end));
 }
 
 /**
@@ -65,17 +78,21 @@ function clipText(text, { units = Infinity, bytes = Infinity }) {
  * @returns {string}
  */
 function clipWithMark(text, units, mark = '...') {
-  return text.length > units ? `${clipText(text, { units })}${mark}` : text;
+  return `${clipText(text, { units })}${text.length > units ? mark : ''}`;
 }
 
 /**
- * `text` with U+FFFD for each lone surrogate, as `toWellFormed` gives (that
- * needs Node 20). Good text comes back as it is.
+ * How many characters (code points) `text` holds: an emoji counts once, though
+ * it takes two of the UTF-16 units that limits are counted in.
  * @param {string} text
- * @returns {string}
+ * @returns {number}
  */
-function wellFormed(text) {
-  return text.replace(/\p{Surrogate}/gu, '\ufffd');
+function characterCount(text) {
+  let count = 0;
+  for (let i = 0; i < text.length; count += 1) {
+    i += text.codePointAt(i) > 0xffff ? 2 : 1;
+  }
+  return count;
 }
 
 /**
@@ -102,4 +119,10 @@ function wellFormedValue(value) {
   return same ? value : Object.fromEntries(repaired);
 }
 
-module.exports = { clipText, clipWithMark, wellFormed, wellFormedValue };
+module.exports = {
+  characterCount,
+  clipText,
+  clipWithMark,
+  wellFormed,
+  wellFormedValue,
+};

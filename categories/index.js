@@ -14,7 +14,12 @@ const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { codeSpan, tableCell } = require('../utils/response-formatter');
+const {
+  codeSpan,
+  inlineText,
+  itemText,
+  tableCell,
+} = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
@@ -653,7 +658,7 @@ async function handleApplyCategory(args) {
       if (!error) {
         results.push({ id, success: true, categories: written });
         const label = itemLabel('Message', position, id);
-        changed.push(`- ${label}: [${written.join(', ')}]`);
+        changed.push(`- ${label}: [${inlineText(written.join(', '))}]`);
         return;
       }
       // Status and code only, never the Graph body (#408).
@@ -762,6 +767,10 @@ async function handleApplyCategory(args) {
   }
 }
 
+/** The sender an override is for: the name saved with it, and the address. */
+const overrideSender = ({ name, address }) =>
+  `- **${inlineText(name) || inlineText(address)}** ${inlineText(`<${address}>`)}`;
+
 /**
  * Get Focused Inbox overrides handler
  */
@@ -802,9 +811,9 @@ async function handleGetFocusedInboxOverrides(args) {
       focused.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
-          output.push(`- ${addr.address}`);
+          output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(`- **${addr.name || addr.address}** <${addr.address}>`);
+          output.push(overrideSender(addr));
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }
@@ -818,9 +827,9 @@ async function handleGetFocusedInboxOverrides(args) {
       other.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
-          output.push(`- ${addr.address}`);
+          output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(`- **${addr.name || addr.address}** <${addr.address}>`);
+          output.push(overrideSender(addr));
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }

@@ -98,11 +98,20 @@ function storedReply(message) {
   return `${codeBlock(shown)}\n_Reply cut at ${first} of ${all} characters. Outlook has the rest, and a new message replaces all of it._`;
 }
 
+/** The same on one line, for the result of a change. */
+const storedReplyLine = (message) =>
+  codeSpan(clipWithMark(message, STORED_REPLY_CHARS, '…'));
+
 /**
  * Format automatic replies for display
+ * @param {object} reply - The automaticRepliesSetting
+ * @param {{onOneLine?: boolean}} [options] - onOneLine: each reply on the
+ *   line of its label, not with its own line breaks
  */
-function formatAutomaticReplies(reply) {
+function formatAutomaticReplies(reply, { onOneLine = false } = {}) {
   const settings = reply || {};
+  const shown = (message) =>
+    onOneLine ? ` ${storedReplyLine(message)}` : `\n${storedReply(message)}`;
   const lines = [];
   lines.push(
     settings.status
@@ -126,13 +135,13 @@ function formatAutomaticReplies(reply) {
 
     if (settings.internalReplyMessage) {
       lines.push(
-        `\n**Internal Reply**:\n${storedReply(settings.internalReplyMessage)}`
+        `\n**Internal Reply**:${shown(settings.internalReplyMessage)}`
       );
     }
 
     if (settings.externalReplyMessage) {
       lines.push(
-        `\n**External Reply**:\n${storedReply(settings.externalReplyMessage)}`
+        `\n**External Reply**:${shown(settings.externalReplyMessage)}`
       );
     }
 
@@ -561,7 +570,7 @@ async function handleSetAutomaticReplies(args) {
         `Updated automatic-reply settings (${otherFields}). No status change applied — pass \`enabled\` or \`startDateTime\`+\`endDateTime\` to change state.\n`
       );
     }
-    output.push(formatAutomaticReplies(updated));
+    output.push(formatAutomaticReplies(updated, { onOneLine: true }));
     if (zoneNote) output.push(`\n**Time zone**: ${zoneNote}`);
 
     // F-7: Graph silently coerces alwaysEnabled → disabled on personal

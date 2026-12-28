@@ -440,7 +440,8 @@ function allDayDates(event) {
  * read as a morning meeting, so it gets its dates instead.
  */
 function formatEvent(event, index) {
-  const subject = inlineText(event.subject) || '(no subject)';
+  const title = inlineText(event.subject);
+  const subject = title ? `**${title}**` : '(no subject)';
   const location = inlineText(event.location?.displayName) || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
   const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));

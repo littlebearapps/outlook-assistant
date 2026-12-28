@@ -3,7 +3,7 @@
  */
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
-const { inlineText } = require('../utils/response-formatter');
+const { inlineText, itemText } = require('../utils/response-formatter');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
@@ -72,7 +72,7 @@ function formatBlockingIssues(issues) {
   return issues
     .map(
       (issue) =>
-        `- ${inlineText(issue.address)}: ${BLOCKING_TIP_LABELS[issue.type]}`
+        `- ${itemText(issue.address)}: ${BLOCKING_TIP_LABELS[issue.type]}`
     )
     .join('\n');
 }

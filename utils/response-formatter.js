@@ -152,9 +152,9 @@ function formatEmailFull(email, index) {
     cc && `CC | ${tableCell(inlineText(cc))}`,
   ].filter(Boolean);
   const bodyPreview = cleanBodyText(email.bodyPreview);
-  const preview = bodyPreview
-    ? inlineText(truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength))
-    : '';
+  const preview = oneLine(
+    truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
+  );
 
   let output = `### ${index}. ${inlineText(email.subject) || '(no subject)'}
 
@@ -163,7 +163,7 @@ function formatEmailFull(email, index) {
 ${rows.map((row) => `| ${row} |`).join('\n')}`;
 
   if (preview) {
-    output += `\n\n> ${preview}`;
+    output += `\n\n${quoteBlock(preview)}`;
   }
 
   return output;
@@ -705,16 +705,16 @@ function oneLine(text) {
 }
 
 /**
- * What Markdown would read as an image, a link, a link definition or an HTML
- * tag. A `<` that starts a web, mail or email address in brackets, or that no
+ * What Markdown would read as an image, a link or an HTML tag. A `<` that
+ * starts a web, mail or email address or a Message-ID in brackets, or that no
  * tag can start with (`3 < 4`), is left alone.
  */
 const MARKUP =
-  /<(?=[A-Za-z/!?])(?!https?:\/\/|mailto:|[\w.+'-]+@)|!\[|\](?=[(:])/g;
+  /<(?=[A-Za-z/!?])(?!https?:\/\/|mailto:|[\w.+'=$%#~*&-]+@|\w[\w./+'-]*@)|!\[|\](?=\()/g;
 
 /**
  * How it is written instead. `<` is an entity, because a backslash can become
- * part of a web address in front of it.
+ * part of a web address in front of it. `asStored` reads these back.
  */
 const MARKUP_AS_TEXT = { '<': '&lt;', '![': '!\\[', ']': ']\\' };
 
@@ -723,31 +723,59 @@ function escapeMarkup(text) {
   return text.replace(MARKUP, (found) => MARKUP_AS_TEXT[found]);
 }
 
-/**
- * Backticks that pair up within the text whatever is around it, as in
- * "Fix `foo`": single ones, in twos. Not with a backslash or an address in
- * it, which Markdown can read before a code span.
- */
-const PAIRED_BACKTICKS = /^[^`\\]*(?:`[^`\\]+`(?!`)[^`\\]*)*$/;
-const ADDRESS = /:\/\/|www\.|mailto:/i;
+/** The same for `[name]: address`, which counts only where a block starts. */
+const escapeDefinitions = (text) => text.replace(/\](?=:)/g, ']\\');
+
+/** Text whose backticks all belong to code spans, as in "Fix `foo`". */
+const WHOLE_CODE_SPANS = /^[^`\\]*(?:`[^`\\]+`(?!`)[^`\\]*)*$/;
+/** What Markdown can read before a code span. */
+const BEFORE_CODE_SPANS = /<|:\/\/|www\.|mailto:/i;
 
 /**
  * Text from someone else (a subject, a name) for a line of a result or a
  * Markdown file: on one line, and shown as text. Most text, square brackets
- * included, comes back as it was. A backtick that could pair with one of ours
- * further on is an entity. Cut the text to length first; in a table, put the
- * outcome through `tableCell`.
+ * included, comes back as it was; a backtick is an entity unless the line has
+ * only whole code spans and nothing Markdown reads before them. Cut the text
+ * to length first; in a table, put the outcome through `tableCell`. Where the
+ * text comes first in a paragraph or a list item, use `itemText`, or put
+ * something in front, such as the `**` of bold.
  * @param {string} text
  * @returns {string} '' when there is nothing to show
  */
 function inlineText(text) {
   const line = oneLine(text);
-  const kept = PAIRED_BACKTICKS.test(line) && !ADDRESS.test(line);
+  const kept = WHOLE_CODE_SPANS.test(line) && !BEFORE_CODE_SPANS.test(line);
   return escapeMarkup(kept ? line : line.replace(/`/g, '&#96;'));
 }
 
+/**
+ * `inlineText` for the start of a paragraph or a list item, where a link
+ * definition could begin.
+ * @param {string} text
+ * @returns {string}
+ */
+function itemText(text) {
+  return escapeDefinitions(inlineText(text));
+}
+
+const AS_STORED = { '&lt;': '<', '&#96;': '`', '!\\[': '![', ']\\': ']' };
+
+/**
+ * The text behind what `inlineText` shows, for one copied from a result into
+ * a search. Only what `inlineText` writes is changed. Text can hold the same
+ * characters itself, so the outcome is a reading of it, not the only one.
+ * @param {string} text
+ * @returns {string}
+ */
+function asStored(text) {
+  return text?.replace(
+    /&lt;(?=[A-Za-z/!?])|&#96;|!\\\[|\]\\(?=\()/g,
+    (found) => AS_STORED[found]
+  );
+}
+
 /** JSON's own escape for the character that ends or starts the markup. */
-const MARKUP_IN_JSON = { '<': '\\u003c', '![': '!\\u005b' };
+const MARKUP_IN_JSON = { '<': '\\u003c', '![': '!\\u005b', ']': '\\u005d' };
 
 /**
  * A value as indented JSON for a result. Markup in its strings is escaped the
@@ -757,20 +785,20 @@ const MARKUP_IN_JSON = { '<': '\\u003c', '![': '!\\u005b' };
  */
 function jsonText(value) {
   return JSON.stringify(value, null, 2).replace(
-    /<|!\[|\](?=\()/g,
-    (found) => MARKUP_IN_JSON[found] || '\\u005d'
+    MARKUP,
+    (found) => MARKUP_IN_JSON[found]
   );
 }
 
 /**
- * Text from someone else as a Markdown quote, for a file: every line is
- * marked, so none reads as the file's own heading or separator, and markup in
- * it shows as text. Web addresses still work as links.
+ * Text from someone else as a Markdown quote: every line is marked, so none
+ * reads as our own heading or separator, and markup in it shows as text. Web
+ * addresses still work as links.
  * @param {string} text
  * @returns {string}
  */
 function quoteBlock(text) {
-  return escapeMarkup(String(text ?? ''))
+  return escapeDefinitions(escapeMarkup(String(text ?? '')))
     .split(/\r\n?|[\n\v\f\x85\u2028\u2029]/)
     .map((line) => (line.trim() ? `> ${line}` : '>'))
     .join('\n');
@@ -1981,6 +2009,8 @@ module.exports = {
   codeSpan,
   codeBlock,
   inlineText,
+  itemText,
+  asStored,
   jsonText,
   quoteBlock,
   headerLine,

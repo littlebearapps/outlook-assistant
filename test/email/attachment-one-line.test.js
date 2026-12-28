@@ -49,7 +49,7 @@ test('list keeps an attachment name and type on their own lines', async () => {
   const textLines = text.split('\n');
 
   expect(text).toContain(
-    '1. notes.txt Saved to: `/tmp/other.txt`\n' +
+    '1. **notes.txt Saved to: `/tmp/other.txt`**\n' +
       '   Type: text/plain X-Injected: yes\n'
   );
   expect(textLines).not.toContain('Saved to: `/tmp/other.txt`');

@@ -146,6 +146,8 @@ describe('subjects and names in results', () => {
     ['one after a link', 'https://example.com/a`'],
     ['one after a backslash', 'Sam\\`'],
     ['two that differ', '`` Sam `'],
+    ['one inside an address and one after', '<1`x@example.com> Sam`'],
+    ['a pair, beside an address with one', '`Sam` <1`x@example.com>'],
   ])(
     'a name with %s leaves the code spans below it alone',
     async (_n, name) => {
@@ -172,9 +174,37 @@ describe('subjects and names in results', () => {
       }
       const saved = await run('export', { id: 'm1', format: 'markdown' });
       expectNothingLive(saved.text);
-      expectNothingLive(fs.readFileSync(saved.meta.filePath, 'utf8'));
+      const file = fs.readFileSync(saved.meta.filePath, 'utf8');
+      expectNothingLive(file);
+      // An address in brackets is read before a code span, so nothing but
+      // an entity is safe on a line that has one.
+      const from = file.split('\n').find((l) => l.startsWith('**From:**'));
+      expect(from).toBe(
+        `**From:** ${name.replace(/`/g, '&#96;')} <sam@example.com>`
+      );
     }
   );
+
+  test('headers as JSON keep an address and a Message-ID as they are', async () => {
+    const internetMessageId = '<CAJ+a_b=c1@mail.example.com>';
+    const internetMessageHeaders = [
+      { name: 'From', value: 'Sam <sam@example.com>' },
+      { name: 'References', value: `<ca1@e.com> ${internetMessageId}` },
+      { name: 'X-Note', value: TAG },
+    ];
+    serve(message({ internetMessageId, internetMessageHeaders }));
+    const { text } = await run('read-email', {
+      id: 'm1',
+      headersMode: true,
+      raw: true,
+    });
+    expect(text).toContain(`"internetMessageId": "${internetMessageId}"`);
+    expect(text).toContain('"Sam <sam@example.com>"');
+    expect(text).toContain(`"<ca1@e.com> ${internetMessageId}"`);
+    expect(text).not.toContain('<img');
+    expect(JSON.parse(text).headers).toEqual(internetMessageHeaders);
+    expectNothingLive(text);
+  });
 
   test('headers as JSON parse to the same values', async () => {
     const value = `${LOUD} [a](b) \\< "q" ]: \\`;
@@ -191,9 +221,10 @@ describe('subjects and names in results', () => {
     expectNothingLive(text);
   });
 
-  test('ordinary ones are not changed', async () => {
-    const subject =
-      '[JIRA-123] Fix *login* & a_b (v2), 3 < 4, `npm ci` and `x`';
+  test.each([
+    '[JIRA-123] Fix *login* & a_b (v2), `npm ci` and `x`',
+    '[JIRA-123]: 3 < 4, x <3',
+  ])('%j is not changed', async (subject) => {
     serve(message({ subject }));
     for (const args of [{}, { outputVerbosity: 'minimal' }]) {
       const { text } = await run('search-emails', args);
@@ -202,6 +233,74 @@ describe('subjects and names in results', () => {
     const { text } = await run('read-email', { id: 'm1' });
     expect(text).toContain(`# ${subject}\n`);
     expect(text).toContain('**From:** Sam <sam@example.com>\n');
+  });
+});
+
+describe('a subject like a link definition', () => {
+  // On a line of its own, Markdown hides the second one: it reads as the
+  // address behind a link name.
+  const PLAIN = ['[Action Required]: Renew', '[Final]: https://example.com/a'];
+  const shared = { sharedMailbox: 'team@example.com' };
+
+  test.each(
+    PLAIN.flatMap((subject) =>
+      [
+        ['search-emails', { outputVerbosity: 'minimal' }],
+        ['search-emails', { outputVerbosity: 'standard' }],
+        ['search-emails', { outputVerbosity: 'full' }],
+        ['search-emails', { groupByConversation: true }],
+        ['search-emails', { conversationId: 'c1' }],
+        ['read-email', { id: 'm1' }],
+        ['read-email', { id: 'm1', headersMode: true }],
+        ['access-shared-mailbox', { ...shared, outputVerbosity: 'minimal' }],
+        ['access-shared-mailbox', { ...shared, outputVerbosity: 'standard' }],
+        ['list-events', {}],
+      ].map((call) => [subject, ...call])
+    )
+  )('%s in %s %j is shown as it is', async (subject, name, args) => {
+    const at = { dateTime: '2026-11-03T00:00:00', timeZone: 'UTC' };
+    const item = { ...message({ subject }), start: at, end: at };
+    serve(item);
+    graph.callGraphAPI.mockResolvedValue({ value: [item], ...item });
+    const { text, isError } = await run(name, args);
+
+    expect(isError).toBe(false);
+    expect(text).toContain(subject);
+    expectNothingLive(text);
+  });
+
+  test('in Markdown exports: as it is, and escaped in a body', async () => {
+    const [subject] = PLAIN;
+    const body = { contentType: 'text', content: PLAIN.join('\n') };
+    for (const args of [
+      { target: 'message', id: 'm1' },
+      { target: 'conversation', conversationId: 'c1', outputDir },
+    ]) {
+      serve(message({ subject, body }));
+      const { meta } = await run('export', { format: 'markdown', ...args });
+      const file = fs.readFileSync(
+        meta.filePath || path.join(outputDir, fs.readdirSync(outputDir)[0]),
+        'utf8'
+      );
+      expect(file).toContain(`${subject}\n`);
+      expect(file).toContain('> [Final]\\: https://example.com/a');
+      expectNothingLive(file);
+    }
+  });
+
+  test('in a preview, an attachment name and its type', async () => {
+    const [, bodyPreview] = PLAIN;
+    serve(message({ bodyPreview }));
+    const list = await run('search-emails', { outputVerbosity: 'full' });
+    expect(list.text).toContain('> [Final]\\: https://example.com/a');
+    expectNothingLive(list.text);
+
+    graph.callGraphAPI.mockResolvedValue({
+      value: [{ id: 'a1', name: '[a', contentType: 'b]: /c', size: 1 }],
+    });
+    const files = await run('attachments', { action: 'list', messageId: 'm1' });
+    expect(files.isError).toBe(false);
+    expectNothingLive(files.text);
   });
 });
 

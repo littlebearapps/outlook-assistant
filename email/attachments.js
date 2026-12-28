@@ -157,7 +157,7 @@ async function handleListAttachments(args) {
       .map((att, index) => {
         const sizeKB = (att.size / 1024).toFixed(1);
         const inline = att.isInline ? ' [inline]' : '';
-        return `${index + 1}. ${shownName(att)}${inline}\n   Type: ${shownType(att)}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
+        return `${index + 1}. **${shownName(att)}**${inline}\n   Type: ${shownType(att)}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
       })
       .join('\n\n');
 

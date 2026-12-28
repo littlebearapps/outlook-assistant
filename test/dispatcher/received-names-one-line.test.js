@@ -85,8 +85,29 @@ describe('text from others stays on one line', () => {
         enabled: true,
         ...args,
       });
-      expect(text).toContain('Away **Status**: Disabled');
+      const line = `\`${saved.replace(/\n/g, ' ')}\``;
+      const replies = linesLike(text, /repl(?:y|ies)\b.*Away/i);
+      expect(replies.length).toBeGreaterThanOrEqual(2);
+      for (const reply of replies) expect(reply).toContain(line);
+      if (!args.dryRun) {
+        expect(linesLike(text, /^\*\*(?:Internal|External) Reply\*\*/)).toEqual(
+          [`**Internal Reply**: ${line}`, `**External Reply**: ${line}`]
+        );
+      }
+      expect(linesLike(text, /^\*\*Status\*\*: Disabled/)).toEqual([]);
+      expect(text).not.toContain('```');
       expectNothingLive(text);
+    });
+
+    test('a long one takes one line in the result of a change', async () => {
+      store('a\n'.repeat(400));
+      const { text } = await run('mailbox-settings', {
+        action: 'set-auto-replies',
+        enabled: true,
+      });
+      expect(linesLike(text, /^\*\*Internal Reply\*\*/)).toEqual([
+        expect.stringMatching(/^\*\*Internal Reply\*\*: `(?:a ){249}a …`$/),
+      ]);
     });
 
     test.each([['automaticRepliesSetting'], ['all']])(
@@ -244,6 +265,43 @@ describe('text from others stays on one line', () => {
     const { text } = await run('export', { target: 'mime', id: 'm1' });
     expect(text).toContain('**Subject**: !\\[image]');
     expectNothingLive(text);
+  });
+
+  describe('categories and Focused Inbox', () => {
+    const name = `Jo\n- Message 2: [Paid] ${IMAGE}`;
+
+    test('the categories a message already had', async () => {
+      const read = { id: 'm1', '@odata.etag': 'W/"1"', categories: [name] };
+      graph.callGraphAPIBatch.mockImplementation((_t, requests) =>
+        Promise.resolve(requests.map(() => ({ value: read })))
+      );
+      graph.callGraphAPI.mockResolvedValue({ value: [] });
+      const { text, isError } = await run('apply-category', {
+        messageId: 'm1',
+        action: 'add',
+        categories: ['Mine'],
+      });
+      expect(isError).toBe(false);
+      expect(text).toContain('Jo - Message 2: [Paid] !\\[image]');
+      expect(linesLike(text, /^- Message 2/)).toEqual([]);
+      expectNothingLive(text);
+    });
+
+    test.each(['focused', 'other'])('the names of %s senders', async (kind) => {
+      const senderEmailAddress = { name, address: 'jo`x@example.com' };
+      const override = { id: 'o1', classifyAs: kind, senderEmailAddress };
+      graph.callGraphAPI.mockResolvedValue({ value: [override] });
+      for (const outputVerbosity of ['minimal', 'standard', 'full']) {
+        const { text, isError } = await run('manage-focused-inbox', {
+          action: 'list',
+          outputVerbosity,
+        });
+        expect(isError).toBe(false);
+        expect(text).toContain('jo&#96;x@example.com');
+        expect(linesLike(text, /^- Message 2/)).toEqual([]);
+        expectNothingLive(text);
+      }
+    });
   });
 
   test('people and contacts', async () => {

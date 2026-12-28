@@ -111,10 +111,15 @@ function blocksOf(lines) {
   return blocks.map((block) => block.join('\n'));
 }
 
-/** No image, inline link or tag can start in what a reader takes as Markdown. */
+/**
+ * No image, inline link, link definition or tag can start in what a reader
+ * takes as Markdown.
+ */
 function expectNothingLive(text) {
   for (const block of blocksOf(outsideFences(text))) {
     const shown = withoutCodeSpans(block);
+    // A definition needs the start of a paragraph, a list item or a quote.
+    expect(block).not.toMatch(/^\s*(?:(?:>|-|\d+\.) *)*\[[^\]]*\]:/);
     expect(shown).not.toMatch(/!\[/);
     expect(shown).not.toMatch(/\]\(/);
     expect(shown).not.toMatch(/<(?:img|script|!--|\/)/i);

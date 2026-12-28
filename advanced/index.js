@@ -284,7 +284,8 @@ async function handleAccessSharedMailbox(args) {
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
-        output.push(`${i + 1}. ${inlineText(msg.subject) || '(no subject)'}`);
+        const subject = inlineText(msg.subject);
+        output.push(`${i + 1}. ${subject ? `**${subject}**` : '(no subject)'}`);
         output.push(
           `   From: ${inlineText(msg.from?.emailAddress?.address) || 'Unknown'}`
         );

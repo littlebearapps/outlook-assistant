@@ -13,7 +13,11 @@ const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { bodyFormatLabel } = require('../utils/body-format');
-const { codeBlock, inlineText } = require('../utils/response-formatter');
+const {
+  codeBlock,
+  inlineText,
+  itemText,
+} = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
@@ -152,7 +156,7 @@ function recipientLines({ people, resources }) {
     lines.push('', 'Attendees:');
     for (const person of people.slice(0, MAX_LISTED)) {
       lines.push(
-        `- ${inlineText(person.address)}${person.external ? ' (external)' : ''}`
+        `- ${itemText(person.address)}${person.external ? ' (external)' : ''}`
       );
     }
     if (people.length > MAX_LISTED) {

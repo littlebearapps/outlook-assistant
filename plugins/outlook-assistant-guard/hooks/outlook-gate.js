@@ -831,9 +831,14 @@ function describeRule(action, input) {
   const replaces = replaced.length
     ? ` This replaces all of the rule's current ${sentenceList(replaced)}.`
     : '';
+  // The rule isn't in the call, so what it already does can only be mentioned.
+  const keeps =
+    off || effects.length
+      ? ''
+      : " It keeps the actions it already has, any forwarding or permanent deletion included; this prompt can't see them, but a dryRun preview shows them.";
   return off
     ? `${rule} and turns it off, so it stops acting on new mail. While on, it keeps acting until removed${does}.${replaces}${order}`
-    : `${rule}, which keeps acting on new mail until removed${does}.${replaces}${order}`;
+    : `${rule}, which keeps acting on new mail until removed${does}.${keeps}${replaces}${order}`;
 }
 
 const ISO_TIME =

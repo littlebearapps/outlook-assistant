@@ -19,6 +19,7 @@ const {
 } = require('./format');
 const { getInboxRules } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
+const { refuseRemovals } = require('./removals');
 const {
   buildConditions,
   buildActions,
@@ -97,6 +98,9 @@ async function handleUpdateRule(args) {
     if (found.error) return found.error;
     const currentRule = found.rule;
     const resolvedId = currentRule.id;
+    // Before any folder is looked up, dry runs included (#540)
+    const removalError = refuseRemovals(args, currentRule);
+    if (removalError) return removalError;
     const currentName = quoted(currentRule.displayName);
 
     // Build PATCH payload — only include fields the user provided

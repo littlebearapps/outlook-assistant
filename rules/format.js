@@ -139,24 +139,51 @@ const SECTIONS = {
   exceptions: PREDICATES,
 };
 
-/** What this server can write (rules/rule-builder.js), by Graph's names. */
-const WRITABLE = {
-  conditions: [
-    ...['fromAddresses', 'sentToAddresses', 'subjectContains', 'bodyContains'],
-    ...['bodyOrSubjectContains', 'senderContains', 'recipientContains'],
-    ...['hasAttachments', 'sentToMe', 'sentOnlyToMe', 'sentCcMe'],
-    ...['isAutomaticReply', 'importance', 'sensitivity'],
-  ],
-  actions: [
-    ...['moveToFolder', 'copyToFolder', 'markAsRead', 'markImportance'],
-    ...['forwardTo', 'redirectTo', 'assignCategories', 'stopProcessingRules'],
-    'delete',
-  ],
-  exceptions: [
-    ...['fromAddresses', 'subjectContains', 'senderContains', 'bodyContains'],
-    'hasAttachments',
-  ],
+/**
+ * The arguments that set each section (rules/rule-builder.js), with Graph's
+ * name for what they write, then any other setting `false` or a blank there
+ * must mean too: "don't delete" covers a permanent delete set in Outlook.
+ */
+const PARAMS = {
+  conditions: {
+    fromAddresses: ['fromAddresses'],
+    sentToAddresses: ['sentToAddresses'],
+    containsSubject: ['subjectContains'],
+    bodyContains: ['bodyContains'],
+    bodyOrSubjectContains: ['bodyOrSubjectContains'],
+    senderContains: ['senderContains'],
+    recipientContains: ['recipientContains'],
+    hasAttachments: ['hasAttachments'],
+    sentToMe: ['sentToMe'],
+    sentOnlyToMe: ['sentOnlyToMe'],
+    sentCcMe: ['sentCcMe'],
+    isAutomaticReply: ['isAutomaticReply'],
+    importance: ['importance'],
+    sensitivity: ['sensitivity'],
+  },
+  actions: {
+    moveToFolder: ['moveToFolder'],
+    copyToFolder: ['copyToFolder'],
+    markAsRead: ['markAsRead'],
+    markImportance: ['markImportance'],
+    forwardTo: ['forwardTo', 'forwardAsAttachmentTo'],
+    redirectTo: ['redirectTo'],
+    assignCategories: ['assignCategories'],
+    stopProcessingRules: ['stopProcessingRules'],
+    deleteMessage: ['delete', 'permanentDelete'],
+  },
+  exceptions: {
+    exceptFromAddresses: ['fromAddresses'],
+    exceptSubjectContains: ['subjectContains'],
+    exceptSenderContains: ['senderContains'],
+    exceptBodyContains: ['bodyContains'],
+    exceptHasAttachments: ['hasAttachments'],
+  },
 };
+
+/** The argument that writes a setting, or undefined when none does. */
+const paramFor = (section, key) =>
+  Object.keys(PARAMS[section]).find((p) => PARAMS[section][p][0] === key);
 
 /** Actions a preview warns of on a line of their own. */
 const WARNED = {
@@ -282,7 +309,7 @@ function removedLines(before, after, folderNames) {
     const gone = settingsOf(before, section, folderNames)
       .filter(({ key }) => !left.includes(key))
       .map(({ key, text }) => {
-        const back = WRITABLE[section].includes(key);
+        const back = paramFor(section, key);
         return `${text || key}${back ? '' : " (this tool can't add it back)"}`;
       });
     return gone.length
@@ -317,13 +344,16 @@ function describeWritten({ rule, returned }, folderNames) {
 }
 
 module.exports = {
+  PARAMS,
   describeRule,
   describeWritten,
   exact,
+  paramFor,
   quoted,
   removedLines,
   ruleAfterWrite,
   sectionLines,
+  settingsOf,
   stateTags,
   warningLines,
 };

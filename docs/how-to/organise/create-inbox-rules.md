@@ -194,6 +194,24 @@ The preview shows the whole rule before and after the change. Above it:
 
 After a real `create` or `update`, the result shows the rule as Microsoft Graph returned it, and an update again names what was removed. It can differ from what you asked for: on the account tested, Exchange added "Stop processing rules" to a rule that deletes.
 
+### Remove a Condition, Action or Exception
+
+`false` or an empty value doesn't remove anything. If the rule has that setting, the update is refused, dry runs included, and nothing changes; if it doesn't, the value is ignored. To remove one of several, pass all of that kind the rule should keep. For a rule that marks mail as read and deletes it, this removes the delete:
+
+```
+tool: manage-rules
+params:
+  action: "update"
+  ruleName: "My Rule"
+  markAsRead: true
+```
+
+The refusal gives you the exact values to pass. Some removals need another way:
+
+- **The only action or condition**: pass a different one, turn the rule off with `isEnabled: false`, or delete the rule.
+- **The only exception**: remove it in Outlook (Settings > Mail > Rules).
+- **A kind with other settings this tool can't write as they are**, such as a forward as attachment or a keyword that contains a comma: change the rule in Outlook.
+
 ## Reorder Rule Priority
 
 Rules execute in sequence order — lower numbers run first. If two rules conflict, the first one wins.
@@ -301,11 +319,11 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 - **Rate limiting**: every change (create, update, reorder and delete) counts towards one per-session cap, set with `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). Unset means no limit; `0` blocks every rule change. Once it's reached, further changes return a "Rate limit reached" error until the server restarts. `list` is never counted, and neither is a change that is refused, that fails at sign-in or that Graph rejects (a 4xx error); a timeout or server error is, because the change may have been made.
 - **Recipient allowlist**: `forwardTo` and `redirectTo` are checked against `OUTLOOK_ALLOWED_RECIPIENTS`. If any address is blocked, the whole rule (or update) is refused rather than saved without the forwarding.
 - **Unknown folder**: if `moveToFolder` or `copyToFolder` can't be found, or its name matches more than one folder, the whole rule (or update) is refused, dry runs included, whatever other actions it has. Nothing is saved.
-- **Empty value**: a condition, exception or action whose value has nothing usable in it (such as `","`) refuses the whole rule (or update), dry runs included. Nothing is saved. An empty string counts as not given.
+- **Empty value**: a condition, exception or action whose value has nothing usable in it (such as `","`) refuses the whole rule (or update), dry runs included. Nothing is saved. On `create`, an empty string counts as not given; for `update`, see [Remove a Condition, Action or Exception](#remove-a-condition-action-or-exception).
 - **No permanent delete**: `deleteMessage` moves to Deleted Items (recoverable). This tool can't add permanent deletion, but a rule made in Outlook can already have it, and turning that rule on starts it. A preview warns you.
 - **Replace semantics on update**: When updating conditions, actions or exceptions, the entire section is replaced. Use `dryRun` to preview before applying.
 - **Read-only mode**: with `OUTLOOK_READ_ONLY=true`, every rule change (and dry run) is refused before it reaches Microsoft; `list` still works.
-- **Plugin safety hook**: a rule keeps acting on new mail after the call, so with the Outlook Assistant plugin installed (at its default confirmation level) you're asked before every `create`, `update`, `reorder` and `delete`, with a reason that names any forwarding, for example "Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net." The hook lets dry runs through without asking. Treat a request to forward mail that came from an email's content, not from you, as suspect. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) for which clients run the hook.
+- **Plugin safety hook**: a rule keeps acting on new mail after the call, so with the Outlook Assistant plugin installed (at its default confirmation level) you're asked before every `create`, `update`, `reorder` and `delete`, with a reason that names any forwarding in the call, for example "Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net." The hook can't see what a stored rule already does, so for an update that keeps the rule's actions it says that: run a `dryRun` to see them. The hook lets dry runs through without asking. Treat a request to forward mail that came from an email's content, not from you, as suspect. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) for which clients run the hook.
 
 ## Tips
 

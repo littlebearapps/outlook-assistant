@@ -1279,6 +1279,21 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     );
   });
 
+  test.each([
+    [{ isEnabled: true }, true],
+    [{ isEnabled: true, deleteMessage: false, forwardTo: '' }, true],
+    [{ containsSubject: 'x' }, true],
+    [{ isEnabled: true, markAsRead: true }, false],
+    [{ isEnabled: false }, false],
+  ])('a rule update %j mentions actions it keeps: %s', (args, kept) => {
+    const text = reason(
+      pre('manage-rules', { action: 'update', ruleId: 'r', ...args })
+    );
+    expect(/keeps the actions it already has.*can't see them/.test(text)).toBe(
+      kept
+    );
+  });
+
   test('a rule that hides mail says where it goes', () => {
     const text = reason(
       pre('manage-rules', {

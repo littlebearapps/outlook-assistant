@@ -323,7 +323,8 @@ const rulesTools = [
         },
         markAsRead: {
           type: 'boolean',
-          description: 'Mark matching emails as read (action=create/update)',
+          description:
+            "Mark matching emails as read (action=create/update). On update, false can't remove it from a rule that has it.",
         },
         markImportance: {
           type: 'string',
@@ -349,12 +350,12 @@ const rulesTools = [
         stopProcessingRules: {
           type: 'boolean',
           description:
-            'Stop evaluating subsequent rules (action=create/update)',
+            "Stop evaluating subsequent rules (action=create/update). On update, false can't remove it from a rule that has it.",
         },
         deleteMessage: {
           type: 'boolean',
           description:
-            'Move matching emails to Deleted Items (action=create/update)',
+            "Move matching emails to Deleted Items (action=create/update). On update, false can't remove it from a rule that has it.",
         },
 
         // --- Exceptions (rule skipped when these match) ---
@@ -380,7 +381,8 @@ const rulesTools = [
         },
         exceptHasAttachments: {
           type: 'boolean',
-          description: 'Exclude emails with attachments (action=create/update)',
+          description:
+            "Exclude emails with attachments (action=create/update). On update, false can't remove it from a rule that has it.",
         },
 
         // === Update + Reorder + Delete params ===

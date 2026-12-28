@@ -65,6 +65,8 @@ params:
 
 Only the fields you specify are updated — existing fields are preserved, apart from the display name (see [Change a name](#change-a-name)). If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, or the contact is changed somewhere else at the same moment, nothing is changed.
 
+If an update fails with a timeout or a server error, the contact may have been changed all the same, and the error says so. Look at it with `action: "get"` before you repeat the update.
+
 `emails` replaces every address the contact has, along with the names stored with them, so include the ones to keep:
 
 ```

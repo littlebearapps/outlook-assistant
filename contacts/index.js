@@ -27,6 +27,9 @@ const CONTACT_ID_STEPS = {
   400: CONTACT_ID_NEXT_STEP,
   404: CONTACT_ID_NEXT_STEP,
 };
+/** For an update with no clear answer: Graph can save it, then fail (#533). */
+const MAYBE_UPDATED_NEXT_STEP =
+  'The contact may have been changed: a timeout or server error can come after Microsoft Graph saved the change. Look at the contact with manage-contact action=get first, and repeat the update only if the change is missing.';
 const {
   LIST_FOLDERS_HINT,
   folderIdProblem,
@@ -800,6 +803,7 @@ async function handleUpdateContact(args) {
     });
   }
 
+  let attempted = false;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -826,6 +830,7 @@ async function handleUpdateContact(args) {
       addressNote = `**Email addresses**: ${change.note}\n\n`;
     }
 
+    attempted = true;
     const contact = await callGraphAPI(
       accessToken,
       'PATCH',
@@ -864,6 +869,7 @@ async function handleUpdateContact(args) {
     return graphFailureError(error, 'Error updating contact', {
       refused: 'contact update',
       byStatus: CONTACT_ID_STEPS,
+      uncertainNextStep: attempted ? MAYBE_UPDATED_NEXT_STEP : undefined,
     });
   }
 }

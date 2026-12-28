@@ -1279,6 +1279,47 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     );
   });
 
+  // `ruleName` matches exactly, so each of these can be a rule of its own.
+  test('names that differ only in what a line hides give different prompts', () => {
+    const NAMES = [
+      ['Ops Europe', 'Ops Europe'],
+      ['Ops  Europe', '"Ops  Europe"'],
+      ['Ops\nEurope', '"Ops\\nEurope"'],
+      ['Ops\\nEurope', 'Ops\\nEurope'],
+      ['Ops\tEurope', '"Ops\\tEurope"'],
+      [' Ops Europe', '" Ops Europe"'],
+      ['Ops Europe ', '"Ops Europe "'],
+      ['"Ops Europe "', '"\\"Ops Europe \\""'],
+      ['Ops\u00a0Europe', '"Ops\\u00a0Europe"'],
+      ['Ops\u2028Europe', '"Ops\\u2028Europe"'],
+      ['Ops\u200bEurope', '"Ops\\u200bEurope"'],
+      ['Ops\u200dEurope', '"Ops\\u200dEurope"'],
+      ['Ops?Europe', 'Ops?Europe'],
+      ['Ops\u{e0041}', '"Ops\\udb40\\udc41"'],
+      [
+        `${'Long '.repeat(20)}\n`,
+        '"Long Long Long Long Long Long Long Long Long Long ...ong Long Long Long \\n" (101 characters)',
+      ],
+    ];
+    for (const args of [
+      ...[{ action: 'update', isEnabled: true }, { action: 'delete' }],
+      { action: 'reorder', sequence: 1 },
+    ]) {
+      const prompts = NAMES.map(([ruleName, shown]) => {
+        const text = reason(pre('manage-rules', { ...args, ruleName }));
+        expect(text).toContain(`the inbox rule «${shown}»`);
+        return text;
+      });
+      expect(new Set(prompts).size).toBe(NAMES.length);
+    }
+    for (const [name, shown] of NAMES) {
+      const text = reason(
+        pre('manage-rules', { action: 'update', ruleId: 'r', name })
+      );
+      expect(text).toContain(`(renaming it to «${shown}»)`);
+    }
+  });
+
   test.each([
     [{ isEnabled: true }, true],
     [{ isEnabled: true, deleteMessage: false, forwardTo: '' }, true],

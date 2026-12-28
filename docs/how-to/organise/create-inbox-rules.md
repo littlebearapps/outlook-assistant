@@ -196,7 +196,12 @@ After a real `create` or `update`, the result shows the rule as Microsoft Graph 
 
 ### Remove a Condition, Action or Exception
 
-`false` or an empty value doesn't remove anything. If the rule has that setting, the update is refused, dry runs included, and nothing changes; if it doesn't, the value is ignored. To remove one of several, pass all of that kind the rule should keep. For a rule that marks mail as read and deletes it, this removes the delete:
+A rule has three sections: conditions, actions and exceptions.
+
+- **A section you don't touch is kept** as it is.
+- **A section you send replaces the old one.** One value is enough, so send everything in that section you want to keep. Whatever you leave out is removed.
+
+To remove one setting of several, send the rest of its section. For a rule that marks mail as read and deletes it, this removes the delete:
 
 ```
 tool: manage-rules
@@ -206,7 +211,9 @@ params:
   markAsRead: true
 ```
 
-The refusal gives you the exact values to pass. Some removals need another way:
+`false` or an empty value never counts as sending a section. If the rule has that setting and you send nothing else in the section, the update is refused, dry runs included, and the refusal gives you the exact values to pass. If the rule doesn't have it, the value is ignored. When you do send something else in the section, that replaces it, and the setting goes: `deleteMessage: false` with `markAsRead: true` also removes the delete.
+
+Some removals need another way:
 
 - **The only action or condition**: pass a different one, turn the rule off with `isEnabled: false`, or delete the rule.
 - **The only exception**: remove it in Outlook (Settings > Mail > Rules).

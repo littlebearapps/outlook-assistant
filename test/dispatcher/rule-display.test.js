@@ -501,4 +501,33 @@ describe('a rule left disabled is warned of for when it is enabled', () => {
       expect(/^WARNING: when it is enabled, /.test(line)).toBe(off);
     }
   });
+
+  // The notes below the preview can't know whether the stored rule is on.
+  test.each([
+    ['update', { isEnabled: false }],
+    ['update', {}],
+    ['create', { isEnabled: false }],
+  ])('%s %j: no note says it acts now', async (action, args) => {
+    const { text } = await run(
+      { ...rule, isEnabled: false },
+      {
+        ...(action === 'update' ? { ruleId: 'r' } : { name: 'New' }),
+        ...{ action, containsSubject: 'x', dryRun: true, ...args },
+        ...{ forwardTo: 'a@example.com', redirectTo: 'b@example.com' },
+        deleteMessage: true,
+      }
+    );
+    const notes = text.split('\nWarnings:\n')[1].split('\n');
+    for (const [verb, whom] of [
+      ['forwards', 'a@example.com'],
+      ['redirects', 'b@example.com'],
+      ['moves', 'Deleted Items'],
+    ]) {
+      const about = notes.filter((note) => note.includes(whom));
+      expect(about).toHaveLength(1);
+      expect(about[0]).toMatch(/^- While it is on, this rule /);
+      expect(about[0]).toContain(` ${verb} `);
+    }
+    expect(text).not.toMatch(/this rule will/i);
+  });
 });

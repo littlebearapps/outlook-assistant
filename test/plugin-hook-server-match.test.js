@@ -376,7 +376,7 @@ const calls = Object.entries(CASES).flatMap(([key, list]) => {
 /** The names a call may use for the thing at the end of a written path. */
 const NAMES = {
   r1: ['r1', 'Tidy'],
-  r3: ['r3', 'Two spaces'],
+  r3: ['r3', '"Two  spaces"'],
   f1: ['f1', 'Temp', '/Temp/'],
   o1: ['news@example.com', '"news@example.com  "'],
   o2: ['" news@example.com"'],
@@ -435,7 +435,6 @@ describe('the hook names what the server acts on', () => {
         expect(text).not.toContain(`«${shown}»`);
       }
     }
-    if (args.ruleName === 'Two  spaces') expect(text).toMatch(/extra spaces/);
     // Two overrides that look the same: the prompt says which goes first.
     if (args.emailAddress) {
       const padded = args.emailAddress !== args.emailAddress.trim();

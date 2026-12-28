@@ -394,15 +394,44 @@ function quoted(value, fallback) {
 /**
  * "the draft «AAMk…»" or "the draft": a noun named by the first of `fields`
  * the call sets. The server uses that one even if it is only spaces, and as
- * it stands, so spaces the prompt can't show are mentioned: rules «A  B» and
- * «A B» are two rules. Folders (`trims`) are the exception: there the server
- * trims, and skips a blank.
+ * it stands. Folders (`trims`) are the exception: there the server trims, and
+ * skips a blank.
  */
 function named(noun, input, fields, { trims = false } = {}) {
   const value = fields.map((f) => input[f]).find(trims ? present : Boolean);
   if (!value) return `the ${noun}`;
   const text = trims ? String(value).trim() : String(value);
-  return `the ${noun} ${wrap(idText(text))}${extraSpaces(text)}`;
+  return `the ${noun} ${wrap(exactName(text))}`;
+}
+
+/**
+ * An identifier or name the server matches exactly. One that holds something a
+ * line hides (outer or double spaces, a line break, an invisible character) is
+ * put in double quotes with that escaped, as the server shows it
+ * (rules/format.js): "A\nB" and "A  B" can be two rules. So is one that starts
+ * with a quote, to tell it from those.
+ */
+function exactName(text) {
+  if (text === oneLine(text) && !text.startsWith('"')) return idText(text);
+  return text.length > MAX_TEXT
+    ? `"${escaped(startOf(text, 50))}...${escaped(endOf(text, 20))}" (${text.length} characters)`
+    : `"${escaped(text)}"`;
+}
+
+/** Text as in a JSON string, with all that can't be seen as its code. */
+function escaped(text) {
+  return JSON.stringify(text)
+    .slice(1, -1)
+    .replace(/(?! )\s/g, codes)
+    .replace(HIDDEN_CHARS, codes);
+}
+
+/** A character as its code or codes: \u00a0. */
+function codes(char) {
+  return char
+    .split('')
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('');
 }
 
 /** " (with extra spaces)" for text whose spaces the prompt can't show. */
@@ -432,10 +461,7 @@ function overrideTarget(address) {
 /** Whitespace as it is, with any but a plain space as its code, or counted. */
 function visibleSpaces(run) {
   if (run.length > 10) return `[${run.length} spaces]`;
-  return run.replace(
-    /[^ ]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
-  );
+  return run.replace(/[^ ]/g, codes);
 }
 
 /**
@@ -818,7 +844,7 @@ function describeRule(action, input) {
 
   let rule = `Changes ${named('inbox rule', input, RULE_ID)}`;
   const rename = RULE_NEW_NAME.map((f) => input[f]).find(Boolean);
-  if (rename) rule += ` (renaming it to ${quoted(rename)})`;
+  if (rename) rule += ` (renaming it to ${wrap(exactName(String(rename)))})`;
   if (truthy(input.isEnabled)) rule += ' and turns it on';
 
   const anySet = (fields, flags) =>

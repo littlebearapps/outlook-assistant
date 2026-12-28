@@ -355,7 +355,9 @@ async function buildActions(args, accessToken) {
   if (args.stopProcessingRules === true) actions.stopProcessingRules = true;
   if (args.deleteMessage === true) {
     actions.delete = true;
-    warnings.push('This rule will move matching messages to Deleted Items.');
+    warnings.push(
+      'While it is on, this rule moves matching messages to Deleted Items.'
+    );
   }
 
   // Enum actions
@@ -383,7 +385,7 @@ async function buildActions(args, accessToken) {
       }
       actions.forwardTo = recipients;
       warnings.push(
-        `This rule will forward all matching emails to: ${args.forwardTo}. Verify these addresses are correct.`
+        `While it is on, this rule forwards all matching emails to: ${args.forwardTo}. Verify these addresses are correct.`
       );
     }
   }
@@ -398,7 +400,7 @@ async function buildActions(args, accessToken) {
       }
       actions.redirectTo = recipients;
       warnings.push(
-        `This rule will redirect all matching emails to: ${args.redirectTo}. The original sender will appear as the sender.`
+        `While it is on, this rule redirects all matching emails to: ${args.redirectTo}. The original sender will appear as the sender.`
       );
     }
   }

@@ -271,10 +271,25 @@ describe.each(CHANGES)('%s', (_label, tool, args, param) => {
     ]);
   });
 
-  test('takes stray spaces when there is no twin', async () => {
-    mailbox(ENGLISH, [['Inbox', 'A']]);
-    expect((await call(tool, args(' Inbox / A '))).isError).toBe(false);
+  test.each([
+    ['/Inbox/A', ['/Inbox', 'A']],
+    ['Inbox/A/', ['Inbox/A/']],
+  ])('refuses %j when a folder has that slash in its name', async (...row) => {
+    const [path, twin] = row;
+    mailbox(ENGLISH, [['Inbox', 'A'], twin.slice(0, 1), twin]);
+    expectRefusal(await call(tool, args(path)), param, [
+      id('Inbox > A'),
+      id(twin.join(' > ')),
+    ]);
   });
+
+  test.each([' Inbox / A ', '/Inbox/A', 'Inbox/A/'])(
+    'takes %j when there is no twin',
+    async (path) => {
+      mailbox(ENGLISH, [['Inbox', 'A']]);
+      expect((await call(tool, args(path))).isError).toBe(false);
+    }
+  );
 
   test.each(['P//', '//P', 'P/ ', 'P/ /', ' /P'])(
     'refuses %j, which could be a folder with no name to give',
@@ -454,15 +469,20 @@ test('a shared mailbox is checked in its own folders', async () => {
   for (const path of result.paths) expect(path).toMatch(`users/${TEAM}/`);
 });
 
-test('a bare system folder name with a space that has a twin', async () => {
-  for (const given of [' Inbox', '/Inbox /']) {
-    mailbox(ENGLISH, [[' Inbox']]);
+test('a bare system folder name with a space or slash that has a twin', async () => {
+  for (const [given, twin] of [
+    [' Inbox', ' Inbox'],
+    ['/Inbox /', ' Inbox'],
+    ['/Inbox', '/Inbox'],
+    ['Inbox/', 'Inbox/'],
+  ]) {
+    mailbox(ENGLISH, [[twin]]);
     const result = await call('folders', {
       action: 'move',
       emailIds: 'm1',
       targetFolder: given,
     });
-    expectRefusal(result, 'targetFolderId', [id('Inbox'), id(' Inbox')]);
+    expectRefusal(result, 'targetFolderId', [id('Inbox'), id(twin)]);
   }
 });
 
@@ -476,6 +496,9 @@ describe('requests', () => {
     ['archive', ENGLISH, 1],
     ['Sent Items', ENGLISH, 1],
     ['Inbox/A', ENGLISH, 2],
+    // A slash was dropped from the end, so they are read here too.
+    ['/Inbox/A', ENGLISH, 3],
+    ['/Inbox', ENGLISH, 2],
     // Its name differs from the text, so the top-level folders are read.
     ['sent', ENGLISH, 2],
     ['inbox', GERMAN, 2],

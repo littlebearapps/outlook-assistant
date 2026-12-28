@@ -224,15 +224,16 @@ async function refuseTwins(accessToken, children, parts, mailbox, base = '') {
  * Refuse a change to a folder named by a shortcut (`sent`, `spam/2023`) when
  * the mailbox also has a top-level folder of that name (#539). The system
  * folder's own name needs no check, as no other folder beside it can have it,
- * unless spaces were trimmed off the text (`spaced`): `Inbox ` can be another.
+ * unless spaces or an end slash were taken off the text (`trimmed`): `Inbox `
+ * or `/Inbox` can be another.
  */
 async function refuseShortcutClash(
   accessToken,
   parts,
   target,
-  { mailbox, spaced }
+  { mailbox, trimmed }
 ) {
-  if (!spaced && sameName(target.displayName, parts[0])) return;
+  if (!trimmed && sameName(target.displayName, parts[0])) return;
   const top = await listChildFolders(accessToken, null, undefined, mailbox);
   const others = top.filter(
     (f) => f.id !== target.id && leadsWith(parts, f.displayName)
@@ -576,7 +577,12 @@ async function resolveFolderSpec(accessToken, spec) {
   }
   const { forChange = false } = spec;
   const given = spec.name.split('/');
-  const spaced = spec.spaced || given.some((part) => part !== part.trim());
+  // Whether the folder looked for differs from the text given: spaces were
+  // trimmed, or a slash was dropped at an end. (#539)
+  const trimmed =
+    spec.trimmed ||
+    given.some((part) => part !== part.trim()) ||
+    (given.length > 1 && (given[0] === '' || given.at(-1) === ''));
   // A folder can be called "/" or " ", so on a change `Projects//` isn't taken
   // as `Projects`: only one slash at each end is dropped. (#539)
   const ends = [given.slice(0, 2), given.slice(-2).reverse()];
@@ -609,10 +615,10 @@ async function resolveFolderSpec(accessToken, spec) {
         name: segments[0],
         mailbox,
         forChange,
-        spaced,
+        trimmed,
       });
     }
-    return resolvePath(accessToken, segments, { mailbox, forChange, spaced });
+    return resolvePath(accessToken, segments, { mailbox, forChange, trimmed });
   }
   if (isShortcut(name)) {
     const target = await resolveWellKnown(
@@ -623,7 +629,7 @@ async function resolveFolderSpec(accessToken, spec) {
     if (forChange) {
       await refuseShortcutClash(accessToken, [name], target, {
         mailbox,
-        spaced,
+        trimmed,
       });
     }
     return target;

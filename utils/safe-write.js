@@ -176,21 +176,23 @@ function segmentsBelow(parent, child) {
 
 /**
  * Whether a resolved path is one of the allowed directories, or a directory
- * one of them is in. Such a path can only be a folder: a file there would
- * take the folder's place, and what is saved beside it would land outside.
+ * one of them is in. Such a path can only be a folder, so no file is ever
+ * created there.
  * @param {string} resolved
  * @returns {boolean}
  */
 function isAllowedFolder(resolved) {
+  // Macs usually ignore letter case; path.relative does so only on Windows.
+  const same = (p) =>
+    process.platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p;
   return allowedOutputBases().some(
-    (base) => segmentsBelow(resolved, base.dir) !== null
+    (base) => segmentsBelow(same(resolved), same(base.dir)) !== null
   );
 }
 
 /**
  * What to do when a file, or a link that leads to no folder, has taken the
- * place of an allowed directory. It is the user's to move: it may be an email
- * that an earlier version saved under that name.
+ * place of an allowed directory. It is the user's to move.
  * @param {string} target - Absolute path in or at that directory
  * @returns {string|null} null when something else is wrong
  */
@@ -205,7 +207,7 @@ function takenFolderStep(target) {
   if (!isAllowedFolder(entry)) return null;
   const what = stat.isSymbolicLink()
     ? 'a link that does not lead to a folder'
-    : 'a file, perhaps an email that a version before v3.14.7 saved under that name';
+    : 'a file';
   return `Choose another folder, or ask the user to move or rename ${entry} (it is ${what}) and then retry: the folder is created when it is missing.`;
 }
 
@@ -306,15 +308,17 @@ function confineOutputDir(target) {
 
 /**
  * confineOutputTarget for a path that may name a file or a folder (export
- * savePath). It is a folder when it ends in a separator (#301), when a folder
- * exists there, or when it is one of the allowed directories.
+ * savePath). It is a folder when it ends in a separator (#301) or in `/.` or
+ * `/..`, when a folder exists there, or when isAllowedFolder says so.
  * @param {string} savePath
  * @returns {{dir: string}|{file: string, requested: string, base: string}}
  * @throws {OutputPathError}
  */
 function confineSavePath(savePath) {
-  // Resolving the path drops a trailing separator, so look for it here.
-  if (/[\\/]$/.test(savePath)) return { dir: confineOutputDir(savePath) };
+  // Resolving the path drops such an ending, so look for it here.
+  if (/[\\/]\.{0,2}$/.test(savePath)) {
+    return { dir: confineOutputDir(savePath) };
+  }
   const { path: file, requested, base } = confineOutputTarget(savePath);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (isAllowedFolder(file) || stat?.isDirectory()) {
@@ -684,7 +688,7 @@ function candidatePath(root, base, ext, suffix) {
 /**
  * Claim a not-yet-used path in `outputDir`: the plain name, else `-1`, `-2`, …
  * until the name is free both on disk and among the paths already claimed in
- * this batch.
+ * this batch, and isn't where an allowed folder goes (isAllowedFolder).
  *
  * Silent overwrite is the dangerous part of the batch-export collision defect:
  * the exporter reported `Successful N / Failed 0` while messages vanished.
@@ -705,7 +709,11 @@ function claimUniquePath(outputDir, base, extension, claimed) {
   const ext = extension ? `.${extension}` : '';
   for (let suffix = 0; suffix < MAX_ATTEMPTS; suffix++) {
     const candidate = candidatePath(root, base, ext, suffix);
-    if (!claimed.has(candidate) && !pathEntryExists(candidate)) {
+    if (
+      !claimed.has(candidate) &&
+      !pathEntryExists(candidate) &&
+      !isAllowedFolder(candidate)
+    ) {
       claimed.add(candidate);
       return candidate;
     }

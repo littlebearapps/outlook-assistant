@@ -34,6 +34,7 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const { domainToASCII } = require('url');
 const path = require('path');
 
@@ -604,7 +605,7 @@ function mailbox(tool, input, as = 'in') {
  * @param {object} input
  * @returns {string}
  */
-function describe(tool, action, input) {
+function describe(tool, action, input, env) {
   // Left unsaid, these would read as sending as yourself. The server refuses
   // them all, blank and `me` included (`resolveSendMailbox`).
   const { sharedMailbox } = input;
@@ -676,7 +677,7 @@ function describe(tool, action, input) {
     case 'manage-category:delete':
       return `Deletes ${named('category', input, CATEGORY_ID)} from your category list.`;
     case 'export:':
-      return describeExport(input);
+      return describeExport(input, env);
     case 'manage-focused-inbox:delete':
       return `Removes ${overrideTarget(input.emailAddress)}.`;
     default: {
@@ -722,8 +723,36 @@ function describeEventUpdate(input) {
   return `${what}. If you organise it, attendees are sent the update.${online}`;
 }
 
+/**
+ * Whether an export's savePath is a folder, where nothing is ever replaced:
+ * the rules of confineSavePath (utils/safe-write.js). Looks on disk only in
+ * the folders the server may write to. A path it can't place counts as a file.
+ */
+function isFolder(savePath, env) {
+  const text = String(savePath);
+  if (/[\\/]\.{0,2}$/.test(text)) return true;
+  const full = (p) =>
+    path.resolve(p.replace(/^~(?=$|[\\/])/, () => os.homedir()));
+  const contains = (folder, p) => {
+    const rel = path.relative(folder, p);
+    return !/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel);
+  };
+  const target = full(text);
+  const allowed = [os.tmpdir(), '~/Downloads', '~/Documents'];
+  const exportDir = (env.OUTLOOK_EXPORT_DIR || '').trim();
+  if (exportDir) allowed.push(exportDir);
+  const folders = allowed.map(full);
+  if (folders.some((folder) => contains(target, folder))) return true;
+  if (!folders.some((folder) => contains(folder, target))) return false;
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false; // Not there yet, or unreadable
+  }
+}
+
 /** What an export writes, and where (email/export.js). */
-function describeExport(input) {
+function describeExport(input, env) {
   const target = input.target || 'message';
   const from = mailbox('export', input);
   const { outputDir } = input;
@@ -749,9 +778,8 @@ function describeExport(input) {
 
   const where = outputDir || savePath;
   const place = where ? quoted(where) : 'your temp folder';
-  // A path ending in a slash is a folder, where nothing is ever replaced.
   const replace =
-    savePath && !/[\\/]$/.test(savePath) && truthy(input.overwrite)
+    savePath && truthy(input.overwrite) && !isFolder(savePath, env)
       ? ', replacing any file already there'
       : '';
   const beside = attachmentsBeside(target, input)
@@ -1228,7 +1256,7 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
-  const effect = describe(tool, action, input);
+  const effect = describe(tool, action, input, env);
   if (namesTwoMailboxes(tool, input)) {
     return ask(orOlderServer('sharedMailbox and email differ', effect), client);
   }

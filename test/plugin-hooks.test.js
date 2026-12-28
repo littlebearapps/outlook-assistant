@@ -736,6 +736,27 @@ describe('reasons', () => {
     );
   });
 
+  test.each([
+    ['~/Downloads', false],
+    ['~/Documents/.', false],
+    ['/srv/oa-none/mail', false],
+    ['/srv/oa-none', false],
+    ['~/Downloads/oa-none', true],
+    ['/srv/oa-none/mail/note.md', true],
+    // Outside the folders the server writes to: not looked up on disk.
+    ['/usr', true],
+  ])('export to %s with overwrite can replace a file: %s', (savePath, may) => {
+    const text = reason(
+      pre(
+        'export',
+        { id: 'A', savePath, overwrite: true },
+        { OUTLOOK_EXPORT_DIR: '/srv/oa-none/mail' }
+      )
+    );
+    expect(text).toContain(`to «${savePath}» on this computer`);
+    expect(text.includes('replacing any file')).toBe(may);
+  });
+
   test('export says where files go and whether one is replaced', () => {
     expect(
       reason(

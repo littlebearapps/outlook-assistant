@@ -139,6 +139,66 @@ const SPELLINGS = [
   ['by way of ..', (p) => `${p}/x/..`],
 ];
 
+test.each(['/', '/.', '//./'])(
+  'any savePath ending in %s names a folder',
+  async (end) => {
+    const result = await exportTo(`~/Downloads/new${end}`);
+
+    expectSavedIn(result, path.join(home, 'Downloads', 'new'));
+  }
+);
+
+/** Names the server chooses, where a missing allowed folder should go. */
+describe('a file name that is the name of an allowed folder', () => {
+  const archive = () => path.join(home, 'Downloads', 'archive');
+  const download = () =>
+    run(
+      {
+        action: 'download',
+        messageId: 'm1',
+        attachmentId: 'a1',
+        outputDir: '~/Downloads',
+      },
+      undefined,
+      'attachments'
+    );
+  const named = (name) =>
+    graph.callGraphAPI.mockResolvedValue({ ...FILE, name });
+
+  test.each([
+    ['the export folder', () => archive()],
+    ['a folder it is in', () => path.join(archive(), 'mail')],
+  ])('%s: the file gets a number', async (_, configured) => {
+    process.env.OUTLOOK_EXPORT_DIR = configured();
+    named('archive');
+
+    const { _meta } = await download();
+
+    expect(_meta.savedPath).toBe(`${archive()}-1`);
+    expect(filesOnDisk()).toEqual([path.relative(scratch, `${archive()}-1`)]);
+  });
+
+  test('on a Mac, letter case makes no difference', async () => {
+    process.env.OUTLOOK_EXPORT_DIR = archive();
+    named('Archive');
+    const { platform } = process;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    try {
+      const { _meta } = await download();
+      expect(path.basename(_meta.savedPath)).toBe('Archive-1');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+    }
+  });
+
+  test('any other name is kept', async () => {
+    process.env.OUTLOOK_EXPORT_DIR = archive();
+    named('archive.zip');
+
+    expect((await download())._meta.savedPath).toBe(`${archive()}.zip`);
+  });
+});
+
 describe.each(FOLDERS)('savePath is %s', (_, folder, written) => {
   describe.each(SPELLINGS)('%s', (__, spell) => {
     test('missing: it is made, and everything is saved in it', async () => {

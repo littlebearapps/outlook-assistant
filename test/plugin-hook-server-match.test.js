@@ -362,6 +362,14 @@ const EXPORTS = {
       { id: 'm1', savePath: `${at('new')}/`, overwrite: true },
       `«${at('new')}/»`,
     ],
+    [
+      { id: 'm1', savePath: `${at('new')}/.`, overwrite: true },
+      `«${at('new')}/.»`,
+    ],
+    [
+      { id: 'm1', savePath: at('folder'), overwrite: true },
+      `«${at('folder')}»`,
+    ],
     [{ id: 'm1', outputDir: at('given') }, `«${at('given')}»`],
     [
       { id: 'm1', outputDir: at('given'), savePath: at('b.md') },
@@ -621,6 +629,8 @@ describe('export: the hook names what is written, and where', () => {
 
   test.each(exportCases)('%j to %s', async (args, place, given) => {
     fs.writeFileSync(at('a.md'), 'old');
+    if (args.savePath === at('folder')) fs.mkdirSync(at('folder'));
+    const text = hookText('export', args); // asked before the call runs
     const { result, text: said } = await serve('export', args);
     const invoices = takeInvoices();
     const written = fs.readdirSync(dir).filter((name) => name !== 'a.md');
@@ -629,7 +639,6 @@ describe('export: the hook names what is written, and where', () => {
       fs.rmSync(at(name), { recursive: true });
     }
     expect({ said, isError: result.isError }).toEqual({ said });
-    const text = hookText('export', args);
     expect(text.includes(TEAM)).toBe(
       TEAM === (given.email || given.sharedMailbox)
     );

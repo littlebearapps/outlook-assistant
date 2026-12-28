@@ -172,9 +172,9 @@ async function listContacts(args) {
   const folderName = args.folderName ?? undefined;
 
   const skip = args.skip ?? 0;
-  if (!Number.isInteger(skip) || skip < 0) {
+  if (!Number.isSafeInteger(skip) || skip < 0) {
     return toolError(
-      `\`skip\` must be a whole number of at least 0 (got ${args.skip}).`,
+      `\`skip\` must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER} (got ${args.skip}).`,
       {
         nextStep:
           'Pass 0 or a whole number from the previous page response, or leave `skip` out.',
@@ -398,10 +398,11 @@ function searchText(query) {
   return FULL_ADDRESS.test(address) ? address : text;
 }
 
-/** Whether one of the contact's addresses passes `test` (lower case). */
+/** Whether one of the contact's addresses passes `test` (trimmed, lower case). */
 function someAddress(contact, test) {
   return (contact.emailAddresses || []).some(
-    (e) => typeof e?.address === 'string' && test(e.address.toLowerCase())
+    (e) =>
+      typeof e?.address === 'string' && test(e.address.trim().toLowerCase())
   );
 }
 
@@ -1003,6 +1004,23 @@ async function handleDeleteContact(args) {
   }
 }
 
+/** A guest account's sign-in name, which can't receive mail. */
+const GUEST_SIGN_IN = /#EXT#@/i;
+
+/**
+ * A person's first usable email address, and the sign-in name to show when
+ * there is none (#582).
+ */
+function personAddress({ scoredEmailAddresses, userPrincipalName }) {
+  const addresses = (scoredEmailAddresses || [])
+    .map((e) => (typeof e?.address === 'string' ? e.address.trim() : ''))
+    .filter(Boolean);
+  return {
+    email: addresses.find((address) => !GUEST_SIGN_IN.test(address)),
+    signInName: userPrincipalName || addresses[0],
+  };
+}
+
 /** The highest `count` of a people search. */
 const MAX_PEOPLE_COUNT = 50;
 
@@ -1059,11 +1077,12 @@ async function searchPeople(args) {
       output.push(`**Type**: ${personType}`);
 
       // Email
-      if (person.scoredEmailAddresses?.length > 0) {
-        output.push(`**Email**: ${person.scoredEmailAddresses[0].address}`);
-      } else if (person.userPrincipalName) {
+      const { email, signInName } = personAddress(person);
+      if (email) {
+        output.push(`**Email**: ${email}`);
+      } else if (signInName) {
         output.push(
-          `**Sign-in name**: ${person.userPrincipalName} (no email address was given)`
+          `**Sign-in name**: ${signInName} (no email address was given)`
         );
       }
 

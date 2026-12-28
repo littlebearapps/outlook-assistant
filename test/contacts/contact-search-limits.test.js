@@ -162,7 +162,7 @@ describe('count and skip, through the dispatcher', () => {
     callGraphAPI.mockReset();
   });
 
-  const refused = [0, '0', -5, 0.5, 2.5];
+  const refused = [0, '0', -5, 0.5, 2.5, 'Infinity', '9007199254740993'];
   test.each(
     [LIST, DEFAULT, SEARCH, PEOPLE].flatMap(([name, args]) =>
       refused.map((count) => [name, { ...args, count }])
@@ -170,17 +170,17 @@ describe('count and skip, through the dispatcher', () => {
   )('%s %j is refused by name before sign-in', async (name, args) => {
     const { text, isError } = await run(name, args);
     expect(isError).toBe(true);
-    expect(text).toMatch(/count\b.*(at least 1|integer)/);
+    expect(text).toMatch(/count\b.*(at least 1|expected integer)/);
     expect(text).toMatch(/\n\nNext step: /);
     expect(ensureAuthenticated).not.toHaveBeenCalled();
   });
 
-  test.each([-1, '-1', 1.5])(
+  test.each([-1, '-1', 1.5, 'Infinity', '9007199254740993'])(
     'list skip %j is refused by name before sign-in',
     async (skip) => {
       const { text, isError } = await run(LIST[0], { ...LIST[1], skip });
       expect(isError).toBe(true);
-      expect(text).toMatch(/skip\b.*(at least 0|integer)/);
+      expect(text).toMatch(/skip\b.*(whole number from 0|expected integer)/);
       expect(text).toMatch(/\n\nNext step: /);
       expect(ensureAuthenticated).not.toHaveBeenCalled();
     }
@@ -260,6 +260,12 @@ describe('actions that use neither count nor skip ignore them', () => {
 });
 
 describe('an address matched here, contact by contact', () => {
+  // Part of an address sends no filter request, so its reply is left queued.
+  afterEach(() => {
+    callGraphAPI.mockReset();
+    callGraphAPIPaginated.mockReset();
+  });
+
   const NAMED = {
     id: 'c3',
     displayName: 'ann@example.com (old)',
@@ -296,6 +302,17 @@ describe('an address matched here, contact by contact', () => {
     ]);
   });
 
+  test('spaces around a stored address do not hide an exact match', async () => {
+    const padded = {
+      ...ANN,
+      emailAddresses: [{ address: ' Ann@example.com ' }],
+    };
+    const { text } = await search([JOANN, padded], 'ann@example.com', 1);
+    expect(text).toContain('1 of the 2 found has exactly this address');
+    expect(text).toContain('ID: `c2`');
+    expect(text).not.toContain('ID: `c1`');
+  });
+
   test('with no exact address, the result says none has it', async () => {
     const { text } = await search([JOANN, NAMED], 'ann@example.com');
     expect(text).toContain('**Found**: 2');
@@ -312,5 +329,51 @@ describe('an address matched here, contact by contact', () => {
   ])('%s: no note about exact addresses', async (_name, contacts, query) => {
     const { text } = await search(contacts, query);
     expect(text).not.toContain('exactly this address');
+  });
+});
+
+describe('search-people: which address is shown', () => {
+  const GUEST = 'jo_example.com#EXT#@tenant.onmicrosoft.com';
+  const find = async (person) => {
+    callGraphAPI.mockResolvedValueOnce({
+      value: [{ displayName: 'Jo', ...person }],
+    });
+    return (await run('search-people', { query: 'jo' })).text;
+  };
+  const scored = (...addresses) => ({
+    scoredEmailAddresses: addresses.map((address) => ({ address })),
+  });
+  const SIGN_IN = `**Sign-in name**: ${GUEST} (no email address was given)`;
+
+  test.each([
+    ['a guest sign-in name', scored(GUEST)],
+    ['one in lower case', scored(GUEST.toLowerCase())],
+    ['null', scored(null)],
+    ['a blank', scored('  ')],
+    ['no address in the entry', { scoredEmailAddresses: [{}] }],
+  ])('%s is never an email address', async (_name, person) => {
+    const text = await find({ ...person, userPrincipalName: GUEST });
+    expect(text).toContain(SIGN_IN);
+    expect(text).not.toContain('**Email**');
+  });
+
+  test('the first usable address is shown', async () => {
+    const text = await find({
+      ...scored(null, GUEST, 'jo@example.com', 'jo2@example.com'),
+      userPrincipalName: GUEST,
+    });
+    expect(text).toContain('**Email**: jo@example.com\n');
+    expect(text).not.toContain('Sign-in name');
+  });
+
+  test('a guest sign-in name given only as an address keeps its label', async () => {
+    const text = await find(scored(GUEST));
+    expect(text).toContain(SIGN_IN);
+    expect(text).not.toContain('**Email**');
+  });
+
+  test('with neither, there is no line for it', async () => {
+    const text = await find(scored(null));
+    expect(text).not.toMatch(/Email|Sign-in name|null/);
   });
 });

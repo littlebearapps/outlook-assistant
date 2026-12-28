@@ -342,7 +342,7 @@ describe('older mail', () => {
       const { text, meta } = await grouped({ count });
       expect(threads(text)).toContain('both');
       expect(text).toContain(
-        `\`receivedBefore: "${meta.nextReceivedBefore}"\` (UTC; that second is included, and a conversation listed here appears again if it has a message from then or earlier)`
+        `\`receivedBefore: "${meta.nextReceivedBefore}"\` (UTC; that second is included, and a conversation listed here may appear again if it has an older matching message)`
       );
       expect(text).not.toContain('the last email');
 
@@ -555,10 +555,10 @@ test('the description names what grouping applies and refuses', () => {
   }
   // Neither limit nor order holds for every `to` search.
   expect(groupByConversation.description).toMatch(
-    /`to`.*over 200 matches.*no set order.*newest may be missing/
+    /newest 500.*locally.*every match/
   );
   expect(groupByConversation.description).toMatch(
-    /newest 500.*every match among them/
+    /over 200 matches.*`to`.*no set order.*newest may be missing/
   );
   expect(maxResults.description).not.toMatch(/deltaMode only/);
   expect(maxResults.description).toContain('`count`');

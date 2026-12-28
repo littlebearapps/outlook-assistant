@@ -333,22 +333,39 @@ describe('a search that read more than it shows', () => {
       })
     );
     const args = { query: 'status', to: 'team' };
+    const RAISE_FIRST =
+      'raise `count` (up to 50), then use the `receivedBefore` the new result gives';
     const scanNote = (text) => text.split('the scan stopped at its limit')[1];
 
-    test('the scan note goes on from where the scan stopped', async () => {
+    test('raise `count`, then the date of the new result', async () => {
       serve(box);
       const { text, meta } = await run('search-emails', { ...args, count: 1 });
 
       expect(text).toContain('More emails available. To see them, raise');
       expect(text).not.toContain('same second');
-      expect(Date.parse(dateIn(scanNote(text)))).toBe(Date.parse(day(200)));
-      // Alone, that date would skip d698 and d300.
-      expect(scanNote(text)).toContain('To reach it, first raise `count`');
+      // The scan's own date would skip d698 and d300, so none is given yet.
+      expect(dateIn(text)).toBeUndefined();
+      expect(scanNote(text)).toContain(`To reach it, ${RAISE_FIRST}`);
       expect(meta).not.toHaveProperty('nextReceivedBefore');
 
       const { seen, stuck } = await followOlder(run, { ...args, count: 1 });
       expect(stuck).toBe(false);
       expect(seen.sort()).toEqual(['d300', 'd698', 'd699']);
+    });
+
+    test('every message scanned matches: none is skipped', async () => {
+      serve(
+        Array.from({ length: 501 }, (_, i) =>
+          msg({ id: `d${i}`, date: day(i), body: 'status', to: 'team@x.com' })
+        )
+      );
+      const { seen, stuck } = await followOlder(
+        run,
+        { ...args, count: 1 },
+        { raiseTo: 50 }
+      );
+      expect(stuck).toBe(false);
+      expect(seen).toHaveLength(501);
     });
 
     test('two shown from one second', async () => {
@@ -360,7 +377,7 @@ describe('a search that read more than it shows', () => {
       );
       const { text } = await run('search-emails', { ...args, count: 2 });
 
-      expect(Date.parse(dateIn(scanNote(text)))).toBe(Date.parse(day(200)));
+      expect(scanNote(text)).toContain(`To reach it, ${RAISE_FIRST}`);
       expect(scanNote(text)).not.toContain('same second');
     });
 
@@ -420,8 +437,8 @@ describe('a search that read more than it shows', () => {
       });
 
       const note = text.split('newest results and none')[1];
-      expect(note).toContain('to reach older ones, first raise `count`');
-      expect(Date.parse(dateIn(note))).toBe(Date.parse(day(450)));
+      expect(note).toContain(`to reach older ones, ${RAISE_FIRST}`);
+      expect(dateIn(text)).toBeUndefined();
       expect(note).not.toContain('same second');
     });
   });

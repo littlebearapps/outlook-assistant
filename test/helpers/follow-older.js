@@ -16,10 +16,12 @@ function dateIn(text, param = 'receivedBefore') {
 /**
  * @param {Function} run - (tool, args) => {text, meta}
  * @param {object} args - The first `search-emails` call
+ * @param {{raiseTo?: number}} [options] - `count` when told to raise it;
+ *   otherwise one more each time
  * @returns {Promise<{seen: string[], dates: string[], stuck: boolean}>}
  *   dates: those followed; stuck: the date it was given led nowhere
  */
-async function followOlder(run, args) {
+async function followOlder(run, args, { raiseTo } = {}) {
   const seen = new Set();
   const dates = [];
   let next = args;
@@ -31,14 +33,12 @@ async function followOlder(run, args) {
     )) {
       seen.add(m[1] || m[2]);
     }
-    // "first raise `count` …, then set …": the date is for later.
-    const wait = /first raise `count`/.test(text);
-    const date = wait ? undefined : dateIn(text);
+    const date = dateIn(text);
     if (date && date !== next.receivedBefore) {
       dates.push(date);
       next = { ...next, receivedBefore: date };
     } else if (!date && /raise `count`/.test(text) && next.count < 50) {
-      next = { ...next, count: next.count + 1 };
+      next = { ...next, count: raiseTo || next.count + 1 };
     } else {
       return { seen: [...seen], dates, stuck: Boolean(date) };
     }

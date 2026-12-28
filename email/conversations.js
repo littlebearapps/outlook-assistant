@@ -248,7 +248,7 @@ async function handleListConversations(args) {
         raise: '',
         repeated:
           listed.length > 0
-            ? ', and a conversation listed here appears again if it has a message from then or earlier'
+            ? ', and a conversation listed here may appear again if it has an older matching message'
             : '',
       }
     );

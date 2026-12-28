@@ -43,7 +43,7 @@ const READ_ONLY_OFF =
  * @returns {string}
  */
 const blockedNote = (tools) =>
-  `Session limits block ${tools.join(', ')} (OUTLOOK_MAX_*_PER_SESSION is 0 or invalid): every such call is refused with nothing sent or changed. Tell the user; never use another tool or action to get around it.`;
+  `Session limits block ${tools.join(', ')} (OUTLOOK_MAX_*_PER_SESSION is 0 or invalid): every such call is refused with nothing sent or changed.${tools.includes('create-event') ? ' A manage-event update that adds attendees counts as create-event.' : ''} Tell the user; never use another tool or action to get around it.`;
 
 const SKILL_POINTER =
   'If a `using-outlook-assistant` skill is available, read it before the first Outlook tool call.';

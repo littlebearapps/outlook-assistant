@@ -27,7 +27,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 - With a recipient allowlist set, every `create-event` attendee (rooms included), and every address on the list you pass to `manage-event` `update`, must be allowed. One blocked address refuses the whole call (`Event refused` or `Event update refused`), and a dry run reports the same refusal. Tell the user; don't drop the attendee and retry unless they ask.
 - The allowlist doesn't cover cancellations, declines, or updates sent to attendees already on the event, so confirm those as usual.
-- `create-event` can count towards a per-session cap. `Rate limit reached` is final until the server restarts. A limit of 0 (`create-event is blocked`) means the user has switched invitations off: don't try to invite people another way.
+- `create-event` can count towards a per-session cap, and so does a `manage-event` `update` that adds anyone the event doesn't have (one call, however many are added). `Rate limit reached` is final until the server restarts. A limit of 0 (`create-event is blocked`) means the user has switched invitations off: don't try to invite people another way. A dry run still previews, and for `update` says the real call would be refused.
+- The cap doesn't cover cancellations, declines, or updates to people already on the event: they are emailed even at 0, so confirm those as usual. If an update is refused for adding someone, ask the user before making its other changes without them.
 
 ## Choosing the action
 

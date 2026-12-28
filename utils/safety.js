@@ -16,12 +16,14 @@ const DEFAULT_LIMIT_ENV = 'OUTLOOK_MAX_EMAILS_PER_SESSION';
 
 /**
  * Rate-limit buckets and what each counts. `draft` action=send counts
- * against `send-email`, so blocking `send-email` blocks every send.
+ * against `send-email`, so blocking `send-email` blocks every send. A
+ * `manage-event` update that adds attendees counts against `create-event`.
  */
 const RATE_LIMITED_TOOLS = {
   'send-email': 'sends (send-email and draft action=send)',
   draft: 'draft writes (create, update, reply, reply-all, forward)',
-  'create-event': 'calendar invitations (create-event)',
+  'create-event':
+    'calendar invitations (create-event, and manage-event updates that add attendees)',
   'manage-rules': 'inbox rule changes (create, update, reorder, delete)',
 };
 
@@ -81,7 +83,7 @@ function describeSessionLimits() {
       return `${tool}: BLOCKED (${envKey}=0 allows no ${counts})`;
     }
     const used = sessionCounters[tool] || 0;
-    return `${tool}: ${limit} per session, ${used} used (${envKey})`;
+    return `${tool}: ${limit} per session, ${used} used (${envKey}), for ${counts}`;
   });
 }
 

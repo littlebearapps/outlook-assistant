@@ -27,7 +27,8 @@
  * `scope: "series"` (#405), its current attendees when an attendee has no
  * explicit type, so existing optional/resource attendees keep theirs (#249),
  * and with a new body whether it is an online meeting, where that is refused
- * (#527).
+ * (#527). With a session limit on create-event, the read also shows who is new
+ * to the event: inviting them counts towards that limit.
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -37,6 +38,7 @@ const {
   normaliseAttendees,
   buildAttendees,
   checkAttendeeAllowlist,
+  newAddresses,
 } = require('./attendees');
 const {
   bodyFormatOf,
@@ -49,7 +51,13 @@ const {
   isStaleWrite,
   nothingWritten,
 } = require('../utils/graph-failure');
-const { dryRunResult } = require('../utils/safety');
+const {
+  checkRateLimit,
+  dryRunResult,
+  peekRateLimit,
+  resolveSessionLimit,
+  writeWithSlot,
+} = require('../utils/safety');
 const { describeUpdateRecipients } = require('./preview');
 const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
 const {
@@ -77,6 +85,30 @@ const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 /** For an update with no clear answer: Graph can save it, then fail (#527). */
 const MAYBE_UPDATED_NEXT_STEP =
   "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
+
+/** The session limit that new attendees count towards. */
+const INVITE_LIMIT = 'create-event';
+
+/**
+ * The session limit's refusal of an update that adds people, saying why an
+ * update counts at all.
+ * @param {object} refusal - From `checkRateLimit`
+ * @param {string[]} added - The addresses the event doesn't have
+ */
+function inviteRefusal(refusal, added) {
+  const [first, ...rest] = refusal.content;
+  const text = `Event not updated: it would add ${added.join(', ')}, and adding attendees counts towards the ${INVITE_LIMIT} session limit. An update that adds nobody isn't limited. ${first.text}`;
+  return { ...refusal, content: [{ ...first, text }, ...rest] };
+}
+
+/** For a preview: whether the session limit would refuse the real update. */
+function inviteLimitLines(added) {
+  if (added.length === 0 || !peekRateLimit(INVITE_LIMIT)) return [];
+  const { limit, envKey, raw } = resolveSessionLimit(INVITE_LIMIT);
+  return [
+    `The real update would be refused: adding attendees counts towards the ${INVITE_LIMIT} session limit (${envKey}=${raw}), which ${limit === 0 ? 'allows none' : 'is used up'}.`,
+  ];
+}
 
 /**
  * Whether a new body may replace the one of `now` as it could that of
@@ -240,6 +272,13 @@ async function handleUpdateEvent(args, { signal } = {}) {
     );
   }
 
+  const limited =
+    patch.attendees?.length > 0 &&
+    resolveSessionLimit(INVITE_LIMIT).limit !== null;
+  /** Who the update would invite, where a session limit makes that matter. */
+  const invited = (event) =>
+    limited ? newAddresses(patch.attendees, event) : [];
+
   let attempted = false;
   let droppedLinks = [];
   try {
@@ -250,7 +289,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
         refused: 'event update',
         signal,
         fields: [
-          ...(untypedAttendees ? ['attendees'] : []),
+          ...(untypedAttendees || limited ? ['attendees'] : []),
+          ...(limited ? ['organizer'] : []),
           ...(format ? ONLINE_MEETING_FIELDS : []),
         ],
       });
@@ -272,6 +312,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
       patch.attendees = buildAttendees(untypedAttendees, event.attendees);
     }
 
+    const added = invited(event);
+
     // dryRun: show the caller what would be sent without changing anything.
     if (dryRun) {
       // Say who would be emailed, as the cancel/decline/delete previews do
@@ -283,6 +325,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return dryRunResult(
         [
           ...recipients.lines,
+          ...inviteLimitLines(added),
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           ...droppedLinks,
           '',
@@ -320,22 +363,33 @@ async function handleUpdateEvent(args, { signal } = {}) {
         version ? { 'If-Match': version } : {}
       );
     const version = format && event['@odata.etag'];
-    attempted = true;
-    let response;
-    try {
-      response = await send(version);
-    } catch (error) {
-      if (!version || !isStaleWrite(error)) throw error;
-      // Nothing was written, and nobody emailed. Exchange gives a new event a
-      // new version within a second of its creation (live test, Dec 2026), so
-      // look once more, and send it again if nothing that matters changed.
-      const { event: now } = await read();
-      if (!now || !sameForNewBody(event, now)) throw error;
-      if (untypedAttendees) {
-        patch.attendees = buildAttendees(untypedAttendees, now.attendees);
+    const write = async () => {
+      try {
+        return await send(version);
+      } catch (error) {
+        if (!version || !isStaleWrite(error)) throw error;
+        // Nothing was written, and nobody emailed. Exchange gives a new event
+        // a new version within a second of its creation (live test, Dec 2026),
+        // so look once more, and send it again if nothing that matters changed.
+        const { event: now } = await read();
+        if (!now || !sameForNewBody(event, now)) throw error;
+        // Someone taken off meanwhile would be invited without a slot.
+        if (added.length === 0 && invited(now).length > 0) throw error;
+        if (untypedAttendees) {
+          patch.attendees = buildAttendees(untypedAttendees, now.attendees);
+        }
+        return send(now['@odata.etag']);
       }
-      response = await send(now['@odata.etag']);
-    }
+    };
+
+    // One slot for the call, both tries included, given back only when neither
+    // wrote anything.
+    const limitError = added.length > 0 ? checkRateLimit(INVITE_LIMIT) : null;
+    if (limitError) return inviteRefusal(limitError, added);
+    attempted = true;
+    const response = await (added.length > 0
+      ? writeWithSlot(INVITE_LIMIT, write)
+      : write());
 
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,

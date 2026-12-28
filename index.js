@@ -46,6 +46,8 @@ Key environment variables:
   OUTLOOK_ALLOWED_RECIPIENTS        Comma-separated recipient allowlist
   OUTLOOK_MAX_EMAILS_PER_SESSION    Default cap per session for every rate-limited tool
                                     (send-email, draft, create-event, manage-rules).
+                                    A manage-event update that adds attendees counts as
+                                    create-event.
                                     Unset or empty = no cap. 0 BLOCKS those tools; so does
                                     any value that isn't a whole number (fails closed)
   OUTLOOK_MAX_<TOOL>_PER_SESSION    Per-tool cap overriding the default, tool name in upper
@@ -147,7 +149,7 @@ if (scanLimitWarning) console.error(scanLimitWarning);
 const blocked = blockedTools();
 if (blocked.length > 0) {
   console.error(
-    `Session limits block ${blocked.join(', ')} (0 or an unreadable value). Unset the setting for no limit. See \`auth action=about\`.`
+    `Session limits block ${blocked.join(', ')} (0 or an unreadable value).${blocked.includes('create-event') ? ' A manage-event update that adds attendees counts as create-event.' : ''} Unset the setting for no limit. See \`auth action=about\`.`
   );
 }
 

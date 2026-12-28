@@ -25,6 +25,7 @@ const MAX_LINK_CHARS = 2048;
 const NEXT_STEPS = [
   'To change the text, edit the event in Outlook and keep the join details in it.',
   'To change its other fields (such as subject, start, end, attendees or location), repeat the call without `body` and `bodyFormat`.',
+  'To send people an agenda without changing the meeting, ask the user whether to email it to them.',
 ];
 
 /**

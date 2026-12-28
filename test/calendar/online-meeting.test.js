@@ -102,6 +102,12 @@ function expectRefused({ result, text, writes }, why) {
   expect(text).toMatch(/[Nn]othing was changed/);
   expect(text).toMatch(/Next steps?:/);
 }
+/** Each way on that the refusal offers. */
+const WAYS_ON = [
+  /in Outlook/,
+  /without `body`/,
+  /ask the user whether to email/,
+];
 const IS_ONLINE = /online meeting/;
 
 describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
@@ -129,6 +135,7 @@ describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
   ])('is refused on %s', async (_name, event) => {
     const call = await update(event, { body: 'New agenda', dryRun });
     expectRefused(call, IS_ONLINE);
+    for (const way of WAYS_ON) expect(call.text).toMatch(way);
     expect(call.reads).toBe(1);
   });
 

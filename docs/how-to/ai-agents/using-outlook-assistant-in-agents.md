@@ -16,7 +16,7 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Read email content | `read-email` | `id`, `outputVerbosity` |
 | Send an email | `send-email` | `to`, `subject`, `body`, `dryRun` |
 | Draft an email | `draft` | `action`, `to`, `subject`, `body`, `dryRun` |
-| Mark read/unread, flag | `update-email` | `action`, `id` or `ids` |
+| Mark read/unread, flag | `update-email` | `action`, `id` (or `ids` for flags) |
 | List/download attachments | `attachments` | `messageId`, `action` |
 | Export emails to files | `export` | `target`, `format`, `outputDir` |
 | List the next calendar events | `list-events` | `count` |

@@ -30,6 +30,8 @@ params:
   id: "AAMkAGR..."
 ```
 
+`mark-read` and `mark-unread` change one message per call. If `ids` names other messages as well, the call is refused and nothing is changed: repeat it with each `id`.
+
 ## Flag an Email for Follow-Up
 
 > "Flag that email for follow-up"
@@ -109,6 +111,8 @@ params:
   ids: ["AAMkAGR1...", "AAMkAGR2...", "AAMkAGR3..."]
   dueDateTime: "2026-03-15T09:00:00"
 ```
+
+Use either `id` or `ids`. A call with both is refused, and changes nothing, unless the `id` is in the list too.
 
 Each message succeeds or fails by itself, and the result lists the ones that failed. If it says a change "may or may not have been made", check that message in Outlook before you repeat the call.
 

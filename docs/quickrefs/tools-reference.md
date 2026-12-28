@@ -65,6 +65,8 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 | `unflag` | Clear flag | `id` or `ids` (batch) |
 | `complete` | Mark flag as complete | `id` or `ids` (batch) |
 
+A call that gives both `id` and `ids` is refused before anything is changed when they disagree: for `mark-read` and `mark-unread`, when `ids` names any other message; for the flag actions, when `ids` leaves out the `id`. A blank `ids` counts as left out.
+
 `ids` go out up to 20 per Graph `$batch` request, and the result names each message that failed by its place in the list and its ID (after the first ten failures, by place only). A failure with `unconfirmed: true` in `_meta.errors` got no clear answer, so check that message before repeating the call; without it, nothing was changed. `apply-category` and `folders` move name failures the same way; for a move, `unconfirmed` is in `_meta.failed` (look in the target folder first: a moved email has a new ID).
 
 Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept as that exact instant (sent to Graph in UTC); one without a zone is read in the configured timezone (`OUTLOOK_DEFAULT_TIMEZONE`, default Australia/Melbourne). Date-only or unparseable values are refused before any change. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows each date in UTC and in the configured timezone.

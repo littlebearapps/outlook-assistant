@@ -35,6 +35,43 @@ const {
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 
+/**
+ * Which messages an `update-email` call means when it gives both `id` and
+ * `ids`. An action uses only one of them, so a call where they disagree would
+ * leave a message unchanged and still report success: it is refused.
+ * @param {{action: string, id?: string, ids?: string[]}} args
+ * @returns {{id?: string, ids?: string[], refusal?: object}} a blank `id` or
+ *   `ids` is left out
+ */
+function messagesToUpdate({ action, id, ids }) {
+  const listed = (ids || []).map((item) => item.trim()).filter(Boolean);
+  const single = id?.trim();
+  if (listed.length === 0) return single ? { id } : {};
+  if (!single) return { ids };
+  if (action === 'mark-read' || action === 'mark-unread') {
+    if (listed.every((item) => item === single)) return { id };
+    return {
+      refusal: toolError(
+        `${action} changes one message, \`id\`, but \`ids\` names others too. Nothing was changed.`,
+        {
+          nextStep:
+            'Pass `id`, leave `ids` out, and make the call once per message. `ids` works only with flag, unflag and complete.',
+        }
+      ),
+    };
+  }
+  if (listed.includes(single)) return { ids };
+  return {
+    refusal: toolError(
+      "`id` names a message that isn't in `ids`. Nothing was changed.",
+      {
+        nextStep:
+          'Pass every message in `ids` and leave `id` out, or pass `id` alone for one message.',
+      }
+    ),
+  };
+}
+
 // Consolidated email tool definitions (17 → 6)
 const emailTools = [
   {
@@ -459,13 +496,13 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Single message ID (required for mark-read/mark-unread; flag actions take `id` or `ids`)',
+            'Single message ID (required for mark-read/mark-unread; flag actions take `id` or `ids`). Refused with an `ids` that names other messages (mark-read/mark-unread) or leaves this one out (flag actions).',
         },
         ids: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Array of message IDs for batch flag/unflag/complete operations',
+            'Array of message IDs for batch flag/unflag/complete operations. mark-read/mark-unread change one message per call, by `id`.',
         },
         // Flag params
         dueDateTime: {
@@ -492,41 +529,43 @@ const emailTools = [
       required: ['action'],
     },
     handler: async (args) => {
+      const { id, ids, refusal } = messagesToUpdate(args);
+      if (refusal) return refusal;
       const sharedMailbox = args.sharedMailbox || args.email || null;
       switch (args.action) {
         case 'mark-read':
           return handleMarkAsRead({
-            id: args.id,
-            ids: args.ids,
+            id,
+            ids,
             isRead: true,
             sharedMailbox,
           });
         case 'mark-unread':
           return handleMarkAsRead({
-            id: args.id,
-            ids: args.ids,
+            id,
+            ids,
             isRead: false,
             sharedMailbox,
           });
         case 'flag':
           return handleSetMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
             dueDateTime: args.dueDateTime,
             startDateTime: args.startDateTime,
             sharedMailbox,
           });
         case 'unflag':
           return handleClearMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
             markComplete: false,
             sharedMailbox,
           });
         case 'complete':
           return handleClearMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
             markComplete: true,
             sharedMailbox,
           });

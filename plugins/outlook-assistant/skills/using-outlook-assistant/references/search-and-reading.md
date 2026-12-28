@@ -76,7 +76,7 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 ## Batches
 
-Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. Flag, category and move calls name each by its place in the list you passed, counting from 1, and by its ID (after the first ten, by place only); `export` lists the IDs of the first ten and counts the rest. For one whose change "may or may not have been made", or marked `unconfirmed: true` in `_meta` (a timeout or server error), check that message before repeating the call: a moved one may be in the target folder under a new ID.
+Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete; `mark-read` and `mark-unread` take one `id` per call), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. Flag, category and move calls name each by its place in the list you passed, counting from 1, and by its ID (after the first ten, by place only); `export` lists the IDs of the first ten and counts the rest. For one whose change "may or may not have been made", or marked `unconfirmed: true` in `_meta` (a timeout or server error), check that message before repeating the call: a moved one may be in the target folder under a new ID.
 
 ## Attachments and headers
 

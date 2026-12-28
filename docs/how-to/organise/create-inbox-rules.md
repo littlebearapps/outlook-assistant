@@ -29,6 +29,8 @@ params:
   includeDetails: true
 ```
 
+This shows everything Microsoft Graph reports about the rule, including settings made in Outlook that this tool can't write, such as "Forward as attachment to", "Permanently delete" or "Is meeting request". A setting it has no words for is named after "Also set, not described here". `(Read-only)` means Graph can't change the rule, and `(Error)` that Outlook reports a problem with it. Folders are shown by ID.
+
 ## Create a Rule
 
 ### Basic: Sort by Sender
@@ -184,6 +186,13 @@ params:
   containsSubject: "urgent, critical, asap"
   dryRun: true
 ```
+
+The preview shows the whole rule before and after the change. Above it:
+
+- A `WARNING` line for each action that sends matching mail on or permanently deletes it. If the rule already did that, the line says so, which matters most before you turn a rule on.
+- A `Removed from the rule's …` line for each condition, action or exception the update drops, marking those this tool can't add back, such as a forward as attachment.
+
+After a real `create` or `update`, the result shows the rule as Microsoft Graph returned it, and an update again names what was removed. It can differ from what you asked for: on the account tested, Exchange added "Stop processing rules" to a rule that deletes.
 
 ## Reorder Rule Priority
 

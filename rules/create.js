@@ -7,8 +7,13 @@ const {
   checkRateLimit,
   peekRateLimit,
   writeWithSlot,
-  formatRuleDryRunPreview,
 } = require('../utils/safety');
+const {
+  describeRule,
+  describeWritten,
+  ruleAfterWrite,
+  warningLines,
+} = require('./format');
 const { duplicateNameWarning } = require('./lookup');
 const {
   buildConditions,
@@ -98,6 +103,7 @@ async function handleCreateRule(args) {
       warnings: actWarnings,
       folderErrors,
       failedFolderParams,
+      folderNames,
     } = await buildActions(args, accessToken);
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
 
@@ -145,8 +151,9 @@ async function handleCreateRule(args) {
 
     // Dry-run: preview without creating
     if (dryRun) {
-      const preview = formatRuleDryRunPreview(rule);
-      let text = `Rule preview (not created):\n\n${preview}`;
+      const warned = warningLines(rule).map((line) => `${line}\n\n`);
+      const preview = describeRule(rule, folderNames);
+      let text = `Rule preview (not created):\n\n${warned.join('')}${preview}`;
       const notes = [
         ...allWarnings,
         duplicateNameWarning(existingRules, name),
@@ -185,7 +192,9 @@ async function handleCreateRule(args) {
       const created = number
         ? `Successfully created rule "${name}" with sequence ${number}.${note}`
         : `Successfully created rule "${name}".${note}`;
+      const written = ruleAfterWrite(response, rule);
       let text = `${created}\n\n**ID**: ${response.id}`;
+      text += `\n\n${describeWritten(written, folderNames)}`;
       const duplicate = duplicateNameWarning(
         after || existingRules,
         name,

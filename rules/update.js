@@ -8,8 +8,14 @@ const {
   checkRateLimit,
   peekRateLimit,
   writeWithSlot,
-  formatRuleDryRunPreview,
 } = require('../utils/safety');
+const {
+  describeRule,
+  describeWritten,
+  removedLines,
+  ruleAfterWrite,
+  warningLines,
+} = require('./format');
 const { getInboxRules } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
 const {
@@ -22,6 +28,7 @@ const {
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
+const { oneLine } = require('../utils/response-formatter');
 
 /** Dry-run notes only, left out of a real update's result (#376). */
 const CONDITIONS_REPLACED = 'Conditions replaced (not merged).';
@@ -90,6 +97,7 @@ async function handleUpdateRule(args) {
     if (found.error) return found.error;
     const currentRule = found.rule;
     const resolvedId = currentRule.id;
+    const currentName = oneLine(currentRule.displayName);
 
     // Build PATCH payload — only include fields the user provided
     const patch = {};
@@ -122,6 +130,7 @@ async function handleUpdateRule(args) {
       warnings: actWarnings,
       folderErrors,
       failedFolderParams,
+      folderNames,
     } = await buildActions(args, accessToken);
     // Any folder that didn't resolve refuses the whole update, dry runs
     // included: actions are replaced whole, so the rule would lose the ones
@@ -150,17 +159,26 @@ async function handleUpdateRule(args) {
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
       return toolError(
-        `No changes specified for rule "${currentRule.displayName}". Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+        `No changes specified for rule "${currentName}". Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
       );
     }
 
+    // Graph replaces each section sent whole, and keeps the others (measured)
+    const updatedRule = { ...currentRule, ...patch };
+
     // Dry-run: show before/after preview
     if (dryRun) {
-      const updatedRule = { ...currentRule, ...patch };
-      const currentPreview = formatRuleDryRunPreview(currentRule);
-      const updatedPreview = formatRuleDryRunPreview(updatedRule);
+      const currentPreview = describeRule(currentRule, folderNames);
+      const updatedPreview = describeRule(updatedRule, folderNames);
 
-      let text = `Update preview for "${currentRule.displayName}" (not applied):\n\n`;
+      let text = `Update preview for "${currentName}" (not applied):\n\n`;
+      // First, so a long rule can't bury them
+      for (const line of [
+        ...warningLines(updatedRule, currentRule),
+        ...removedLines(currentRule, updatedRule, folderNames),
+      ]) {
+        text += `${line}\n\n`;
+      }
       text += `CURRENT:\n${currentPreview}\n\n`;
       text += `AFTER UPDATE:\n${updatedPreview}`;
       const notes = patch.sequence
@@ -207,7 +225,7 @@ async function handleUpdateRule(args) {
     const changedFields = Object.keys(patch)
       .map((k) => {
         if (k === 'displayName') {
-          return `name: "${currentRule.displayName}" → "${patch.displayName}"`;
+          return `name: "${currentName}" → "${patch.displayName}"`;
         }
         if (k === 'isEnabled') {
           // Show explicit before/after to remove the F-45 ambiguity:
@@ -228,8 +246,13 @@ async function handleUpdateRule(args) {
       })
       .join(', ');
 
-    let text = `Successfully updated rule "${currentRule.displayName}": ${changedFields}.`;
+    let text = `Successfully updated rule "${currentName}": ${changedFields}.`;
     if (sequenceReport) text += sequenceReport.note;
+    const written = ruleAfterWrite(updated, updatedRule);
+    for (const line of removedLines(currentRule, written.rule, folderNames)) {
+      text += `\n\n${line}`;
+    }
+    text += `\n\n${describeWritten(written, folderNames)}`;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
       (w) =>

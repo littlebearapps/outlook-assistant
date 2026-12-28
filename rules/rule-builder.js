@@ -265,7 +265,7 @@ function folderHint(param) {
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
  * @param {string} param - The rule parameter, e.g. `moveToFolder`
- * @returns {Promise<{ folderId?: string, warning?: string, nextStep?: string }>}
+ * @returns {Promise<{ folderId?: string, folderName?: string, warning?: string, nextStep?: string }>}
  */
 async function resolveRuleFolder(accessToken, folder, label, param) {
   // The resolver's steps name the rule parameter, which takes a path or an
@@ -276,7 +276,7 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
     : { name: folder, params };
   try {
     const resolved = await resolveFolder(accessToken, spec);
-    return { folderId: resolved.id };
+    return { folderId: resolved.id, folderName: resolved.path };
   } catch (error) {
     const own = isOwnError(error);
     const message = own ? error.message : '';
@@ -318,7 +318,7 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
  * Async because folder resolution requires API calls.
  * @param {object} args - Tool arguments
  * @param {string} accessToken - Graph API access token
- * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[] }>}
+ * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[], folderNames: Object<string, string> }>} folderNames: each folder's path, by its ID
  */
 async function buildActions(args, accessToken) {
   const actions = {};
@@ -328,6 +328,7 @@ async function buildActions(args, accessToken) {
   // ruleFolderNextStep (#416, #440).
   const folderErrors = [];
   const failedFolderParams = [];
+  const folderNames = {};
 
   // Folder-based actions (ID, alias, nested path or name → ID)
   const folderActions = [
@@ -336,14 +337,11 @@ async function buildActions(args, accessToken) {
   ];
   for (const [param, label] of folderActions) {
     if (args[param]) {
-      const { folderId, warning, nextStep } = await resolveRuleFolder(
-        accessToken,
-        args[param],
-        label,
-        param
-      );
+      const { folderId, folderName, warning, nextStep } =
+        await resolveRuleFolder(accessToken, args[param], label, param);
       if (folderId) {
         actions[param] = folderId;
+        folderNames[folderId] = folderName;
       } else {
         folderErrors.push(warning);
         failedFolderParams.push(param);
@@ -412,7 +410,7 @@ async function buildActions(args, accessToken) {
     if (categories.length > 0) actions.assignCategories = categories;
   }
 
-  return { actions, warnings, folderErrors, failedFolderParams };
+  return { actions, warnings, folderErrors, failedFolderParams, folderNames };
 }
 
 /** Rule actions that send matching mail to other people. */

@@ -236,6 +236,7 @@ describe('a long thread', () => {
 
     expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
     expect(text).toContain('32 bodies are cut short');
+    expect(text).toMatch(/target=conversation.* format=markdown/);
     expect(text.match(/truncated at 2,000 of/g)).toHaveLength(32);
   });
 
@@ -258,6 +259,8 @@ describe('a long thread', () => {
     expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
     for (let i = 0; i < 40; i++) expect(text).toContain(`start${i}. y`);
     expect(text).toContain('40 messages have shortened recipient lists');
+    // Of the exports, JSON alone holds every recipient and header.
+    expect(text).toMatch(/target=conversation.* format=json/);
     expect(text).not.toMatch(/left out/);
     expect(text).toMatch(
       /\*\*To:\*\* User0 <0@example\.com>, .*… and 1\d\d more/
@@ -297,6 +300,7 @@ describe('a long thread', () => {
     expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
     expect(text).toMatch(/\n… and 19\d\d more/);
     expect(text).toContain('1 message has shortened header lists');
+    expect(text).toMatch(/target=conversation.* format=json/);
   });
 
   test('read-email still names everyone', async () => {

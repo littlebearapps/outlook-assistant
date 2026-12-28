@@ -133,7 +133,12 @@ function threadCutNote(cuts, conversationId, sharedMailbox) {
     cuts.bodies > 0
       ? ` For more of one message, call read-email with its id${mailbox} and outputVerbosity=full.`
       : '';
-  return `**Note**: This thread is longer than the ${limit} characters shown at once, so ${all}.${one} For the whole thread, call export with target=conversation, conversationId=\`${conversationId}\`${mailbox} and format=markdown, which writes it to a file.`;
+  // The Markdown export has no BCC or email headers; the JSON one has both.
+  const format =
+    cuts.recipients > 0 || cuts.headers > 0
+      ? 'format=json, which writes it to a file with every recipient and header'
+      : 'format=markdown, which writes it to a file';
+  return `**Note**: This thread is longer than the ${limit} characters shown at once, so ${all}.${one} For the whole thread, call export with target=conversation, conversationId=\`${conversationId}\`${mailbox} and ${format}.`;
 }
 
 module.exports = { fitThread, threadCutNote };

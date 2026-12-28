@@ -96,7 +96,7 @@ params:
 
 Messages are returned in chronological order (oldest first) so you can follow the discussion. Up to 100 messages are returned; a longer thread ends with a "Conversation truncated at 100 messages" note, so export it with `export target: "conversation"` (up to 1000 messages) to get the rest.
 
-`outputVerbosity` works as it does for a single message: `minimal` gives each message's preview, `standard` its body up to 2,000 characters, and `full` up to 40,000. One read returns at most 80,000 characters in all. In a longer thread the longest bodies are cut to fit, so every message still shows its beginning; if that isn't enough, long recipient lists are shortened (`… and 480 more`), and then the oldest messages are left out. A note at the top says what was cut. To get the rest, read one message with `read-email`, or export the whole thread, which has no such limit.
+`outputVerbosity` works as it does for a single message: `minimal` gives each message's preview, `standard` its body up to 2,000 characters, and `full` up to 40,000. One read returns at most 80,000 characters in all. In a longer thread the longest bodies are cut to fit, so every message still shows its beginning; if that isn't enough, long recipient lists are shortened (`… and 480 more`), and then the oldest messages are left out. A note at the top says what was cut. To get the rest, read one message with `read-email`, or export the whole thread, which has no such limit (`format: "json"` keeps every recipient and email header).
 
 ## Include Headers with Email Content
 

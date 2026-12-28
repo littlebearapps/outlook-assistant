@@ -24,8 +24,10 @@
  * `dryRun: true` returns a preview of the PATCH payload without changing
  * anything — useful for confirming behaviour before mutating real data.
  * The event is read first, once: its type, because a series ID needs
- * `scope: "series"` (#405), and its current attendees when an attendee has no
- * explicit type, so existing optional/resource attendees keep theirs (#249).
+ * `scope: "series"` (#405), its current attendees when an attendee has no
+ * explicit type, so existing optional/resource attendees keep theirs (#249),
+ * and with a new body whether it is an online meeting, where that is refused
+ * (#527).
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -46,6 +48,11 @@ const { graphFailureError } = require('../utils/graph-failure');
 const { dryRunResult } = require('../utils/safety');
 const { describeUpdateRecipients } = require('./preview');
 const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
+const {
+  ONLINE_MEETING_FIELDS,
+  onlineMeetingRefusal,
+  droppedLinkLines,
+} = require('./online-meeting');
 
 const SENSITIVITY_VALUES = new Set([
   'normal',
@@ -216,9 +223,17 @@ async function handleUpdateEvent(args, { signal } = {}) {
       what: 'Error updating event',
       refused: 'event update',
       signal,
-      fields: untypedAttendees ? ['attendees'] : [],
+      fields: [
+        ...(untypedAttendees ? ['attendees'] : []),
+        ...(format ? ONLINE_MEETING_FIELDS : []),
+      ],
     });
     if (refusal) return refusal;
+    const online = format ? onlineMeetingRefusal(event) : null;
+    if (online) return online;
+    const droppedLinks = format
+      ? droppedLinkLines(event.body?.content, body, { done: !dryRun })
+      : [];
 
     // Keep the type of attendees already on the event: an entry without an
     // explicit type takes its current type, so a room or optional attendee
@@ -240,6 +255,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
         [
           ...recipients.lines,
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
+          ...droppedLinks,
           '',
           `Would PATCH \`me/events/${eventId}\` with:`,
           '',
@@ -293,6 +309,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       output.push(`**Link**: ${response.webLink}`);
     }
     output.push(`\nFields changed: ${Object.keys(patch).join(', ')}`);
+    if (droppedLinks.length > 0) output.push('', ...droppedLinks);
 
     return {
       content: [

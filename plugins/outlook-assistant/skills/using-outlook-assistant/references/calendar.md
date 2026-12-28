@@ -42,6 +42,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 ## Updating
 
 - `update` changes only the fields you pass. `body` replaces the whole body.
+- On an online meeting (Teams, for example) `body` is refused, dry runs included, because its body holds the details people join with. Tell the user to edit the text in Outlook. Time, subject, attendees and location can still be changed: leave `body` out. Don't recreate the meeting to get around it; `create-event` can't make an online meeting.
+- An ordinary event can have a Teams, Zoom, Google Meet or Webex link pasted into its body. If the new `body` leaves it out, the preview and the result give a warning with the link: ask the user whether to keep it. Run the dry run first, so the link isn't lost.
 - `body` takes `bodyFormat` here and on `create-event`: `text` keeps line breaks and shows `<` as written, `html` renders tags. Left out, it's guessed; the dry run shows which. It's refused on `update` without `body`.
 - `attendees` is a full replacement list: pass everyone who should be on the event, or `[]` to clear it (`null` means left out). Adding one person means passing the existing list plus them.
 - An attendee without a type keeps the type they already have (required, optional or resource); new addresses are required. Pass `{email, type}` to set a type.

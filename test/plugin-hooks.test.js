@@ -1199,6 +1199,26 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ).toContain('(body)');
   });
 
+  test.each([
+    [{ body: 'x' }, true],
+    [{ body: '' }, true],
+    [{ body: 'x', attendees: ['a@example.com'] }, true],
+    [{ body: 'x', attendees: [] }, true],
+    [{ body: 'x', categories: ['Blue'] }, true],
+    [{ subject: 'x' }, false],
+    [{ subject: 'x', body: null }, false],
+  ])(
+    'an event update %j says an online meeting stays as it is: %s',
+    (args, says) => {
+      const input = { action: 'update', eventId: 'E1', ...args };
+      expect(
+        /online meeting, the server changes nothing/.test(
+          reason(pre('manage-event', input))
+        )
+      ).toBe(says);
+    }
+  );
+
   test('an array sent as a JSON string is read as the server parses it', () => {
     expect(
       reason(

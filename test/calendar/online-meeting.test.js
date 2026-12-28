@@ -1,0 +1,318 @@
+/**
+ * manage-event update with `body` on an online meeting (#527). Graph replaces
+ * the whole body, and an online meeting's body also holds the details people
+ * join with: writing a new one can turn the meeting off. So the change is
+ * refused, dry runs included, unless Graph says the event is not online.
+ *
+ * The stub below answers only the fields a read selects, as Graph does.
+ */
+jest.mock('../../utils/graph-api', () => ({
+  ...jest.requireActual('../../utils/graph-api'),
+  callGraphAPI: jest.fn(),
+}));
+
+const { callGraphAPI } = require('../../utils/graph-api');
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
+const { tokenStorage } = require('../../auth');
+
+const handler = createRequestHandler(TOOLS);
+
+const JOIN = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0';
+const ZOOM = 'https://us02web.zoom.us/j/123456?pwd=abc';
+
+const EVENT = {
+  id: 'E',
+  type: 'singleInstance',
+  subject: 'Planning',
+  isOrganizer: true,
+  isCancelled: false,
+  isAllDay: false,
+  organizer: { emailAddress: { address: 'me@example.com' } },
+  attendees: [
+    { type: 'optional', emailAddress: { address: 'ann@example.com' } },
+  ],
+  start: { dateTime: '2027-01-01T09:00:00', timeZone: 'UTC' },
+  end: { dateTime: '2027-01-01T10:00:00', timeZone: 'UTC' },
+  isOnlineMeeting: false,
+  onlineMeeting: null,
+  onlineMeetingUrl: null,
+  onlineMeetingProvider: 'unknown',
+  body: { contentType: 'html', content: '<p>Old agenda</p>' },
+};
+const ONLINE = {
+  ...EVENT,
+  isOnlineMeeting: true,
+  onlineMeeting: { joinUrl: JOIN },
+  onlineMeetingProvider: 'teamsForBusiness',
+  body: { contentType: 'html', content: `<a href="${JOIN}">Join</a>` },
+};
+/** The event without some fields, as if Graph had left them out. */
+const without = (event, ...names) =>
+  Object.fromEntries(
+    Object.entries(event).filter(([name]) => !names.includes(name))
+  );
+
+/** Serve `event` through the dispatcher; every request made, in order. */
+async function update(event, args) {
+  callGraphAPI.mockReset();
+  const answer = (method, path, body, query) => {
+    if (method !== 'GET') return { ...event, ...body };
+    if (path === 'me') return { mail: 'me@example.com' };
+    const fields = query.$select.split(',');
+    return Object.fromEntries(
+      Object.entries(event).filter(([name]) => fields.includes(name))
+    );
+  };
+  callGraphAPI.mockImplementation((_token, ...request) =>
+    Promise.resolve(answer(...request))
+  );
+  const result = await handler({
+    method: 'tools/call',
+    params: {
+      name: 'manage-event',
+      arguments: { action: 'update', eventId: 'E', ...args },
+    },
+  });
+  const requests = callGraphAPI.mock.calls.map(
+    ([, method, path, body, query]) => ({ method, path, body, query })
+  );
+  return {
+    result,
+    text: result.content[0].text,
+    writes: requests.filter(({ method }) => method !== 'GET'),
+    reads: requests.filter(
+      ({ method, path }) => method === 'GET' && path === 'me/events/E'
+    ).length,
+    selected: requests[0]?.query?.$select.split(',') ?? [],
+  };
+}
+
+beforeEach(() => {
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+});
+afterEach(() => jest.restoreAllMocks());
+
+/** Nothing written, one read, and the caller told what to do. */
+function expectRefused({ result, text, writes }, why) {
+  expect(result.isError).toBe(true);
+  expect(writes).toEqual([]);
+  expect(text).toMatch(why);
+  expect(text).toMatch(/[Nn]othing was changed/);
+  expect(text).toMatch(/Next steps?:/);
+}
+const IS_ONLINE = /online meeting/;
+
+describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
+  test.each([
+    ['a Teams meeting', ONLINE],
+    ['an occurrence', { ...ONLINE, type: 'occurrence', seriesMasterId: 'S' }],
+    ['an exception', { ...ONLINE, type: 'exception', seriesMasterId: 'S' }],
+    ["someone else's meeting", { ...ONLINE, isOrganizer: false }],
+    ['a meeting with no attendees', { ...ONLINE, attendees: [] }],
+    // One sign is enough, whatever the others say or leave out.
+    ['only isOnlineMeeting', { ...EVENT, isOnlineMeeting: true }],
+    [
+      'only onlineMeeting',
+      { ...EVENT, isOnlineMeeting: false, onlineMeeting: { joinUrl: JOIN } },
+    ],
+    [
+      'onlineMeeting without a link',
+      { ...EVENT, isOnlineMeeting: false, onlineMeeting: {} },
+    ],
+    ['only onlineMeetingUrl', { ...EVENT, onlineMeetingUrl: JOIN }],
+    [
+      'the join block missing from its body',
+      { ...ONLINE, body: { contentType: 'html', content: '<p>Hi</p>' } },
+    ],
+  ])('is refused on %s', async (_name, event) => {
+    const call = await update(event, { body: 'New agenda', dryRun });
+    expectRefused(call, IS_ONLINE);
+    expect(call.reads).toBe(1);
+  });
+
+  test('is refused on an online series, after `scope` is settled', async () => {
+    const series = { ...ONLINE, type: 'seriesMaster' };
+    const args = { body: 'New agenda', dryRun };
+    expectRefused(await update(series, args), /whole recurring series/);
+    expectRefused(
+      await update(series, { ...args, scope: 'series' }),
+      IS_ONLINE
+    );
+  });
+
+  test.each([
+    ['a blank body', { body: '' }],
+    ['a body that has the join link', { body: `Agenda ${JOIN}` }],
+    ['another field too', { body: 'New', subject: 'New' }],
+    ['isOnlineMeeting false', { body: 'New', isOnlineMeeting: false }],
+    ['isOnlineMeeting true', { body: 'New', isOnlineMeeting: true }],
+  ])('is refused with %s', async (_name, args) => {
+    expectRefused(await update(ONLINE, { ...args, dryRun }), IS_ONLINE);
+  });
+
+  // An absent field is not "false".
+  test.each([
+    ['left out', without(EVENT, 'isOnlineMeeting')],
+    ['null', { ...EVENT, isOnlineMeeting: null }],
+  ])('is refused when isOnlineMeeting is %s', async (_name, event) => {
+    expectRefused(await update(event, { body: 'New', dryRun }), /didn't say/);
+  });
+
+  test.each([
+    ['singleInstance', {}],
+    ['occurrence', {}],
+    ['seriesMaster', { scope: 'series' }],
+  ])('goes through on an ordinary %s', async (type, extra) => {
+    const call = await update(
+      { ...EVENT, type },
+      { body: 'New agenda', ...extra, dryRun }
+    );
+    expect(call.result.isError).toBeUndefined();
+    expect(call.reads).toBe(1);
+    const patch = { body: { contentType: 'HTML', content: 'New agenda' } };
+    if (dryRun) {
+      expect(call.writes).toEqual([]);
+      expect(call.result._meta.patch).toEqual(patch);
+    } else {
+      expect(call.writes.map(({ body }) => body)).toEqual([patch]);
+    }
+    expect(call.text).not.toMatch(/online meeting|join link/i);
+  });
+
+  test('a blank body still clears an ordinary event', async () => {
+    const call = await update(EVENT, { body: '', dryRun });
+    expect(call.result.isError).toBeUndefined();
+    if (!dryRun) expect(call.writes[0].body.body.content).toBe('');
+  });
+
+  test('other changes to an online meeting go through', async () => {
+    const call = await update(ONLINE, {
+      subject: 'Moved',
+      start: '2027-01-02T09:00:00',
+      end: '2027-01-02T10:00:00',
+      location: 'Room 2',
+      attendees: ['ann@example.com', 'bob@example.com'],
+      body: null,
+      dryRun,
+    });
+    expect(call.result.isError).toBeUndefined();
+    expect(call.reads).toBe(1);
+    expect(call.writes).toHaveLength(dryRun ? 0 : 1);
+    // Not asked about when no body is passed.
+    expect(call.selected).not.toContain('isOnlineMeeting');
+    expect(call.selected).not.toContain('body');
+  });
+
+  test('one read asks for everything, each field once', async () => {
+    const call = await update(EVENT, {
+      body: 'New',
+      attendees: ['ann@example.com'],
+      dryRun,
+    });
+    expect(call.reads).toBe(1);
+    expect(call.selected).toEqual(
+      expect.arrayContaining([
+        ...['type', 'seriesMasterId', 'attendees', 'body'],
+        ...['isOnlineMeeting', 'onlineMeeting', 'onlineMeetingUrl'],
+      ])
+    );
+    expect(new Set(call.selected).size).toBe(call.selected.length);
+    // The type Ann already has is kept (#249).
+    const patch = dryRun ? call.result._meta.patch : call.writes[0].body;
+    expect(patch.attendees[0].type).toBe('optional');
+  });
+
+  // Graph calls these ordinary events, so the change is made, with a warning.
+  describe('a join link in the body of an event that is not online', () => {
+    const holding = (link) => ({
+      ...EVENT,
+      body: { contentType: 'html', content: `<a href="${link}">Join</a>` },
+    });
+
+    test.each([
+      ['Zoom', ZOOM],
+      ['Google Meet', 'https://meet.google.com/abc-defg-hij'],
+      ['Webex', 'https://acme.webex.com/meet/ann'],
+      ['Teams', JOIN],
+      ['Teams', 'https://teams.live.com/meet/9876?p=x'],
+      [
+        'Zoom',
+        `https://aus01.safelinks.protection.outlook.com/?url=${encodeURIComponent(ZOOM)}&amp;data=x`,
+      ],
+    ])('is named when the new body drops it: %s', async (service, link) => {
+      const call = await update(holding(link), { body: 'New', dryRun });
+      expect(call.result.isError).toBeUndefined();
+      expect(call.text).toMatch(/join link/);
+      expect(call.text).toContain(`${service} \`https://`);
+      // As it can be pasted back: unwrapped, and with a plain `&`.
+      if (service === 'Zoom') expect(call.text).toContain(`\`${ZOOM}\``);
+      expect(call.writes).toHaveLength(dryRun ? 0 : 1);
+    });
+
+    test.each([
+      `Agenda\n${ZOOM}`,
+      'Join at https://us02web.zoom.us/j/123456.',
+      `<p>Join <a href="${ZOOM}&amp;x=1">here</a></p>`,
+      `Join <${ZOOM}>`,
+    ])('is not mentioned when the new body has it: %s', async (body) => {
+      const call = await update(holding(`${ZOOM}&amp;x=1`), { body, dryRun });
+      expect(call.result.isError).toBeUndefined();
+      expect(call.text).not.toMatch(/join link/);
+    });
+
+    test('at most three are shown, each once, and the rest counted', async () => {
+      const link = (n) => `<a href="https://zoom.us/j/${n}">zoom ${n}</a>`;
+      const content = [1, 2, 3, 4, 5, 1].map(link).join('');
+      const call = await update(
+        { ...EVENT, body: { contentType: 'html', content } },
+        { body: 'New', dryRun }
+      );
+      const [line] = /.*join links.*/.exec(call.text);
+      expect(line.match(/`https:[^`]+`/g)).toEqual([
+        '`https://zoom.us/j/1`',
+        '`https://zoom.us/j/2`',
+        '`https://zoom.us/j/3`',
+      ]);
+      expect(line).toContain('2 more');
+    });
+
+    test('a very long one is named but not shown', async () => {
+      const call = await update(
+        holding(`https://zoom.us/j/${'9'.repeat(5000)}`),
+        {
+          body: 'New',
+          dryRun,
+        }
+      );
+      expect(call.text).toMatch(/Zoom \(too long to show\)/);
+      expect(call.text).not.toContain('99999');
+    });
+
+    test.each([
+      ['another site', 'https://example.com/zoom.us/j/1'],
+      ['a look-alike host', 'https://zoom.us.example.com/j/1'],
+      ['a page that is not a meeting', 'https://zoom.us/pricing'],
+    ])('is not seen in %s', async (_name, link) => {
+      const call = await update(holding(link), { body: 'New', dryRun });
+      expect(call.text).not.toMatch(/join link/);
+    });
+  });
+});
+
+test.each([
+  ['https://', 100000],
+  ['https://zoom.us/j/1<', 50000],
+  ['https://x&gt;', 50000],
+  [`https://zoom.us/j/${'.'.repeat(500)}x`, 1000],
+])('a hostile body is read in linear time: %j', async (piece, times) => {
+  const content = piece.repeat(times);
+  const started = Date.now();
+  const call = await update(
+    { ...EVENT, body: { contentType: 'html', content } },
+    { body: 'New' }
+  );
+  expect(call.writes).toHaveLength(1);
+  expect(Date.now() - started).toBeLessThan(2000);
+});

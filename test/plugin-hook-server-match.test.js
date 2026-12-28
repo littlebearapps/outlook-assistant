@@ -55,6 +55,7 @@ const eventWith = (id) => ({
   type: id.startsWith('series') ? 'seriesMaster' : 'singleInstance',
   subject: 'Planning',
   isOrganizer: true,
+  isOnlineMeeting: false,
   organizer: { emailAddress: { address: 'me@example.com' } },
   attendees: [person('old@example.com'), person('kept@example.com')],
   start: { dateTime: '2026-01-01T09:00:00', timeZone: 'UTC' },

@@ -322,7 +322,11 @@ describe('handleUpdateEvent', () => {
 
   test('updates body as HTML content', async () => {
     ensureAuthenticated.mockResolvedValue('dummy_access_token');
-    callGraphAPI.mockResolvedValue({ type: 'singleInstance', id: 'evt_1' });
+    callGraphAPI.mockResolvedValue({
+      type: 'singleInstance',
+      id: 'evt_1',
+      isOnlineMeeting: false,
+    });
 
     await handleUpdateEvent({
       eventId: 'evt_1',

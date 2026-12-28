@@ -663,18 +663,22 @@ function describeEventUpdate(input) {
     EVENT_VALUES.has(field) ? input[field] != null : given(input[field])
   );
   const what = `Updates ${eventTarget(input)} (${fields.join(', ') || 'no fields'})`;
+  // Only the server can tell which it is (calendar/online-meeting.js, #527).
+  const online = fields.includes('body')
+    ? " If it's an online meeting, the server changes nothing: a new body could remove its join link."
+    : '';
   if (fields.includes('attendees')) {
     const invited = attendees(input.attendees);
     if (!invited.length) {
-      return `${what} and removes every attendee. If you organise it, they are sent a cancellation.`;
+      return `${what} and removes every attendee. If you organise it, they are sent a cancellation.${online}`;
     }
     const others = fields.length > 1 ? ', and the rest the update' : '';
-    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.`;
+    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.${online}`;
   }
   if (fields.length && fields.every((field) => PERSONAL_FIELDS.has(field))) {
     return `${what}. Only your own settings change, so attendees aren't sent an update.`;
   }
-  return `${what}. If you organise it, attendees are sent the update.`;
+  return `${what}. If you organise it, attendees are sent the update.${online}`;
 }
 
 /** What an export writes, and where (email/export.js). */

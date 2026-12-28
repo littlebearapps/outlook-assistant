@@ -39,6 +39,7 @@ const EVENT = {
   id: 'E1',
   type: 'singleInstance',
   subject: 'Standup',
+  isOnlineMeeting: false,
   start: { dateTime: '2026-03-01T09:00:00', timeZone: 'UTC' },
   end: { dateTime: '2026-03-01T10:00:00', timeZone: 'UTC' },
   attendees: [],

@@ -25,6 +25,7 @@ beforeEach(() => {
     subject: 'Plan',
     type: 'singleInstance',
     isOrganizer: true,
+    isOnlineMeeting: false,
   });
   ensureAuthenticated.mockReset().mockResolvedValue('test_token');
 });

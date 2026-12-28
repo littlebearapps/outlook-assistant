@@ -52,6 +52,7 @@ function getFieldPresetForVerbosity(verbosity) {
  */
 async function handleListEmails(args) {
   const folder = args.folder || 'inbox';
+  const shown = folderShown(args.folder) || folder;
   // F-17: accept `maxResults` as an alias for `count` here too. The
   // search-mode handler already does this; list-mode used `args.count`
   // only, so callers passing `maxResults=5` to a non-search list call
@@ -99,7 +100,7 @@ async function handleListEmails(args) {
         content: [
           {
             type: 'text',
-            text: `No emails found in ${folderShown(folder)}.`,
+            text: `No emails found in ${shown}.`,
           },
         ],
       };
@@ -128,7 +129,7 @@ async function handleListEmails(args) {
     // advice names `to`, not `from` (#117).
     const formattedOutput = formatEmailList(
       response.value,
-      folderShown(folder),
+      shown,
       verbosity,
       meta,
       {

@@ -223,10 +223,16 @@ async function refuseTwins(accessToken, children, parts, mailbox, base = '') {
 /**
  * Refuse a change to a folder named by a shortcut (`sent`, `spam/2023`) when
  * the mailbox also has a top-level folder of that name (#539). The system
- * folder's own name needs no check: no other folder beside it can have it.
+ * folder's own name needs no check, as no other folder beside it can have it,
+ * unless spaces were trimmed off the text (`spaced`): `Inbox ` can be another.
  */
-async function refuseShortcutClash(accessToken, parts, target, mailbox) {
-  if (sameName(target.displayName, parts[0])) return;
+async function refuseShortcutClash(
+  accessToken,
+  parts,
+  target,
+  { mailbox, spaced }
+) {
+  if (!spaced && sameName(target.displayName, parts[0])) return;
   const top = await listChildFolders(accessToken, null, undefined, mailbox);
   const others = top.filter(
     (f) => f.id !== target.id && leadsWith(parts, f.displayName)
@@ -426,14 +432,15 @@ async function resolveByName(accessToken, name, mailbox, forChange) {
 /**
  * Resolve a path (segments already split/trimmed) by traversing childFolders.
  */
-async function resolvePath(accessToken, segments, mailbox, forChange) {
+async function resolvePath(accessToken, segments, options) {
+  const { mailbox, forChange } = options;
   let current;
   let shortcutNote = '';
   const first = segments[0];
   if (isShortcut(first)) {
     current = await resolveWellKnown(accessToken, first.toLowerCase(), mailbox);
     if (forChange) {
-      await refuseShortcutClash(accessToken, segments, current, mailbox);
+      await refuseShortcutClash(accessToken, segments, current, options);
     } else if (!sameName(current.displayName, first)) {
       shortcutNote = ` "${first}" always means Outlook's own "${current.displayName}" folder here; a folder of your own with that name needs its ID.`;
     }
@@ -568,6 +575,21 @@ async function resolveFolderSpec(accessToken, spec) {
     throw resolverError('list', 'A folder name, path, or ID is required.');
   }
   const { forChange = false } = spec;
+  const given = spec.name.split('/');
+  const spaced = spec.spaced || given.some((part) => part !== part.trim());
+  // A folder can be called "/" or " ", so on a change `Projects//` isn't taken
+  // as `Projects`: only one slash at each end is dropped. (#539)
+  const ends = [given.slice(0, 2), given.slice(-2).reverse()];
+  if (
+    forChange &&
+    given.length > 1 &&
+    ends.some(([end, next]) => end.trim() === '' && (end || !next.trim()))
+  ) {
+    throw resolverError(
+      'idOnly',
+      `Folder path "${spec.name}" has a part with no name.`
+    );
+  }
   if (name.includes('/')) {
     // Leading and trailing empties are dropped ("/Inbox/" is fine), but
     // INTERIOR empty segments ("A//B") are rejected so a typo can't silently
@@ -587,9 +609,10 @@ async function resolveFolderSpec(accessToken, spec) {
         name: segments[0],
         mailbox,
         forChange,
+        spaced,
       });
     }
-    return resolvePath(accessToken, segments, mailbox, forChange);
+    return resolvePath(accessToken, segments, { mailbox, forChange, spaced });
   }
   if (isShortcut(name)) {
     const target = await resolveWellKnown(
@@ -598,7 +621,10 @@ async function resolveFolderSpec(accessToken, spec) {
       mailbox
     );
     if (forChange) {
-      await refuseShortcutClash(accessToken, [name], target, mailbox);
+      await refuseShortcutClash(accessToken, [name], target, {
+        mailbox,
+        spaced,
+      });
     }
     return target;
   }
@@ -606,14 +632,15 @@ async function resolveFolderSpec(accessToken, spec) {
 }
 
 /**
- * The folder text a read shows: `sent/2023` is `Sent Items/2023`, since a
- * read always takes the shortcut (#539). Anything else is returned as given.
+ * The folder text a read shows when it hasn't read the folder's own name:
+ * `sent/2023` is `Sent Items (system folder)/2023`, since a read always takes
+ * the shortcut (#539). Anything else is returned as given.
  */
 function folderShown(given) {
   const [first = '', ...rest] = pathParts(given);
   if (!isShortcut(first)) return given;
   const name = SYSTEM_NAMES[WELL_KNOWN[first.toLowerCase()]];
-  return sameName(name, first) ? given : [name, ...rest].join('/');
+  return [`${name} (system folder)`, ...rest].join('/');
 }
 
 /**

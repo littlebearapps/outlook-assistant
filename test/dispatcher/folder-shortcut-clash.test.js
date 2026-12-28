@@ -4,6 +4,8 @@
  * both folders; a read keeps the shortcut and says which folder it used; the
  * folder list marks the paths that lead somewhere else.
  */
+const fs = require('fs');
+const os = require('os');
 const { startGraphStub, answerEach } = require('../helpers/graph-stub');
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 const { createRequestHandler } = require('../../request-handler');
@@ -37,6 +39,9 @@ const GERMAN = {
 };
 
 let graph;
+/** Messages a listing returns, and whether a delta sync has none. */
+let inFolder = [];
+let nothingToSync = false;
 /** Folder paths as `Parent > Child`, so that a name can hold a slash. */
 let folders;
 
@@ -94,13 +99,14 @@ function mailbox(names, own = [], { pageSize = 100 } = {}) {
       return {
         status: 200,
         body: {
-          value: [{ id: 'm1', subject: 'S', isRead: true }],
+          value: nothingToSync ? [] : [{ id: 'm1', subject: 'S' }],
           '@odata.deltaLink': `https://graph.microsoft.com/v1.0/${req.path}?$deltatoken=t`,
         },
       };
     }
     if (/messages|messageRules/.test(path)) {
-      return { status: 200, body: { value: [] } };
+      const [, single] = /\/?messages\/(m\d)$/.exec(path) || [];
+      return { status: 200, body: single ? inFolder[0] : { value: inFolder } };
     }
     if (!folder) return notFound;
     if (rest === 'childFolders') {
@@ -255,6 +261,37 @@ describe.each(CHANGES)('%s', (_label, tool, args, param) => {
       id('P >  Acme'),
       id('P > Acme/'),
     ]);
+  });
+
+  test('refuses a system folder name with a space that has a twin', async () => {
+    mailbox(ENGLISH, [['Inbox', 'A'], ['Inbox '], ['Inbox ', 'A']]);
+    expectRefusal(await call(tool, args('Inbox /A')), param, [
+      id('Inbox > A'),
+      id('Inbox  > A'),
+    ]);
+  });
+
+  test('takes stray spaces when there is no twin', async () => {
+    mailbox(ENGLISH, [['Inbox', 'A']]);
+    expect((await call(tool, args(' Inbox / A '))).isError).toBe(false);
+  });
+
+  test.each(['P//', '//P', 'P/ ', 'P/ /', ' /P'])(
+    'refuses %j, which could be a folder with no name to give',
+    async (path) => {
+      mailbox(ENGLISH, [['P'], ['P', '/'], ['P', ' ']]);
+      const result = await call(tool, args(path));
+      expect(result.isError).toBe(true);
+      expect(result.paths).toEqual([]);
+      expect(result.text).toMatch(
+        new RegExp(`Next step: [^\\n]*ID in \`${param}\`, not its path`)
+      );
+    }
+  );
+
+  test('takes one slash at each end', async () => {
+    mailbox(ENGLISH, [['P']]);
+    expect((await call(tool, args('/P/'))).isError).toBe(false);
   });
 
   test.each([
@@ -417,6 +454,18 @@ test('a shared mailbox is checked in its own folders', async () => {
   for (const path of result.paths) expect(path).toMatch(`users/${TEAM}/`);
 });
 
+test('a bare system folder name with a space that has a twin', async () => {
+  for (const given of [' Inbox', '/Inbox /']) {
+    mailbox(ENGLISH, [[' Inbox']]);
+    const result = await call('folders', {
+      action: 'move',
+      emailIds: 'm1',
+      targetFolder: given,
+    });
+    expectRefusal(result, 'targetFolderId', [id('Inbox'), id(' Inbox')]);
+  }
+});
+
 describe('requests', () => {
   const move = (targetFolder) =>
     call('folders', { action: 'move', emailIds: 'm1', targetFolder });
@@ -467,19 +516,54 @@ describe('reads keep the shortcut and name the folder', () => {
     expect(bare.text).toContain('Junk Email');
     const nested = await call(tool, { ...args, folder: 'spam/old' });
     expect(nested.isError).toBe(false);
-    expect(nested.text).toMatch(
-      tool === 'folders' ? /Old/ : /Junk Email\/Old/i
-    );
+    expect(nested.text).toMatch(/Junk Email( \(system folder\))?\/Old/i);
     expect(nested.paths.join()).toContain(id('Junk Email > Old'));
   });
 
-  test('export', async () => {
-    const { text } = await call('export', {
+  test.each(['minimal', 'standard', 'full'])(
+    'delta sync and stats at %s, with nothing in the folder',
+    async (outputVerbosity) => {
+      nothingToSync = true;
+      const args = { folder: 'spam/old', outputVerbosity };
+      const sync = await call('search-emails', { ...args, deltaMode: true });
+      nothingToSync = false;
+      expect(sync.text).toContain('Junk Email/Old');
+      const stats = await call('folders', { ...args, action: 'stats' });
+      expect(stats.text).toContain('Junk Email/Old');
+    }
+  );
+
+  test.each([
+    ['spam', 'Junk Email (system folder)'],
+    ['Inbox', 'Inbox (system folder)'],
+    ['spam/old', 'Junk Email (system folder)/old'],
+  ])('export from %j', async (folder, shown) => {
+    const args = {
       target: 'messages',
-      outputDir: require('os').tmpdir(),
-      searchQuery: { folder: 'spam', subject: 'x' },
-    });
-    expect(text).toContain('Junk Email');
+      outputDir: fs.mkdtempSync(`${os.tmpdir()}/clash-`),
+      searchQuery: { folder, subject: 'x' },
+    };
+    expect((await call('export', args)).text).toContain(`in ${shown};`);
+    inFolder = [{ id: 'm1', subject: 'S', receivedDateTime: '2026-01-01' }];
+    for (const format of ['csv', 'json']) {
+      const { text } = await call('export', { ...args, format });
+      expect(text).toContain(`| Folder searched | ${shown} |`);
+    }
+    inFolder = [];
+    fs.rmSync(args.outputDir, { recursive: true });
+  });
+
+  // Your own `Inbox` in a German mailbox, and Outlook's `Posteingang`.
+  test.each(READS)('a system name in another language: %s', async (...row) => {
+    const [, tool, args] = row;
+    mailbox(GERMAN, [['Inbox']]);
+    const { text } = await call(tool, { ...args, folder: 'Inbox' });
+    expect(text).toMatch(/Inbox \(system folder\)|Posteingang/);
+  });
+
+  test('no folder given: nothing to explain', async () => {
+    const { text } = await call('search-emails', {});
+    expect(text).toBe('No emails found in inbox.');
   });
 
   test('a path only your own folder has says to use the ID', async () => {

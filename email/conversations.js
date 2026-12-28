@@ -167,7 +167,7 @@ async function handleListConversations(args) {
   if (dates.error) return dates.error;
   const folder = args.folder || 'inbox';
   const allFolders = Boolean(args.searchAllFolders);
-  const scope = allFolders ? 'all folders' : folderShown(folder);
+  const scope = allFolders ? 'all folders' : folderShown(args.folder) || folder;
   const count = Math.min(args.count || 20, MAX_COUNT);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
@@ -313,7 +313,7 @@ async function handleListConversations(args) {
     return {
       content: [{ type: 'text', text }],
       _meta: {
-        folder: scope,
+        folder: allFolders ? 'all folders' : folder,
         conversationCount: listed.length,
         conversationsMatched: threads.length,
         totalMessagesScanned: read,

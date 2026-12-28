@@ -75,7 +75,12 @@ async function handleGetFolderStats(args) {
     }
 
     // Format response based on verbosity
-    const formatted = formatFolderStats(folder, dateRange, verbosity);
+    const formatted = formatFolderStats(
+      folder,
+      dateRange,
+      verbosity,
+      resolved.path
+    );
 
     return {
       content: [
@@ -149,9 +154,15 @@ async function getEmailDateRange(accessToken, folderId, mailbox = null) {
  * @param {object} folder - Folder object from Graph API
  * @param {object|null} dateRange - Date range object
  * @param {string} verbosity - Verbosity level
+ * @param {string} [path] - The folder's path, which says which `Old` it is
  * @returns {object} - { text, meta }
  */
-function formatFolderStats(folder, dateRange, verbosity) {
+function formatFolderStats(
+  folder,
+  dateRange,
+  verbosity,
+  path = folder.displayName
+) {
   const totalItems = folder.totalItemCount || 0;
   const unreadItems = folder.unreadItemCount || 0;
 
@@ -173,14 +184,14 @@ function formatFolderStats(folder, dateRange, verbosity) {
   // Minimal: Just key numbers
   if (verbosity === VERBOSITY.MINIMAL) {
     return {
-      text: `${folder.displayName}: ${totalItems} items (${unreadItems} unread)`,
+      text: `${path}: ${totalItems} items (${unreadItems} unread)`,
       meta,
     };
   }
 
   // Standard: Markdown table with key stats
   if (verbosity === VERBOSITY.STANDARD) {
-    let text = `## ${folder.displayName} Statistics\n\n`;
+    let text = `## ${path} Statistics\n\n`;
     text += `| Metric | Value |\n`;
     text += `|--------|-------|\n`;
     text += `| Total Items | ${totalItems.toLocaleString()} |\n`;
@@ -203,7 +214,7 @@ function formatFolderStats(folder, dateRange, verbosity) {
   }
 
   // Full: All available information
-  let text = `# ${folder.displayName} - Full Statistics\n\n`;
+  let text = `# ${path} - Full Statistics\n\n`;
 
   text += `## Overview\n\n`;
   text += `| Metric | Value |\n`;

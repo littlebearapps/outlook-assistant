@@ -106,7 +106,9 @@ describe('handleListEmails', () => {
         expect.any(Object),
         expect.any(Number)
       );
-      expect(result.content[0].text).toContain('## Emails in drafts (2)');
+      expect(result.content[0].text).toContain(
+        '## Emails in Drafts (system folder) (2)'
+      );
     });
 
     test('should respect custom count parameter', async () => {
@@ -209,7 +211,9 @@ describe('handleListEmails', () => {
 
       const result = await handleListEmails({ folder: 'archive' });
 
-      expect(result.content[0].text).toBe('No emails found in archive.');
+      expect(result.content[0].text).toBe(
+        'No emails found in Archive (system folder).'
+      );
     });
   });
 

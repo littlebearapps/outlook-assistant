@@ -11,6 +11,7 @@ const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
   formatEmailMinimal,
+  tableCell,
   VERBOSITY,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
@@ -19,11 +20,7 @@ const {
   buildMailboxPrefix,
   validateMailboxPrefix,
 } = require('../utils/mailbox');
-const {
-  resolveFolder,
-  looksLikeFolderId,
-  folderShown,
-} = require('../folder/resolve');
+const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
 const { failureDetails, graphFailureError } = require('../utils/graph-failure');
 
@@ -316,6 +313,8 @@ async function handleListEmailsDelta(args) {
     // Build delta query
     let endpoint;
     let queryParams = {};
+    // The folder a first sync reads, by its own name: `spam` is Junk Email.
+    let folderPath = null;
 
     if (deltaToken) {
       // Continue from previous sync - use deltaLink directly. The token is
@@ -336,6 +335,7 @@ async function handleListEmailsDelta(args) {
           ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
           : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
+      folderPath = resolved.path || folder;
       endpoint = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.
       queryParams = { $select: getEmailFields('delta') };
@@ -403,10 +403,14 @@ async function handleListEmailsDelta(args) {
 
     // Format output based on verbosity
     let resultText;
+    const folderRow = folderPath
+      ? `| Folder | ${tableCell(folderPath)} |\n`
+      : '';
     if (verbosity === 'minimal') {
       resultText = `## Delta Sync\n\n`;
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
+      resultText += folderRow;
       resultText += `| Items | ${processedEmails.length} |\n`;
       resultText += `| Type | ${PHASE_LABEL[phase]} |\n`;
       resultText += `| More | ${hasMoreChanges ? 'Yes' : 'No'} |\n`;
@@ -449,6 +453,7 @@ async function handleListEmailsDelta(args) {
       resultText += `### Changes Summary\n\n`;
       resultText += `| Change Type | Count |\n`;
       resultText += `|-------------|-------|\n`;
+      resultText += folderRow;
       if (!isInitialSync) {
         resultText += `| Created/Updated | ${changesSummary.updated} |\n`;
         resultText += `| Removed (moved or deleted) | ${changesSummary.deleted} |\n`;
@@ -470,7 +475,7 @@ async function handleListEmailsDelta(args) {
         // used to land in the folder slot ("Emails in standard", #306).
         resultText += formatEmailList(
           activeEmails,
-          deltaToken ? 'this sync page' : folderShown(folder),
+          folderPath || 'this sync page',
           verbosity === 'full' ? VERBOSITY.FULL : VERBOSITY.STANDARD
         );
       }

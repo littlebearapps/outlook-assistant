@@ -45,7 +45,7 @@ Without `includeChildren`, every folder, nested ones included, is listed with it
 The shortcuts `inbox`, `drafts`, `sent`, `deleted`, `junk`, `spam`, `archive` and `outbox` (and `sentitems`, `sent items`, `deleteditems`, `deleted items`, `junkemail`, `junk email`) always mean Outlook's own folders, whatever language your mailbox is in. Your mailbox can also have a folder of its own with one of those names at the top level. A `Sent` or `Spam` folder is often left behind by an older mail app or a mailbox move.
 
 - **Changes are refused.** `create`, `move` and `delete`, and `moveToFolder`/`copyToFolder` in [inbox rules](create-inbox-rules.md), stop before changing anything, dry runs included. The error lists the folders the name or path could mean, with their IDs. Retry with the ID of the one you want.
-- **Reads use Outlook's own folder.** `stats`, searches, listings and exports take the shortcut, and the result names the folder used: `folder: "sent"` shows `Sent Items`. To read your own folder, pass its ID.
+- **Reads use Outlook's own folder.** `stats`, searches, listings and exports take the shortcut, and the result names the folder used: `folder: "sent"` shows `Sent Items`, or `Sent Items (system folder)` where the server hasn't looked up the name your mailbox uses. To read your own folder, pass its ID.
 - **The list marks them.** `folders action=list` adds "(use the ID, not the path)" to each folder whose path would lead somewhere else, and says why.
 
 ```
@@ -54,7 +54,7 @@ Folder "Sent/Invoices" is ambiguous — "Sent" is a shortcut for Outlook's own "
   - Sent/Invoices  (folderId: AAMkAGR2...)
 ```
 
-The same goes for names a path can't hold: a folder called `Clients/Acme` reads as `Acme` inside `Clients`, and `Acme ` with a space at the end reads as `Acme`. Use their IDs. If you give the system folder's own name (`Inbox/Clients`), your other top-level folders aren't checked, so a folder literally called `Inbox/Clients` isn't noticed.
+The same goes for names a path can't hold: a folder called `Clients/Acme` reads as `Acme` inside `Clients`, and `Acme ` with a space at the end reads as `Acme`. Use their IDs. A change also refuses a path with a part that has no name, such as `Projects//`. If you give the system folder's own name (`Inbox/Clients`), your other top-level folders aren't checked, so a folder literally called `Inbox/Clients` isn't noticed.
 
 ## Create a New Folder
 

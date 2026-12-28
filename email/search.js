@@ -395,7 +395,9 @@ async function handleSearchEmails(args) {
     }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
-    const scopeLabel = searchAllFolders ? 'all folders' : folderShown(folder);
+    const scopeLabel = searchAllFolders
+      ? 'all folders'
+      : folderShown(args.folder) || folder;
     return formatSearchResults(
       response,
       scopeLabel,
@@ -3695,7 +3697,7 @@ function buildNoResultsSuggestions(
       'All folders were already searched, so no message in this mailbox matches these filters'
     );
   } else {
-    const others = /^archive$/i.test(String(folder).trim())
+    const others = /^archive( \(system folder\))?$/i.test(String(folder).trim())
       ? 'including the Inbox and Junk Email'
       : 'including Archive and Junk Email';
     suggestions.push(

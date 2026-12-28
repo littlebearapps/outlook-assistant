@@ -16,7 +16,7 @@ const { tableCell } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { resolveFolder, folderShown } = require('../folder/resolve');
+const { resolveFolder } = require('../folder/resolve');
 const { getAllFoldersHierarchy, ID_ONLY } = require('../folder/list');
 const {
   InvalidDateTimeError,
@@ -188,7 +188,7 @@ async function handleAccessSharedMailbox(args) {
     // shared mailbox. A raw `folderId` (from `listFolders`) is used as-is;
     // otherwise custom and localized folder names are resolved via the tree.
     let resolvedFolder;
-    let folderLabel = folderShown(mailFolder);
+    let folderLabel = mailFolder;
     try {
       const resolved = await resolveFolder(accessToken, {
         id: folderId,
@@ -199,6 +199,8 @@ async function handleAccessSharedMailbox(args) {
       resolvedFolder = resolved.id;
       // `folderId` wins over `folder`, so name what it led to.
       if (folderId) folderLabel = resolved.displayName || folderId;
+      // A shortcut such as `spam` is named as the folder it led to (#539).
+      else if (folder) folderLabel = resolved.path || folder;
     } catch (resolveError) {
       // Only the resolver's own not-found/ambiguous messages get the
       // discovery hint — a Graph error (access denied, 5xx) must fall

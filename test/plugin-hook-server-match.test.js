@@ -285,7 +285,8 @@ const CASES = {
   'folders delete': [
     { folderId: 'f1' },
     { folderName: 'Temp' },
-    { folderName: ' /Temp/ ' },
+    { folderName: '/Temp/' },
+    { folderName: ' Temp ' },
     { folderId: 'f1', folderName: 'Keep' },
     { folderId: '  ', folderName: 'Temp' },
     { folderId: 'f1', sharedMailbox: TEAM },

@@ -17,6 +17,7 @@
 jest.mock('../../utils/graph-api');
 
 const fs = require('fs');
+const os = require('os');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { classify } = require('../../utils/risk-classes');
@@ -164,7 +165,7 @@ test('a local file write is caught by the recorder', async () => {
         target: 'message',
         id: 'm1',
         format: 'json',
-        savePath: '/tmp/never-written.json',
+        savePath: `${os.tmpdir()}/never-written.json`,
       },
     },
     id: 1,

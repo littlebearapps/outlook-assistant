@@ -6,7 +6,6 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -37,6 +36,7 @@ const {
   writeInDir,
   confineOutputDir,
   confineOutputTarget,
+  outputDirFor,
   fileExistsError,
   pathEntryExists,
   OutputPathError,
@@ -96,8 +96,9 @@ async function handleExportEmail(args) {
 
   // Where to write, checked before anything is fetched. F-27: `outputDir`
   // is always a directory. `savePath` names a directory if it ends in a
-  // separator or one exists there, otherwise the file to write. With no path, the system temp
-  // directory is used. Writes go to the resolved path, never the raw one.
+  // separator or one exists there, otherwise the file to write. With no
+  // path, a private folder in the system temp directory is used (#589).
+  // Writes go to the resolved path, never the raw one.
   let explicitFile = null;
   let requestedFile = null; // savePath as given, for messages
   let explicitBase = null; // allowed directory it is in
@@ -124,7 +125,7 @@ async function handleExportEmail(args) {
         }
       }
     } else {
-      targetDir = confineOutputDir(os.tmpdir());
+      targetDir = outputDirFor();
     }
   } catch (error) {
     return outputPathError(error);
@@ -188,9 +189,9 @@ async function handleExportEmail(args) {
         }
       ));
     } else {
-      finalPath = writeInDir(targetDir, () =>
+      finalPath = writeInDir(targetDir, (folder) =>
         writeClaimedFile(
-          targetDir,
+          folder,
           defaultBase,
           extension,
           claimedPaths,

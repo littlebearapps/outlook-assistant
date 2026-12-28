@@ -8,6 +8,9 @@
  * `~`; relative paths are refused rather than resolved against the server's
  * working directory.
  *
+ * With no path from the caller, files go into a private folder this process
+ * makes in the temp directory (openOutputDir, #589).
+ *
  * Every file the server names itself is written with exclusive create (`wx`),
  * so an existing file is never overwritten and a planted symlink — even a
  * dangling one — is never followed. A clash gets a `-1`, `-2`, … suffix
@@ -185,7 +188,7 @@ function confineOutputTarget(target) {
   if (typeof absolute !== 'string' || !path.isAbsolute(absolute)) {
     throw new OutputPathError(
       `Refusing to write to ${JSON.stringify(target)}: output paths must be absolute (or start with ~/ for the home directory). A relative path would land in the server's working directory.`,
-      'Pass an absolute path, or omit the path to use the system temp directory.'
+      'Pass an absolute path, or omit the path to use a private folder in the system temp directory.'
     );
   }
   const requested = path.resolve(absolute);
@@ -195,7 +198,7 @@ function confineOutputTarget(target) {
   } catch (error) {
     throw new OutputPathError(
       `Cannot use output path ${JSON.stringify(target)}: ${error.message}`,
-      'Pass a plain absolute path, or omit the path to use the system temp directory.'
+      'Pass a plain absolute path, or omit the path to use a private folder in the system temp directory.'
     );
   }
   const bases = allowedOutputBases();
@@ -362,6 +365,69 @@ function assertOpenedInPlace(fd, filePath) {
   if (isOpenFile(fd, filePath) === false) throw folderChangedError(folder);
 }
 
+/** Stands for the private folder, where the caller gave no path (#589). */
+const PRIVATE_TEMP_DIR = Symbol('private temp folder');
+
+/** The private folder this process made last: its path and what it was. */
+let privateDir = null;
+
+/**
+ * What must not have changed since the private folder was made.
+ * @param {string} folder
+ * @returns {string|null} null when it isn't there
+ */
+function identityOf(folder) {
+  const stat = fs.lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.uid, stat.mode].join(':');
+}
+
+/**
+ * Where to write: the caller's folder, checked now, or the private folder.
+ * @param {string|undefined} requested
+ * @returns {string|symbol} For openOutputDir and writeInDir
+ * @throws {OutputPathError}
+ */
+function outputDirFor(requested) {
+  const dir = confineOutputDir(requested || os.tmpdir());
+  return requested ? dir : PRIVATE_TEMP_DIR;
+}
+
+/**
+ * Create the output folder if need be, just before the first file is written.
+ *
+ * With no path given that is one folder for this process inside the temp
+ * directory, which everyone on the computer may be able to list: file names
+ * carry subjects and attachment names (#589). It is made with an exclusive
+ * mkdir, mode 0700, and used again only while it is unchanged, so a folder or
+ * link somebody else put there is never written to.
+ * @param {string|symbol} dir - From outputDirFor or confineOutputDir
+ * @returns {{folder: string, created: string[]}} `created` is for
+ *   removeCreatedDirs when nothing was written
+ */
+function openOutputDir(dir) {
+  if (dir !== PRIVATE_TEMP_DIR) {
+    return { folder: dir, created: ensureOutputDir(dir) };
+  }
+  const base = confineOutputDir(os.tmpdir());
+  if (
+    privateDir &&
+    path.dirname(privateDir.path) === base &&
+    identityOf(privateDir.path) === privateDir.identity
+  ) {
+    return { folder: privateDir.path, created: [] };
+  }
+  const created = ensureOutputDir(base);
+  try {
+    const name = `outlook-assistant-${crypto.randomBytes(6).toString('hex')}`;
+    const folder = makeClaimedDir(base, name);
+    privateDir = { path: folder, identity: identityOf(folder) };
+    return { folder, created: [...created, folder] };
+  } catch (error) {
+    removeCreatedDirs(created);
+    throw error;
+  }
+}
+
 const MAX_ATTEMPTS = 1000;
 
 /** Mode for every file exports and downloads create: owner read/write. */
@@ -493,14 +559,14 @@ function removeCreatedDirs(created) {
  * the directories created for it are removed again (#451). Synchronous, so
  * messages of a batch written at the same time can't get in between.
  * @template T
- * @param {string} dir
- * @param {() => T} write
+ * @param {string|symbol} dir - From outputDirFor or confineOutputDir
+ * @param {(folder: string) => T} write - Given the folder's path
  * @returns {T}
  */
 function writeInDir(dir, write) {
-  const created = ensureOutputDir(dir);
+  const { folder, created } = openOutputDir(dir);
   try {
-    return write();
+    return write(folder);
   } catch (error) {
     removeCreatedDirs(created);
     throw error;
@@ -772,6 +838,8 @@ function writeExplicitFile(
 module.exports = {
   FILE_MODE,
   DIR_MODE,
+  outputDirFor,
+  openOutputDir,
   ensureOutputDir,
   removeCreatedDirs,
   writeInDir,

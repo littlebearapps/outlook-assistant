@@ -20,11 +20,11 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   writeClaimedFile,
   writeInDir,
-  ensureOutputDir,
   makeClaimedDir,
   removeCreatedDirs,
   removeIfEmpty,
-  confineOutputDir,
+  outputDirFor,
+  openOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
 const { clipText, clipWithMark } = require('../utils/clip-text');
@@ -570,8 +570,9 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
         20
       );
       if (!folder) {
-        created.push(...ensureOutputDir(dir));
-        folder = makeClaimedDir(dir, folderBase);
+        const opened = openOutputDir(dir);
+        created.push(...opened.created);
+        folder = makeClaimedDir(opened.folder, folderBase);
       }
       files.push(
         writeClaimedFile(
@@ -879,7 +880,8 @@ function formatSize(bytes) {
  * @param {object} args - Tool arguments
  * @param {string} args.conversationId - Conversation ID (required)
  * @param {string} [args.format] - Export format (eml, mbox, markdown, json, html)
- * @param {string} [args.outputDir] - Output directory (required)
+ * @param {string} [args.outputDir] - Output directory (default: a private
+ *   folder in the system temp directory)
  * @param {boolean} [args.includeAttachments] - Save attachments beside the
  *   export (default: true; for eml and mbox, whose files hold the attachments
  *   already, only when true is passed)
@@ -889,10 +891,6 @@ function formatSize(bytes) {
 async function handleExportConversation(args) {
   const conversationId = args.conversationId;
   const format = (args.format || 'markdown').toLowerCase();
-  // F-29: default outputDir to os.tmpdir() to match target=message
-  // behaviour. Previously conversation export rejected calls without
-  // outputDir, inconsistent with the other export targets.
-  const outputDir = args.outputDir || require('os').tmpdir();
   const attachmentsInside = ['eml', 'mbox'].includes(format);
   const includeAttachments = args.includeAttachments ?? !attachmentsInside;
   const order = args.order || 'chronological';
@@ -908,10 +906,11 @@ async function handleExportConversation(args) {
   }
 
   // Resolve and check the directory before fetching anything; write only to
-  // the resolved path.
+  // the resolved path. Without one, the default is the same as for
+  // target=message (F-29).
   let resolvedDir;
   try {
-    resolvedDir = confineOutputDir(outputDir);
+    resolvedDir = outputDirFor(args.outputDir);
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });
@@ -947,8 +946,8 @@ async function handleExportConversation(args) {
     // symlink); a name already taken gets a -1, -2, … suffix. The folder is
     // created only now that there is something to write (#451).
     const writeExport = (dir, base, extension, content) =>
-      writeInDir(dir, () =>
-        writeClaimedFile(dir, base, extension, null, content, 'utf8')
+      writeInDir(dir, (folder) =>
+        writeClaimedFile(folder, base, extension, null, content, 'utf8')
       );
 
     const exportedFiles = [];
@@ -1101,8 +1100,8 @@ async function handleExportConversation(args) {
     const attachments = includeAttachments
       ? await saveThreadAttachments(accessToken, prefix, messages, mime, () => {
           if (mime?.folder) return mime.folder;
-          const { name } = path.parse(exportedFiles[0]);
-          return makeClaimedDir(resolvedDir, `${name}_attachments`);
+          const { dir, name } = path.parse(exportedFiles[0]);
+          return makeClaimedDir(dir, `${name}_attachments`);
         })
       : null;
 
@@ -1123,7 +1122,9 @@ async function handleExportConversation(args) {
     );
     if (truncated) output.push(truncationNote(exportStats.messages));
     output.push(`**Total Size**: ${formatSize(exportStats.bytes)}`);
-    output.push(`**Output Directory**: ${mime?.folder || resolvedDir}\n`);
+    output.push(
+      `**Output Directory**: ${mime?.folder || path.dirname(exportedFiles[0])}\n`
+    );
     output.push('## Exported Files\n');
     exportedFiles.forEach((f) =>
       output.push(`- ${codeSpan(path.basename(f))}`)

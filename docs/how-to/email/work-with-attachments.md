@@ -46,7 +46,7 @@ params:
   outputDir: "~/Downloads/attachments/"
 ```
 
-The directory is created if it doesn't exist. Leave out `outputDir` and the file goes to your system's temp directory. The response tells you the path it was saved to, and `_meta.savedPath` holds that path exactly.
+The directory is created if it doesn't exist. Leave out `outputDir` and the file goes to [a private folder in your system's temp directory](export-emails.md#the-default-folder). The response tells you the path it was saved to, and `_meta.savedPath` holds that path exactly.
 
 `outputDir` must be an absolute path (or start with `~/`, for example `~/Downloads/invoices`); relative paths are refused. It must be inside your system's temp directory, `~/Downloads`, `~/Documents` or the folder named in `OUTLOOK_EXPORT_DIR`, with no dot-prefixed folder below them; `..` and symlinked folders count as wherever they really lead. Anything else is refused before the attachment is fetched. See [Where exports can be written](export-emails.md#where-exports-can-be-written) to allow another folder.
 
@@ -69,7 +69,7 @@ The attachments will be listed, then downloaded sequentially.
 | `messageId` | The email containing the attachment | Yes |
 | `action` | `list`, `view`, or `download` | No (default: `list`) |
 | `attachmentId` | Specific attachment ID | Yes for `view`/`download` |
-| `outputDir` | Absolute directory (or `~/…`) to save to (`download`), created if missing; must be inside the temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`. `savePath` is a deprecated alias | No (default: system temp directory) |
+| `outputDir` | Absolute directory (or `~/…`) to save to (`download`), created if missing; must be inside the temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`. `savePath` is a deprecated alias | No (default: a private folder in the system temp directory) |
 | `sharedMailbox` | Shared mailbox the message belongs to (alias `email`) | Only for shared-mailbox messages |
 
 ## Tips

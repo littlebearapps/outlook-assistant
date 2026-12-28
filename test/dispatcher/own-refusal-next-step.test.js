@@ -68,6 +68,7 @@ jest.mock('../../utils/graph-api', () => {
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
+const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 const { ruleFolderNextStep } = require('../../rules/rule-builder');
 const { tokenStorage } = require('../../auth');
 
@@ -244,6 +245,8 @@ for (const tool of TOOLS) {
 }
 
 const call = createRequestHandler(TOOLS);
+
+useScratchTmpdir(); // exports with no path given go there
 
 beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});

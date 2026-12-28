@@ -104,8 +104,13 @@ function answer(method, requestPath) {
 
 const handler = createRequestHandler(TOOLS);
 let writes;
+/** This suite's own temp folder, and in it the one exports are sent to. */
+const tmp = fs.realpathSync.native(
+  fs.mkdtempSync(path.join(os.tmpdir(), 'hook-match-'))
+);
 /** Exports write here for real; each test empties it. */
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-match-'));
+const dir = path.join(tmp, 'given');
+fs.mkdirSync(dir);
 
 /** Run a call for real: its result, and every write it made. */
 async function serve(name, args) {
@@ -117,9 +122,10 @@ async function serve(name, args) {
   return { result, writes, text: result.content[0].text };
 }
 
-afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 beforeEach(() => {
+  jest.spyOn(os, 'tmpdir').mockReturnValue(tmp);
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   const request = (_token, method, requestPath, body) => {

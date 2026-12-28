@@ -335,7 +335,10 @@ describe('every parameter given as null is the same as left out', () => {
         const dir = fs.mkdtempSync(path.join(tmpDir, 'run-'));
         jest.spyOn(os, 'tmpdir').mockReturnValue(dir);
         const { text } = await run(tool.name, given);
-        return { text: text.replaceAll(dir, 'TMP'), calls: calls() };
+        const same = text
+          .replaceAll(dir, 'TMP')
+          .replace(/outlook-assistant-[0-9a-f]{12}/g, 'PRIVATE');
+        return { text: same, calls: calls() };
       };
 
       expect(await compare({ ...args, ...nulls })).toEqual(await compare(args));

@@ -8,7 +8,7 @@ tags: [outlook-assistant, email, how-to]
 
 Save individual emails, batches, or entire conversation threads to disk in various formats for archiving, analysis, or migration.
 
-Without `outputDir` (or `savePath` for a single message), single-message and conversation exports go to your system's temp directory. A batch export (`target: "messages"`) needs an `outputDir`.
+Without `outputDir` (or `savePath` for a single message), single-message and conversation exports go to [a private folder in your system's temp directory](#the-default-folder). A batch export (`target: "messages"`) needs an `outputDir`.
 
 Exports can only be written inside your system's temp directory, `~/Downloads`, `~/Documents`, or a folder you name in `OUTLOOK_EXPORT_DIR` (see [Where exports can be written](#where-exports-can-be-written)).
 
@@ -240,9 +240,9 @@ Attachment files are named `<message tag>_<attachment name>` (in a conversation 
 
 ## Where exports can be written
 
-Every export path (`savePath`, `outputDir`, and the `attachments` tool's `outputDir`) must be absolute, or start with `~/` for your home directory (for example `~/Downloads/report.md`). A relative path such as `report.md` is refused, because it would land in whatever folder the server happens to run from; leave the path out to use the temp directory. The path must be inside one of:
+Every export path (`savePath`, `outputDir`, and the `attachments` tool's `outputDir`) must be absolute, or start with `~/` for your home directory (for example `~/Downloads/report.md`). A relative path such as `report.md` is refused, because it would land in whatever folder the server happens to run from; leave the path out to use [the default folder](#the-default-folder). The path must be inside one of:
 
-- your system's temp directory (the default; on macOS this is a per-user folder under `/var/folders`, not `/tmp`, so a `/tmp/…` path is refused there)
+- your system's temp directory (on macOS this is a per-user folder under `/var/folders`, not `/tmp`, so a `/tmp/…` path is refused there)
 - `~/Downloads`
 - `~/Documents`
 - the folder named in `OUTLOOK_EXPORT_DIR`, if you set it
@@ -250,6 +250,15 @@ Every export path (`savePath`, `outputDir`, and the `attachments` tool's `output
 The path is resolved first, so `..` and symlinked folders count as wherever they really lead. A `savePath` that is itself a symlink to a file isn't followed: it's refused, with or without `overwrite: true`. Nothing is written to a dotfile or into a dot-directory (a name starting with `.`) below those folders; a dot in the `OUTLOOK_EXPORT_DIR` folder itself (for example `~/.mail-exports`) is fine. Anything else is refused with an error that lists the allowed folders.
 
 An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched.
+
+### The default folder
+
+With no path given, exports and attachment downloads go into a folder of their own in the temp directory, such as `/tmp/outlook-assistant-3f9c2a71b0de/`. Only you can open it (mode `0700`). File names carry subjects and attachment names, and on a computer with several users anyone can list `/tmp`, so files saved straight into it would show them. Before v3.14.7 they were saved there.
+
+- The result gives the full path. You can use that path in a later call, for example as `outputDir`.
+- All such files go into one folder until the server restarts; then a new one is made. If the folder has been removed, replaced or opened to others in the meantime, the next export makes a new one too.
+- Nothing is deleted for you: the files stay until your system clears its temp directory, which can be at the next restart. Pass `outputDir` for anything you want to keep.
+- A path you give is used as it is. `outputDir: "/tmp"` still writes straight into `/tmp`, where others can see the names.
 
 To export somewhere else, set `OUTLOOK_EXPORT_DIR` to an absolute path (a leading `~` is expanded) in your MCP client's `env` block for the server, then restart the server:
 

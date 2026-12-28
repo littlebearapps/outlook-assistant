@@ -9,7 +9,6 @@
  */
 const fs = require('fs');
 const https = require('https');
-const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 
@@ -19,6 +18,7 @@ const config = require('../../config');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
+const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 const { tokenStorage } = require('../../auth');
 
 const call = createRequestHandler(TOOLS);
@@ -248,20 +248,8 @@ for (const tool of TOOLS) {
   }
 }
 
-const originalTmpdir = process.env.TMPDIR;
-let tmpdir;
-
-beforeAll(() => {
-  // Exports write to the system's temporary folder unless told otherwise.
-  tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ids-stay-in-path-'));
-  process.env.TMPDIR = tmpdir;
-});
-
-afterAll(() => {
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
-  fs.rmSync(tmpdir, { recursive: true, force: true });
-});
+// Exports write to the system's temporary folder unless told otherwise.
+useScratchTmpdir();
 
 const originalSharedMode = config.SHARED_MAILBOX_MODE;
 const originalTestMode = config.USE_TEST_MODE;

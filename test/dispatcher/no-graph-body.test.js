@@ -67,6 +67,7 @@ const config = require('../../config');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
+const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 const { tokenStorage } = require('../../auth');
 
 const call = createRequestHandler(TOOLS);
@@ -204,6 +205,8 @@ const graphFns = () => [
   graphApi.callGraphAPIBatch,
   graphApi.callGraphAPIRaw,
 ];
+
+useScratchTmpdir(); // exports with no path given go there
 
 beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});

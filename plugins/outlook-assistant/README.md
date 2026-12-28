@@ -125,7 +125,7 @@ The server here starts with the send limit (10) and nothing else, so give your c
 - Your OAuth tokens are stored locally in `~/.outlook-assistant-tokens.json`. The client ID you enter is saved locally in `~/.outlook-assistant-config.json`.
 - Email content the tools return goes to the AI model you're using, under that client's own data policy.
 - By default the server's own log (stderr) has one line per tool call (tool, action, outcome, duration), never its arguments or email content. `OUTLOOK_DEBUG=true` adds detail for troubleshooting, with addresses and IDs redacted.
-- Attachments and exports are written only when you ask, and only inside your system temp folder (the default), `~/Downloads`, `~/Documents` or a folder you set in `OUTLOOK_EXPORT_DIR`. Files are readable only by you, and an existing file is replaced only if you ask for it (`overwrite: true`).
+- Attachments and exports are written only when you ask, and only inside your system temp folder (by default in a private folder there), `~/Downloads`, `~/Documents` or a folder you set in `OUTLOOK_EXPORT_DIR`. Files are readable only by you, and an existing file is replaced only if you ask for it (`overwrite: true`).
 
 More detail is in the [security policy](https://github.com/littlebearapps/outlook-assistant/blob/main/SECURITY.md) and the [privacy policy](https://littlebearapps.com/privacy/).
 

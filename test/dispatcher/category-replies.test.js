@@ -91,6 +91,27 @@ describe('manage-category update', () => {
     expect(result.text).not.toContain('Warning');
   });
 
+  test('a name stored with spaces that were not asked for was not applied', async () => {
+    stored.displayName = ' Team ';
+    const result = await update({ displayName: 'Team' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/^Category update was not applied\./);
+  });
+
+  test.each([
+    ['empty', {}],
+    ['null', null],
+    ['without the name', { id: 'cat-1', color: 'preset7' }],
+    ['without the colour', { id: 'cat-1', displayName: 'X' }],
+  ])('a read-back that is %s confirms nothing', async (_, reply) => {
+    stored = reply;
+    const result = await update({ displayName: 'X', color: 'preset7' });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toMatch(/^Category update was accepted, but /);
+    expect(result.text).not.toMatch(/undefined|null/);
+    expect(result._meta).toEqual({ categoryId: 'cat-1', confirmed: false });
+  });
+
   test.each([
     ['500', (res) => json(res, { error: { code: 'Boom' } }, 500), '500 Boom'],
     [
@@ -248,6 +269,49 @@ describe('manage-focused-inbox', () => {
       saved.length === 2
     );
   });
+
+  test.each([CLEAN, `  ${CLEAN}`])(
+    'delete refuses to choose between two padded overrides (%j typed)',
+    async (typed) => {
+      save(` ${CLEAN}`, `${CLEAN} `);
+      const result = await call('delete', typed);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(`- \`" ${CLEAN}"\` (Other)`);
+      expect(result.text).toContain(`- \`"${CLEAN} "\` (Other)`);
+      expect(result.text).toMatch(/Next step: /);
+      expect(writes()).toHaveLength(0);
+
+      // Either one, passed as listed, is removed.
+      await call('delete', `${CLEAN} `);
+      expect(done()).toEqual(['DELETE o2']);
+    }
+  );
+
+  test('set reports the classification Graph saved, and warns if it differs', async () => {
+    answer = (req, res) =>
+      json(
+        res,
+        req.method === 'GET' ? {} : { id: 'o1', classifyAs: 'focused' }
+      );
+    const differs = await call('set', CLEAN, { classifyAs: 'other' });
+    expect(differs.isError).toBeUndefined();
+    expect(differs.text).toContain('was saved for **Focused inbox**');
+    expect(differs.text).toMatch(/Warning\*\*: .*\*\*Other\*\* was asked for/);
+    const same = await call('set', CLEAN, { classifyAs: 'focused' });
+    expect(same.text).not.toContain('Warning');
+  });
+
+  test.each(['minimal', 'standard', 'full'])(
+    'list (%s) does not say always',
+    async (outputVerbosity) => {
+      save(CLEAN, 'boss@example.com');
+      overrides[1].classifyAs = 'focused';
+      const { text } = await run('manage-focused-inbox', { outputVerbosity });
+      expect(text).toMatch(/^## Focused$/m);
+      expect(text).toMatch(/^## Other$/m);
+      expect(text).not.toMatch(/always/i);
+    }
+  );
 
   test('delete with no match says how to find the saved ones', async () => {
     save('other@example.com');

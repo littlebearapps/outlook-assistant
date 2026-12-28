@@ -113,7 +113,7 @@ params:
 
 `set` is a deprecated alias for `update`.
 
-After an update, the server reads the category back and tells you what Outlook stored. Some accounts ignore a new name or colour:
+After an update, the server reads the category back and tells you what Outlook stored. Some accounts ignore a new name or colour (a personal Outlook.com account kept the old name when we tested it):
 
 | The reply starts with | What it means |
 |-----------------------|---------------|

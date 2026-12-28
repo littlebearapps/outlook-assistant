@@ -66,7 +66,7 @@ params:
   emailAddress: "marketing@example.com"
 ```
 
-Spaces before or after the address make no difference. An older version could save an override with those spaces, so one sender may have two. `delete` removes one at a time and says if another is left: an address typed with the same spaces removes that one, otherwise the one without spaces goes first. `set` always saves the address without spaces, and says if an older override is still there.
+Spaces before or after the address make no difference. An old override may have been saved with such spaces, so one sender can have two. `delete` removes one at a time and says if another is left: an address typed with the same spaces removes that one, otherwise the one without spaces goes first. If only several saved with different spaces are left, it lists them and asks which one to remove. `set` always saves the address without spaces, and says if an older override is still there.
 
 ## Parameter Reference
 

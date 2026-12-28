@@ -14,7 +14,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { tableCell } = require('../utils/response-formatter');
+const { codeSpan, tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
@@ -296,6 +296,10 @@ async function handleUpdateCategory(args) {
         'GET',
         `me/outlook/masterCategories/${idSegment(id)}`
       );
+      // Without what was asked for in it, the answer confirms nothing.
+      if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
+        throw new Error('the read-back left out a requested value');
+      }
     } catch (error) {
       // The PATCH succeeded; only reading it back failed, so this is not a
       // failed update (#583).
@@ -312,8 +316,10 @@ async function handleUpdateCategory(args) {
         `Requested color \`${color}\` but Graph stored \`${fresh.color}\` (master-category colors may be immutable on this account type).`
       );
     }
-    // Spaces Outlook trims off a name don't make it a different one.
-    const nameStored = fresh.displayName?.trim() === displayName?.trim();
+    // Outer spaces Outlook trims off the requested name don't count.
+    const nameStored =
+      fresh.displayName === displayName ||
+      fresh.displayName === displayName?.trim();
     if (displayName && !nameStored) {
       warnings.push(
         `Requested name \`${displayName}\` but Graph stored \`${fresh.displayName}\`.`
@@ -785,7 +791,7 @@ async function handleGetFocusedInboxOverrides(args) {
     const other = overrides.filter((o) => o.classifyAs === 'other');
 
     if (focused.length > 0) {
-      output.push('## Always Focused');
+      output.push('## Focused');
       focused.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
@@ -801,7 +807,7 @@ async function handleGetFocusedInboxOverrides(args) {
     }
 
     if (other.length > 0) {
-      output.push('## Always Other');
+      output.push('## Other');
       other.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
@@ -836,17 +842,22 @@ async function handleGetFocusedInboxOverrides(args) {
   }
 }
 
+/** Where a classification sends mail, as the replies name it. */
+function destinationName(classification) {
+  return classification === 'other' ? 'Other' : 'Focused inbox';
+}
+
 /**
  * A note naming the overrides still saved for an address, or '' for none.
- * Versions before #583 saved an address with its spaces, so one sender can
- * have two.
+ * An old override may have been saved with spaces around its address, so one
+ * sender can have two.
  * @param {object[]} others
  */
 function otherOverridesNote(others) {
   if (others.length === 0) return '';
   const saved = others.map(
     (o) =>
-      `**${o.classifyAs === 'other' ? 'Other' : 'Focused inbox'}**${hasOuterSpaces(o) ? ' (saved with extra spaces)' : ''}`
+      `**${destinationName(o.classifyAs)}**${hasOuterSpaces(o) ? ' (saved with extra spaces)' : ''}`
   );
   return `Another override for this address is still there: ${saved.join(', ')}.`;
 }
@@ -904,11 +915,12 @@ async function handleSetFocusedInboxOverride(args) {
       );
     // Set only ever writes the clean address. Delete can also remove an old
     // override saved with spaces: the one typed, else the clean one, else
-    // whichever there is (#583).
+    // the only one there is (#583).
+    const clean = savedAs(emailAddress);
+    const chosen =
+      overrideAction === 'delete' ? savedAs(rawEmailAddress) || clean : clean;
     const existing =
-      overrideAction === 'delete'
-        ? savedAs(rawEmailAddress) || savedAs(emailAddress) || saved[0]
-        : savedAs(emailAddress);
+      chosen || (overrideAction === 'delete' ? saved[0] : undefined);
     const others = otherOverridesNote(saved.filter((o) => o !== existing));
 
     // Handle delete action
@@ -917,6 +929,20 @@ async function handleSetFocusedInboxOverride(args) {
         return toolError(`No override found for ${emailAddress}.`, {
           nextStep: OVERRIDES_NEXT_STEP,
         });
+      }
+      if (!chosen && saved.length > 1) {
+        // Quoted, because a code span alone would lose the spaces.
+        const lines = saved.map(
+          (o) =>
+            `- ${codeSpan(JSON.stringify(o.senderEmailAddress.address))} (${destinationName(o.classifyAs)})`
+        );
+        return toolError(
+          `${saved.length} overrides for ${emailAddress} differ only in the spaces around the address, so none was removed:\n${lines.join('\n')}`,
+          {
+            nextStep:
+              'Ask the user which one to remove, then pass its address as `emailAddress` exactly as it is between the quotes, spaces included.',
+          }
+        );
       }
 
       await callGraphAPI(
@@ -975,14 +1001,20 @@ async function handleSetFocusedInboxOverride(args) {
       existing?.senderEmailAddress.name ||
       emailAddress;
     const actionWord = existing ? 'Updated' : 'Created';
-    const destination =
-      classification === 'focused' ? 'Focused inbox' : 'Other';
+    const destination = destinationName(response.classifyAs || classification);
+    const requestedDestination = destinationName(classification);
+    const notes = [
+      destination !== requestedDestination &&
+        `**⚠ Warning**: **${requestedDestination}** was asked for, but Microsoft Graph saved **${destination}**.`,
+      '**Note**: on a personal account, the override can be saved without changing where new mail lands.',
+      others && `**Note**: ${others}`,
+    ].filter(Boolean);
 
     return {
       content: [
         {
           type: 'text',
-          text: `${actionWord} override!\n\n**${shownName}** <${emailAddress}> was saved for **${destination}**.\n\n**Note**: on a personal account, the override can be saved without changing where new mail lands.${others && `\n\n**Note**: ${others}`}`,
+          text: `${actionWord} override!\n\n**${shownName}** <${emailAddress}> was saved for **${destination}**.\n\n${notes.join('\n\n')}`,
         },
       ],
       _meta: {

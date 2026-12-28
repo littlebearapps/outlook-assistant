@@ -46,11 +46,13 @@ params:
   outputDir: "~/Downloads/attachments/"
 ```
 
-The directory is created if it doesn't exist. Leave out `outputDir` and the file goes to your system's temp directory. The response tells you the exact path it was saved to.
+The directory is created if it doesn't exist. Leave out `outputDir` and the file goes to your system's temp directory. The response tells you the path it was saved to, and `_meta.savedPath` holds that path exactly.
 
 `outputDir` must be an absolute path (or start with `~/`, for example `~/Downloads/invoices`); relative paths are refused. It must be inside your system's temp directory, `~/Downloads`, `~/Documents` or the folder named in `OUTLOOK_EXPORT_DIR`, with no dot-prefixed folder below them; `..` and symlinked folders count as wherever they really lead. Anything else is refused before the attachment is fetched. See [Where exports can be written](export-emails.md#where-exports-can-be-written) to allow another folder.
 
 The filename comes from the sender, so it's reduced to a safe name before saving: path components such as `../` are stripped and the file always lands inside `outputDir`. An existing file is never overwritten and a symlink is never followed; a name that's already taken gets a numbered suffix (`invoice-1.pdf`), and a very long name is shortened, keeping its extension. Saved files are readable only by you (mode `0600`), and a folder the download creates is `0700`.
+
+Names and types are always shown on one line, so a line break in a name can't add a false line, such as a second `Saved to:`, to the result (from v3.14.7). A few unusual line-separator characters stay in the name on disk. The response then shows the path without them and adds an `Exact path, as a JSON string:` line, with each one written as an escape such as `\u2028`. Use that line or `_meta.savedPath` to open the file.
 
 ## Download All Attachments
 

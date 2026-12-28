@@ -79,6 +79,30 @@ function isFileAttachment(att) {
   return att['@odata.type'] === '#microsoft.graph.fileAttachment';
 }
 
+/** An attachment's name on one line, for the result. */
+const shownName = (att) => oneLine(att.name) || 'attachment';
+
+/** An attachment's content type on one line, for the result. */
+const shownType = (att) =>
+  oneLine(att.contentType) || 'application/octet-stream';
+
+/**
+ * Where a download was saved, as lines of the result (#591). A line separator
+ * such as U+2028 stays in the name on disk, so the path is shown without it
+ * and then exactly, escaped as in JSON: some clients show only the text.
+ * @param {string} savedPath
+ * @returns {string}
+ */
+function savedToText(savedPath) {
+  const shown = oneLine(savedPath);
+  if (shown === savedPath) return `Saved to: ${shown}`;
+  const exact = JSON.stringify(savedPath).replace(
+    /[\x7f-\x9f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+  return `Saved to: ${shown}\n\nThe path has characters that can't be shown above.\nExact path, as a JSON string: ${exact}`;
+}
+
 /**
  * List attachments for a specific email
  * @param {object} args - Tool arguments
@@ -129,9 +153,7 @@ async function handleListAttachments(args) {
       .map((att, index) => {
         const sizeKB = (att.size / 1024).toFixed(1);
         const inline = att.isInline ? ' [inline]' : '';
-        const name = oneLine(att.name || 'attachment');
-        const type = oneLine(att.contentType || 'application/octet-stream');
-        return `${index + 1}. ${name}${inline}\n   Type: ${type}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
+        return `${index + 1}. ${shownName(att)}${inline}\n   Type: ${shownType(att)}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
       })
       .join('\n\n');
 
@@ -200,9 +222,6 @@ async function handleDownloadAttachment(args) {
       return toolError('Error: Attachment not found');
     }
 
-    const filename = metadata.name || 'attachment';
-    const contentType = metadata.contentType || 'application/octet-stream';
-
     // For file attachments, the content is base64 encoded in contentBytes
     if (isFileAttachment(metadata)) {
       const buffer = attachmentBytes(metadata);
@@ -213,7 +232,7 @@ async function handleDownloadAttachment(args) {
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
-      const safeName = safeAttachmentFilename(filename);
+      const safeName = safeAttachmentFilename(metadata.name);
       const ext = path.extname(safeName);
       const outputPath = writeInDir(outputDir, () =>
         writeClaimedFile(
@@ -231,7 +250,7 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `Successfully downloaded attachment:\n\nFilename: ${oneLine(filename)}\nType: ${oneLine(contentType)}\nSize: ${sizeKB} KB\nSaved to: ${outputPath}`,
+            text: `Successfully downloaded attachment:\n\nFilename: ${shownName(metadata)}\nType: ${shownType(metadata)}\nSize: ${sizeKB} KB\n${savedToText(outputPath)}`,
           },
         ],
         _meta: { savedPath: outputPath },
@@ -239,7 +258,7 @@ async function handleDownloadAttachment(args) {
     } else if (metadata['@odata.type'] === '#microsoft.graph.itemAttachment') {
       // Item attachments (embedded emails, calendar items) need different handling
       return toolError(
-        `This is an embedded item attachment (${oneLine(metadata.name)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
+        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
       );
     } else if (
       metadata['@odata.type'] === '#microsoft.graph.referenceAttachment'
@@ -249,7 +268,7 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `This is a reference attachment (cloud link):\n\nName: ${oneLine(metadata.name)}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
+            text: `This is a reference attachment (cloud link):\n\nName: ${shownName(metadata)}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
           },
         ],
       };
@@ -293,10 +312,9 @@ async function handleGetAttachmentContent(args) {
       return toolError('Error: Attachment not found');
     }
 
-    const filename = response.name || 'attachment';
     const contentType = response.contentType || 'application/octet-stream';
-    const shownFilename = oneLine(filename);
-    const shownType = oneLine(contentType);
+    const name = shownName(response);
+    const type = shownType(response);
     const sizeBytes = response.size || 0;
     const sizeKB = (sizeBytes / 1024).toFixed(1);
 
@@ -317,7 +335,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
+              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
             },
           ],
         };
@@ -329,7 +347,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
+              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
             },
           ],
         };
@@ -340,7 +358,7 @@ async function handleGetAttachmentContent(args) {
         content: [
           {
             type: 'text',
-            text: `Attachment: ${shownFilename}\nType: ${shownType}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
+            text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
           },
         ],
       };
@@ -350,7 +368,7 @@ async function handleGetAttachmentContent(args) {
       content: [
         {
           type: 'text',
-          text: `Attachment: ${shownFilename}\nType: ${oneLine(response['@odata.type'])}\nSize: ${sizeKB} KB`,
+          text: `Attachment: ${name}\nType: ${oneLine(response['@odata.type'])}\nSize: ${sizeKB} KB`,
         },
       ],
     };

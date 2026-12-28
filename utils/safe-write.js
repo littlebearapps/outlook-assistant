@@ -38,6 +38,7 @@ const path = require('path');
 const { ownError } = require('./graph-failure');
 const { currentCall, throwIfCancelled } = require('./cancellation');
 const { fitFileName } = require('./file-name');
+const { oneLine } = require('./response-formatter');
 
 /** Our own write refusals are shown to the caller as they are (#408). */
 const CLEAR_DIR_NEXT_STEP =
@@ -573,7 +574,7 @@ function claimUniquePath(outputDir, base, extension, claimed) {
       return candidate;
     }
   }
-  throw ownError(`Too many files named ${base}${ext} in ${root}`, {
+  throw ownError(oneLine(`Too many files named ${base}${ext} in ${root}`), {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
 }
@@ -641,7 +642,7 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  throw ownError(`Too many files named ${base} in ${outputDir}`, {
+  throw ownError(oneLine(`Too many files named ${base} in ${outputDir}`), {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
 }

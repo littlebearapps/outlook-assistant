@@ -337,13 +337,16 @@ describe.each([
     expect(used()).toBe('1');
   });
 
-  test('a second 412 is refused and gives the slot back', async () => {
-    meanwhile = [THEIRS, THEIRS, THEIRS];
-    const { result, text } = await update(BOB);
+  test('a second 412 is refused and gives back only its own slot', async () => {
+    process.env[DEFAULT_LIMIT] = '3';
+    await update(BOB);
+    expect(used()).toBe('1');
+    meanwhile = [THEIRS, THEIRS];
+    const { result, text } = await update({ ...adds('bob', 'cat'), ...extra });
     expect(result.isError).toBe(true);
     expect(text).toMatch(/changed after it was read, so nothing was changed/);
-    expect(writes()).toHaveLength(2);
-    expect(used()).toBe('0');
+    expect(writes()).toHaveLength(3);
+    expect(used()).toBe('1');
   });
 
   test('a second try without a clear answer keeps the slot', async () => {
@@ -381,11 +384,29 @@ describe.each([
     expect(writes()).toHaveLength(1);
   });
 
-  test('without a version from Graph it is sent as before', async () => {
-    delete (event = { ...EVENT })['@odata.etag'];
-    expect((await update(BOB)).result.isError).toBeUndefined();
-    expect(versions()).toEqual([undefined]);
-    expect(used()).toBe('1');
+  describe('when Graph gives no version', () => {
+    beforeEach(() => {
+      event = { ...EVENT };
+      delete event['@odata.etag'];
+    });
+
+    test.each([false, true])(
+      'an update that adds nobody is refused, dryRun %s',
+      async (dryRun) => {
+        meanwhile = [GONE];
+        const { result, text } = await update({ ...SAME, dryRun });
+        expect(result.isError).toBe(true);
+        expect(text).toMatch(/version.*[Nn]othing was changed/);
+        expect(text).toMatch(/Next step:.*in Outlook/);
+        expect(writes()).toHaveLength(0);
+      }
+    );
+
+    test('one that adds someone takes its slot', async () => {
+      expect((await update(BOB)).result.isError).toBeUndefined();
+      expect(versions()).toEqual([undefined]);
+      expect(used()).toBe('1');
+    });
   });
 });
 
@@ -394,4 +415,8 @@ test('without a limit nothing more is read, checked or refused', async () => {
   expect((await update({ attendees: [typed] })).result.isError).toBeUndefined();
   expect(requests('GET')[0][4].$select).toBe('type,seriesMasterId');
   expect(writes()[0][5]).toEqual({});
+
+  delete event['@odata.etag'];
+  expect((await update(ADDS_BOB)).result.isError).toBeUndefined();
+  expect((await update(ADDS_BOB)).result.isError).toBeUndefined();
 });

@@ -111,6 +111,20 @@ function inviteLimitLines(added) {
 }
 
 /**
+ * With a session limit, an attendee list that adds nobody needs the version of
+ * the event it was compared with.
+ */
+function noVersionRefusal() {
+  return toolError(
+    "Event not updated: Microsoft Graph gave no version of the event, so the attendee list can't be checked against later changes. Nothing was changed.",
+    {
+      nextStep:
+        'Retry once. If it happens again, ask the user to change the attendees in Outlook; the other fields can still be changed here without `attendees`.',
+    }
+  );
+}
+
+/**
  * Whether an update refused for an old version may go to the event as it is
  * `now`: still the same one event, occurrence or series as `before`, and with
  * a new body, still no online meeting and still the same text.
@@ -299,6 +313,9 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (refusal) return refusal;
     const online = format ? onlineMeetingRefusal(event) : null;
     if (online) return online;
+    if (limited && !event['@odata.etag'] && invited(event).length === 0) {
+      return noVersionRefusal();
+    }
     if (format) {
       droppedLinks = droppedLinkLines(event.body?.content, body, {
         done: !dryRun,
@@ -352,8 +369,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     // A new body only goes to the version just read: someone may have made it
     // an online meeting since. So do attendees under a session limit, which
     // rests on who was on the event. Graph doesn't document If-Match for
-    // events, but honours it (live test, Dec 2026). If Graph gave no version,
-    // the update is sent without the check.
+    // events, but honours it (live test, Dec 2026).
     const versioned = Boolean(format) || limited;
     /** One try, for the event as `current`: refused by the limit, or sent. */
     const send = async (current) => {

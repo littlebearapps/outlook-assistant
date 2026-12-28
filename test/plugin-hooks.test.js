@@ -760,6 +760,19 @@ describe('reasons', () => {
     ).toBe(
       'Outlook Assistant: Writes 2 emails to «~/Downloads» on this computer.'
     );
+    expect(
+      reason(
+        pre('export', {
+          target: 'messages',
+          emailIds: ['a', 'b'],
+          format: 'csv',
+          includeAttachments: true,
+          outputDir: '~/Downloads',
+        })
+      )
+    ).toBe(
+      'Outlook Assistant: Writes 2 emails and their attachments to «~/Downloads» on this computer.'
+    );
   });
 
   describe('names what the server acts on when a call passes two identifiers', () => {

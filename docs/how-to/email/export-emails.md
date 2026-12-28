@@ -132,12 +132,13 @@ Batch CSV exports produce a single aggregated file with one row per email.
 
 With `includeAttachments: true`, the emails' attached files are saved too, in a folder named after the CSV: `batch_export_<time>_attachments/`. Each name starts with its email's row, so `3_invoice.pdf` came with the third email in the file (not counting the header row). The CSV is written first and kept whatever happens to the attachments. The result, and `_meta`, say which attachments couldn't be saved, which aren't files (forwarded items and cloud links), and which emails weren't tried because Microsoft throttled the export or stopped answering. Before v3.14.7, a CSV batch ignored `includeAttachments`.
 
-CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value:
+CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value, even with quotes in between:
 
-| In the email | In the CSV |
+| In the email | Value in the CSV |
 |--------------|------------|
 | `=1+2` | `'=1+2` |
 | `memo;=1+2` | `memo;'=1+2` |
+| `memo;"=1+2"` | `memo;'"=1+2"` |
 | `Thanks ;-)` | `Thanks ;'-)` |
 | `Re: Q3; = plan` | unchanged (there's a space after the semicolon) |
 

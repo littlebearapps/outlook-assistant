@@ -82,6 +82,7 @@ const message = (id, mailbox) => ({
   from: person(mailbox),
   sender: person(mailbox),
   receivedDateTime: '2026-01-01T09:00:00Z',
+  hasAttachments: true,
   body: { contentType: 'text', content: 'Hello' },
 });
 
@@ -115,6 +116,7 @@ fs.mkdirSync(dir);
 /** Run a call for real: its result, and every write it made. */
 async function serve(name, args) {
   writes = [];
+  graph.callGraphAPI.mockClear();
   const result = await handler({
     method: 'tools/call',
     params: { name, arguments: args },
@@ -353,6 +355,17 @@ const EXPORTS = {
       },
       `«${at('given')}»`,
     ],
+    ...['csv', 'json', undefined].flatMap((format) =>
+      [true, false].map((includeAttachments) => [
+        {
+          emailIds: ['m1', 'm2'],
+          outputDir: at('given'),
+          includeAttachments,
+          ...(format && { format }),
+        },
+        `«${at('given')}»`,
+      ])
+    ),
   ],
   mime: [
     [{ id: 'm1', savePath: at('e.eml'), overwrite: true }, null],
@@ -607,6 +620,11 @@ describe('export: the hook names what is written, and where', () => {
       fs.rmSync(result._meta.filePath);
     }
     if (given.emailIds) {
+      expect(/ and their attachments/.test(text)).toBe(
+        graph.callGraphAPI.mock.calls.some(([, , p]) =>
+          p.endsWith('/attachments')
+        )
+      );
       const [, first, count] = /Writes (the first (?=\d+ of ))?(\d+)/.exec(
         text
       );
@@ -987,7 +1005,7 @@ const NOT_SHOWN = {
   'manage-category': ['outputVerbosity', 'color'],
   'manage-focused-inbox': ['outputVerbosity'],
   export: [
-    ...['includeAttachments', 'searchQuery', 'query', 'conversationId'],
+    ...['searchQuery', 'query', 'conversationId'],
     ...['order', 'headersOnly', 'base64', 'maxSize'],
   ],
 };

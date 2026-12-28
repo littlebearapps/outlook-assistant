@@ -724,6 +724,8 @@ function describeExport(input) {
     const ids = new Set(listItems(input.emailIds)).size;
     what = count(ids, 'email');
     if (ids > MAX_EXPORT) what = `the first ${MAX_EXPORT} of ${what}`;
+    // Off by default here, on for one message or a conversation.
+    if (truthy(input.includeAttachments)) what += ' and their attachments';
   } else if (target === 'conversation') {
     what = named('conversation', input, ['conversationId']);
   } else if (!outputDir) {

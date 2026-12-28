@@ -54,18 +54,23 @@ const without = (event, ...names) =>
   );
 
 /** Serve `event` through the dispatcher; every request made, in order. */
-async function update(event, args) {
+async function update(event, args, { onWrite } = {}) {
   callGraphAPI.mockReset();
   const answer = (method, path, body, query) => {
-    if (method !== 'GET') return { ...event, ...body };
+    if (method !== 'GET') {
+      if (onWrite) throw onWrite;
+      return { ...event, ...body };
+    }
     if (path === 'me') return { mail: 'me@example.com' };
     const fields = query.$select.split(',');
     return Object.fromEntries(
-      Object.entries(event).filter(([name]) => fields.includes(name))
+      Object.entries(event).filter(
+        ([name]) => name === '@odata.etag' || fields.includes(name)
+      )
     );
   };
   callGraphAPI.mockImplementation((_token, ...request) =>
-    Promise.resolve(answer(...request))
+    Promise.resolve().then(() => answer(...request))
   );
   const result = await handler({
     method: 'tools/call',
@@ -75,7 +80,9 @@ async function update(event, args) {
     },
   });
   const requests = callGraphAPI.mock.calls.map(
-    ([, method, path, body, query]) => ({ method, path, body, query })
+    ([, method, path, body, query, headers]) => ({
+      ...{ method, path, body, query, headers },
+    })
   );
   return {
     result,
@@ -260,13 +267,66 @@ describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
 
     test.each([
       `Agenda\n${ZOOM}`,
-      'Join at https://us02web.zoom.us/j/123456.',
+      `Join at ${ZOOM}.`,
+      `Join at **${ZOOM}**`,
       `<p>Join <a href="${ZOOM}&amp;x=1">here</a></p>`,
       `Join <${ZOOM}>`,
     ])('is not mentioned when the new body has it: %s', async (body) => {
       const call = await update(holding(`${ZOOM}&amp;x=1`), { body, dryRun });
       expect(call.result.isError).toBeUndefined();
       expect(call.text).not.toMatch(/join link/);
+    });
+
+    // Another meeting, or a link that no longer lets people in.
+    const WEBEX = 'https://acme.webex.com/acme/j.php?MTID=m111';
+    const TEAMS = 'https://teams.microsoft.com/meet/123?p=xyz';
+    test.each([
+      [WEBEX, WEBEX.replace('m111', 'm222')],
+      [WEBEX, 'https://acme.webex.com/acme/j.php'],
+      [TEAMS, 'https://teams.microsoft.com/meet/123'],
+      [TEAMS, 'https://teams.microsoft.com/meet/123?p=XYZ'],
+      [`${JOIN}?context=%7b%22Tid%22%3a%221%22%7d`, JOIN],
+      [JOIN, JOIN.replace('meeting_x', 'meeting_X')],
+      [ZOOM, 'https://us02web.zoom.us/j/123456'],
+      [ZOOM, 'https://us02web.zoom.us/j/123456?pwd='],
+      [ZOOM, ZOOM.replace('abc', 'ab')],
+    ])('%s counts as left out by %s', async (link, other) => {
+      const call = await update(holding(link), { body: other, dryRun });
+      expect(call.text).toMatch(/a join link that the new one leaves out/);
+      expect(call.text).toContain(`\`${link}\``);
+    });
+
+    test.each([
+      [JOIN, JOIN.replaceAll('%3a', ':')],
+      [WEBEX, WEBEX.replace('MTID', 'mtid')],
+      [TEAMS, `${TEAMS}&utm=1`],
+    ])('%s counts as kept by %s', async (link, same) => {
+      const call = await update(holding(link), { body: same, dryRun });
+      expect(call.text).not.toMatch(/join link/);
+    });
+
+    test('a shorter copy of the same link is not a second one', async () => {
+      const content = `https://us02web.zoom.us/j/123456 <a href="${ZOOM}">Join</a>`;
+      const event = { ...EVENT, body: { contentType: 'html', content } };
+      const lost = await update(event, { body: 'New', dryRun });
+      expect(lost.text.match(/`https:[^`]+`/g)).toEqual([`\`${ZOOM}\``]);
+      const kept = await update(event, { body: ZOOM, dryRun });
+      expect(kept.text).not.toMatch(/join link/);
+    });
+
+    test.each([
+      ['"', 'ABC_'],
+      ['"', 'ABC.'],
+      ['"', "A'B!"],
+      ["'", 'ABC)'],
+    ])('a value between %s is shown whole: %s', async (quote, pwd) => {
+      const link = `https://zoom.us/j/1?pwd=${pwd}`;
+      const content = `<a href=${quote}${link}${quote}>Join</a>`;
+      const call = await update(
+        { ...EVENT, body: { contentType: 'html', content } },
+        { body: 'New', dryRun }
+      );
+      expect(call.text).toContain(`\`${new URL(link).href}\``);
     });
 
     test('at most three are shown, each once, and the rest counted', async () => {
@@ -312,6 +372,9 @@ test.each([
   ['https://', 100000],
   ['https://zoom.us/j/1<', 50000],
   ['https://x&gt;', 50000],
+  ['="https://', 50000],
+  ['="https://zoom.us/j/1=\'', 50000],
+  ['=   ', 100000],
   [`https://zoom.us/j/${'.'.repeat(500)}x`, 1000],
 ])('a hostile body is read in linear time: %j', async (piece, times) => {
   const content = piece.repeat(times);
@@ -322,4 +385,60 @@ test.each([
   );
   expect(call.writes).toHaveLength(1);
   expect(Date.now() - started).toBeLessThan(2000);
+});
+
+/**
+ * Someone can turn an event into an online meeting after it was read. Graph
+ * checks `If-Match` on an event PATCH (measured, Dec 2026).
+ */
+describe('an event that changes after it was read', () => {
+  const READ = { ...EVENT, '@odata.etag': 'W/"v1"' };
+  const refusedBy = (status, extra) =>
+    Object.assign(
+      new Error(
+        `API call failed with status ${status}: {"error":{"code":"ErrorIrresolvableConflict","message":"SECRET"}}`
+      ),
+      extra
+    );
+
+  test('a new body is sent for the version that was read', async () => {
+    const call = await update(READ, { body: 'New', subject: 'S' });
+    expect(call.writes).toHaveLength(1);
+    expect(call.writes[0].headers).toEqual({ 'If-Match': 'W/"v1"' });
+    expect(call.reads).toBe(1);
+  });
+
+  test('without a version, it is sent as before', async () => {
+    const call = await update(EVENT, { body: 'New' });
+    expect(call.writes).toHaveLength(1);
+    expect(call.writes[0].headers).toEqual({});
+  });
+
+  test('other fields are sent without one', async () => {
+    const call = await update(READ, { subject: 'S' });
+    expect(call.writes[0].headers).toEqual({});
+  });
+
+  test('a 412 is refused, and nothing is sent again', async () => {
+    const call = await update(
+      READ,
+      { body: 'New' },
+      { onWrite: refusedBy(412) }
+    );
+    expect(call.result.isError).toBe(true);
+    expect(call.text).toMatch(
+      /changed after it was read, so nothing was changed/
+    );
+    expect(call.text).toMatch(/Next step:.*`list-events`/);
+    expect(call.text).not.toContain('SECRET');
+    expect(call.writes).toHaveLength(1);
+  });
+
+  // The change may be this update's own, made before the server error.
+  test('a 412 after a server error does not say so', async () => {
+    const onWrite = refusedBy(412, { afterServerError: true });
+    const call = await update(READ, { body: 'New' }, { onWrite });
+    expect(call.result.isError).toBe(true);
+    expect(call.text).not.toMatch(/nothing was changed/i);
+  });
 });

@@ -54,10 +54,14 @@ function onlineMeetingRefusal(event) {
 const isUnder = (host, domain) =>
   host === domain || host.endsWith(`.${domain}`);
 
-/** Meeting services, and which of their addresses are join links. */
+/**
+ * Meeting services: which of their addresses are join links, and which query
+ * parameters say what meeting it is or let people in.
+ */
 const SERVICES = [
   {
     name: 'Teams',
+    params: ['context', 'p'],
     joins: ({ hostname, pathname }) =>
       (['teams.microsoft.com', 'teams.live.com'].includes(hostname) ||
         isUnder(hostname, 'teams.microsoft.us')) &&
@@ -65,17 +69,20 @@ const SERVICES = [
   },
   {
     name: 'Zoom',
+    params: ['pwd', 'tk'],
     joins: ({ hostname, pathname }) =>
       (isUnder(hostname, 'zoom.us') || isUnder(hostname, 'zoomgov.com')) &&
       /^\/(?:j|my|s|w)\/./.test(pathname),
   },
   {
     name: 'Google Meet',
+    params: [],
     joins: ({ hostname, pathname }) =>
       hostname === 'meet.google.com' && pathname.length > 1,
   },
   {
     name: 'Webex',
+    params: ['mtid'],
     joins: ({ hostname, pathname }) =>
       isUnder(hostname, 'webex.com') &&
       (/^\/(?:meet|join)\/./.test(pathname) || pathname.endsWith('/j.php')),
@@ -83,17 +90,21 @@ const SERVICES = [
 ];
 
 /** Punctuation that ends a sentence, not an address. */
-const TRAILING = new Set('.,;:!?)]*_'.split(''));
+const TRAILING = new Set('.,;:!?)]*'.split(''));
 
-/** One address found in a body as a URL, or null if it isn't one. */
-function readAddress(raw) {
+/** An address in running text ends before the punctuation that follows it. */
+function trimAddress(text) {
   // In HTML, text such as &lt;https://…&gt; ends at the entity.
-  let [address] = raw.split(/&(?:gt|lt|quot|nbsp);/i);
+  const [address] = text.split(/&(?:gt|lt|quot|nbsp);/i);
   let end = address.length;
   while (TRAILING.has(address[end - 1])) end--;
-  address = address.slice(0, end).replace(/&amp;/gi, '&');
+  return address.slice(0, end);
+}
+
+/** An address found in a body as a URL, or null if it isn't one. */
+function readAddress(address) {
   try {
-    const url = new URL(address);
+    const url = new URL(address.replace(/&amp;/gi, '&'));
     // Microsoft wraps links in received mail; the real one is in `url`.
     return isUnder(url.hostname, 'safelinks.protection.outlook.com')
       ? new URL(url.searchParams.get('url'))
@@ -104,21 +115,68 @@ function readAddress(raw) {
 }
 
 /**
- * The join links in a body, HTML or text, each once. The pattern is linear:
- * it runs on HTML other people wrote.
+ * What a join link leads to, as strings to compare: the whole link first,
+ * then the same link with fewer of its service's parameters.
+ * @param {URL} url
+ * @param {string[]} params - In lower case; no service has more than two
+ */
+function linkKeys(url, params) {
+  let path = url.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch (_error) {
+    // Compared as it stands.
+  }
+  const has = [...url.searchParams]
+    .map(([name, value]) => [name.toLowerCase(), value])
+    .filter(([name, value]) => value && params.includes(name));
+  const values = new Map(has);
+  let subsets = [[]];
+  for (const name of params.filter((param) => values.has(param))) {
+    const more = subsets.map((set) => [...set, [name, values.get(name)]]);
+    subsets = [...more, ...subsets];
+  }
+  return subsets.map((set) => JSON.stringify([url.hostname, path, set]));
+}
+
+/**
+ * Where addresses stand in a body: a quoted attribute value, taken whole, or
+ * running text. Linear: it runs on HTML other people wrote.
+ */
+const ADDRESSES =
+  /=\s*(?:"(https:\/\/[^"<>]*)"|'(https:\/\/[^'<>]*)')|https:\/\/[^\s"'<>]+/gi;
+
+/**
+ * The join links in a body, HTML or text.
  * @param {string} [body]
- * @returns {Map<string, {name: string, href: string}>} by address, no query
+ * @returns {Array<{name: string, href: string, keys: string[]}>}
  */
 function joinLinks(body) {
-  const links = new Map();
-  for (const [raw] of String(body ?? '').matchAll(/https:\/\/[^\s"'<>]+/gi)) {
-    const url = readAddress(raw);
+  const links = [];
+  for (const [text, double, single] of String(body ?? '').matchAll(ADDRESSES)) {
+    const url = readAddress(double ?? single ?? trimAddress(text));
     const service = url && SERVICES.find(({ joins }) => joins(url));
     if (!service) continue;
-    const key = `${url.hostname}${url.pathname}`.toLowerCase();
-    if (!links.has(key)) links.set(key, { name: service.name, href: url.href });
+    const { name, params } = service;
+    links.push({ name, href: url.href, keys: linkKeys(url, params) });
   }
   return links;
+}
+
+/**
+ * The join links of `before` that `after` leaves out, each once. A link that
+ * lacks a passcode or names another meeting doesn't stand in for the old one.
+ */
+function droppedLinks(before, after) {
+  const old = joinLinks(before);
+  // Links there is a fuller copy of, and links that needn't be named (again).
+  const lesser = new Set(old.flatMap(({ keys }) => keys.slice(1)));
+  const known = new Set(joinLinks(after).flatMap(({ keys }) => keys));
+  return old.filter(({ keys: [key] }) => {
+    if (known.has(key) || lesser.has(key)) return false;
+    known.add(key);
+    return true;
+  });
 }
 
 /**
@@ -129,10 +187,7 @@ function joinLinks(body) {
  * @returns {string[]}
  */
 function droppedLinkLines(before, after, { done = false } = {}) {
-  const kept = joinLinks(after);
-  const dropped = [...joinLinks(before)]
-    .filter(([key]) => !kept.has(key))
-    .map(([, link]) => link);
+  const dropped = droppedLinks(before, after);
   if (dropped.length === 0) return [];
   const shown = dropped
     .slice(0, MAX_SHOWN)

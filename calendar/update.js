@@ -44,7 +44,7 @@ const {
   eventBody,
 } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
+const { graphFailureError, isStaleWrite } = require('../utils/graph-failure');
 const { dryRunResult } = require('../utils/safety');
 const { describeUpdateRecipients } = require('./preview');
 const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
@@ -278,7 +278,18 @@ async function handleUpdateEvent(args, { signal } = {}) {
 
     const endpoint = `me/events/${idSegment(eventId)}`;
 
-    const response = await callGraphAPI(accessToken, 'PATCH', endpoint, patch);
+    // A new body only goes to the version just read: someone may have made it
+    // an online meeting since. Graph doesn't document If-Match for events, but
+    // honours it (live test, Dec 2026).
+    const version = format && event['@odata.etag'];
+    const response = await callGraphAPI(
+      accessToken,
+      'PATCH',
+      endpoint,
+      patch,
+      {},
+      version ? { 'If-Match': version } : {}
+    );
 
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,
@@ -328,6 +339,15 @@ async function handleUpdateEvent(args, { signal } = {}) {
       },
     };
   } catch (error) {
+    if (isStaleWrite(error)) {
+      return toolError(
+        'Event not updated: it was changed after it was read, so nothing was changed here.',
+        {
+          nextStep:
+            'Look at the event again with `list-events`, then repeat the update if it is still wanted.',
+        }
+      );
+    }
     return graphFailureError(error, 'Error updating event', {
       refused: 'event update',
       byStatus: EVENT_ID_STEPS,

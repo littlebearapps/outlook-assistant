@@ -40,6 +40,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
+  ├── copied-text.js      # Searches for a subject or name copied from a result: as given first, then with the characters a result writes read back
   ├── count.js            # `count` for search-emails, contact list/search and search-people: refused below 1, cut to the maximum and the result says so
   ├── unapplied-filters.js # The note naming the filters a conversationId, internetMessageId or deltaMode call didn't apply
   ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then shortens recipient lists, then leaves out the oldest messages (#526)
@@ -48,7 +49,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
 calendar/             # 3 tools: list-events, create-event, manage-event
   ├── create.js, update.js, cancel.js, decline.js, delete.js  # create-event and the manage-event actions
   ├── pending-creates.js  # Creates whose outcome is unknown: an identical one within 5 minutes reuses the transactionId
-  ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
+  ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check; which addresses are new to an event (session limit)
   ├── online-meeting.js   # Refuses a new body on an online meeting, and names the join links a new body drops from any other event
   ├── event-fields.js     # Which fields each manage-event action takes; any other is refused by name
   ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
@@ -61,6 +62,7 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── rule-builder.js     # Shared condition/action/exception builders
   ├── format.js           # What a rule holds, in words: the list, both previews and the replies after a write
   ├── removals.js         # Refuses an update that sets something the rule has to false or a blank, and says how to remove it
+  ├── stored-forwarding.js # With an allowlist: refuses to turn on, move or change what matches for a rule that already sends mail to a recipient that isn't allowed
   ├── create.js           # Rule creation with all Graph API conditions/actions
   ├── update.js           # Rule modification (rename, conditions, actions, exceptions)
   ├── lookup.js           # Finds a rule by ruleId or ruleName; refuses a name several rules share
@@ -82,7 +84,7 @@ utils/
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
-  ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in and address validation
+  ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in, read-only mode for changes, and address validation; one reading of `sharedMailbox` and `email`
   ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out
   ├── validate-args.js    # Checks coerced arguments against the published schema with Ajv: nested fields, ranges, formats
   ├── without-nulls.js    # A null argument means left out: dropped by the dispatcher before anything reads the arguments
@@ -105,10 +107,10 @@ utils/
   ├── windows-1252.js    # The windows-1252 characters for 0x80 to 0x9F, and a decoder that doesn't rely on Node's (wrong on Node 20)
   ├── clip-text.js        # clipText()/clipWithMark(): the one way to cut text, never inside a character; wellFormedValue(): the dispatcher's last check for lone surrogates
   ├── file-name.js        # Length of server-chosen names: at most 240 UTF-8 bytes with prefix, suffix and extension, cut between whole characters
-  ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700; the private temp folder used when no path is given
+  ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700; an allowed folder itself is always a folder; the private temp folder used when no path is given
   ├── field-presets.js    # Field selections for token efficiency
   ├── recipients.js       # Comma-separated to/cc/bcc for send-email, draft and the mail-tips check
-  ├── response-formatter.js # Verbosity levels (minimal/standard/full)
+  ├── response-formatter.js # Verbosity levels (minimal/standard/full); how text from other people is shown: inlineText(), itemText(), codeSpan(), codeBlock(), quoteBlock(), jsonText()
   ├── test-mode.js        # Test-mode switch: separate sign-in files, network refusal, mock session
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
 
@@ -198,7 +200,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 ## History
 
-- **v3.14.7**: `utils/clip-text.js` is the one way to cut text, and `request-handler.js` repairs lone surrogates in every answer; `utils/action-fields.js` refuses another action's fields for `draft`, `manage-event` and `mailbox-settings`, and `scripts/sync-risk-map.js` copies its tables to the hook; `utils/older-mail.js` words all advice on reaching older mail; `email/thread-fit.js` limits a thread read; grouped listings go through `email/search.js` (`readForGrouping`); `folder/resolve.js` takes `forChange`; `rules/format.js`, `rules/removals.js`, `rules/stored-forwarding.js`, `contacts/format.js`, `contacts/names.js`, `calendar/online-meeting.js` and `utils/recipients.js` are new; `utils/safe-write.js` makes a private default folder; `acceptedUnconfirmed` (`utils/graph-failure.js`) reports a change that was accepted but couldn't be read back; `clientSecretProblem` (`auth/auth-errors.js`) tells a refused client secret from a sign-out.
+- **v3.14.7**: `utils/clip-text.js` is the one way to cut text, and `request-handler.js` repairs lone surrogates in every answer; `utils/action-fields.js` refuses another action's fields for `draft`, `manage-event` and `mailbox-settings`, and `scripts/sync-risk-map.js` copies its tables to the hook; `utils/older-mail.js` words all advice on reaching older mail; `email/thread-fit.js` limits a thread read; grouped listings go through `email/search.js` (`readForGrouping`); `folder/resolve.js` takes `forChange`; `rules/format.js`, `rules/removals.js`, `rules/stored-forwarding.js`, `contacts/format.js`, `contacts/names.js`, `calendar/online-meeting.js` and `utils/recipients.js` are new; `utils/safe-write.js` makes a private default folder, and always takes an allowed folder itself as a folder (`confineSavePath`); in `utils/mailbox.js`, `buildWriteMailboxPrefix` serves the tools that organise a shared mailbox and `namedMailbox` those that take both `sharedMailbox` and `email`; `newAddresses` (`calendar/attendees.js`) finds the attendees an update adds, for the session limit; `utils/response-formatter.js` fences, quotes or escapes text from other people, and `email/copied-text.js` searches for text copied from a result; `acceptedUnconfirmed` (`utils/graph-failure.js`) reports a change that was accepted but couldn't be read back; `clientSecretProblem` (`auth/auth-errors.js`) tells a refused client secret from a sign-out.
 - **v3.14.6**: `utils/cancellation.js` carries the client's cancel to Graph requests and file writes that haven't started (not to sign-in polling, a token refresh, or deleting a new reply draft the allowlist refused); `callGraphAPIBatch` (`utils/graph-api.js`) sends many requests through `$batch`, sharing its retry rules (`Retries`) with single requests, for `update-email`, `apply-category` and `folders` move; `email/export-in-order.js` reads the messages of an export four at a time, in order; `email/draft-fields.js` and `email/quoted-thread.js` for `draft`; `contacts/email-addresses.js`; `email/search.js` puts a `query`'s dates inside `$search`; the Docker image runs as `node`; the release gets an SBOM and the repo a weekly Scorecard run.
 - **v3.14.5**: `request-handler.js` checks arguments before anything runs (`utils/without-nulls.js`, `utils/validate-args.js`, `utils/arg-checks.js`); `calendar/list.js` reads `calendarView`, so recurring events are listed; `calendar/series.js` tells one occurrence from the series; `calendar/pending-creates.js` stops a repeated create booking twice; `rules/lookup.js` finds a rule by name or ID; `email/sender.js` checks who a draft would go out as; `email/count.js` caps `search-emails` results; `utils/body-format.js` (text or HTML bodies); `utils/file-name.js`; `auth/pending-code.js` keeps one sign-in code per session; `OUTLOOK_SHARED_MAILBOX=send`; the Hermes guard plugin (`plugins/outlook-assistant-guard/`).
 - **v3.14.4**: `auth/token-file.js` and `utils/private-file.js` (shared token file, save lock, owner-only writes); `utils/test-mode.js`; `writeWithSlot` (`utils/safety.js`) gives a session slot back when nothing was written; `settings/schedule.js`; `email/export-formats.js` and `email/conversation-html.js`; `utils/lifecycle.js` (signals, crash line); `utils/graph-api.js` checks the finished URL; the release workflows finish only the missing steps on a re-run.

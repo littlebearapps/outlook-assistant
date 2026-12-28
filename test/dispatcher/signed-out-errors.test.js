@@ -14,6 +14,7 @@ const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
 const { takenArgs } = require('../helpers/action-args');
+const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 const { AUTH_NEXT_STEP } = require('../../utils/tool-error');
 const { ownError } = require('../../utils/graph-failure');
 
@@ -91,28 +92,62 @@ test.each(cases)('%s returns isError', async (_label, name, args) => {
   }
 });
 
-test('a session that a setting stops from being renewed is named by every tool (#528)', async () => {
-  tokenStorage.getValidAccessToken.mockImplementation(() =>
-    Promise.reject(ownError('SETTING TO FIX', { nextStep: 'FIX IT' }))
+describe('a session that a setting stops from being renewed (#528)', () => {
+  enableSharedMailbox();
+
+  const id = 'AAMkAGI2THVSAAA=';
+  const mailTo = { to: 'a@example.com', body: 'x' };
+  /**
+   * Arguments by tool, or by "tool action", where the sample values above
+   * don't get as far as the sign-in.
+   */
+  const ARGS = {
+    'read-email': { id },
+    export: { target: 'message', id },
+    'access-shared-mailbox': { sharedMailbox: 'team@example.com' },
+    'list-events': {},
+    attachments: { messageId: id, attachmentId: id },
+    'update-email': { id },
+    'manage-contact': { id, displayName: 'x' },
+    'manage-contact search': { query: 'x' },
+    'draft create': { ...mailTo, subject: 'x' },
+    'draft update': { id, subject: 'x' },
+    'draft send': { id },
+    'draft delete': { id },
+    'draft reply': { id, body: 'x' },
+    'draft reply-all': { id, body: 'x' },
+    'draft forward': { ...mailTo, id },
+    'mailbox-settings set-auto-replies': { enabled: false },
+    'mailbox-settings set-working-hours': { startTime: '09:00' },
+  };
+  const forAction = (tool, action) => {
+    const args = ARGS[`${tool.name} ${action}`] || ARGS[tool.name];
+    if (!args) return fullArgs(tool, action);
+    return { ...args, ...(action && { action }) };
+  };
+  /** One call per tool and action; each has to reach the sign-in. */
+  const reaching = TOOLS.filter((tool) => tool.name !== 'auth').flatMap(
+    (tool) =>
+      (tool.inputSchema?.properties?.action?.enum || [undefined]).map(
+        (action) => [tool.name, action, forAction(tool, action)]
+      )
   );
-  const wrong = [];
-  let named = 0;
-  for (const [, name, args] of cases) {
+
+  test.each(reaching)('%s %s names the setting', async (name, _a, args) => {
+    tokenStorage.getValidAccessToken.mockImplementation(() =>
+      Promise.reject(ownError('SETTING TO FIX', { nextStep: 'FIX IT' }))
+    );
     const result = await call({
       method: 'tools/call',
       params: { name, arguments: args },
       id: 1,
     });
-    const text = result.content?.[0]?.text || '';
-    const shown = text.includes('SETTING TO FIX');
-    if (shown) named++;
-    const complete = shown === text.includes('Next step: FIX IT');
-    if (!result.isError || !complete || /Authentication required/.test(text)) {
-      wrong.push([name, args, text]);
-    }
-  }
-  expect(wrong).toEqual([]);
-  expect(named).toBeGreaterThanOrEqual(30);
+    const { text } = result.content[0];
+    expect(result.isError).toBe(true);
+    expect(text).toContain('SETTING TO FIX');
+    expect(text).toContain('Next step: FIX IT');
+    expect(text).not.toMatch(/Authentication required/);
+  });
 });
 
 test('a good share of calls get as far as the sign-in check', async () => {

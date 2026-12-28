@@ -232,16 +232,18 @@ function isClientIdChanged(error) {
   return isOwnError(error) && error.code === CLIENT_ID_CHANGED;
 }
 
+/** Microsoft refused to renew the session over the client secret (#528). */
+function isSecretRefused(error) {
+  return isOwnError(error) && error.code === CLIENT_SECRET_REFUSED;
+}
+
 /**
  * The session can't be renewed until a setting is fixed (#484, #528). It isn't
  * a sign-out, but a new sign-in may be the way out, so one must be able to
  * start.
  */
 function needsSettingFixed(error) {
-  return (
-    isClientIdChanged(error) ||
-    (isOwnError(error) && error.code === CLIENT_SECRET_REFUSED)
-  );
+  return isClientIdChanged(error) || isSecretRefused(error);
 }
 
 /** The same while its access token still works, for `status` and `about`. */
@@ -420,24 +422,26 @@ async function handleAbout() {
 }
 
 /**
- * The answer to `authenticate` without `force` when a session already works,
- * or null when a sign-in is needed: nobody is signed in, the session belongs
- * to an earlier client ID or can't be renewed without a client secret, or
- * Microsoft Graph rejects the token. Other Graph failures don't mean signed out.
- * @returns {Promise<object|null>}
+ * For `authenticate` without `force`: the `response` when a session already
+ * works, or none when a sign-in is needed: nobody is signed in, the session
+ * belongs to an earlier client ID or can't be renewed without a client secret
+ * (`secretRefused` says why), or Microsoft Graph rejects the token. Other Graph
+ * failures don't mean signed out.
+ * @returns {Promise<{response?: object, secretRefused?: string}>}
  */
 async function alreadySignedIn() {
   let who = '';
   try {
     who = ` as ${await readMailboxIdentity()}`;
   } catch (error) {
-    if (needsSettingFixed(error)) return null;
+    if (isSecretRefused(error)) return { secretRefused: error.message };
+    if (isClientIdChanged(error)) return {};
     // The sign-in service didn't answer: a new sign-in needs it too.
     if (isOwnError(error)) throw error;
-    if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
+    if (describeMailboxFailure(error) === NOT_SIGNED_IN) return {};
   }
   const text = `Already signed in${who}, so no new sign-in was started. To switch accounts, use a changed client ID, pick up new permissions or replace a session that isn't working, call \`auth action=authenticate force=true\`.`;
-  return { content: [{ type: 'text', text }] };
+  return { response: { content: [{ type: 'text', text }] } };
 }
 
 /**
@@ -477,6 +481,7 @@ async function handleAuthenticate(args) {
     savedPrefix = `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
   }
 
+  let secretRefused;
   if (args?.force) {
     // Start over. The old session stays, in the token file and in memory (the
     // only copy, if it couldn't be saved), so it still works if this sign-in
@@ -485,8 +490,9 @@ async function handleAuthenticate(args) {
   } else if (!savedPrefix) {
     // Supplying a client ID asks for a sign-in with it, whatever the current
     // session was issued to.
-    const response = await alreadySignedIn();
-    if (response) return response;
+    const session = await alreadySignedIn();
+    if (session.response) return session.response;
+    ({ secretRefused } = session);
   }
 
   const method = args?.method || config.AUTH_CONFIG.defaultAuthMethod;
@@ -508,10 +514,16 @@ async function handleAuthenticate(args) {
   lines.push(
     `Authentication required. Please visit the following URL to authenticate with Microsoft: ${authUrl}\n\nAfter authentication, you will be redirected back to this application.\n\nNote: The auth server must be running on port 3333. If working remotely, consider using method=device-code instead.`
   );
-  if (!config.AUTH_CONFIG.clientSecret) {
+  // The link works whatever this server's secret is, but the session it gives
+  // can't be renewed without the right one (#528).
+  const secretProblem =
+    secretRefused ||
+    (!config.AUTH_CONFIG.clientSecret &&
+      'OUTLOOK_CLIENT_SECRET is not set for this MCP server.');
+  if (secretProblem) {
     lines.push(
       '',
-      "OUTLOOK_CLIENT_SECRET is not set for this MCP server. The auth server needs it to sign the user in, and this server needs the same one to renew the session: without it, the sign-in stops working after about an hour. Ask the user to add it to this server's settings and restart it (not to paste it in the chat), or use method=device-code, which needs no secret."
+      `${secretProblem} The auth server signs the user in with its own copy, and this server needs the same one to renew the session: until that is corrected, a browser sign-in stops working after about an hour. Ask the user to set the secret's Value in this server's settings and restart it (not to paste it in the chat), or use method=device-code, which needs no secret.`
     );
   }
   if (getClientIdSource() !== 'env') {

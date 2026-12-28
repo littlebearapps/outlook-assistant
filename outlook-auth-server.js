@@ -192,9 +192,10 @@ const server = http.createServer((req, res) => {
         })
         .catch((error) => {
           console.error(redact(`Token exchange error: ${error.message}`));
-          // Our own text for a refused secret (#528), never Microsoft's reply.
+          // Our own text for a refused secret (#528), never Microsoft's reply,
+          // and only when its code says so for certain.
           const secret =
-            error.secretProblem &&
+            error.secretProblem?.code &&
             describeSecretProblem(error.secretProblem, 'the auth server');
           if (secret) console.error(secret.fix);
           const reason = secret

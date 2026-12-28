@@ -223,6 +223,12 @@ describe.each(CASES)('%s', (_name, secret, reply, message) => {
       method: 'browser',
     });
     expect(text).toContain('http://localhost:3333/auth?');
+    // Or the user would sign in for just another hour.
+    expect(text).toMatch(message);
+    expect(text.match(/OUTLOOK_CLIENT_SECRET/g)).toHaveLength(1);
+    expect(text).toMatch(/about an hour/);
+    expect(text).toMatch(/method=device-code, which needs no secret/);
+    expect(text).not.toContain(RAW);
   });
 
   test('neither the secret nor the tokens are shown or logged', async () => {

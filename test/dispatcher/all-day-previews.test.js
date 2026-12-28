@@ -164,6 +164,10 @@ describe.each(ZONES)('all-day events shown in %s', (zone) => {
 });
 
 describe('what stays as it was', () => {
+  beforeEach(() => {
+    config.DEFAULT_TIMEZONE = 'Australia/Melbourne';
+  });
+
   test('an event of 24 hours from midnight UTC that is not all-day has a time', async () => {
     serve(allDay(...ONE_DAY, { isAllDay: false }));
     const line = lead(await preview('delete'));

@@ -216,7 +216,216 @@ describe('following the advice loses nothing', () => {
   });
 });
 
+describe('a batch export at `maxResults`', () => {
+  const box = Array.from({ length: 30 }, (_, i) => at(day(i), `d${i}`));
+  let outputDir;
+  beforeEach(() => {
+    outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-530-'));
+  });
+  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
+
+  /** Export the newest `maxResults`; reading an ID in `errors` fails. */
+  async function exportNewest(maxResults, format, errors = {}) {
+    serve(box);
+    const list = graph.callGraphAPI.getMockImplementation();
+    graph.callGraphAPI.mockImplementation((token, method, endpoint, b, p) => {
+      const id = /messages\/(\w+)$/.exec(endpoint)?.[1];
+      if (!id) return list(token, method, endpoint, b, p);
+      return errors[id]
+        ? Promise.reject(
+            Object.assign(
+              new Error(`API call failed with status ${errors[id]}: {}`),
+              { status: errors[id] }
+            )
+          )
+        : Promise.resolve(box.find((m) => m.id === id));
+    });
+    const result = await dispatch({
+      method: 'tools/call',
+      params: {
+        name: 'export',
+        arguments: {
+          target: 'messages',
+          searchQuery: { maxResults },
+          format,
+          outputDir,
+        },
+      },
+      id: 1,
+    });
+    return { text: result.content[0].text, meta: result._meta };
+  }
+
+  // The date of the oldest match would skip the messages that weren't written.
+  test.each([
+    ['json', { d25: 403, d24: 403 }, { successful: 4, failed: 2 }],
+    ['csv', { d25: 403, d24: 403 }, { successful: 4, failed: 2 }],
+    ['json', { d20: 404 }, { successful: 24, failed: 1 }],
+    ['csv', { d20: 404 }, { successful: 24, failed: 1 }],
+  ])('%s, %j failed: no date', async (format, errors, counts) => {
+    const { text, meta } = await exportNewest(25, format, errors);
+
+    expect(meta).toMatchObject(counts);
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(dateIn(text, 'searchQuery.receivedBefore')).toBeUndefined();
+    expect(text).toContain('The search stopped at 25 messages');
+    expect(text).toContain('first export those this call missed');
+  });
+
+  test('nothing could be written: no date either', async () => {
+    const { text } = await exportNewest(25, 'json', { d29: 403, d28: 403 });
+
+    expect(text).toContain('The search stopped at 25 messages');
+    expect(dateIn(text, 'searchQuery.receivedBefore')).toBeUndefined();
+    expect(text).toContain('first export those this call missed');
+  });
+
+  test('all written: the date', async () => {
+    const { text, meta } = await exportNewest(25, 'json');
+
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(5)));
+    expect(dateIn(text, 'searchQuery.receivedBefore')).toBe(
+      meta.nextReceivedBefore
+    );
+    expect(text).not.toContain('this call missed');
+  });
+
+  test('`maxResults: 1`: only to raise it', async () => {
+    const { text } = await exportNewest(1, 'json');
+
+    expect(text).toContain(
+      'To get the rest, raise `searchQuery.maxResults` (up to 100).'
+    );
+    expect(text).not.toContain('same second');
+  });
+});
+
+describe('one message shown', () => {
+  test.each([
+    ['a listing', 'search-emails', {}],
+    ['a filtered search', 'search-emails', { from: 'alice@example.com' }],
+    ['a query', 'search-emails', { query: 'hello' }],
+    [
+      'the shared-mailbox list',
+      'access-shared-mailbox',
+      { sharedMailbox: 'team@example.com' },
+    ],
+  ])('%s: only to raise `count`', async (_label, name, args) => {
+    serve(MINUTE);
+    const { text, meta } = await run(name, { ...args, count: 1 });
+
+    expect(text).toContain('To see any, raise `count` (up to 50).');
+    expect(text).not.toContain('same second');
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+  });
+});
+
 describe('a search that read more than it shows', () => {
+  describe('a scan that stopped at its limit, `count` full in one second', () => {
+    const to = (i) => ([699, 698, 300].includes(i) ? 'team@x.com' : 'me@x.com');
+    const box = Array.from({ length: 700 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        body: 'status',
+        to: to(i),
+        toName: '-',
+      })
+    );
+    const args = { query: 'status', to: 'team' };
+    const scanNote = (text) => text.split('the scan stopped at its limit')[1];
+
+    test('the scan note goes on from where the scan stopped', async () => {
+      serve(box);
+      const { text, meta } = await run('search-emails', { ...args, count: 1 });
+
+      expect(text).toContain('More emails available. To see them, raise');
+      expect(text).not.toContain('same second');
+      expect(Date.parse(dateIn(scanNote(text)))).toBe(Date.parse(day(200)));
+      // Alone, that date would skip d698 and d300.
+      expect(scanNote(text)).toContain('To reach it, first raise `count`');
+      expect(meta).not.toHaveProperty('nextReceivedBefore');
+
+      const { seen, stuck } = await followOlder(run, { ...args, count: 1 });
+      expect(stuck).toBe(false);
+      expect(seen.sort()).toEqual(['d300', 'd698', 'd699']);
+    });
+
+    test('two shown from one second', async () => {
+      const second = box[699].receivedDateTime;
+      serve(
+        box.map((m, i) =>
+          i === 698 ? at(second, 'd698', { ...m, receivedDateTime: second }) : m
+        )
+      );
+      const { text } = await run('search-emails', { ...args, count: 2 });
+
+      expect(Date.parse(dateIn(scanNote(text)))).toBe(Date.parse(day(200)));
+      expect(scanNote(text)).not.toContain('same second');
+    });
+
+    test('at the maximum, the second is that of the emails shown', async () => {
+      const second = box[699].receivedDateTime;
+      serve(
+        box.map((m, i) =>
+          i >= 640
+            ? {
+                ...m,
+                receivedDateTime: second,
+                toRecipients: box[699].toRecipients,
+              }
+            : m
+        )
+      );
+      const { text } = await run('search-emails', { ...args, count: 50 });
+
+      expect(scanNote(text)).toContain(
+        'the emails shown were all received in the same second'
+      );
+      expect(text).not.toContain('the emails read there');
+    });
+
+    test('a `$search` stopped before its end: from where it stopped', async () => {
+      // No body match has an attachment, so the subject step answers.
+      const plain = Array.from({ length: 300 }, (_, i) =>
+        at(day(400 + i), `p${i}`, {
+          bodyPreview: 'hello',
+          body: 'hello',
+          subject: 'Note',
+        })
+      );
+      const old = [3, 2, 1].map((n) =>
+        at(day(n), `w${n}`, { hasAttachments: true })
+      );
+      serve(
+        [
+          ...plain,
+          ...old,
+          at(day(900), 'top', {
+            hasAttachments: true,
+            subject: 'say hello',
+            body: '-',
+            bodyPreview: '-',
+          }),
+        ],
+        {
+          search: (_q, all) =>
+            all.filter((m) => m.id.startsWith('p')).reverse(),
+        }
+      );
+      const { text } = await run('search-emails', {
+        query: 'hello',
+        hasAttachments: true,
+        count: 1,
+      });
+
+      const note = text.split('newest results and none')[1];
+      expect(note).toContain('to reach older ones, first raise `count`');
+      expect(Date.parse(dateIn(note))).toBe(Date.parse(day(450)));
+      expect(note).not.toContain('same second');
+    });
+  });
+
   // The only match is the newest message: going back from it would read the
   // same messages again.
   const BOX = Array.from({ length: 700 }, (_, i) =>

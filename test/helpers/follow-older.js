@@ -31,7 +31,9 @@ async function followOlder(run, args) {
     )) {
       seen.add(m[1] || m[2]);
     }
-    const date = dateIn(text);
+    // "first raise `count` …, then set …": the date is for later.
+    const wait = /first raise `count`/.test(text);
+    const date = wait ? undefined : dateIn(text);
     if (date && date !== next.receivedBefore) {
       dates.push(date);
       next = { ...next, receivedBefore: date };

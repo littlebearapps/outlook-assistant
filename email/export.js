@@ -380,8 +380,11 @@ async function handleBatchExportEmails(args) {
     // Limit batch size (per plan: max 100), and say so in the result (#279)
     const maxBatch = 100;
     const found = idsToExport.length;
-    const limitNote = (notTried) =>
-      batchLimitNote(found, emailIds, searchQuery, notTried.length > 0, older);
+    // Going on by date would skip the messages that weren't written (#530).
+    const nextDate = ({ failed, notTried }) =>
+      failed.length + notTried.length > 0 ? null : older;
+    const limitNote = (run) =>
+      batchLimitNote(found, emailIds, searchQuery, run, nextDate(run));
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
@@ -412,7 +415,7 @@ async function handleBatchExportEmails(args) {
           mailbox,
           { outputDir, format, total: messages.length },
           emailIds.length,
-          limitNote(notTried)
+          limitNote({ failed, notTried })
         );
       }
 
@@ -440,7 +443,7 @@ async function handleBatchExportEmails(args) {
       resultText += `| Output File | ${tableCell(codeSpan(csvPath))} |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-      resultText += limitNote(notTried) + repeatedNote(repeated);
+      resultText += limitNote({ failed, notTried }) + repeatedNote(repeated);
 
       resultText += failedExportsText(failed, notTried);
       resultText += batchNextStep([exportFailuresStep(failed, mailbox)]);
@@ -456,7 +459,9 @@ async function handleBatchExportEmails(args) {
           ...failuresMeta(failed),
           ...(notTried.length > 0 && { notTried }),
           totalBytes,
-          ...(older?.before && { nextReceivedBefore: older.before }),
+          ...(nextDate({ failed, notTried })?.before && {
+            nextReceivedBefore: older.before,
+          }),
         },
       };
     }
@@ -481,7 +486,7 @@ async function handleBatchExportEmails(args) {
         mailbox,
         { outputDir, format, total: messages.length },
         emailIds.length,
-        limitNote(notTried)
+        limitNote({ failed, notTried })
       );
     }
 
@@ -501,7 +506,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += limitNote(notTried) + repeatedNote(repeated);
+    resultText += limitNote({ failed, notTried }) + repeatedNote(repeated);
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -569,7 +574,9 @@ async function handleBatchExportEmails(args) {
         ...failuresMeta(failed),
         ...(notTried.length > 0 && { notTried }),
         totalBytes: totalBytes,
-        ...(older?.before && { nextReceivedBefore: older.before }),
+        ...(nextDate({ failed, notTried })?.before && {
+          nextReceivedBefore: older.before,
+        }),
         ...(includeAttachments && { attachmentsSaved }),
         ...(attachmentErrors.length > 0 && { attachmentErrors }),
         manifest,
@@ -751,15 +758,15 @@ function olderThanExported(found, searchQuery) {
  * @param {number} found - IDs given or matched before the cap
  * @param {string[]} emailIds - IDs the caller passed (empty for a search)
  * @param {object} searchQuery - The search used when emailIds is empty
- * @param {boolean} stopped - Some of the messages within the limit weren't
- *   tried, so they aren't all said to be exported
- * @param {object|null} older - From `olderThanExported`
+ * @param {{failed: Array<object>, notTried: string[]}} run - What this call
+ *   missed: not said to be exported, and to be exported first
+ * @param {object|null} older - From `olderThanExported`; null when any was
  * @returns {string} - Markdown note, or '' when nothing was left out
  */
-function batchLimitNote(found, emailIds, searchQuery, stopped, older) {
+function batchLimitNote(found, emailIds, searchQuery, run, older) {
   if (emailIds.length > 0) {
     if (found <= 100) return '';
-    return `\n> ${stopped ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
+    return `\n> ${run.notTried.length > 0 ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
   }
   const searchLimit = exportSearchLimit(searchQuery);
   if (found < searchLimit) return '';
@@ -770,7 +777,11 @@ function batchLimitNote(found, emailIds, searchQuery, stopped, older) {
   const next = older
     ? older.advice
     : 'export in date ranges with `searchQuery.receivedAfter`/`receivedBefore`';
-  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}${next}.\n`;
+  const missed =
+    run.failed.length + run.notTried.length > 0
+      ? 'first export those this call missed (`emailIds`; their IDs are in `_meta`), then '
+      : '';
+  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${missed}${raise}${next}.\n`;
 }
 
 /** Says that IDs given more than once were counted once, or ''. */

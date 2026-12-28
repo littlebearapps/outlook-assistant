@@ -3013,7 +3013,7 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     expect(result.content[0].text).toContain('Partial coverage');
   });
 
-  test('the more-available footer for a $search result suggests count and an earlier receivedBefore (#339)', async () => {
+  test('the more-available footer for a $search result showing one message suggests count alone (#339, #530)', async () => {
     callGraphAPIPaginated.mockResolvedValueOnce({
       value: [mockEmail({ id: 'f1', subject: 'invoice' })],
       hasMore: true,
@@ -3026,7 +3026,8 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     expect(result._meta.hasMore).toBe(true);
     expect(text).toContain('raise `count`');
     // One message fills the page, so its date would only repeat it (#530).
-    expect(text).toContain('received in the same second');
+    expect(text).toContain('To see any, raise `count` (up to 50)._');
+    expect(text).not.toContain('receivedBefore');
     expect(text).not.toContain('receivedAfter');
   });
 });

@@ -101,7 +101,7 @@ This returns only the ID, subject and sender — significantly reducing token us
 | `standard` | ~200 | Reading previews, making decisions |
 | `full` | ~500+ | Reading full content, analysis |
 
-`standard` cuts a body at 2,000 characters and `full` at 40,000; a thread read stops at 80,000 in all and says at the top what was cut. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`; there is no page cursor. `access-shared-mailbox` also sets `_meta.hasMore: true` when there may be more.
+`standard` cuts a body at 2,000 characters and `full` at 40,000; a thread read stops at 80,000 in all and says at the top what was cut. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or, for older mail, repeat the search with `receivedBefore` set to the exact time in `_meta.nextReceivedBefore` (also in the text). Skip IDs you already have: that second is included. When it gives no such time, do what the text says, because going back by a date from the list would skip mail. There is no page cursor. `access-shared-mailbox` sets the same two `_meta` fields but takes no dates: go on with `search-emails` and the same `sharedMailbox`.
 
 ## Error Handling
 

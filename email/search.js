@@ -752,6 +752,7 @@ async function progressiveSearch(
       ...(scan._searchInfo.scanStopped && { scanStopped: true }),
       ...(scan._searchInfo.scanCutShort && { scanCutShort: true }),
       ...(scan._searchInfo.scanWindowRead && { scanWindowRead: true }),
+      scanSpan: scan._searchInfo.scanSpan,
     });
   }
   // `$search` was read to its paging limit without reaching the date window,
@@ -856,6 +857,7 @@ function holdBack(scanState, result, searchAttempts) {
         ...(prevInfo.scanStopped && { scanStopped: true }),
         ...(prevInfo.scanCutShort && { scanCutShort: true }),
         ...(prevInfo.scanWindowRead && { scanWindowRead: true }),
+        scanSpan: prevInfo.scanSpan,
       }),
       strategies: [...searchAttempts],
       attemptsCount: searchAttempts.length,
@@ -1744,6 +1746,7 @@ async function runSearchLadder(
           ...(scanState.scanExact && { scanExact: true }),
           ...(scanState.scanCutShort && { scanCutShort: true }),
           ...(scanState.scanWindowRead && { scanWindowRead: true }),
+          scanSpan: scanState.scanSpan,
         }),
         // A local narrowing pass that matched nothing looked only at the page
         // the winning filter returned, so say how much that was (#229). Not
@@ -2976,6 +2979,7 @@ async function runClientSideFallback(
     scanState.scanComplete = !truncated && !scanStopped && !cutShort;
     if (cutShort) scanState.scanCutShort = true;
     scanState.scanWindowRead = windowRead;
+    scanState.scanSpan = readSpan;
     scanState.unreadSpan = nearerSpan(scanState.unreadSpan, readSpan);
     // Whether that settles it: only when every filter is matched locally at
     // least as broadly as Graph would match it. `from` mirrors
@@ -3033,6 +3037,7 @@ async function runClientSideFallback(
       // come from part of the scope only (N3).
       ...(cutShort && { scanCutShort: true }),
       ...(windowRead && { scanWindowRead: true }),
+      scanSpan: readSpan,
     },
   };
 }
@@ -3456,7 +3461,7 @@ function scanLimitAdvice(searchInfo, searchAllFolders, older) {
     return `${stopped}. Graph refused the date window for this scan, so a date filter won’t reach it: ${folder}${setting}`;
   }
   const folder = searchAllFolders ? ' or name a `folder`' : '';
-  return `${stopped}. To reach it, ${olderAdvice(older)}${folder}. The limit is the \`OUTLOOK_SEARCH_SCAN_LIMIT\` setting, which the user can raise`;
+  return `${stopped}. To reach it, ${olderAdvice(olderThanPart(older, searchInfo.scanSpan))}${folder}. The limit is the \`OUTLOOK_SEARCH_SCAN_LIMIT\` setting, which the user can raise`;
 }
 
 /**
@@ -3466,6 +3471,21 @@ function scanLimitAdvice(searchInfo, searchAllFolders, older) {
  */
 function olderAdvice(older) {
   return older ? older.advice : 'add another filter';
+}
+
+/**
+ * `older` for a note about one read of several (a local scan, a `$search`):
+ * where the messages shown leave only a higher `count` to advise, the note goes
+ * on from where that read stopped, after the matches still to be shown. (#530)
+ * @param {object|null} older - From `olderThanRead`
+ * @param {object|null} [span] - Where that read stopped
+ */
+function olderThanPart(older, span) {
+  if (!older?.raiseOnly || !span || older.span === span) return older;
+  const { setting } = olderMail(span, { raise: '' });
+  return {
+    advice: `first raise \`count\` (newer matches may be left out too), then set ${setting}`,
+  };
 }
 
 /**
@@ -3494,7 +3514,10 @@ function pagesBackByDate(response) {
  */
 function endOfRead(response) {
   if (response.moreSeen) {
-    return nearerSpan(spanOf(response.value), response._readSpan);
+    return nearerSpan(
+      spanOf(response.value, { of: 'the emails shown' }),
+      response._readSpan
+    );
   }
   return response._readSpan || spanOf(response.value);
 }
@@ -3504,7 +3527,7 @@ function endOfRead(response) {
  * @param {object} response - The ladder's response
  * @param {boolean} hasMore
  * @param {boolean} countAtMax - `count` is at its maximum
- * @returns {object|null} - From `olderMail`
+ * @returns {object|null} - From `olderMail`, with the `span` it is from
  */
 function olderThanRead(response, hasMore, countAtMax) {
   const info = response._searchInfo || {};
@@ -3518,10 +3541,11 @@ function olderThanRead(response, hasMore, countAtMax) {
     span = response._readSpan;
   }
   span = nearerSpan(span, info.partlyReadSpan);
-  return olderMail(
+  const older = olderMail(
     span,
     countAtMax || span?.capped ? { raise: '' } : undefined
   );
+  return older && { ...older, span };
 }
 
 /** Put the date in `_meta` too, when the text gives it (#530). */
@@ -3538,10 +3562,11 @@ function noteNextDate(meta, older, text) {
  * older than them, still in the window, is unread (#339).
  * @param {object} searchInfo - `_searchInfo` with `searchWindowUnreached` or
  *   `searchWindowPartlyRead` (rows read)
- * @param {object|null} older - From `olderMail`
+ * @param {object|null} olderMailAdvice - From `olderThanRead`
  * @returns {string}
  */
-function searchWindowNote(searchInfo, older) {
+function searchWindowNote(searchInfo, olderMailAdvice) {
+  const older = olderThanPart(olderMailAdvice, searchInfo.partlyReadSpan);
   const partlyRead = searchInfo.searchWindowPartlyRead;
   const found = partlyRead
     ? `Graph \`$search\` returned its ${partlyRead} newest results in the date window and none passed the other filters; older ones there were not read; to reach them, ${olderAdvice(older)}.`
@@ -4075,11 +4100,12 @@ function formatSearchResults(
       // Graph stopped returning pages before the scan's limit (N3).
       const info = response._searchInfo;
       const dates = info.filterTerms || {};
+      const scanOlder = olderThanPart(older, info.scanSpan);
       const where =
         info.scanWindowRead && (dates.receivedAfter || dates.receivedBefore)
           ? ' in the date window'
           : '';
-      searchNote += `\n\n> **Partial coverage**: matched locally within the ${info.candidatesScanned} most recent messages${where}, where Graph stopped returning pages, so older matches were not seen; to reach them, ${older ? `${older.advice}, or ` : ''}run the search again.`;
+      searchNote += `\n\n> **Partial coverage**: matched locally within the ${info.candidatesScanned} most recent messages${where}, where Graph stopped returning pages, so older matches were not seen; to reach them, ${scanOlder ? `${scanOlder.advice}, or ` : ''}run the search again.`;
     }
     if (response._searchInfo.truncated) {
       const scanned = response._searchInfo.candidatesScanned;

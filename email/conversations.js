@@ -239,12 +239,12 @@ async function handleListConversations(args) {
     // No date after an unsorted read that left any out: it could skip mail.
     const older = olderMail(
       cut && !(unsorted && (more || failure))
-        ? spanOf(listed.map((thread) => thread[0]))
+        ? spanOf(
+            listed.map((thread) => thread[0]),
+            { of: 'the newest emails of the threads listed' }
+          )
         : span,
-      {
-        raise: '',
-        ...(cut && { read: 'the newest emails of the threads listed' }),
-      }
+      { raise: '' }
     );
     const notes = [];
     if (failure) {

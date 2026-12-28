@@ -667,7 +667,7 @@ describe('set-auto-replies dryRun', () => {
       `Status: scheduled, from ${local('2026-12-20T00:00:00.000Z')} to ${local('2027-01-05T00:00:00.000Z')}.`
     );
     expect(text).toContain(
-      'Internal senders (your organisation): get a 25-character reply: "I\'m away until 5 January."'
+      "Internal senders (your organisation): get a 25-character reply: `I'm away until 5 January.`"
     );
     expect(text).toContain(
       'External senders: all external senders (externalAudience=all) get a 49-character reply'
@@ -686,7 +686,7 @@ describe('set-auto-replies dryRun', () => {
     expect(writeCalls()).toEqual([]);
     expect(text).toContain('Status: on now, with no end date (alwaysEnabled).');
     expect(text).toContain(
-      'get a 20-character reply (unchanged): "Old internal message"'
+      'get a 20-character reply (unchanged): `Old internal message`'
     );
     expect(text).toContain(
       'External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) — no reply message is set (unchanged)'
@@ -716,7 +716,7 @@ describe('set-auto-replies dryRun', () => {
     });
 
     expect(result.content[0].text).toContain(
-      'External senders: nobody (externalAudience=none).\nExternal reply message, saved but not sent while externalAudience=none: 4 characters: "Away"'
+      'External senders: nobody (externalAudience=none).\nExternal reply message, saved but not sent while externalAudience=none: 4 characters: `Away`'
     );
   });
 
@@ -742,7 +742,7 @@ describe('set-auto-replies dryRun', () => {
     [
       'a new internal message',
       { internalReplyMessage: 'Away' },
-      [`${INTERNAL} get a 4-character reply: "Away"`],
+      [`${INTERNAL} get a 4-character reply: \`Away\``],
     ],
     [
       'a cleared internal message',
@@ -753,7 +753,7 @@ describe('set-auto-replies dryRun', () => {
       'a new external message',
       { externalReplyMessage: 'x'.repeat(150) },
       [
-        `External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) get a 150-character reply: "${'x'.repeat(100)}…"`,
+        `External senders: only senders in your contacts (externalAudience=contactsOnly; unchanged) get a 150-character reply: \`${'x'.repeat(100)}…\``,
       ],
     ],
     [
@@ -768,7 +768,7 @@ describe('set-auto-replies dryRun', () => {
       { externalReplyMessage: 'Away', externalAudience: 'none' },
       [
         'External senders: nobody (externalAudience=none).',
-        'External reply message, saved but not sent while externalAudience=none: 4 characters: "Away"',
+        'External reply message, saved but not sent while externalAudience=none: 4 characters: `Away`',
       ],
     ],
     [

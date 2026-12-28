@@ -8,6 +8,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { clipText } = require('../utils/clip-text');
+const { inlineText, codeSpan } = require('../utils/response-formatter');
 const { addressNeededStep, splitAddresses } = require('../utils/recipients');
 const {
   graphFailureError,
@@ -64,7 +65,7 @@ function formatMailTips(mailTips) {
       flag('outOfOffice');
       const reply = tip.automaticReplies;
       tipLines.push(
-        `  **Out of Office**: ${clipText(reply.message.replace(/\n/g, ' '), { units: 200 })}`
+        `  **Out of Office**: ${codeSpan(clipText(reply.message, { units: 200 }))}`
       );
       if (reply.scheduledStartTime || reply.scheduledEndTime) {
         const start = reply.scheduledStartTime?.dateTime || '';
@@ -88,7 +89,7 @@ function formatMailTips(mailTips) {
     if (tip.customMailTip) {
       warnings.push('Custom Tip');
       flag('customTip');
-      tipLines.push(`  **Notice**: ${tip.customMailTip}`);
+      tipLines.push(`  **Notice**: ${codeSpan(tip.customMailTip)}`);
     }
 
     // Delivery restriction
@@ -99,7 +100,7 @@ function formatMailTips(mailTips) {
       warnings.push('Delivery Restricted');
       flag('deliveryRestricted');
       tipLines.push(
-        `  **Delivery Restricted**: ${tip.deliveryRestriction?.message || 'Cannot deliver to this recipient'}`
+        `  **Delivery Restricted**: ${inlineText(tip.deliveryRestriction?.message) || 'Cannot deliver to this recipient'}`
       );
     }
 
@@ -162,7 +163,7 @@ function formatMailTips(mailTips) {
 
     // Build section for this recipient
     const statusIcon = warnings.length > 0 ? '⚠' : '✓';
-    lines.push(`### ${statusIcon} ${email}`);
+    lines.push(`### ${statusIcon} ${inlineText(email)}`);
 
     if (warnings.length > 0) {
       lines.push(`**Warnings**: ${warnings.join(', ')}`);

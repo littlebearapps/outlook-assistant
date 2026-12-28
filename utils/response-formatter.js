@@ -689,6 +689,38 @@ function oneLine(text) {
   );
 }
 
+/**
+ * What Markdown would read as an image, a link, a link definition or an HTML
+ * tag. A `<` that starts a web, mail or email address in brackets, or that no
+ * tag can start with (`3 < 4`), is left alone.
+ */
+const MARKUP =
+  /<(?=[A-Za-z/!?])(?!https?:\/\/|mailto:|[\w.+'-]+@)|!\[|\](?=[(:])/g;
+
+/**
+ * `<` becomes an entity, not `\<`: in `https://example.com/a\<b>`,
+ * GitHub-style Markdown takes the backslash into the link, and then `<b>` is
+ * a tag again.
+ */
+const MARKUP_AS_TEXT = { '<': '&lt;', '![': '!\\[', ']': ']\\' };
+
+/** `text` with that markup written so that Markdown shows it as text. */
+function escapeMarkup(text) {
+  return text.replace(MARKUP, (found) => MARKUP_AS_TEXT[found]);
+}
+
+/**
+ * Text from someone else (a subject, a name) for a line of a result or a
+ * Markdown file: on one line, and shown as text. Most text, square brackets
+ * included, comes back as it was. Cut it to length first; in a table, put the
+ * outcome through `tableCell`.
+ * @param {string} text
+ * @returns {string} '' when there is nothing to show
+ */
+function inlineText(text) {
+  return escapeMarkup(oneLine(text));
+}
+
 /** The most backticks `text` has in a row. */
 function longestBacktickRun(text) {
   let longest = 0;
@@ -1882,6 +1914,7 @@ module.exports = {
   oneLine,
   codeSpan,
   codeBlock,
+  inlineText,
   headerLine,
   tableCell,
   stripHtml,

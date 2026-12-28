@@ -25,6 +25,7 @@ const {
   refuseEmptyLists,
   splitAddresses,
 } = require('../utils/recipients');
+const { inlineText } = require('../utils/response-formatter');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
@@ -194,11 +195,11 @@ function formatDraftResponse(
 ) {
   let text = `${actionLabel}.\n\n`;
   text += `**ID**: \`${draft.id}\`\n`;
-  if (draft.subject) text += `**Subject**: ${draft.subject}\n`;
+  if (draft.subject) text += `**Subject**: ${inlineText(draft.subject)}\n`;
   for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
-    const list = (draft[field] || [])
-      .map((r) => r.emailAddress?.address)
-      .join(', ');
+    const list = inlineText(
+      (draft[field] || []).map((r) => r.emailAddress?.address).join(', ')
+    );
     const shown = list || (cleared.includes(field) ? 'none (cleared)' : '');
     const label = name.charAt(0).toUpperCase() + name.slice(1);
     if (shown) text += `**${label}**: ${shown}\n`;
@@ -293,7 +294,9 @@ async function assertIsDraft(
   }
 
   if (message?.isDraft !== true) {
-    const subject = message?.subject ? ` ("${message.subject}")` : '';
+    const subject = message?.subject
+      ? ` ("${inlineText(message.subject)}")`
+      : '';
     throw new DraftGuardError(
       `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`,
       notADraftNextStep(sharedMailbox)
@@ -796,7 +799,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const blocked = findBlockedRecipients(recipientsOf(draft));
     if (blocked) {
       return toolError(
-        `Draft not sent: it is addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+        `Draft not sent: it is addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
         {
           nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}: pass the whole new to, cc or bcc list, or an empty string to clear it), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
         }
@@ -1098,7 +1101,7 @@ async function finishNewDraft(
         ? `, both with sharedMailbox=${sharedMailbox}`
         : '';
       return discard(
-        `The ${actionName} draft would be addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
+        `The ${actionName} draft would be addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
         `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
       );
     }
@@ -1158,7 +1161,7 @@ function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
     .filter(([, field]) => draft[field]?.length > 0)
     .map(
       ([name, field]) =>
-        `${name}: ${draft[field].map((r) => r.emailAddress?.address).join(', ')}`
+        `${name}: ${inlineText(draft[field].map((r) => r.emailAddress?.address).join(', '))}`
     );
   const unread = Object.entries(RECIPIENT_ARGS)
     .filter(([, field]) => !Array.isArray(draft[field]))

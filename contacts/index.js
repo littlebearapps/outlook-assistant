@@ -11,6 +11,7 @@ const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
+const { inlineText } = require('../utils/response-formatter');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
 const {
@@ -827,7 +828,7 @@ async function handleUpdateContact(args) {
           ? replaceFirstAddress(before.contact.emailAddresses, email)
           : replaceAllAddresses(email ? [email, ...emails] : emails);
       contactData.emailAddresses = change.emailAddresses;
-      addressNote = `**Email addresses**: ${change.note}\n\n`;
+      addressNote = `**Email addresses**: ${inlineText(change.note)}\n\n`;
     }
 
     attempted = true;
@@ -889,10 +890,10 @@ async function previewDeleteContact(accessToken, contactId) {
     ...(contact.emailAddresses || []).map((e) => e.address).filter(Boolean),
     contact.companyName,
   ].filter(Boolean);
-  const name = contact.displayName || '(no name)';
+  const name = inlineText(contact.displayName) || '(no name)';
   return dryRunResult(
     [
-      `Deletes contact '${name}'${details.length > 0 ? ` (${details.join('; ')})` : ''}.`,
+      `Deletes contact '${name}'${details.length > 0 ? ` (${inlineText(details.join('; '))})` : ''}.`,
       "It doesn't go to Deleted Items, and Graph doesn't document a way to restore it (Outlook's \"Recover deleted items\" may work for a limited time, but don't rely on it), so treat it as permanent.",
     ],
     { action: 'delete', contactId, displayName: contact.displayName }
@@ -1003,7 +1004,9 @@ async function searchPeople(args) {
     output.push('');
 
     people.forEach((person, index) => {
-      output.push(`### ${index + 1}. ${person.displayName || '(No name)'}`);
+      output.push(
+        `### ${index + 1}. ${inlineText(person.displayName) || '(No name)'}`
+      );
 
       // Person type
       const personType = person.personType?.class || 'Unknown';
@@ -1012,10 +1015,10 @@ async function searchPeople(args) {
       // Email
       const { email, signInName } = personAddress(person);
       if (email) {
-        output.push(`**Email**: ${email}`);
+        output.push(`**Email**: ${inlineText(email)}`);
       } else if (signInName) {
         output.push(
-          `**Sign-in name**: ${signInName} (no email address was given)`
+          `**Sign-in name**: ${inlineText(signInName)} (no email address was given)`
         );
       }
 
@@ -1024,15 +1027,15 @@ async function searchPeople(args) {
         const company = [person.jobTitle, person.companyName]
           .filter(Boolean)
           .join(' at ');
-        output.push(`**Position**: ${company}`);
+        output.push(`**Position**: ${inlineText(company)}`);
       }
       if (person.department) {
-        output.push(`**Department**: ${person.department}`);
+        output.push(`**Department**: ${inlineText(person.department)}`);
       }
 
       // Phone
       if (person.phones?.length > 0) {
-        output.push(`**Phone**: ${person.phones[0].number}`);
+        output.push(`**Phone**: ${inlineText(person.phones[0].number)}`);
       }
 
       output.push('');

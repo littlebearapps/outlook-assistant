@@ -5,7 +5,7 @@
  * with "first last". For a contact with neither, that is blank (measured on a
  * personal account). A display name sent along stays.
  */
-const { oneLine } = require('../utils/response-formatter');
+const { inlineText, oneLine } = require('../utils/response-formatter');
 
 const isBlank = (text) => !String(text ?? '').trim();
 
@@ -68,7 +68,7 @@ function namesNote(contact, updatedFields) {
     // blank before, unless both names were cleared.
     if (names.length === 0 || contact.displayName === undefined) return '';
     if (!displayName && names.length < 2) return '';
-    return `**Display name**: now ${displayName || 'blank'}. Outlook rebuilds it from the first and last name when either of them changes; to keep a different one, pass \`displayName\` in the same call.\n\n`;
+    return `**Display name**: now ${inlineText(displayName) || 'blank'}. Outlook rebuilds it from the first and last name when either of them changes; to keep a different one, pass \`displayName\` in the same call.\n\n`;
   }
 
   const whole = wordsOf(displayName);
@@ -80,7 +80,9 @@ function namesNote(contact, updatedFields) {
       name && !passed(field) && !whole.includes(wordsOf(name))
   );
   if (stale.length === 0) return '';
-  const names = stale.map(([, label, name]) => `the ${label} is still ${name}`);
+  const names = stale.map(
+    ([, label, name]) => `the ${label} is still ${inlineText(name)}`
+  );
   const fields = stale.map(([field]) => `\`${field}\``);
   return `**Names**: ${names.join(' and ')}; pass ${fields.join(' and ')} to change ${stale.length === 1 ? 'it' : 'them'}.\n\n`;
 }

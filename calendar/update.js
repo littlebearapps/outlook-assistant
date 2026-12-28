@@ -34,6 +34,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
+const { inlineText } = require('../utils/response-formatter');
 const {
   normaliseAttendees,
   buildAttendees,
@@ -415,7 +416,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     const { response } = sent;
 
     const output = [
-      `Event '${response.subject || eventId}' updated successfully.`,
+      `Event '${inlineText(response.subject) || eventId}' updated successfully.`,
     ];
     const target = appliesTo(event);
     if (target === 'series') {

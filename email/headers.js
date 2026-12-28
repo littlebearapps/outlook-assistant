@@ -9,7 +9,11 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { codeSpan, headerLine } = require('../utils/response-formatter');
+const {
+  codeSpan,
+  headerLine,
+  inlineText,
+} = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -245,9 +249,11 @@ async function handleGetEmailHeaders(args) {
       // Build formatted output
       const output = [];
       output.push(`# Email Headers\n`);
-      output.push(`**Subject**: ${email.subject || '(no subject)'}`);
       output.push(
-        `**From**: ${email.from?.emailAddress?.address || 'unknown'}`
+        `**Subject**: ${inlineText(email.subject) || '(no subject)'}`
+      );
+      output.push(
+        `**From**: ${inlineText(email.from?.emailAddress?.address) || 'unknown'}`
       );
       output.push(`**Received**: ${email.receivedDateTime || 'unknown'}`);
       output.push(

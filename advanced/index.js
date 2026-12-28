@@ -12,7 +12,7 @@ const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
-const { tableCell } = require('../utils/response-formatter');
+const { tableCell, inlineText } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const {
@@ -284,8 +284,10 @@ async function handleAccessSharedMailbox(args) {
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
-        output.push(`${i + 1}. ${msg.subject || '(no subject)'}`);
-        output.push(`   From: ${msg.from?.emailAddress?.address || 'Unknown'}`);
+        output.push(`${i + 1}. ${inlineText(msg.subject) || '(no subject)'}`);
+        output.push(
+          `   From: ${inlineText(msg.from?.emailAddress?.address) || 'Unknown'}`
+        );
       });
     } else {
       output.push('| # | Subject | From | Date | Read |');
@@ -300,7 +302,7 @@ async function handleAccessSharedMailbox(args) {
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
         const subject = clipWithMark(msg.subject || '(no subject)', 40);
         output.push(
-          `| ${i + 1} | ${tableCell(subject)}${attach} | ${tableCell(clipText(from, { units: 20 }))} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} |`
         );
       });
     }

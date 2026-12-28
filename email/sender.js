@@ -7,6 +7,7 @@
  * Exchange itself enforces who may send as whom.
  */
 const { callGraphAPI } = require('../utils/graph-api');
+const { inlineText } = require('../utils/response-formatter');
 
 /** Graph fields saying who a message is from. */
 const SENDER_FIELDS = ['from', 'sender'];
@@ -46,7 +47,9 @@ function samePerson(a, b) {
  * its name: only the name may have been compared, so a mismatch is visible.
  */
 function personLabel({ address, name }) {
-  return address.includes('@') || !name ? address : `${name} (${address})`;
+  return inlineText(
+    address.includes('@') || !name ? address : `${name} (${address})`
+  );
 }
 
 /** The account looked up last, for the token it was looked up with. */

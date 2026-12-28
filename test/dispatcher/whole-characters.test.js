@@ -433,8 +433,8 @@ describe('marks and counts after a cut', () => {
       });
       return result.content[0].text;
     };
-    expect(await stored(emojiAt(99))).toContain(`"${'a'.repeat(99)}..."`);
-    expect(await stored('a'.repeat(100))).toContain(`"${'a'.repeat(100)}"`);
+    expect(await stored(emojiAt(99))).toContain(`\`${'a'.repeat(99)}...\``);
+    expect(await stored('a'.repeat(100))).toContain(`\`${'a'.repeat(100)}\``);
   });
 });
 

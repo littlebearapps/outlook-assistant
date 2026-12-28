@@ -6,6 +6,7 @@ const { characterCount, clipText } = require('../utils/clip-text');
 const {
   DEFAULT_LIMITS,
   codeBlock,
+  inlineText,
   oneLine,
 } = require('../utils/response-formatter');
 
@@ -13,14 +14,15 @@ const {
 const SHORT_NOTES = 200;
 
 const isText = (value) => Boolean(value);
-const list = (values) => (values || []).map(oneLine).filter(isText).join(', ');
+const list = (values) =>
+  (values || []).map(inlineText).filter(isText).join(', ');
 
 /** A line for one field: a text, or a list of them. */
 const line = (label, field) => ({
   fields: [field],
   show: (contact) => {
     const value = contact[field];
-    const text = Array.isArray(value) ? list(value) : oneLine(value);
+    const text = Array.isArray(value) ? list(value) : inlineText(value);
     return text && `**${label}**: ${text}`;
   },
 });
@@ -61,11 +63,11 @@ const address = (label, field) => ({
 function emailEntry(entry, contact) {
   const name = oneLine(entry?.name);
   const shown = oneLine(entry?.address);
-  if (!shown) return name && `"${name}" (a name with no address)`;
+  if (!shown) return name && `"${inlineText(name)}" (a name with no address)`;
   const repeats = [shown, oneLine(contact.displayName)].some(
     (known) => name === known || name === `${known} (${shown})`
   );
-  return name && !repeats ? `${shown} ("${name}")` : shown;
+  return inlineText(name && !repeats ? `${shown} ("${name}")` : shown);
 }
 
 const EMAILS = {
@@ -182,13 +184,13 @@ function shortNotes(notes) {
     return `**Notes**: only spaces or line breaks (${all} characters)`;
   }
   const start = oneLine(clipText(notes, { units: SHORT_NOTES }));
-  if (start === notes) return `**Notes**: ${start}`;
+  if (start === notes) return `**Notes**: ${inlineText(start)}`;
   const cut = notes.length > SHORT_NOTES;
   const how = cut ? 'shortened' : 'spaces or line breaks left out';
   const where = notesCut({ personalNotes: notes })
     ? `the first ${first} of ${all} characters, and Outlook the rest`
     : `all ${all} characters`;
-  return `**Notes**: ${start}${cut ? '...' : ''} (${how}; action=\`get\` shows ${where})`;
+  return `**Notes**: ${inlineText(start)}${cut ? '...' : ''} (${how}; action=\`get\` shows ${where})`;
 }
 
 /** The notes exactly as stored, up to the limit for one body in the chat. */
@@ -224,7 +226,7 @@ function formatContact(
 ) {
   const notes = verbosity === 'full' && (contact.personalNotes || '');
   return [
-    `### ${oneLine(contact.displayName) || '(No name)'}`,
+    `### ${inlineText(contact.displayName) || '(No name)'}`,
     ...linesFor(verbosity).map(({ show }) => show(contact, verbosity)),
     notes && (allNotes ? wholeNotes : shortNotes)(notes),
     `*ID: \`${contact.id}\`*`,

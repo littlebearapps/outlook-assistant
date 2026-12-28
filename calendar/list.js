@@ -19,7 +19,7 @@ const {
   isLongThrottle,
   retryNextStep,
 } = require('../utils/graph-failure');
-const { countOf } = require('../utils/response-formatter');
+const { countOf, inlineText } = require('../utils/response-formatter');
 const { clipText } = require('../utils/clip-text');
 
 const MAX_SUBJECT_LENGTH = 255;
@@ -440,12 +440,12 @@ function allDayDates(event) {
  * read as a morning meeting, so it gets its dates instead.
  */
 function formatEvent(event, index) {
-  const subject = event.subject || '(no subject)';
-  const location = event.location?.displayName || 'No location';
+  const subject = inlineText(event.subject) || '(no subject)';
+  const location = inlineText(event.location?.displayName) || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
   const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
   const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
-  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
 }
 
 /** What to add about the window: why it is that one, and what is missing. */

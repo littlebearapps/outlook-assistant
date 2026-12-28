@@ -9,7 +9,7 @@ const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { codeBlock } = require('../utils/response-formatter');
+const { codeBlock, inlineText } = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -282,14 +282,14 @@ async function handleGetMimeContent(args) {
 
       // Show key headers
       if (parsed.headers.Subject) {
-        output.push(`**Subject**: ${parsed.headers.Subject}`);
+        output.push(`**Subject**: ${inlineText(parsed.headers.Subject)}`);
       }
       if (parsed.headers.From) {
-        output.push(`**From**: ${parsed.headers.From}`);
+        output.push(`**From**: ${inlineText(parsed.headers.From)}`);
       }
       if (parsed.headers['Content-Type']) {
         output.push(
-          `**Content-Type**: ${parsed.headers['Content-Type'].split(';')[0]}`
+          `**Content-Type**: ${inlineText(parsed.headers['Content-Type'].split(';')[0])}`
         );
       }
 

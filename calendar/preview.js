@@ -13,6 +13,7 @@ const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { bodyFormatLabel } = require('../utils/body-format');
+const { inlineText } = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
@@ -150,7 +151,9 @@ function recipientLines({ people, resources }) {
   if (people.length > 0) {
     lines.push('', 'Attendees:');
     for (const person of people.slice(0, MAX_LISTED)) {
-      lines.push(`- ${person.address}${person.external ? ' (external)' : ''}`);
+      lines.push(
+        `- ${inlineText(person.address)}${person.external ? ' (external)' : ''}`
+      );
     }
     if (people.length > MAX_LISTED) {
       lines.push(`- …and ${people.length - MAX_LISTED} more`);
@@ -159,7 +162,7 @@ function recipientLines({ people, resources }) {
   if (resources.length > 0) {
     lines.push(
       '',
-      `Rooms and resources also notified: ${resources.join(', ')}`
+      `Rooms and resources also notified: ${inlineText(resources.join(', '))}`
     );
   }
   return lines;
@@ -196,9 +199,9 @@ function eventWhen(event) {
 function organiserLabel(event) {
   const organiser = event.organizer?.emailAddress || {};
   if (organiser.name && organiser.address) {
-    return `${organiser.name} <${organiser.address}>`;
+    return inlineText(`${organiser.name} <${organiser.address}>`);
   }
-  return organiser.address || organiser.name || null;
+  return inlineText(organiser.address || organiser.name) || null;
 }
 
 /** "the organiser, Name <address>", or just "the organiser" if unknown. */
@@ -213,7 +216,9 @@ function theOrganiser(event) {
  * (#405).
  */
 function eventTitle(event) {
-  const subject = event.subject ? `'${event.subject}'` : '(no subject)';
+  const subject = event.subject
+    ? `'${inlineText(event.subject)}'`
+    : '(no subject)';
   const when = eventWhen(event);
   const allDay = event.isAllDay ? ' (all day)' : '';
   switch (appliesTo(event)) {
@@ -525,22 +530,22 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   const changeLines = [];
   if (added.length > 0) {
     changeLines.push(
-      `Added (sent an invitation): ${added.map((p) => p.address).join(', ')}`
+      `Added (sent an invitation): ${inlineText(added.map((p) => p.address).join(', '))}`
     );
   }
   if (removed.length > 0) {
     changeLines.push(
-      `Removed (sent a cancellation): ${removed.map((p) => p.address).join(', ')}`
+      `Removed (sent a cancellation): ${inlineText(removed.map((p) => p.address).join(', '))}`
     );
   }
   if (addedRooms.length > 0) {
     changeLines.push(
-      `Rooms or resources added (sent an invitation): ${addedRooms.join(', ')}`
+      `Rooms or resources added (sent an invitation): ${inlineText(addedRooms.join(', '))}`
     );
   }
   if (removedRooms.length > 0) {
     changeLines.push(
-      `Rooms or resources removed (sent a cancellation): ${removedRooms.join(', ')}`
+      `Rooms or resources removed (sent a cancellation): ${inlineText(removedRooms.join(', '))}`
     );
   }
   const removedExternal =

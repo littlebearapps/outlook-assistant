@@ -109,13 +109,13 @@ function formatAutomaticReplies(reply) {
 
     if (settings.internalReplyMessage) {
       lines.push(
-        `\n**Internal Reply**:\n${clipWithMark(settings.internalReplyMessage, 500)}`
+        `\n**Internal Reply**:\n${codeSpan(clipWithMark(settings.internalReplyMessage, 500))}`
       );
     }
 
     if (settings.externalReplyMessage) {
       lines.push(
-        `\n**External Reply**:\n${clipWithMark(settings.externalReplyMessage, 500)}`
+        `\n**External Reply**:\n${codeSpan(clipWithMark(settings.externalReplyMessage, 500))}`
       );
     }
 
@@ -146,12 +146,12 @@ const EXTERNAL_AUDIENCE_LABELS = {
 /** Longest stretch of a reply message quoted in a preview. */
 const REPLY_PREVIEW_CHARS = 100;
 
-/** The start of a reply message, quoted. */
+/** The start of a reply message, as code: it is often HTML. */
 function quoteReply(message) {
-  return `"${clipWithMark(message, REPLY_PREVIEW_CHARS, '…')}"`;
+  return codeSpan(clipWithMark(message, REPLY_PREVIEW_CHARS, '…'));
 }
 
-/** "get a 25-character reply: "…"" (or no message) for a preview. */
+/** "get a 25-character reply: `…`" (or no message) for a preview. */
 function describeReply(message, unchanged) {
   const tag = unchanged ? ' (unchanged)' : '';
   if (!message) return `— no reply message is set${tag}`;
@@ -584,7 +584,7 @@ async function handleSetAutomaticReplies(args) {
           100
         );
         output.push(
-          `\n**Note**: Using previously configured message: "${preview}"`
+          `\n**Note**: Using previously configured message: ${codeSpan(preview)}`
         );
       } else if (messagesGiven) {
         output.push(

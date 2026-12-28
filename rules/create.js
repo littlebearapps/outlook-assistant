@@ -105,6 +105,7 @@ async function handleCreateRule(args) {
       folderErrors,
       failedFolderParams,
       idOnlyParams,
+      blankPartParams,
       folderNames,
     } = await buildActions(args, accessToken);
     const { exceptions, warnings: excWarnings } = buildExceptions(args);
@@ -117,7 +118,11 @@ async function handleCreateRule(args) {
     // ID", not "not found" (P5 review).
     if (folderErrors.length > 0) {
       return toolError(folderErrors.join('\n'), {
-        nextStep: ruleFolderNextStep(failedFolderParams, idOnlyParams),
+        nextStep: ruleFolderNextStep(
+          failedFolderParams,
+          idOnlyParams,
+          blankPartParams
+        ),
       });
     }
 

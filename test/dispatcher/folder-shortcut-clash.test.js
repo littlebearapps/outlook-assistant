@@ -291,7 +291,7 @@ describe.each(CHANGES)('%s', (_label, tool, args, param) => {
     }
   );
 
-  test.each(['P//', '//P', 'P/ ', 'P/ /', ' /P'])(
+  test.each(['P//', '//P', 'P/ ', 'P/ /', ' /P', '/'])(
     'refuses %j, which could be a folder with no name to give',
     async (path) => {
       mailbox(ENGLISH, [['P'], ['P', '/'], ['P', ' ']]);
@@ -299,10 +299,72 @@ describe.each(CHANGES)('%s', (_label, tool, args, param) => {
       expect(result.isError).toBe(true);
       expect(result.paths).toEqual([]);
       expect(result.text).toMatch(
-        new RegExp(`Next step: [^\\n]*ID in \`${param}\`, not its path`)
+        new RegExp(
+          `Next step: [^\\n]*without the extra slash or space[^\\n]*, or,? [^\\n]*\\bID in \`${param}\``
+        )
       );
     }
   );
+
+  describe('when the top-level folders cannot be read', () => {
+    /** @param {number} status - Graph's answer to that listing */
+    const closed = (status, code) => {
+      const plain = graph.answer;
+      graph.answer = (req, res) => {
+        if (!/^(me|users\/[^/]+)\/mailFolders$/.test(req.path)) {
+          return plain(req, res);
+        }
+        res.writeHead(status, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code, message: 'secret' } }));
+      };
+    };
+
+    test.each([
+      [403, 'ErrorAccessDenied'],
+      [404, 'ErrorItemNotFound'],
+    ])('refuses a shortcut, and gives the ID (%i)', async (status, code) => {
+      mailbox(ENGLISH, [['Sent Items', 'Invoices']]);
+      closed(status, code);
+      const result = await call(tool, args('Sent/Invoices'));
+      expect(result.isError).toBe(true);
+      expect(result.writes).toEqual([]);
+      expect(result.text).toContain(`${status} ${code}`);
+      expect(result.text).toMatch(/whether "Sent" is also the name of another/);
+      expect(result.text).toContain(id('Sent Items > Invoices'));
+      // The parent's ID in a delete would remove the parent.
+      expect(result.text).not.toContain(id('Sent Items'));
+      expect(result.text).toMatch(
+        new RegExp(`Next step: [^\\n]*\\bID\\b[^\\n]*\`${param}\``)
+      );
+      expect(result.text).not.toMatch(/Access denied|another tool|secret/);
+    });
+
+    test("says so when Outlook's own folder does not have it", async () => {
+      mailbox(ENGLISH, []);
+      closed(403, 'ErrorAccessDenied');
+      const { isError, text, writes } = await call(tool, args('Sent/Invoices'));
+      expect(isError).toBe(true);
+      expect(writes).toEqual([]);
+      expect(text).toMatch(/"Sent Items" folder has no "Invoices"/);
+      expect(text).not.toContain(id('Sent Items'));
+    });
+
+    test('a passing failure is still reported as one', async () => {
+      mailbox(ENGLISH, [['Sent Items', 'Invoices']]);
+      closed(500, 'InternalServerError');
+      const { isError, text } = await call(tool, args('Sent/Invoices'));
+      expect(isError).toBe(true);
+      expect(text).toMatch(/500 InternalServerError/);
+      expect(text).toMatch(/often temporary/);
+    });
+
+    test("the system folder's own name still works", async () => {
+      mailbox(ENGLISH, [['Sent Items', 'Invoices']]);
+      closed(403, 'ErrorAccessDenied');
+      const result = await call(tool, args('Sent Items/Invoices'));
+      expect(result.isError).toBe(false);
+    });
+  });
 
   test('takes one slash at each end', async () => {
     mailbox(ENGLISH, [['P']]);
@@ -434,6 +496,18 @@ test('a rule with two folders in doubt gets a step for each kind', async () => {
   const step = text.split('Next step: ')[1];
   expect(step).toMatch(/path .* or ID in `copyToFolder`/);
   expect(step).toMatch(/its ID in `moveToFolder`, not its path/);
+});
+
+test('a rule with an extra slash and a missing folder gets a step for each', async () => {
+  mailbox(ENGLISH, [['P']]);
+  const { text } = await call('manage-rules', {
+    ...RULE,
+    moveToFolder: 'P//',
+    copyToFolder: 'Missing',
+  });
+  const step = text.split('Next step: ')[1];
+  expect(step).toMatch(/path .* or ID in `copyToFolder`/);
+  expect(step).toMatch(/extra slash or space.*ID in `moveToFolder`/);
 });
 
 test('a rule says which folder it uses', async () => {
@@ -636,6 +710,19 @@ describe('the folder list', () => {
     const { text, reads } = await list();
     expect(text).not.toMatch(MARK);
     expect(reads).toBe(1);
+  });
+
+  test('the older name of Junk Email costs no extra request', async () => {
+    const older = { ...ENGLISH, junkemail: 'Junk E-mail' };
+    mailbox(older, [['Projects']]);
+    const { text, reads } = await list();
+    expect(text).not.toMatch(MARK);
+    expect(reads).toBe(1);
+    // Beside it, a folder called "Junk Email" is your own.
+    mailbox(older, [['Junk Email']]);
+    const both = (await list()).text;
+    expect(line(both, 'Junk Email')).toMatch(MARK);
+    expect(line(both, 'Junk E-mail')).not.toMatch(MARK);
   });
 
   test('a localised mailbox: the real system folder is not marked', async () => {

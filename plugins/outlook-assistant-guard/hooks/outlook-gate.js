@@ -799,7 +799,9 @@ function ruleEffects(input) {
     const folder = input[field];
     if (!folder) continue;
     const note = isDeletedItems(folder) ? ' (Deleted Items)' : '';
-    effects.push(`${verb} matching mail to ${quoted(folder)}${note}`);
+    // The server trims it and matches the rest exactly (folder/resolve.js).
+    const name = wrap(exactName(String(folder).trim()));
+    effects.push(`${verb} matching mail to ${name}${note}`);
   }
   const { markImportance: importance } = input;
   if (importance) {

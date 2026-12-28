@@ -141,7 +141,7 @@ describe('own refusals carry a next step (static)', () => {
     expect(made.length).toBeGreaterThanOrEqual(8);
     for (const call of made) {
       expect(call).toMatch(
-        /^ resolverError\(\s*'(list|pathOrId|ambiguous|idOnly|walk)'/
+        /^ resolverError\(\s*'(list|pathOrId|ambiguous|idOnly|blankPart|walk)'/
       );
     }
   });

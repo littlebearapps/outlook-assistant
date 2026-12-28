@@ -1370,6 +1370,41 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     expect(text).toMatch(/and stops later rules running\.$/);
   });
 
+  test.each([
+    ['moveToFolder', 'moves'],
+    ['copyToFolder', 'copies'],
+  ])('a rule shows its %s exactly, as a folder delete does', (param, verb) => {
+    const shown = (folder) =>
+      /matching mail to («.*?»)/.exec(
+        reason(
+          pre('manage-rules', { action: 'create', name: 'R', [param]: folder })
+        )
+      )[1];
+    const long = `AAMk${'x'.repeat(150)}`;
+    const FOLDERS = [
+      'Clients/Acme',
+      ' Clients ',
+      'Clients/A  B',
+      'Clients /A',
+      'A\u200bB',
+      `${long}1=`,
+      `${long}2=`,
+      `${'Clients/'.repeat(14)}Acme`,
+    ];
+    for (const folder of FOLDERS) {
+      const deleted = reason(
+        pre('folders', { action: 'delete', folderName: folder })
+      );
+      expect(deleted).toContain(`the folder ${shown(folder)}`);
+    }
+    expect(shown('Clients/A  B')).toBe('«"Clients/A  B"»');
+    expect(shown(`${long}1=`)).toBe(`«${long}1=»`);
+    const text = reason(
+      pre('manage-rules', { action: 'create', name: 'R', [param]: 'Junk' })
+    );
+    expect(text).toContain(`it ${verb} matching mail to «Junk»`);
+  });
+
   test('event update field names are cleaned', () => {
     const text = reason(
       pre('manage-event', { action: 'update', id: 'E', ['sub\u202eject']: 'x' })

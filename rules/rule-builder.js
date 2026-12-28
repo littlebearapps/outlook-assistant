@@ -265,7 +265,7 @@ function folderHint(param) {
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
  * @param {string} param - The rule parameter, e.g. `moveToFolder`
- * @returns {Promise<{ folderId?: string, folderName?: string, warning?: string, nextStep?: string, idOnly?: boolean }>} idOnly: only an ID can tell the folders apart (#539)
+ * @returns {Promise<{ folderId?: string, folderName?: string, warning?: string, nextStep?: string, stepKind?: string }>} stepKind: the kind of next step it needs, when it isn't `list` (#539)
  */
 async function resolveRuleFolder(accessToken, folder, label, param) {
   // The resolver's steps name the rule parameter, which takes a path or an
@@ -288,8 +288,12 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
         nextStep,
-        idOnly: error.stepKind === 'idOnly',
+        stepKind: error.stepKind,
       };
+    }
+    if (own && error.stepKind === 'blankPart') {
+      const warning = `${label} not found. ${message}`;
+      return { warning, nextStep, stepKind: error.stepKind };
     }
     // A Graph 400/404 (the resolver passes one on for an ID, P4) by status
     // and code only, never its body (#408), inside the sentence (P5). A 400
@@ -319,7 +323,7 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
  * Async because folder resolution requires API calls.
  * @param {object} args - Tool arguments
  * @param {string} accessToken - Graph API access token
- * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[], idOnlyParams: string[], folderNames: Object<string, string> }>} folderNames: each folder's path, by its ID
+ * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[], idOnlyParams: string[], blankPartParams: string[], folderNames: Object<string, string> }>} folderNames: each folder's path, by its ID
  */
 async function buildActions(args, accessToken) {
   const actions = {};
@@ -330,6 +334,7 @@ async function buildActions(args, accessToken) {
   const folderErrors = [];
   const failedFolderParams = [];
   const idOnlyParams = [];
+  const blankPartParams = [];
   const folderNames = {};
 
   // Folder-based actions (ID, alias, nested path or name → ID)
@@ -339,7 +344,7 @@ async function buildActions(args, accessToken) {
   ];
   for (const [param, label] of folderActions) {
     if (args[param]) {
-      const { folderId, folderName, warning, nextStep, idOnly } =
+      const { folderId, folderName, warning, nextStep, stepKind } =
         await resolveRuleFolder(accessToken, args[param], label, param);
       if (folderId) {
         actions[param] = folderId;
@@ -347,7 +352,8 @@ async function buildActions(args, accessToken) {
       } else {
         folderErrors.push(warning);
         failedFolderParams.push(param);
-        if (idOnly) idOnlyParams.push(param);
+        if (stepKind === 'idOnly') idOnlyParams.push(param);
+        if (stepKind === 'blankPart') blankPartParams.push(param);
         warnings.push(`${warning} ${nextStep}`);
       }
     }
@@ -421,6 +427,7 @@ async function buildActions(args, accessToken) {
     folderErrors,
     failedFolderParams,
     idOnlyParams,
+    blankPartParams,
     folderNames,
   };
 }
@@ -557,11 +564,14 @@ function hasAnyAction(args) {
  * saved (#416), naming only the folder parameters that failed (N4).
  * @param {string[]} params - e.g. ['moveToFolder']
  * @param {string[]} [idOnly] - Those of them that need an ID (#539)
+ * @param {string[]} [blankPart] - Those with a slash or space too many
  * @returns {string}
  */
-function ruleFolderNextStep(params, idOnly = []) {
+function ruleFolderNextStep(params, idOnly = [], blankPart = []) {
   const names = (list) => list.map((p) => `\`${p}\``).join(' and ');
-  const others = params.filter((p) => !idOnly.includes(p));
+  const others = params.filter(
+    (p) => !idOnly.includes(p) && !blankPart.includes(p)
+  );
   const steps = ['Nothing was saved.'];
   if (others.length > 1) {
     steps.push(
@@ -575,6 +585,11 @@ function ruleFolderNextStep(params, idOnly = []) {
   if (idOnly.length > 0) {
     steps.push(
       `Ask which folder is meant if it isn't clear, then give its ID in ${names(idOnly)}, not its path.`
+    );
+  }
+  if (blankPart.length > 0) {
+    steps.push(
+      `Give the path without the extra slash or space (e.g. "Parent/Child"), or, if the folder's name really has it, its ID in ${names(blankPart)}.`
     );
   }
   return steps.join(' ');

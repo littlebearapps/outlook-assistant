@@ -64,6 +64,9 @@ const SYSTEM_NAMES = {
   outbox: 'Outbox',
 };
 
+/** What older English mailboxes call Junk Email. */
+const OLDER_JUNK_NAME = 'Junk E-mail';
+
 // NB: mailFolder has no selectable `wellKnownName` property (Graph 400s on it,
 // verified against consumer accounts) — well-known folders are addressed by
 // name in the URL, not via a returned field.
@@ -83,8 +86,9 @@ const MAX_TREE_REQUESTS = 200;
  * - `pathOrId`: a name or path the resolver can't use as given;
  * - `ambiguous`: pick one of the candidates the message lists;
  * - `idOnly`: as `ambiguous`, but the candidates' paths don't tell them apart;
+ * - `blankPart`: the path has a slash or space too many, or the folder does;
  * - `walk`: the folder walk itself failed: an ID needs no walk.
- * @param {'list'|'pathOrId'|'ambiguous'|'idOnly'|'walk'} kind
+ * @param {'list'|'pathOrId'|'ambiguous'|'idOnly'|'blankPart'|'walk'} kind
  * @param {{path: string, id?: string}|null} [params]
  * @returns {string}
  */
@@ -102,6 +106,9 @@ function folderNextStep(kind, params = null) {
   }
   if (kind === 'idOnly') {
     return `Ask which folder is meant if it isn't clear, then retry with its ID${idIn}, not its path.`;
+  }
+  if (kind === 'blankPart') {
+    return `Retry with the path${pathIn} without the extra slash or space (e.g. "Parent/Child"), or, if the folder's name really has it, with its ID${idIn}.`;
   }
   if (kind === 'walk') {
     return `Retry once. If it happens again, retry with the folder's ID${idIn} (take it from Outlook or an earlier listing), which needs no folder walk.`;
@@ -234,30 +241,55 @@ async function refuseShortcutClash(
   { mailbox, trimmed }
 ) {
   if (!trimmed && sameName(target.displayName, parts[0])) return;
-  const top = await listChildFolders(accessToken, null, undefined, mailbox);
-  const others = top.filter(
-    (f) => f.id !== target.id && leadsWith(parts, f.displayName)
-  );
-  if (others.length === 0) return;
-
   const rest = parts.slice(1);
-  let matches = [target];
-  if (rest.length > 0) {
+  const inSystemFolder = async () => {
+    if (rest.length === 0) return [target];
     const below = await listChildFolders(
       accessToken,
       target.id,
       undefined,
       mailbox
     );
-    const base = `${target.path}/`;
-    matches = await listedAs(accessToken, below, rest, mailbox, base);
+    return listedAs(accessToken, below, rest, mailbox, `${target.path}/`);
+  };
+  let top;
+  try {
+    top = await listChildFolders(accessToken, null, undefined, mailbox);
+  } catch (error) {
+    // The system folder was just read, so this is only about the listing: a
+    // shared mailbox may open some folders and not the list of them.
+    if (![403, 404].includes(failureDetails(error).status)) throw error;
+    throw uncheckedError(parts, target, await inSystemFolder(), error);
   }
+  const others = top.filter(
+    (f) => f.id !== target.id && leadsWith(parts, f.displayName)
+  );
+  if (others.length === 0) return;
+
+  const matches = await inSystemFolder();
   matches.push(...(await listedAs(accessToken, others, parts, mailbox)));
   const path = parts.join('/');
   if (matches.length === 0) throw notFoundError(path);
   throw resolverError(
     'idOnly',
     `Folder "${path}" is ambiguous — "${parts[0]}" is a shortcut for Outlook's own "${target.displayName}" folder, and this mailbox has another top-level folder with that name. What it could mean:\n${candidateLines(matches)}`
+  );
+}
+
+/**
+ * A shortcut that can't be checked for a second folder, because the top-level
+ * folders can't be read (#539). An ID needs no check, so it gives the ones in
+ * Outlook's own folder.
+ */
+function uncheckedError(parts, target, matches, error) {
+  const system = `Outlook's own "${target.displayName}" folder`;
+  const found =
+    matches.length > 0
+      ? `In ${system} it means:\n${candidateLines(matches)}`
+      : `${system} has no "${parts.slice(1).join('/')}".`;
+  return resolverError(
+    'idOnly',
+    `Couldn't check whether "${parts[0]}" is also the name of another top-level folder, because the mailbox's folder list couldn't be read (${shortLabel(error)}). ${found}`
   );
 }
 
@@ -592,7 +624,7 @@ async function resolveFolderSpec(accessToken, spec) {
     ends.some(([end, next]) => end.trim() === '' && (end || !next.trim()))
   ) {
     throw resolverError(
-      'idOnly',
+      'blankPart',
       `Folder path "${spec.name}" has a part with no name.`
     );
   }
@@ -656,18 +688,23 @@ function folderShown(given) {
  * with the usual English names and no folder called `Sent`, `Spam` and so on.
  */
 async function shortcutClashes(accessToken, top, mailbox = null) {
-  const english = [
-    'inbox',
-    'drafts',
-    'sentitems',
-    'deleteditems',
-    'junkemail',
-  ].every((key) => top.some((f) => sameName(f.displayName, SYSTEM_NAMES[key])));
+  const has = (name) => top.some((f) => sameName(f.displayName, name));
+  // Beside the older name, a folder called "Junk Email" isn't Outlook's own.
+  const olderJunk = has(OLDER_JUNK_NAME);
+  const english =
+    ['inbox', 'drafts', 'sentitems', 'deleteditems'].every((key) =>
+      has(SYSTEM_NAMES[key])
+    ) &&
+    (olderJunk || has(SYSTEM_NAMES.junkemail));
+  const isSystemName = (key, name) =>
+    english &&
+    sameName(SYSTEM_NAMES[key], name) &&
+    !(key === 'junkemail' && olderJunk);
   const inDoubt = new Map();
   for (const folder of top) {
     const name = String(folder.displayName ?? '').trim();
     const key = isShortcut(name) ? WELL_KNOWN[name.toLowerCase()] : null;
-    if (key && !(english && sameName(SYSTEM_NAMES[key], name))) {
+    if (key && !isSystemName(key, name)) {
       inDoubt.set(key, [...(inDoubt.get(key) || []), folder]);
     }
   }

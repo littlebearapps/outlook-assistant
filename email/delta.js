@@ -236,6 +236,9 @@ const WHOLE_MESSAGE_FIELDS = [
  * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread).
  * Absent is not empty, so an item that lacks what its layout shows is listed
  * by its changed fields, not as a message with defaults. (#526)
+ * Recipients and importance don't count: a token from before v3.14.7 never
+ * asked for them, and a token doesn't say what it asked for, so an item
+ * without them keeps its layout and only loses those lines.
  * @param {object} email - Item of an incremental sync
  * @param {string} verbosity
  * @returns {boolean}

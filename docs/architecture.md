@@ -41,7 +41,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
   ├── count.js            # search-emails `count`: 1 to 50; a higher number is cut and the result says so
-  ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then leaves out the oldest messages (#526)
+  ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then shortens recipient lists, then leaves out the oldest messages (#526)
   └── conversations.js    # Thread listing, retrieval, export
 
 calendar/             # 3 tools: list-events, create-event, manage-event

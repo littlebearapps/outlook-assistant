@@ -36,6 +36,8 @@ const DEFAULT_LIMITS = {
   // every verbosity (#526; email/thread-fit.js): about 20,000 tokens of
   // English, under that same limit.
   maxThreadChars: 80000,
+  // Where a recipient or header list stops when that thread needs the room
+  shortListChars: 500,
   maxTableRows: 50,
 };
 
@@ -315,16 +317,23 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
   return output;
 }
 
+/** `make`, called at most once, when first needed. */
+function once(make) {
+  let made;
+  return () => (made ??= make());
+}
+
 /**
  * Read a single email once, to be shown with its body at one length or
  * several (a long thread shortens its bodies to fit, see email/thread-fit.js).
  * @param {object} email - Email object from Graph API
  * @param {string} verbosity - Verbosity level
  * @param {object} options - See `formatEmailContent`
- * @returns {{render: (maxBodyChars?: number) => string, isCutAt: (maxBodyChars: number) => boolean}}
- *   `render()` gives the usual text. `render(n)` stops the body at `n`
- *   characters if that is shorter, with only a short note under it: the
- *   caller says how to get the rest. `isCutAt(n)` is whether it leaves any out.
+ * @returns {(shorter?: {maxBodyChars?: number, shortLists?: boolean}) => {text: string, bodyCut: boolean, recipientsCut: boolean, headersCut: boolean}}
+ *   Gives the usual text when called with nothing. `maxBodyChars` stops the
+ *   body there if that is shorter, with only a short note under it: the caller
+ *   says how to get the rest. `shortLists` shortens long recipient and header
+ *   lists. The flags say what isn't all there.
  */
 function prepareEmailContent(
   email,
@@ -332,36 +341,39 @@ function prepareEmailContent(
   options = {}
 ) {
   const atFull = verbosity === VERBOSITY.FULL;
-  const to = formatRecipients(email.toRecipients);
-  const cc = formatRecipients(email.ccRecipients);
-  const bcc = formatRecipients(email.bccRecipients);
+  const headWith = (listChars) => {
+    const to = formatRecipients(email.toRecipients, listChars);
+    const cc = formatRecipients(email.ccRecipients, listChars);
+    const bcc = formatRecipients(email.bccRecipients, listChars);
+    const from = formatEmailAddress(email.from?.emailAddress);
 
-  const fields = [
-    given(
-      email.from,
-      `**From:** ${formatEmailAddress(email.from?.emailAddress)}`
-    ),
-    to && `**To:** ${to}`,
-    given(
-      email.receivedDateTime,
-      `**Date:** ${formatDate(email.receivedDateTime)}`
-    ),
-    cc && `**CC:** ${cc}`,
-    bcc && `**BCC:** ${bcc}`,
-    given(email.importance, `**Importance:** ${email.importance || 'normal'}`),
-    given(
-      email.hasAttachments,
-      `**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`
-    ),
-    atFull && `**ID:** \`${email.id}\``,
-    atFull &&
-      email.conversationId &&
-      `**Conversation ID:** \`${email.conversationId}\``,
-    atFull &&
-      email.internetMessageId &&
-      `**Message-ID:** ${codeSpan(email.internetMessageId)}`,
-  ].filter(Boolean);
-  const head = `# ${email.subject || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
+    const fields = [
+      given(email.from, `**From:** ${truncateText(from, listChars)}`),
+      to && `**To:** ${to}`,
+      given(
+        email.receivedDateTime,
+        `**Date:** ${formatDate(email.receivedDateTime)}`
+      ),
+      cc && `**CC:** ${cc}`,
+      bcc && `**BCC:** ${bcc}`,
+      given(
+        email.importance,
+        `**Importance:** ${email.importance || 'normal'}`
+      ),
+      given(
+        email.hasAttachments,
+        `**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`
+      ),
+      atFull && `**ID:** \`${email.id}\``,
+      atFull &&
+        email.conversationId &&
+        `**Conversation ID:** \`${email.conversationId}\``,
+      atFull &&
+        email.internetMessageId &&
+        `**Message-ID:** ${codeSpan(email.internetMessageId)}`,
+    ].filter(Boolean);
+    return `# ${email.subject || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
+  };
 
   // Body content
   // F-16, #370: invisible padding (tracking zero-widths, newsletter
@@ -369,7 +381,7 @@ function prepareEmailContent(
   // budget: stripHtml does it for HTML, cleanBodyText for plain text and
   // bodyPreview. A body that was all padding gets the placeholder.
   let body;
-  let tail = '';
+  let previewNote = '';
   if (verbosity !== VERBOSITY.MINIMAL && email.body) {
     body =
       email.body.contentType === 'html'
@@ -381,7 +393,7 @@ function prepareEmailContent(
     // as the whole message. (#526)
     body = cleanBodyText(email.bodyPreview);
     if (body) {
-      tail =
+      previewNote =
         verbosity === VERBOSITY.MINIMAL
           ? '\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
           : '\n\n_(Preview only: the body was not returned)_';
@@ -394,37 +406,54 @@ function prepareEmailContent(
   }
 
   // Headers if requested
-  if (options.includeHeaders && email.internetMessageHeaders) {
-    tail += formatEmailHeaders(
-      email.internetMessageHeaders,
-      options.includeAllHeaders
-    );
-  }
+  const headersWith = (listChars) =>
+    options.includeHeaders && email.internetMessageHeaders
+      ? formatEmailHeaders(
+          email.internetMessageHeaders,
+          options.includeAllHeaders,
+          listChars
+        )
+      : '';
 
   // Standard always has a cap, full only when one is given
   const usualCap =
     (atFull ? options.maxFullBodyChars : DEFAULT_LIMITS.maxBodyTruncation) ||
     Infinity;
 
-  let total; // Counted once: a long thread is rendered at many lengths
-  const render = (maxBodyChars = Infinity) => {
+  const layout = (listChars) => ({
+    head: headWith(listChars),
+    headers: headersWith(listChars),
+  });
+  const usual = layout(Infinity);
+  const short = once(() => layout(DEFAULT_LIMITS.shortListChars));
+  // Counted once: a long thread is rendered at many lengths.
+  const total = once(() => characterCount(body));
+
+  return ({ maxBodyChars = Infinity, shortLists = false } = {}) => {
+    const { head, headers } = shortLists ? short() : usual;
     const cap = Math.min(usualCap, maxBodyChars);
-    if (body.length <= cap) return `${head}${wellFormed(body)}${tail}`;
-    const shown = clipText(body, { units: cap });
-    total ??= characterCount(body);
-    const cutAt = truncatedAt(shown, total);
-    const note =
-      maxBodyChars === Infinity
-        ? bodyTruncationNote(email, cutAt, body, {
-            atFull,
-            sharedMailbox: options.sharedMailbox,
-          })
-        : `\n\n_${cutAt}${atFull ? '' : ` id=\`${email.id}\``}_`;
-    return `${head}${shown}${note}${tail}`;
+    const bodyCut = body.length > cap;
+    let shown;
+    if (bodyCut) {
+      shown = clipText(body, { units: cap });
+      const cutAt = truncatedAt(shown, total());
+      shown +=
+        maxBodyChars === Infinity
+          ? bodyTruncationNote(email, cutAt, body, {
+              atFull,
+              sharedMailbox: options.sharedMailbox,
+            })
+          : `\n\n_${cutAt}${atFull ? '' : ` id=\`${email.id}\``}_`;
+    } else {
+      shown = wellFormed(body);
+    }
+    return {
+      text: `${head}${shown}${previewNote}${headers}`,
+      bodyCut,
+      recipientsCut: head !== usual.head,
+      headersCut: headers !== usual.headers,
+    };
   };
-  const isCutAt = (maxBodyChars) =>
-    body.length > Math.min(usualCap, maxBodyChars);
-  return { render, isCutAt };
 }
 
 /**
@@ -437,7 +466,7 @@ function prepareEmailContent(
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailContent(email, verbosity, options) {
-  return prepareEmailContent(email, verbosity, options).render();
+  return prepareEmailContent(email, verbosity, options)().text;
 }
 
 /**
@@ -488,9 +517,10 @@ function formatEmailsAsCSV(emails) {
  * @param {Array} headers - Array of header objects
  * @param {boolean} includeAll - Every header with its whole value, for a
  *   file (#491); otherwise the important ones, values cut at 60 characters
+ * @param {number} maxChars - Where to stop a long list; see `joinWithin`
  * @returns {string} - Formatted headers section
  */
-function formatEmailHeaders(headers, includeAll = false) {
+function formatEmailHeaders(headers, includeAll = false, maxChars = Infinity) {
   if (!headers || headers.length === 0) return '';
 
   const importantHeaders = [
@@ -518,12 +548,10 @@ function formatEmailHeaders(headers, includeAll = false) {
 
   if (filteredHeaders.length === 0) return '';
 
-  let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  filteredHeaders.forEach((h) => {
-    output += `${headerLine(h, includeAll ? Infinity : 60)}\n`;
-  });
-
-  return output;
+  const lines = filteredHeaders.map((h) =>
+    headerLine(h, includeAll ? Infinity : 60)
+  );
+  return `\n\n---\n\n## Email Headers (Legal/Forensic)\n\n${joinWithin(lines, '\n', maxChars)}\n`;
 }
 
 /**
@@ -611,11 +639,32 @@ function formatEmailAddress(addr) {
 }
 
 /**
- * Formats recipient array to string
+ * Join as many items as fit in `maxChars`, at least one, and say how many
+ * more there are.
  */
-function formatRecipients(recipients) {
+function joinWithin(items, separator, maxChars) {
+  if (maxChars === Infinity) return items.join(separator);
+  const first = [truncateText(items[0], maxChars)];
+  let length = first[0].length;
+  for (const item of items.slice(1)) {
+    length += separator.length + item.length;
+    if (length > maxChars) break;
+    first.push(item);
+  }
+  const more = items.length - first.length;
+  if (more > 0) first.push(`… and ${more} more`);
+  return first.join(separator);
+}
+
+/**
+ * Formats recipient array to string
+ * @param {Array<object>} recipients
+ * @param {number} [maxChars] - Where to stop a long list; see `joinWithin`
+ */
+function formatRecipients(recipients, maxChars = Infinity) {
   if (!recipients || recipients.length === 0) return '';
-  return recipients.map((r) => formatEmailAddress(r.emailAddress)).join(', ');
+  const people = recipients.map((r) => formatEmailAddress(r.emailAddress));
+  return joinWithin(people, ', ', maxChars);
 }
 
 /**

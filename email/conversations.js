@@ -425,13 +425,14 @@ async function handleGetConversation(args) {
     ];
     if (truncated) intro.push(`${truncationNote(messages.length)}\n`);
 
-    const startOf = (fitted) => {
-      const note = threadCutNote(fitted, conversationId, sharedMailbox);
-      return [...intro, ...(note ? [`${note}\n`] : []), '---\n\n'].join('\n');
+    const startOf = (cuts) => {
+      const note =
+        cuts && `${threadCutNote(cuts, conversationId, sharedMailbox)}\n`;
+      return [...intro, ...(note ? [note] : []), '---\n\n'].join('\n');
     };
 
     const prepared = messages.map((msg, index) => {
-      const { render, isCutAt } = prepareEmailContent(
+      const render = prepareEmailContent(
         // The conversation ID is at the top, once for the whole thread.
         { ...msg, conversationId: undefined },
         verbosity,
@@ -442,26 +443,30 @@ async function handleGetConversation(args) {
         }
       );
       const heading = `## Message ${index + 1} of ${messages.length}`;
-      return {
-        isCutAt,
-        render: (cap) => `${heading}\n${render(cap)}\n\n---\n\n`,
+      return (options) => {
+        const shown = render(options);
+        return { ...shown, text: `${heading}\n${shown.text}\n\n---\n\n` };
       };
     });
-    const fitted = fitThread(prepared, DEFAULT_LIMITS.maxThreadChars, startOf);
+    const { text, cuts } = fitThread(
+      prepared,
+      DEFAULT_LIMITS.maxThreadChars,
+      startOf
+    );
 
     return {
       content: [
         {
           type: 'text',
-          text: fitted.text,
+          text,
         },
       ],
       _meta: {
         conversationId,
         messageCount: messages.length,
         subject: messages[0]?.subject,
-        bodiesCut: fitted.cut,
-        messagesLeftOut: fitted.leftOut,
+        bodiesCut: cuts.bodies,
+        messagesLeftOut: cuts.messages,
         truncated,
       },
     };

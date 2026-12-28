@@ -63,7 +63,7 @@ There is no page cursor. `count` defaults to 25 for a list and 10 for a search, 
 | `standard` (default) | Adds date, read state, attachment marker | Up to 2,000 characters            |
 | `full`               | Adds recipients, importance, preview     | Up to 40,000 characters, plus IDs |
 
-Verbosity also controls which fields are fetched, so `minimal` is cheaper as well as shorter. Reading a thread gives each body as `read-email` does, but at most 80,000 characters in all: in a long thread, a note at the top says how many bodies were cut short or messages left out, so don't treat those as complete. A cut body ends with a note on how to get the rest; only fetch more if the task needs it. `export` target=`message` writes a whole message to a file, which is a local write: ask first (see [privacy](privacy.md)).
+Verbosity also controls which fields are fetched, so `minimal` is cheaper as well as shorter. Reading a thread gives each body as `read-email` does, but at most 80,000 characters in all: in a long thread, a note at the top says how many bodies were cut short, recipient lists shortened or old messages left out, so don't treat those as complete. A cut body ends with a note on how to get the rest; only fetch more if the task needs it. `export` target=`message` writes a whole message to a file, which is a local write: ask first (see [privacy](privacy.md)).
 
 ## Delta sync
 

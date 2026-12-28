@@ -239,15 +239,123 @@ describe('a long thread', () => {
     expect(text.match(/truncated at 2,000 of/g)).toHaveLength(32);
   });
 
-  test('sent to hundreds of people stays within the limit and says what is left out', async () => {
-    const everyone = Array.from({ length: 200 }, (_, i) => person(`User${i}`));
-    mailbox(thread(40, (i) => ({ ...bodyOf(10)(i), toRecipients: everyone })));
+  const people = (count, name = 'User') =>
+    Array.from({ length: count }, (_, i) => ({
+      emailAddress: { name: `${name}${i}`, address: `${i}@example.com` },
+    }));
+
+  test('to hundreds of people keeps every message and shortens the lists', async () => {
+    mailbox(
+      thread(40, (i) => ({
+        ...bodyOf(10)(i),
+        toRecipients: people(200),
+        // Short lists stay whole.
+        ccRecipients: people(3, 'Copy'),
+      }))
+    );
     const text = await search({ conversationId: 'conv-1' });
 
     expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
-    expect(text).toContain('**Messages**: 40');
-    expect(text).toMatch(/oldest \d+ .*left out/);
-    expect(text).toContain('start39. y');
+    for (let i = 0; i < 40; i++) expect(text).toContain(`start${i}. y`);
+    expect(text).toContain('40 messages have shortened recipient lists');
+    expect(text).not.toMatch(/left out/);
+    expect(text).toMatch(
+      /\*\*To:\*\* User0 <0@example\.com>, .*… and 1\d\d more/
+    );
+    expect(text).toContain('Copy2 <2@example.com>\n');
+  });
+
+  test('of one message to 500 people with long names stays within the limit', async () => {
+    mailbox([
+      message({
+        toRecipients: people(500, 'N'.repeat(150)),
+        ccRecipients: people(500, 'M'.repeat(150)),
+      }),
+    ]);
+    const text = await search({
+      conversationId: 'conv-1',
+      outputVerbosity: 'full',
+    });
+
+    expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
+    expect(text).toContain('THE END');
+    expect(text).toContain('1 message has shortened recipient lists');
+    expect(text).toMatch(/… and 49\d more/);
+  });
+
+  test('with hundreds of header lines stays within the limit and says so', async () => {
+    const internetMessageHeaders = Array.from({ length: 2000 }, (_, i) => ({
+      name: 'Received',
+      value: `from host${i} ${'z'.repeat(50)}`,
+    }));
+    mailbox([message({ internetMessageHeaders })]);
+    const text = await search({
+      conversationId: 'conv-1',
+      includeHeaders: true,
+    });
+
+    expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
+    expect(text).toMatch(/\n… and 19\d\d more/);
+    expect(text).toContain('1 message has shortened header lists');
+  });
+
+  test('read-email still names everyone', async () => {
+    mailbox([message({ toRecipients: people(500, 'N'.repeat(150)) })]);
+    const text = await run('read-email', { id: 'AAMk1' });
+
+    expect(text).toContain('<499@example.com>');
+    expect(text).not.toMatch(/and \d+ more/);
+  });
+
+  test('leaves out the oldest messages when even short headers are too much', async () => {
+    mailbox(
+      thread(100, (i) => ({
+        ...bodyOf(10)(i),
+        toRecipients: people(200),
+        ccRecipients: people(200),
+      }))
+    );
+    const text = await search({ conversationId: 'conv-1' });
+
+    expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
+    expect(text).toContain('**Messages**: 100');
+    expect(text).toMatch(/the oldest \d+ messages are left out/);
+    expect(text).toContain('start99. y');
+    expect(text).not.toContain('start0. y');
+  });
+
+  // Cutting a short body adds a note longer than what it saves.
+  test('leaves nobody out when whole short bodies would fit', async () => {
+    mailbox(
+      thread(100, (i) => ({
+        toRecipients: people(10),
+        body: { contentType: 'text', content: 'x'.repeat(i < 90 ? 255 : 3000) },
+      }))
+    );
+    const text = await search({ conversationId: 'conv-1' });
+
+    expect(text.length).toBeLessThanOrEqual(THREAD_LIMIT);
+    expect(text).not.toMatch(/left out|shortened/);
+    expect(text).toContain('so 10 bodies are cut short.');
+    expect(text.match(/\nx{255}\n/g)).toHaveLength(90);
+  });
+
+  test('_meta counts every body that is cut, in a short thread too', async () => {
+    const meta = async () => {
+      const result = await dispatch({
+        method: 'tools/call',
+        params: {
+          name: 'search-emails',
+          arguments: { conversationId: 'conv-1' },
+        },
+        id: 1,
+      });
+      return result._meta;
+    };
+    mailbox(thread(2, (i) => bodyOf(i ? 5000 : 10)(i)));
+    expect(await meta()).toMatchObject({ bodiesCut: 1, messagesLeftOut: 0 });
+    mailbox(thread(100, bodyOf(3000)));
+    expect(await meta()).toMatchObject({ bodiesCut: 100, messagesLeftOut: 0 });
   });
 
   test('is never cut inside a character', async () => {

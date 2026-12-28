@@ -1,7 +1,9 @@
 /**
- * How many results a `search-emails` call returns (#437). The schema gives no
- * limits, as some modes ignore `count`: a number below 1 is refused here, and
- * one over MAX_COUNT is cut to it and the result says so.
+ * How many results a call returns: `search-emails` (#437), and the contact
+ * and people listings (#582). The schemas of `search-emails` and
+ * `manage-contact` give no limits, as some modes and actions ignore `count`:
+ * a number below 1 is refused here, and one over the maximum is cut to it and
+ * the result says so.
  */
 const { toolError } = require('../utils/tool-error');
 
@@ -9,27 +11,36 @@ const { toolError } = require('../utils/tool-error');
 const MAX_COUNT = 50;
 
 /**
- * Run a list, search or conversation listing with a usable `count`.
+ * Run a listing or search with a usable `count`.
  * @param {(args: object) => Promise<object>} handler
  * @param {object} args - Tool arguments; null means left out
  * @param {string[]} names - The parameters that set the count, first one wins
+ * @param {object} [limits]
+ * @param {number} [limits.max] - The most results one call returns
+ * @param {boolean} [limits.whole] - Refuse a fraction instead of rounding down
  * @returns {Promise<object>} the handler's response, or a refusal
  */
-async function withCount(handler, args, names) {
+async function withCount(
+  handler,
+  args,
+  names,
+  { max = MAX_COUNT, whole = false } = {}
+) {
   const name = names.find((n) => args[n] !== undefined && args[n] !== null);
   if (!name) return handler({ ...args, count: undefined });
 
   // Listing with 0 would read every page of the folder.
   const count = Math.floor(args[name]);
-  if (count < 1) {
-    return toolError(`\`${name}\` must be at least 1 (got ${args[name]}).`, {
-      nextStep: `Pass a whole number from 1 to ${MAX_COUNT}, or leave \`${name}\` out for the default.`,
+  if (count < 1 || (whole && count !== args[name])) {
+    const need = whole ? 'a whole number of at least 1' : 'at least 1';
+    return toolError(`\`${name}\` must be ${need} (got ${args[name]}).`, {
+      nextStep: `Pass a whole number from 1 to ${max}, or leave \`${name}\` out for the default.`,
     });
   }
 
-  const result = await handler({ ...args, count: Math.min(count, MAX_COUNT) });
-  if (count > MAX_COUNT && !result.isError) {
-    result.content[0].text += `\n\n> \`${name}\` ${args[name]} is over the maximum, so at most ${MAX_COUNT} are returned.`;
+  const result = await handler({ ...args, count: Math.min(count, max) });
+  if (count > max && !result.isError) {
+    result.content[0].text += `\n\n> \`${name}\` ${args[name]} is over the maximum, so at most ${max} are returned.`;
   }
   return result;
 }

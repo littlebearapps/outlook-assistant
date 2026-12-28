@@ -105,8 +105,8 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `jobTitle` | Job title | `create`, `update` |
 | `notes` | Personal notes | `create`, `update` |
 | `query` | Search text | `search` |
-| `count` | Number of results (default 50, up to 100, for `list`; default 25, up to 50, for `search`) | `list`, `search` |
-| `skip` | Paging offset; use the value the previous page suggests | `list` |
+| `count` | Number of results, a whole number from 1 (default 50, up to 100, for `list`; default 25, up to 50, for `search`). A higher number is cut to the maximum and the result says so | `list`, `search` |
+| `skip` | Paging offset, a whole number from 0; use the value the previous page suggests | `list` |
 | `folder` | Contact folder ID from `list-folders` (default: the Contacts folder) | `list` |
 | `folderName` | Contact folder name, matched exactly in any letter case; use this or `folder`, not both | `list` |
 | `outputVerbosity` | `minimal`, `standard` (default) or `full` | `list`, `search` |

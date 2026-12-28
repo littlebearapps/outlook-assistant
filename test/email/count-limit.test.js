@@ -182,9 +182,10 @@ test('an error carries no note about the maximum', async () => {
   expect(text).not.toMatch(/over the maximum/);
 });
 
-// These now require a whole count of at least 1 (#582): 0 is refused, not
-// treated as the default, and a negative number never reaches Graph as `$top`.
-describe('other tools refuse an unusable count before sign-in', () => {
+// 0 used to mean "the default" for these; a negative number reached Graph as
+// `$top`, or cut the end off the local matches. Both are refused where `count`
+// is used (#582); test/contacts/contact-search-limits.test.js has the rest.
+describe('other tools refuse a count below 1 before sign-in', () => {
   test.each([
     ['manage-contact', { action: 'list' }],
     ['manage-contact', { action: 'search', query: 'x' }],
@@ -193,8 +194,16 @@ describe('other tools refuse an unusable count before sign-in', () => {
     for (const count of [-5, 0]) {
       const { text, isError } = await run({ ...args, count }, name);
       expect(isError).toBe(true);
-      expect(text).toMatch(/count: must be at least 1/);
+      expect(text).toMatch(/count\b.*must be .*at least 1/);
       expect(signIn).not.toHaveBeenCalled();
     }
   });
+});
+
+test('manage-contact get ignores a count of 0', async () => {
+  callGraphAPI.mockResolvedValue({ id: 'c1', displayName: 'Ann' });
+  const args = { action: 'get', id: 'c1' };
+  const plain = await run(args, 'manage-contact');
+  expect(plain.isError).toBeUndefined();
+  expect(await run({ ...args, count: 0 }, 'manage-contact')).toEqual(plain);
 });

@@ -5,6 +5,7 @@
  */
 const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
+const { withCount } = require('../email/count');
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
@@ -152,30 +153,18 @@ function formatContact(contact, verbosity = 'standard') {
 const MAX_LIST_COUNT = 100;
 
 /**
- * A whole-number page size, or null when the value is not one. `0` is
- * refused rather than treated as absent (#582).
- */
-function pageSize(value, fallback, max) {
-  if (value === undefined || value === null) return fallback;
-  if (!Number.isInteger(value) || value < 1) return null;
-  return Math.min(value, max);
-}
-
-function refuseCount(value, max) {
-  return toolError(
-    `\`count\` must be a whole number of at least 1 (got ${value}).`,
-    {
-      nextStep: `Pass a whole number from 1 to ${max}, or leave \`count\` out.`,
-    }
-  );
-}
-
-/**
  * List contacts handler
  */
-async function handleListContacts(args) {
-  const count = pageSize(args.count, 50, MAX_LIST_COUNT);
-  if (count === null) return refuseCount(args.count, MAX_LIST_COUNT);
+function handleListContacts(args) {
+  return withCount(listContacts, args, ['count'], {
+    max: MAX_LIST_COUNT,
+    whole: true,
+  });
+}
+
+/** List contacts, with a `count` already checked. */
+async function listContacts(args) {
+  const count = args.count ?? 50;
   const verbosity = args.outputVerbosity || 'standard';
   // null = default contacts folder; an empty string means not given. An
   // empty or blank folderName is refused (resolveContactFolderName).
@@ -486,8 +475,10 @@ async function filterContacts(accessToken, query, fields, count) {
  * page up to CONTACT_SCAN_LIMIT (#445). A page that fails throws: what was
  * read before it can't say whether the contact exists. One contact more than
  * the limit is asked for, and dropped: it is what proves some went unchecked
- * (#486).
- * @returns {Promise<{matches: object[], scanned: number, truncated: boolean}>}
+ * (#486). For a whole address, contacts that have exactly it come first (#582).
+ * @returns {Promise<{matches: object[], scanned: number, truncated: boolean, partial: number}>}
+ *   partial: matches that only contain the address searched for, in a longer
+ *   address or in the name; 0 when the query isn't a whole address
  */
 async function scanContacts(accessToken, query, fields) {
   const response = await callGraphAPIPaginated(
@@ -510,19 +501,15 @@ async function scanContacts(accessToken, query, fields) {
       c.displayName?.toLowerCase().includes(q) ||
       someAddress(c, (address) => address.includes(q))
   );
-  const exact = FULL_ADDRESS.test(query) ? q : null;
-  if (exact) {
-    matches.sort(
-      (a, b) =>
-        Number(someAddress(b, (address) => address === exact)) -
-        Number(someAddress(a, (address) => address === exact))
-    );
-  }
-  const partial = exact
-    ? matches.filter((c) => !someAddress(c, (address) => address === exact))
-        .length
-    : 0;
-  return { matches, scanned: value.length, truncated, partial };
+  const found = { matches, scanned: value.length, truncated, partial: 0 };
+  if (!FULL_ADDRESS.test(query)) return found;
+  const isExact = (c) => someAddress(c, (address) => address === q);
+  const partial = matches.filter((c) => !isExact(c));
+  return {
+    ...found,
+    matches: [...matches.filter(isExact), ...partial],
+    partial: partial.length,
+  };
 }
 
 /** The "Found" lines of a filtered search, which found something. */
@@ -568,22 +555,35 @@ function describeScan({ matches, scanned, truncated, partial = 0 }, shown) {
       );
     }
   }
+  // About all that was found, so it holds however few are shown.
+  const exact = matches.length - partial;
   if (partial > 0) {
     lines.push(
-      '**Note**: some results matched only part of the address; exact matches are listed first.'
+      exact === 0
+        ? '**Note**: none of the contacts checked has exactly this address. What was found only contains it, in a longer address or in the name.'
+        : `**Note**: ${exact} of the ${matches.length} found ${exact === 1 ? 'has' : 'have'} exactly this address, listed first. The rest only contain it, in a longer address or in the name.`
     );
   }
   return lines;
 }
 
 /**
- * Search contacts handler: Graph's filter first, then every contact locally
- * when that can't answer.
+ * Search contacts handler
  */
-async function handleSearchContacts(args) {
+function handleSearchContacts(args) {
+  return withCount(searchContacts, args, ['count'], {
+    max: MAX_SEARCH_COUNT,
+    whole: true,
+  });
+}
+
+/**
+ * Search contacts, with a `count` already checked: Graph's filter first, then
+ * every contact locally when that can't answer.
+ */
+async function searchContacts(args) {
   const query = searchText(args.query);
-  const count = pageSize(args.count, 25, MAX_SEARCH_COUNT);
-  if (count === null) return refuseCount(args.count, MAX_SEARCH_COUNT);
+  const count = args.count ?? 25;
   const verbosity = args.outputVerbosity || 'standard';
 
   if (!query) {
@@ -1003,13 +1003,23 @@ async function handleDeleteContact(args) {
   }
 }
 
+/** The highest `count` of a people search. */
+const MAX_PEOPLE_COUNT = 50;
+
 /**
  * Search people handler (relevance-based search via People API)
  */
-async function handleSearchPeople(args) {
+function handleSearchPeople(args) {
+  return withCount(searchPeople, args, ['count'], {
+    max: MAX_PEOPLE_COUNT,
+    whole: true,
+  });
+}
+
+/** Search people, with a `count` already checked. */
+async function searchPeople(args) {
   const query = args.query;
-  const count = pageSize(args.count, 25, 50);
-  if (count === null) return refuseCount(args.count, 50);
+  const count = args.count ?? 25;
 
   if (!query) {
     return toolError('Search query is required.');
@@ -1111,17 +1121,18 @@ const contactsTools = [
           description: 'Action to perform (default: list)',
         },
         // list params
+        // No `minimum`, and `count` isn't an integer: most actions ignore
+        // these, and a client's filler 0 would be refused on them. list and
+        // search check what they use. (#582)
         count: {
-          type: 'integer',
-          minimum: 1,
+          type: 'number',
           description:
-            'Number of results (action=list default: 50, max: 100; action=search default: 25, max: 50)',
+            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions ignore it.',
         },
         skip: {
           type: 'integer',
-          minimum: 0,
           description:
-            'Pagination offset for action=list (default: 0). Use the value suggested by the previous page response.',
+            'Pagination offset for action=list, a whole number from 0 (default: 0). Use the value suggested by the previous page response.',
         },
         folder: {
           type: 'string',
@@ -1235,7 +1246,7 @@ const contactsTools = [
   {
     name: 'search-people',
     description:
-      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns the name, type, email address, position, department and phone of each person, most relevant first, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
+      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns the name, type, email address (or the sign-in name when none is given), position, department and phone of each person, most relevant first, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
     ...toolMetadata('search-people', 'People Search'),
     inputSchema: {
       type: 'object',
@@ -1247,7 +1258,8 @@ const contactsTools = [
         count: {
           type: 'integer',
           minimum: 1,
-          description: 'Maximum results to return (default: 25, max: 50)',
+          description:
+            'Maximum results to return (default: 25, max: 50). A higher number is cut to 50 and the result says so.',
         },
       },
       additionalProperties: false,

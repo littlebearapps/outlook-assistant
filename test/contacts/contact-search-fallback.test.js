@@ -383,7 +383,7 @@ describe('more matches than count', () => {
       const { text } = await search('Smith', { count });
       expect(text).toContain('**Found**: more than 50 (showing the first 50).');
       expect(text).toContain('Use a more specific `query` to see the others.');
-      expect(text).not.toContain('`count`');
+      expect(text).not.toContain('Raise `count`');
     }
   );
 

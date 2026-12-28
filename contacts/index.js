@@ -10,7 +10,6 @@ const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
-const { oneLine } = require('../utils/response-formatter');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
@@ -35,6 +34,7 @@ const {
   resolveContactFolderName,
   listContactFolders,
 } = require('./folders');
+const { displayNameToKeep, namesNote, namesToRead } = require('./names');
 const { contactFields, formatContact, notesCut } = require('./format');
 const {
   replaceFirstAddress,
@@ -663,23 +663,34 @@ async function handleCreateContact(args) {
 }
 
 /**
- * The PATCH list and result note for `email` alone (#508): the contact's
- * addresses are read first, because Graph replaces the whole list. Without
- * them nothing may be written, or the others would be lost.
- * @returns {Promise<{emailAddresses: object[], note: string, etag: string}|{error: object}>}
- *   etag: the version read, so the write can't undo a newer edit
+ * Read what an update must send back to keep it: the other addresses for
+ * `email` alone (#508), because Graph replaces the whole list, and a display
+ * name Outlook would replace (#533). One read for both. When it can't be read,
+ * nothing may be written.
+ * @param {string} accessToken
+ * @param {string} endpoint
+ * @param {object} args - The update's fields; `email` trimmed
+ * @returns {Promise<{contact: object, keptName?: string, etag?: string}|{error: object}>}
+ *   keptName: the display name to send back, if any; etag: the version read,
+ *   when something is sent back, so the write can't undo a newer edit
  */
-async function readAndReplaceFirst(accessToken, endpoint, email) {
-  const failed =
-    "Nothing was changed: the contact's current email addresses couldn't be read";
-  let current;
-  let etag;
+async function readBeforeUpdate(accessToken, endpoint, args) {
+  const forEmail = args.email !== undefined && args.emails === undefined;
+  const names = namesToRead(args);
+  if (!forEmail && names.length === 0) return { contact: {} };
+
+  const what = [
+    forEmail && 'email addresses',
+    names.length > 0 && 'display name',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const failed = `Nothing was changed: the contact's current ${what} couldn't be read`;
+  let contact;
   try {
-    const contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
-      $select: 'emailAddresses',
+    contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
+      $select: [...(forEmail ? ['emailAddresses'] : []), ...names].join(','),
     });
-    current = contact?.emailAddresses;
-    etag = contact?.['@odata.etag'];
   } catch (error) {
     return {
       error: graphFailureError(error, failed, {
@@ -688,61 +699,40 @@ async function readAndReplaceFirst(accessToken, endpoint, email) {
       }),
     };
   }
-  if (!Array.isArray(current)) {
+  const addressesMissing = forEmail && !Array.isArray(contact?.emailAddresses);
+  // null is a contact without one; undefined says nothing about it
+  const nameMissing = names.length > 0 && contact?.displayName === undefined;
+  if (addressesMissing || nameMissing) {
+    const lost = addressesMissing ? 'the others' : 'it';
     return {
-      error: toolError(`${failed}, so the others couldn't be kept.`, {
+      error: toolError(`${failed}, so ${lost} couldn't be kept.`, {
         nextStep:
           'Check the contact with manage-contact action=get, then retry.',
       }),
     };
   }
+
+  const keptName =
+    names.length > 0 ? displayNameToKeep(contact, args) : undefined;
+  if (!forEmail && keptName === undefined) return { contact };
+  const etag = contact['@odata.etag'];
   if (!etag) {
+    const kept = [
+      forEmail && 'other addresses',
+      keptName !== undefined && 'display name',
+    ].filter(Boolean);
+    const instead = [
+      forEmail && 'the whole list as `emails`, which replaces every address',
+      keptName !== undefined && 'the name to keep as `displayName`',
+    ].filter(Boolean);
     return {
       error: toolError(
-        "Nothing was changed: Microsoft Graph gave no version for the contact, so a newer edit to its other addresses couldn't be ruled out.",
-        {
-          nextStep:
-            'Try again, or pass the whole list as `emails`, which replaces every address.',
-        }
+        `Nothing was changed: Microsoft Graph gave no version for the contact, so a newer edit to its ${kept.join(' or ')} couldn't be ruled out.`,
+        { nextStep: `Try again, or pass ${instead.join(', and ')}.` }
       ),
     };
   }
-  return { ...replaceFirstAddress(current, email), etag };
-}
-
-/** The fields whose change makes Outlook rebuild the display name. */
-const DISPLAY_NAME_SOURCES = ['firstName', 'lastName', 'companyName'];
-
-/**
- * What an update did to the names it wasn't given (#533). A new display name
- * leaves the first and last name alone, but Outlook replaces the display name
- * with "first last" when either of them or the company is sent without it.
- * @param {object} contact - As Graph returned it after the write
- * @param {string[]} updatedFields
- * @returns {string} A paragraph for the result, or ''
- */
-function namesNote(contact, updatedFields) {
-  const passed = (field) => updatedFields.includes(field);
-  const displayName = oneLine(contact.displayName);
-
-  if (!passed('displayName')) {
-    // A reply without the name can't say what it is now
-    const rebuilt = DISPLAY_NAME_SOURCES.some(passed);
-    if (!rebuilt || contact.displayName === undefined) return '';
-    return `**Display name**: now ${displayName || 'blank'}. Outlook rebuilds it from the first and last name when either of them or the company changes; to keep a different one, pass \`displayName\` in the same call.\n\n`;
-  }
-
-  const whole = displayName.toLowerCase();
-  const stale = [
-    ['firstName', 'first name', oneLine(contact.givenName)],
-    ['lastName', 'last name', oneLine(contact.surname)],
-  ].filter(
-    ([field, , name]) => !passed(field) && !whole.includes(name.toLowerCase())
-  );
-  if (stale.length === 0) return '';
-  const names = stale.map(([, label, name]) => `the ${label} is still ${name}`);
-  const fields = stale.map(([field]) => `\`${field}\``);
-  return `**Names**: ${names.join(' and ')}; pass ${fields.join(' and ')} to change ${stale.length === 1 ? 'it' : 'them'}.\n\n`;
+  return { contact, keptName, etag };
 }
 
 /**
@@ -815,19 +805,24 @@ async function handleUpdateContact(args) {
 
     const endpoint = `me/contacts/${idSegment(id)}`;
 
+    const before = await readBeforeUpdate(accessToken, endpoint, {
+      ...args,
+      email,
+    });
+    if (before.error) return before.error;
+    const { keptName, etag } = before;
+    if (keptName !== undefined) contactData.displayName = keptName;
+
     // `emails` replaces the contact's addresses, after `email` if both are
     // given, and an empty list clears them; `email` alone replaces only the
     // first (#508).
     let addressNote = '';
-    let ifUnchanged = [];
     if (updatedFields.includes('emails')) {
       const change =
         emails === undefined
-          ? await readAndReplaceFirst(accessToken, endpoint, email)
+          ? replaceFirstAddress(before.contact.emailAddresses, email)
           : replaceAllAddresses(email ? [email, ...emails] : emails);
-      if (change.error) return change.error;
       contactData.emailAddresses = change.emailAddresses;
-      if (emails === undefined) ifUnchanged = [{}, { 'If-Match': change.etag }];
       addressNote = `**Email addresses**: ${change.note}\n\n`;
     }
 
@@ -836,14 +831,14 @@ async function handleUpdateContact(args) {
       'PATCH',
       endpoint,
       contactData,
-      ...ifUnchanged
+      ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
 
     return {
       content: [
         {
           type: 'text',
-          text: `# Contact Updated\n\n${addressNote}${namesNote(contact, updatedFields)}${formatContact(contact, 'full')}`,
+          text: `# Contact Updated\n\n${addressNote}${keptName === undefined ? namesNote(contact, updatedFields) : ''}${formatContact(contact, 'full')}`,
         },
       ],
       _meta: { contactId: contact.id, updatedFields },
@@ -1139,7 +1134,7 @@ const contactsTools = [
         companyName: {
           type: 'string',
           description:
-            'Company name (action=create/update). On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
+            'Company name (action=create/update). On update, "" clears it.',
         },
         jobTitle: {
           type: 'string',

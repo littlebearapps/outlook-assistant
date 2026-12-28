@@ -93,7 +93,9 @@ params:
   lastName: "Doe"
 ```
 
-When `firstName`, `lastName` or `companyName` changes without `displayName`, Outlook itself rebuilds the display name from the first and last name, so "Dr Jane Smith" becomes "Jane Smith", and a contact with neither name can end up with a blank one. The result shows the display name as it is now. To keep a different one, pass it as `displayName` in the same call.
+When `firstName` or `lastName` changes without `displayName`, Outlook itself rebuilds the display name from the first and last name, so "Dr Jane Smith" becomes "Jane Doe". The result shows the display name as it is now. To keep a different one, pass it as `displayName` in the same call.
+
+Outlook would do the same when only `companyName` changes, or leave the display name blank when a contact has no first or last name. So the display name is read first and kept as it was; if it can't be read, or the contact is changed somewhere else at the same moment, nothing is changed. Clearing both `firstName` and `lastName` without a `displayName` does leave it blank.
 
 ## Delete a Contact
 
@@ -123,7 +125,7 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `email` | Primary email address. On `update`, replaces only the first address and keeps the others | `create`, `update` |
 | `emails` | Several email addresses; the first is primary. On `update`, replaces every address the contact has | `create`, `update` |
 | `mobilePhone` | Mobile phone number | `create`, `update` |
-| `companyName` | Company name. On `update` without `displayName`, Outlook rebuilds the display name from the first and last name | `create`, `update` |
+| `companyName` | Company name | `create`, `update` |
 | `jobTitle` | Job title | `create`, `update` |
 | `notes` | Personal notes. On `update`, replaces all the notes stored | `create`, `update` |
 | `query` | Search text | `search` |

@@ -39,7 +39,14 @@ const update = (fields) => run({ action: 'update', id: 'c1', ...fields });
  * name makes Outlook rebuild it from the first and last name.
  */
 function outlookHolds(contact) {
-  callGraphAPI.mockImplementation((_token, method, _path, body) => {
+  callGraphAPI.mockImplementation((_token, method, _path, body, query) => {
+    if (method === 'GET') {
+      const asked = query.$select.split(',').map((f) => [f, contact[f]]);
+      return Promise.resolve({
+        '@odata.etag': 'W/"v1"',
+        ...Object.fromEntries(asked),
+      });
+    }
     if (method === 'POST') return Promise.resolve({ id: 'new', ...body });
     const after = { ...contact, ...body };
     const rebuilds = ['givenName', 'surname', 'companyName'].some(
@@ -145,15 +152,149 @@ describe('update sends only the name fields it is given', () => {
   });
 });
 
+describe('a display name Outlook would lose is read and sent back', () => {
+  const ONLY_NAME = { id: 'c1', displayName: 'Acme', givenName: null };
+  const CUSTOM = { ...JANE, displayName: 'Dr Jane Smith (Acme)' };
+  const EMAILS = [
+    { name: 'Work', address: 'jane@example.invalid' },
+    { name: 'Home', address: 'home@example.invalid' },
+  ];
+  const calls = (wanted) =>
+    callGraphAPI.mock.calls.filter(([, method]) => method === wanted);
+
+  test.each([
+    ['a company, with only a display name', ONLY_NAME, { companyName: 'B' }],
+    ['a company, with a custom name', CUSTOM, { companyName: 'B' }],
+    ['a company cleared', CUSTOM, { companyName: '' }],
+    ['the only other name cleared', ONLY_NAME, { lastName: '' }],
+    [
+      'a last name cleared that was the only one',
+      { ...ONLY_NAME, surname: 'Acme' },
+      { lastName: '' },
+    ],
+    [
+      'a first name cleared that was the only one',
+      { ...ONLY_NAME, givenName: 'Acme' },
+      { firstName: ' ', companyName: 'B' },
+    ],
+  ])('%s', async (_label, contact, fields) => {
+    outlookHolds(contact);
+    const { text, writes, _meta } = await update(fields);
+    const { displayName } = contact;
+    expect(text).toContain(`### ${displayName}\n`);
+    expect(text).not.toMatch(/\*\*(Display name|Names)\*\*/);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].displayName).toBe(displayName);
+    expect(calls('GET')).toHaveLength(1);
+    // Held to the version read, so a newer edit is never undone
+    expect(calls('PATCH')[0].slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
+    // Only what the caller changed
+    expect(_meta.updatedFields).toEqual(Object.keys(fields));
+  });
+
+  test('with `email`, in the same read', async () => {
+    outlookHolds({ ...CUSTOM, emailAddresses: EMAILS });
+    const { writes, _meta } = await update({
+      email: 'new@example.invalid',
+      companyName: 'B',
+    });
+    expect(calls('GET').map(([, , , , query]) => query)).toEqual([
+      { $select: 'emailAddresses,displayName' },
+    ]);
+    expect(writes).toEqual([
+      {
+        displayName: CUSTOM.displayName,
+        companyName: 'B',
+        emailAddresses: [
+          { name: 'Work', address: 'new@example.invalid' },
+          EMAILS[1],
+        ],
+      },
+    ]);
+    expect(_meta.updatedFields).toEqual(['emails', 'companyName']);
+  });
+
+  test.each([
+    [{ companyName: 'B', displayName: 'C' }],
+    [{ companyName: 'B', lastName: 'Doe' }],
+    [{ firstName: 'Ann' }],
+    [{ firstName: '', lastName: '' }],
+    [{ firstName: '', lastName: 'Doe' }],
+    [{ jobTitle: 'Chef', emails: [] }],
+  ])('%j needs no read', async (fields) => {
+    await update(fields);
+    expect(calls('GET')).toEqual([]);
+    expect(calls('PATCH')[0]).toHaveLength(4);
+  });
+
+  test('a cleared last name leaves the first one to rebuild from', async () => {
+    outlookHolds(CUSTOM);
+    const { text, writes } = await update({ lastName: '' });
+    expect(writes).toEqual([{ surname: '' }]);
+    expect(text).toContain('**Display name**: now Jane. ');
+  });
+
+  test('a contact with no names at all has nothing to keep', async () => {
+    outlookHolds({ id: 'c1', displayName: '', givenName: null, surname: null });
+    const { text, writes, isError } = await update({ companyName: 'B' });
+    expect(isError).toBeUndefined();
+    expect(writes).toEqual([{ companyName: 'B' }]);
+    expect(text).not.toContain('now blank');
+  });
+
+  test.each([
+    [
+      'the read fails',
+      () =>
+        Promise.reject(
+          Object.assign(new Error('API call failed with status 503: x'), {
+            status: 503,
+          })
+        ),
+      /^Nothing was changed: the contact's current display name couldn't be read \(503.*\n\nNext step: /,
+    ],
+    [
+      'the name is missing from it',
+      () => Promise.resolve({ '@odata.etag': 'W/"v1"' }),
+      /^Nothing was changed: the contact's current display name couldn't be read, so it couldn't be kept\.\n\nNext step: /,
+    ],
+    [
+      'it has no version',
+      () => Promise.resolve({ displayName: 'Acme' }),
+      /^Nothing was changed: .*no version.*display name couldn't be ruled out\.\n\nNext step: .*`displayName`/,
+    ],
+  ])('nothing is written when %s', async (_label, answer, message) => {
+    callGraphAPI.mockImplementation(answer);
+    const { text, isError, writes } = await update({ companyName: 'B' });
+    expect(isError).toBe(true);
+    expect(text).toMatch(message);
+    expect(writes).toEqual([]);
+  });
+
+  test('a newer edit wins', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ displayName: 'Acme', '@odata.etag': 'W/"v1"' })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('API call failed with status 412: x'), {
+          status: 412,
+          graphCode: 'ErrorIrresolvableConflict',
+        })
+      );
+    const { text, isError } = await update({ companyName: 'B' });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/^Contact not updated: it was changed somewhere else/);
+  });
+});
+
 describe('the result says what happened to the names that were not passed', () => {
   const CUSTOM = { ...JANE, displayName: 'Dr Jane Smith (Acme)' };
   const REBUILT =
-    'Outlook rebuilds it from the first and last name when either of them or the company changes; to keep a different one, pass `displayName` in the same call.';
+    'Outlook rebuilds it from the first and last name when either of them changes; to keep a different one, pass `displayName` in the same call.';
 
   test.each([
     [{ lastName: 'Doe' }, 'Jane Doe'],
     [{ firstName: 'Janet' }, 'Janet Smith'],
-    [{ companyName: 'Acme Pty Ltd' }, 'Jane Smith'],
+    [{ firstName: 'Janet', companyName: 'Acme' }, 'Janet Smith'],
     [{ firstName: '', lastName: '' }, 'blank'],
   ])('%j without a display name', async (fields, now) => {
     outlookHolds(CUSTOM);
@@ -187,12 +328,18 @@ describe('the result says what happened to the names that were not passed', () =
       { displayName: 'Ann Lee', lastName: 'Lee' },
       'the first name is still Jane; pass `firstName` to change it.',
     ],
+    // Part of a longer name is another name
+    [
+      { displayName: 'Janet Smith-Jones' },
+      'the first name is still Jane and the last name is still Smith; pass `firstName` and `lastName` to change them.',
+    ],
   ])('%j leaves another name behind', async (fields, note) => {
     expect((await update(fields)).text).toContain(`**Names**: ${note}\n`);
   });
 
   test.each([
     { displayName: 'Dr Jane Smith' },
+    { displayName: 'SMITH, Jane (Acme)' },
     { displayName: 'Jane Doe', lastName: 'Doe' },
     { displayName: 'Acme', firstName: '', lastName: '' },
     { jobTitle: 'Chef' },
@@ -201,6 +348,13 @@ describe('the result says what happened to the names that were not passed', () =
     expect((await update(fields)).text).not.toMatch(
       /\*\*(Display name|Names)\*\*/
     );
+  });
+
+  test('names of several words, accents and punctuation', async () => {
+    outlookHolds({ id: 'c1', givenName: 'J.R.', surname: "O'Brien Müller" });
+    expect(
+      (await update({ displayName: "Dr J.R. O'Brien Mu\u0308ller" })).text
+    ).not.toContain('**Names**');
   });
 
   test('nothing is said about names the reply does not have', async () => {
@@ -240,7 +394,8 @@ test('the parameters say what happens to the other names', () => {
     /On update, `firstName` and `lastName` stay as they are/
   );
   expect(firstName.description).toMatch(/On create without `displayName`/);
-  for (const { description } of [firstName, lastName, companyName]) {
+  expect(companyName.description).not.toMatch(/display name/);
+  for (const { description } of [firstName, lastName]) {
     expect(description).toMatch(
       /A change without `displayName` makes Outlook rebuild the display name/
     );

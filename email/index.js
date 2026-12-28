@@ -85,7 +85,7 @@ const emailTools = [
         folder: {
           type: 'string',
           description:
-            "Email folder (default: 'inbox'). Accepts a well-known name, a custom/localized display name, or a nested path like `Inbox/Subfolder`.",
+            "Email folder (default: 'inbox'). Accepts a well-known name ('sent', 'junk': always Outlook's own folder), a custom/localized display name, a nested path like `Inbox/Subfolder`, or a folder ID.",
         },
         sharedMailbox: {
           type: 'string',

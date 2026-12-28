@@ -19,7 +19,11 @@ const {
   buildMailboxPrefix,
   validateMailboxPrefix,
 } = require('../utils/mailbox');
-const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
+const {
+  resolveFolder,
+  looksLikeFolderId,
+  folderShown,
+} = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
 const { failureDetails, graphFailureError } = require('../utils/graph-failure');
 
@@ -466,7 +470,7 @@ async function handleListEmailsDelta(args) {
         // used to land in the folder slot ("Emails in standard", #306).
         resultText += formatEmailList(
           activeEmails,
-          deltaToken ? 'this sync page' : folder,
+          deltaToken ? 'this sync page' : folderShown(folder),
           verbosity === 'full' ? VERBOSITY.FULL : VERBOSITY.STANDARD
         );
       }

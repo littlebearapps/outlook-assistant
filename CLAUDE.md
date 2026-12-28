@@ -120,7 +120,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/graph-api.js` | All Graph API calls go through here (includes $batch); dot-segment, slash and Graph-host guards; retries 429 (POST only for waits ≤ 10 s, ≤ 20 s total) and 503/504 (not POST) honouring `Retry-After` (seconds or an HTTP date; under 1 s waits 1 s), per-attempt inactivity timeout, slow-response limit (4 KB/s, at most 2 × the timeout in hand, #506), max 4 requests in flight (a `$batch` counts as one) |
 | `utils/cancellation.js` | Per-call cancel state in an AsyncLocalStorage, read by the Graph client and file writer (#506) |
 | `utils/mailbox.js` | `buildMailboxPrefix` → `me` or `users/{mailbox}`; validates addresses and enforces the `OUTLOOK_SHARED_MAILBOX` opt-in |
-| `folder/resolve.js` | Path-aware folder resolver (ID, well-known alias, `Parent/Child` path, bare name), mailbox-aware |
+| `folder/resolve.js` | Path-aware folder resolver (ID, well-known alias, `Parent/Child` path, bare name), mailbox-aware. A caller that writes passes `forChange: true`, so an alias or path that also means another folder is refused; reads keep the alias and show `folderShown` (#539) |
 | `rules/sequence.js` | Checks a requested sequence, and reads the stored one back from the rule list after a write (#372); Exchange renumbers rules |
 | `contacts/email-addresses.js` | The address list a `manage-contact` update sends: `email` replaces only the first (#508) |
 | `contacts/folders.js` | `manage-contact` `list-folders` walk (5 levels, 250 folders) and `folderName` → ID resolution (#250) |

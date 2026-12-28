@@ -314,12 +314,12 @@ const rulesTools = [
         moveToFolder: {
           type: 'string',
           description:
-            'Folder to move matching emails to: a name, a nested path like `Triage/Delete`, a well-known name (e.g. `archive`), or a folder ID (action=create/update)',
+            'Folder to move matching emails to: a name, a nested path like `Triage/Delete`, a well-known name (e.g. `archive`; refused if another top-level folder is also called that), or a folder ID (action=create/update)',
         },
         copyToFolder: {
           type: 'string',
           description:
-            'Folder to copy matching emails to: a name, a nested path like `Projects/Backup`, a well-known name, or a folder ID (action=create/update)',
+            'Folder to copy matching emails to: a name, a nested path like `Projects/Backup`, a well-known name (refused if another top-level folder is also called that), or a folder ID (action=create/update)',
         },
         markAsRead: {
           type: 'boolean',

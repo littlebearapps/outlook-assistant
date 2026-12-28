@@ -31,7 +31,9 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 ## Folders
 
 - Address a folder by ID, well-known name (`inbox`, `sent`, `deleted`, `junk`, `archive`, `drafts`), a path such as `Inbox/Clients/Acme`, or a bare name. An ambiguous bare name returns the candidates: ask or use the path or ID rather than guessing.
-- Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) can't be deleted, whether given by name, path or ID; the refusal is final. For the user's own folder with the same name, pass its full path (`Projects/Archive`) or ID.
+- A well-known name always means Outlook's own folder. If the mailbox also has its own top-level folder with that name (`Sent`, `Spam`), `create`, `move`, `delete` and rules refuse the name and list the folders it could mean. Ask the user which one, then pass its ID, never its path. Reads use Outlook's folder and name it in the result: check that it's the one the user meant.
+- In a folder list, "(use the ID, not the path)" marks a folder whose path leads to another folder. Always use its ID.
+- Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) can't be deleted, whether given by name, path or ID; the refusal is final. For the user's own folder with the same name, pass its ID, or its full path if it is inside another folder (`Projects/Archive`).
 - `folders` action=`move` gives each moved message a new ID unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`. The result maps old IDs to new ones; use the new ones for follow-up calls.
 - `folders` accepts `sharedMailbox` on every action. Deleting or moving in a shared mailbox affects everyone who uses it (see [shared-mailboxes](shared-mailboxes.md)).
 

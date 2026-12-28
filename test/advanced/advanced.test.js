@@ -192,6 +192,9 @@ describe('handleAccessSharedMailbox', () => {
           },
         ],
       })
+      // Is this Inbox the system folder? A mailbox without the usual names
+      // is checked (#539).
+      .mockResolvedValueOnce({ id: 'inbox-id', displayName: 'Inbox' })
       .mockResolvedValueOnce({
         value: [
           {
@@ -235,6 +238,9 @@ describe('handleAccessSharedMailbox', () => {
           },
         ],
       })
+      // Is this Inbox the system folder? A mailbox without the usual names
+      // is checked (#539).
+      .mockResolvedValueOnce({ id: 'inbox-id', displayName: 'Inbox' })
       .mockRejectedValueOnce(new Error('403 Access is denied'));
 
     const result = await handleAccessSharedMailbox({

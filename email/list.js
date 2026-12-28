@@ -20,7 +20,7 @@ const {
   graphFailureError,
   folderIdOptions,
 } = require('../utils/graph-failure');
-const { looksLikeFolderId } = require('../folder/resolve');
+const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { isSentItemsEndpoint } = require('./search');
 const { MAX_COUNT } = require('./count');
 const { spanOf, olderMail } = require('../utils/older-mail');
@@ -99,7 +99,7 @@ async function handleListEmails(args) {
         content: [
           {
             type: 'text',
-            text: `No emails found in ${folder}.`,
+            text: `No emails found in ${folderShown(folder)}.`,
           },
         ],
       };
@@ -128,7 +128,7 @@ async function handleListEmails(args) {
     // advice names `to`, not `from` (#117).
     const formattedOutput = formatEmailList(
       response.value,
-      folder,
+      folderShown(folder),
       verbosity,
       meta,
       {

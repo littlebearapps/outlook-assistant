@@ -52,7 +52,7 @@ const {
   folderIdOptions,
   ownError,
 } = require('../utils/graph-failure');
-const { looksLikeFolderId } = require('../folder/resolve');
+const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
 const { readReceivedWindow } = require('../utils/date-filter');
 const { spanOf, olderMail } = require('../utils/older-mail');
@@ -354,6 +354,10 @@ async function handleBatchExportEmails(args) {
     const accessToken = await ensureAuthenticated();
     let idsToExport = [...emailIds];
     let older = null;
+    // Named when the search took a shortcut such as `sent` (#539).
+    const shown = folderShown(searchQuery.folder);
+    const searchedIn =
+      emailIds.length === 0 && shown !== searchQuery.folder ? shown : null;
 
     // If searchQuery provided, fetch matching emails
     if (emailIds.length === 0) {
@@ -370,7 +374,7 @@ async function handleBatchExportEmails(args) {
           content: [
             {
               type: 'text',
-              text: 'No emails matched the search query; nothing was exported.',
+              text: `No emails matched the search query${searchedIn ? ` in ${searchedIn}` : ''}; nothing was exported.`,
             },
           ],
         };
@@ -383,6 +387,9 @@ async function handleBatchExportEmails(args) {
     // Going on by date would skip the messages that weren't written (#530).
     const nextDate = ({ failed, notTried }) =>
       failed.length + notTried.length > 0 ? null : older;
+    const searchedRow = searchedIn
+      ? `| Folder searched | ${tableCell(searchedIn)} |\n`
+      : '';
     const limitNote = (run) =>
       batchLimitNote(found, emailIds, searchQuery, run, nextDate(run));
     if (idsToExport.length > maxBatch) {
@@ -436,6 +443,7 @@ async function handleBatchExportEmails(args) {
       let resultText = batchHeading(notTried);
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
+      resultText += searchedRow;
       resultText += `| Total | ${messages.length} |\n`;
       resultText += `| Successful | ${emails.length} |\n`;
       resultText += `| Failed | ${failed.length} |\n`;
@@ -493,6 +501,7 @@ async function handleBatchExportEmails(args) {
     let resultText = batchHeading(notTried);
     resultText += `| Metric | Value |\n`;
     resultText += `|--------|-------|\n`;
+    resultText += searchedRow;
     resultText += `| Total | ${messages.length} |\n`;
     resultText += `| Successful | ${successful.length} |\n`;
     resultText += `| Failed | ${failed.length} |\n`;

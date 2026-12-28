@@ -136,12 +136,12 @@ describe('own refusals carry a next step (static)', () => {
       'utf8'
     );
     const made = callsOf(source, ' resolverError(').filter(
-      (call) => !call.startsWith(' resolverError(kind')
+      (call) => !/^ resolverError\(\s*kind/.test(call)
     );
     expect(made.length).toBeGreaterThanOrEqual(8);
     for (const call of made) {
       expect(call).toMatch(
-        /^ resolverError\(\s*'(list|pathOrId|ambiguous|walk)'/
+        /^ resolverError\(\s*'(list|pathOrId|ambiguous|idOnly|walk)'/
       );
     }
   });

@@ -18,7 +18,12 @@ jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 // The shared resolver is unit-tested in resolve.test.js; here we mock it so
 // handler tests exercise handler logic, not Graph traversal. (#216)
-jest.mock('../../folder/resolve');
+jest.mock('../../folder/resolve', () => ({
+  ...jest.requireActual('../../folder/resolve'),
+  resolveFolder: jest.fn(),
+  listChildFolders: jest.fn(),
+  shortcutClashes: () => Promise.resolve(new Map()),
+}));
 
 const mockAccessToken = 'test_token';
 
@@ -406,6 +411,7 @@ describe('handleMoveEmails', () => {
       name: '',
       id: 'abc123',
       mailbox: null,
+      forChange: true,
       params: { path: 'targetFolder', id: 'targetFolderId' },
     });
   });

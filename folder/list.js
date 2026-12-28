@@ -2,7 +2,12 @@
  * List folders functionality
  */
 const { ensureAuthenticated } = require('../auth');
-const { listChildFolders } = require('./resolve');
+const {
+  listChildFolders,
+  misread,
+  pathParts,
+  shortcutClashes,
+} = require('./resolve');
 const {
   graphFailureError,
   failureReason,
@@ -10,7 +15,7 @@ const {
 } = require('../utils/graph-failure');
 const { nextStepText } = require('../utils/tool-error');
 const { log, redact } = require('../utils/logger');
-const { countOf } = require('../utils/response-formatter');
+const { countOf, codeSpan } = require('../utils/response-formatter');
 
 /**
  * List folders handler
@@ -28,11 +33,12 @@ async function handleListFolders(args) {
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders
-    const { folders, warnings, failures } = await getAllFoldersHierarchy(
-      accessToken,
-      includeItemCounts,
-      sharedMailbox
-    );
+    const { folders, warnings, failures, idNote } =
+      await getAllFoldersHierarchy(
+        accessToken,
+        includeItemCounts,
+        sharedMailbox
+      );
 
     let heading = sharedMailbox ? `\n\nMailbox: ${sharedMailbox}` : '';
     // The walk can skip branches (permission errors, depth cap) — say so
@@ -49,6 +55,8 @@ async function handleListFolders(args) {
       );
       if (step) heading += `\n\n${step}`;
     }
+
+    if (idNote) heading += `\n\n${idNote}`;
 
     const body = includeChildren
       ? formatFolderHierarchy(folders, includeItemCounts)
@@ -100,6 +108,9 @@ async function getAllFoldersHierarchy(
     selectFields,
     sharedMailbox
   );
+  // Top-level folders whose name is a shortcut for another folder: a path
+  // through them doesn't lead back to them, so it is marked (#539).
+  const clashes = await shortcutClashes(accessToken, top, sharedMailbox);
   const all = [];
   const warnings = [];
   // The errors of the branches that couldn't be listed.
@@ -111,15 +122,16 @@ async function getAllFoldersHierarchy(
     parentPath: null,
     depth: 1,
     isTopLevel: true,
+    idOnly: clashes.has(folder.id) || misread(folder),
   }));
 
   for (let i = 0; i < queue.length; i++) {
-    const { folder, path, parentPath, depth, isTopLevel } = queue[i];
+    const { folder, path, parentPath, depth, isTopLevel, idOnly } = queue[i];
     if (visited.has(folder.id)) {
       continue;
     }
     visited.add(folder.id);
-    all.push({ ...folder, path, parentFolder: parentPath, isTopLevel });
+    all.push({ ...folder, path, parentFolder: parentPath, isTopLevel, idOnly });
 
     if (folder.childFolderCount > 0 && depth >= 20) {
       warnings.push(
@@ -154,11 +166,42 @@ async function getAllFoldersHierarchy(
           parentPath: path,
           depth: depth + 1,
           isTopLevel: false,
+          idOnly: idOnly || misread(child),
         });
       }
     }
   }
-  return { folders: all, warnings, failures };
+  // Folders whose paths read the same, such as `A/B` and `B` in `A`.
+  const read = (f) => pathParts(f.path).join('/').toLowerCase();
+  const seen = new Map();
+  for (const f of all) seen.set(read(f), (seen.get(read(f)) || 0) + 1);
+  for (const f of all) f.idOnly ||= seen.get(read(f)) > 1;
+  return {
+    folders: all,
+    warnings,
+    failures,
+    idNote: idOnlyNote(all, clashes),
+  };
+}
+
+/** What follows a folder that its printed path doesn't lead back to (#539). */
+const ID_ONLY = ' (use the ID, not the path)';
+
+/** Why folders are marked `ID_ONLY`, or '' when none is. */
+function idOnlyNote(folders, clashes) {
+  if (!folders.some((f) => f.idOnly)) return '';
+  const reasons = folders
+    .filter((f) => clashes.has(f.id))
+    .map(
+      (f) =>
+        `${codeSpan(f.displayName)} is also a shortcut for Outlook's own "${clashes.get(f.id)}" folder.`
+    );
+  if (folders.some(misread)) {
+    reasons.push(
+      'A "/" in a folder name, or a space at either end of it, can\'t be given in a path.'
+    );
+  }
+  return `**Use the ID, not the path, for the marked folders.** ${reasons.join(' ')}`;
 }
 
 /**
@@ -222,6 +265,7 @@ function formatFolderList(folders, includeItemCounts) {
     }
 
     folderInfo += ` [id: ${folder.id}]`;
+    if (folder.idOnly) folderInfo += ID_ONLY;
 
     return folderInfo;
   });
@@ -290,6 +334,7 @@ function formatFolderHierarchy(folders, includeItemCounts) {
 
     // Surface the folder ID so callers can address it directly. (#216)
     line += ` [id: ${folder.id}]`;
+    if (folder.idOnly) line += ID_ONLY;
 
     // Add children
     const childLines = folder.children
@@ -312,3 +357,4 @@ module.exports = handleListFolders;
 // Named export so the shared-mailbox folder listing in `access-shared-mailbox`
 // reuses this walk instead of carrying its own copy.
 module.exports.getAllFoldersHierarchy = getAllFoldersHierarchy;
+module.exports.ID_ONLY = ID_ONLY;

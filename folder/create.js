@@ -85,6 +85,7 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
         // Its steps name this action's parameters (#416, live F5).
         parent = await resolveFolder(accessToken, {
           ...parentSpec,
+          forChange: true,
           params: { path: 'parentFolder', id: 'parentFolderId' },
         });
       } catch (resolveError) {

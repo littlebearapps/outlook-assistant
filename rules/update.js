@@ -134,6 +134,7 @@ async function handleUpdateRule(args) {
       warnings: actWarnings,
       folderErrors,
       failedFolderParams,
+      idOnlyParams,
       folderNames,
     } = await buildActions(args, accessToken);
     // Any folder that didn't resolve refuses the whole update, dry runs
@@ -143,7 +144,7 @@ async function handleUpdateRule(args) {
     // review).
     if (folderErrors.length > 0) {
       return toolError(folderErrors.join('\n'), {
-        nextStep: ruleFolderNextStep(failedFolderParams),
+        nextStep: ruleFolderNextStep(failedFolderParams, idOnlyParams),
       });
     }
     if (Object.keys(actions).length > 0) {

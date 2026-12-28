@@ -389,7 +389,9 @@ describe('the rest of the rule (#534)', () => {
   test('a target folder the call named is shown by name', async () => {
     const { text, requests } = await preview(RULE, { moveToFolder: 'archive' });
     expect(halves(text).after).toMatch(/move to folder.*Triage/i);
-    expect(requests).toEqual(['GET', 'GET']);
+    // The rules, the system folder, and the top-level folders, since the
+    // folder isn't called Archive here (#539).
+    expect(requests).toEqual(['GET', 'GET', 'GET']);
   });
 
   test('text from the rule stays on its line', async () => {

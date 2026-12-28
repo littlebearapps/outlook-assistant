@@ -36,7 +36,7 @@ const {
   folderIdNextStep,
   folderIdOptions,
 } = require('../utils/graph-failure');
-const { looksLikeFolderId } = require('../folder/resolve');
+const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { MAX_COUNT } = require('./count');
 const { log } = require('../utils/logger');
 const {
@@ -395,7 +395,7 @@ async function handleSearchEmails(args) {
     }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
-    const scopeLabel = searchAllFolders ? 'all folders' : folder;
+    const scopeLabel = searchAllFolders ? 'all folders' : folderShown(folder);
     return formatSearchResults(
       response,
       scopeLabel,

@@ -120,7 +120,12 @@ describe('folder/resolve — mailbox scoping', () => {
 });
 
 describe('folders tool — sharedMailbox routing', () => {
-  jest.mock('../../folder/resolve');
+  jest.mock('../../folder/resolve', () => ({
+    ...jest.requireActual('../../folder/resolve'),
+    resolveFolder: jest.fn(),
+    listChildFolders: jest.fn(),
+    shortcutClashes: () => Promise.resolve(new Map()),
+  }));
   const {
     handleListFolders,
     handleCreateFolder,
@@ -174,6 +179,7 @@ describe('folders tool — sharedMailbox routing', () => {
       name: 'Target',
       id: '',
       mailbox: MAILBOX,
+      forChange: true,
       params: { path: 'parentFolder', id: 'parentFolderId' },
     });
     expect(callGraphAPI.mock.calls[0][2]).toBe(

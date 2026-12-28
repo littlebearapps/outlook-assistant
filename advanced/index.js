@@ -16,8 +16,8 @@ const { tableCell } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const { buildMailboxPrefix } = require('../utils/mailbox');
-const { resolveFolder } = require('../folder/resolve');
-const { getAllFoldersHierarchy } = require('../folder/list');
+const { resolveFolder, folderShown } = require('../folder/resolve');
+const { getAllFoldersHierarchy, ID_ONLY } = require('../folder/list');
 const {
   InvalidDateTimeError,
   toGraphDateTimeTimeZone,
@@ -188,7 +188,7 @@ async function handleAccessSharedMailbox(args) {
     // shared mailbox. A raw `folderId` (from `listFolders`) is used as-is;
     // otherwise custom and localized folder names are resolved via the tree.
     let resolvedFolder;
-    let folderLabel = mailFolder;
+    let folderLabel = folderShown(mailFolder);
     try {
       const resolved = await resolveFolder(accessToken, {
         id: folderId,
@@ -361,7 +361,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const { folders, warnings } = await getAllFoldersHierarchy(
+    const { folders, warnings, idNote } = await getAllFoldersHierarchy(
       accessToken,
       true,
       sharedMailbox
@@ -391,6 +391,9 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       const total = f.totalItemCount || 0;
       const unread = f.unreadItemCount || 0;
       line += ` (${total} items${unread > 0 ? `, ${unread} unread` : ''})`;
+      // At `full` the ID is on its own line below.
+      if (f.idOnly && verbosity !== 'full') line += ` [id: ${f.id}]`;
+      if (f.idOnly) line += ID_ONLY;
       output.push(line);
       if (verbosity === 'full') {
         output.push(`${indent}  path: \`${f.path}\``);
@@ -404,6 +407,8 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       );
       warnings.forEach((w) => output.push(`- ${w}`));
     }
+
+    if (idNote) output.push(`\n${idNote}`);
 
     output.push(
       '\nRead a folder with `access-shared-mailbox` using its name, ' +

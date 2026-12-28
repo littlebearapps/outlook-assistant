@@ -48,7 +48,7 @@ const {
   FRESH_MESSAGE_ID_NEXT_STEP,
   folderIdOptions,
 } = require('../utils/graph-failure');
-const { looksLikeFolderId } = require('../folder/resolve');
+const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { MAX_COUNT } = require('./count');
 const {
   readForGrouping,
@@ -167,7 +167,7 @@ async function handleListConversations(args) {
   if (dates.error) return dates.error;
   const folder = args.folder || 'inbox';
   const allFolders = Boolean(args.searchAllFolders);
-  const scope = allFolders ? 'all folders' : folder;
+  const scope = allFolders ? 'all folders' : folderShown(folder);
   const count = Math.min(args.count || 20, MAX_COUNT);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.

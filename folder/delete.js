@@ -4,7 +4,12 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { resolveFolder, listChildFolders, WELL_KNOWN } = require('./resolve');
+const {
+  resolveFolder,
+  listChildFolders,
+  SYSTEM_NAMES,
+  WELL_KNOWN,
+} = require('./resolve');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
@@ -29,20 +34,12 @@ const LOSS_NOTE =
   "It doesn't go to Deleted Items, and Graph doesn't document a way to restore it (Outlook's \"Recover deleted items\" may work for a limited time, but don't rely on it). Move out anything you need first.";
 
 /** Folders delete always refuses: Graph's well-known name → our label. */
-const PROTECTED_FOLDERS = {
-  inbox: 'Inbox',
-  drafts: 'Drafts',
-  sentitems: 'Sent Items',
-  deleteditems: 'Deleted Items',
-  junkemail: 'Junk Email',
-  archive: 'Archive',
-  outbox: 'Outbox',
-};
+const PROTECTED_FOLDERS = SYSTEM_NAMES;
 /** The folder that holds all the others (Graph's `msgfolderroot`). */
 const ROOT_LABEL = 'the top-level folder that holds all the others';
 
 const PROTECTED_NEXT_STEP =
-  'A system folder can\'t be deleted. To delete a folder of your own with the same name, pass its full path (e.g. "Projects/Archive") as folderName or its ID as folderId; `folders` action=list shows both.';
+  'A system folder can\'t be deleted. To delete a folder of your own with the same name, pass its ID as folderId or, if it is inside another folder, its full path (e.g. "Projects/Archive") as folderName; `folders` action=list shows both.';
 
 /** When a well-known folder couldn't be read, so the guard couldn't decide. */
 const PROTECTED_CHECK_NEXT_STEP =
@@ -288,6 +285,7 @@ async function handleDeleteFolder(args) {
         id: folderId,
         name: folderName,
         mailbox: sharedMailbox,
+        forChange: true,
         params: { path: 'folderName', id: 'folderId' },
         // A dry run by ID reads the counts in the same request.
         ...(dryRun && { extraSelect: COUNT_FIELDS }),

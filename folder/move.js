@@ -146,6 +146,7 @@ async function moveEmailsToFolder(
       // Its steps name this action's parameters (#416, live F5).
       target = await resolveFolder(accessToken, {
         ...targetSpec,
+        forChange: true,
         params: { path: 'targetFolder', id: 'targetFolderId' },
       });
     } catch (resolveError) {

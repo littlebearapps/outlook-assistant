@@ -79,6 +79,21 @@ const MAYBE_UPDATED_NEXT_STEP =
   "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
 
 /**
+ * Whether a new body may replace the one of `now` as it could that of
+ * `before`, the same event read earlier: still no online meeting, the same
+ * text, and the same one event, occurrence or series.
+ */
+function sameForNewBody(before, now) {
+  return (
+    Boolean(now['@odata.etag'] && now.body) &&
+    !onlineMeetingRefusal(now) &&
+    now.body.content === before.body?.content &&
+    now.body.contentType === before.body?.contentType &&
+    appliesTo(now) === appliesTo(before)
+  );
+}
+
+/**
  * Update event handler
  * @param {object} args - Tool arguments
  * @param {{signal?: AbortSignal}} [call] - signal: aborted once the client
@@ -229,15 +244,17 @@ async function handleUpdateEvent(args, { signal } = {}) {
   let droppedLinks = [];
   try {
     const accessToken = await ensureAuthenticated();
-    const { event, refusal } = await readGuardedEvent(accessToken, args, {
-      what: 'Error updating event',
-      refused: 'event update',
-      signal,
-      fields: [
-        ...(untypedAttendees ? ['attendees'] : []),
-        ...(format ? ONLINE_MEETING_FIELDS : []),
-      ],
-    });
+    const read = () =>
+      readGuardedEvent(accessToken, args, {
+        what: 'Error updating event',
+        refused: 'event update',
+        signal,
+        fields: [
+          ...(untypedAttendees ? ['attendees'] : []),
+          ...(format ? ONLINE_MEETING_FIELDS : []),
+        ],
+      });
+    const { event, refusal } = await read();
     if (refusal) return refusal;
     const online = format ? onlineMeetingRefusal(event) : null;
     if (online) return online;
@@ -293,16 +310,32 @@ async function handleUpdateEvent(args, { signal } = {}) {
     // A new body only goes to the version just read: someone may have made it
     // an online meeting since. Graph doesn't document If-Match for events, but
     // honours it (live test, Dec 2026).
+    const send = (version) =>
+      callGraphAPI(
+        accessToken,
+        'PATCH',
+        endpoint,
+        patch,
+        {},
+        version ? { 'If-Match': version } : {}
+      );
     const version = format && event['@odata.etag'];
     attempted = true;
-    const response = await callGraphAPI(
-      accessToken,
-      'PATCH',
-      endpoint,
-      patch,
-      {},
-      version ? { 'If-Match': version } : {}
-    );
+    let response;
+    try {
+      response = await send(version);
+    } catch (error) {
+      if (!version || !isStaleWrite(error)) throw error;
+      // Nothing was written, and nobody emailed. Exchange gives a new event a
+      // new version within a second of its creation (live test, Dec 2026), so
+      // look once more, and send it again if nothing that matters changed.
+      const { event: now } = await read();
+      if (!now || !sameForNewBody(event, now)) throw error;
+      if (untypedAttendees) {
+        patch.attendees = buildAttendees(untypedAttendees, now.attendees);
+      }
+      response = await send(now['@odata.etag']);
+    }
 
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,

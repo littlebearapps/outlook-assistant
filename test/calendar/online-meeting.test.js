@@ -55,15 +55,27 @@ const without = (event, ...names) =>
     Object.entries(event).filter(([name]) => !names.includes(name))
   );
 
-/** Serve `event` through the dispatcher; every request made, in order. */
-async function update(event, args, { onWrite } = {}) {
+/**
+ * Serve `first` through the dispatcher; every request made, in order. Each
+ * item of `onWrites` is what a write in turn throws, and `later` is the event
+ * as it is once the first write was refused (an Error: it can't be read).
+ */
+async function update(first, args, { onWrites = [], later = first } = {}) {
   callGraphAPI.mockReset();
+  let event = first;
+  let writes = 0;
   const answer = (method, path, body, query) => {
     if (method !== 'GET') {
-      if (onWrite) throw onWrite;
+      const failure = onWrites[writes];
+      writes += 1;
+      if (failure) {
+        event = later;
+        throw failure;
+      }
       return { ...event, ...body };
     }
     if (path === 'me') return { mail: 'me@example.com' };
+    if (event instanceof Error) throw event;
     const fields = query.$select.split(',');
     return Object.fromEntries(
       Object.entries(event).filter(
@@ -421,19 +433,94 @@ describe('an event that changes after it was read', () => {
     expect(call.writes[0].headers).toEqual({});
   });
 
-  test('a 412 is refused, and nothing is sent again', async () => {
+  /** Exchange gives a new event a new version soon after it is created. */
+  const STAMPED = { ...READ, '@odata.etag': 'W/"v2"' };
+  const expectStale = ({ result, text }) => {
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/changed after it was read, so nothing was changed/);
+    expect(text).toMatch(/Next step:.*`list-events`/);
+    expect(text).not.toContain('SECRET');
+  };
+
+  test('a new version of the same event gets the body after all', async () => {
+    const call = await update(
+      READ,
+      { body: 'New', subject: 'S' },
+      { onWrites: [refusedBy(412)], later: STAMPED }
+    );
+    expect(call.result.isError).toBeUndefined();
+    expect(call.text).toMatch(/updated successfully/);
+    expect(call.reads).toBe(2);
+    expect(call.writes.map(({ headers }) => headers)).toEqual([
+      { 'If-Match': 'W/"v1"' },
+      { 'If-Match': 'W/"v2"' },
+    ]);
+    expect(call.writes[1].body).toEqual(call.writes[0].body);
+  });
+
+  test('attendee types come from the second read too', async () => {
+    const ann = { address: 'ann@example.com' };
+    const attendees = [{ type: 'resource', emailAddress: ann }];
+    const call = await update(
+      READ,
+      { body: 'New', attendees: ['ann@example.com'] },
+      { onWrites: [refusedBy(412)], later: { ...STAMPED, attendees } }
+    );
+    expect(call.writes).toHaveLength(2);
+    expect(call.writes[1].body.attendees[0].type).toBe('resource');
+  });
+
+  const bodyOf = (content, contentType = 'html') => ({
+    ...STAMPED,
+    body: { contentType, content },
+  });
+  test.each([
+    ['its body was changed', bodyOf('<p>Newer agenda</p>')],
+    ['its body has another format', bodyOf(EVENT.body.content, 'text')],
+    ['its body is left out', without(STAMPED, 'body')],
+    ['it became an online meeting', { ...STAMPED, isOnlineMeeting: true }],
+    ['it has a join link now', { ...STAMPED, onlineMeetingUrl: JOIN }],
+    [
+      'Graph no longer says if it is online',
+      without(STAMPED, 'isOnlineMeeting'),
+    ],
+    ['it became a series', { ...STAMPED, type: 'seriesMaster' }],
+    ['it has no version', EVENT],
+    ['it is gone', refusedBy(404)],
+    ['it could not be read', refusedBy(503)],
+  ])('a 412 is refused when %s', async (_name, later) => {
     const call = await update(
       READ,
       { body: 'New' },
-      { onWrite: refusedBy(412) }
+      { onWrites: [refusedBy(412)], later }
+    );
+    expectStale(call);
+    expect(call.writes).toHaveLength(1);
+    expect(call.reads).toBe(2);
+  });
+
+  test('a second 412 is refused, and nothing is sent again', async () => {
+    const onWrites = [refusedBy(412), refusedBy(412), refusedBy(412)];
+    const call = await update(
+      READ,
+      { body: 'New' },
+      { onWrites, later: STAMPED }
+    );
+    expectStale(call);
+    expect(call.writes).toHaveLength(2);
+    expect(call.reads).toBe(2);
+  });
+
+  test('a second write without a clear answer may have been made', async () => {
+    const onWrites = [refusedBy(412), refusedBy(500)];
+    const call = await update(
+      READ,
+      { body: 'New' },
+      { onWrites, later: STAMPED }
     );
     expect(call.result.isError).toBe(true);
-    expect(call.text).toMatch(
-      /changed after it was read, so nothing was changed/
-    );
-    expect(call.text).toMatch(/Next step:.*`list-events`/);
-    expect(call.text).not.toContain('SECRET');
-    expect(call.writes).toHaveLength(1);
+    expect(call.text).toMatch(/may have been changed/);
+    expect(call.writes).toHaveLength(2);
   });
 
   /**
@@ -501,6 +588,7 @@ describe('an event that changes after it was read', () => {
         answers
       );
       expect(graph.seen('PATCH')).toHaveLength(answers.length);
+      expect(graph.seen('GET')).toHaveLength(1);
       expect(graph.seen('PATCH')[0].headers['if-match']).toBe('W/"v1"');
       expect(result.isError).toBe(true);
       expect(text).toContain(`Error updating event (${label}).`);
@@ -527,6 +615,7 @@ describe('an event that changes after it was read', () => {
     'a plain %d changed nothing, so no link is reported lost',
     async (status) => {
       const { result, text } = await throughClient(LINKED, { body: 'New' }, [
+        [status, 'No'],
         [status, 'No'],
       ]);
       expect(result.isError).toBe(true);

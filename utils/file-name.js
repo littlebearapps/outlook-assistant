@@ -6,7 +6,7 @@
  * length, between whole characters, and keep their extension.
  */
 
-const { clipText } = require('./clip-text');
+const { clipText, wellFormed } = require('./clip-text');
 
 /**
  * Longest name the server chooses, in UTF-8 bytes, collision suffix and
@@ -31,13 +31,14 @@ const byteLength = (text) => Buffer.byteLength(text, 'utf8');
 function fitFileName(base, extension, suffix = '') {
   const room = MAX_NAME_BYTES - byteLength(suffix);
   if (byteLength(base) + byteLength(extension) <= room) {
-    return `${base}${suffix}${extension}`;
+    return wellFormed(`${base}${suffix}${extension}`);
   }
   if (byteLength(extension) > MAX_EXTENSION_BYTES) {
-    return `${clipText(`${base}${extension}`, { bytes: room })}${suffix}`;
+    const clipped = clipText(`${base}${extension}`, { bytes: room });
+    return wellFormed(`${clipped}${suffix}`);
   }
   const clipped = clipText(base, { bytes: room - byteLength(extension) });
-  return `${clipped}${suffix}${extension}`;
+  return wellFormed(`${clipped}${suffix}${extension}`);
 }
 
 module.exports = { MAX_NAME_BYTES, fitFileName };

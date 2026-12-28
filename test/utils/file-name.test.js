@@ -73,3 +73,17 @@ describe('fitFileName', () => {
     expect(name).toMatch(/^v1\.報+-2$/);
   });
 });
+
+test.each([
+  ['a name that fits', 'report', '.p\ud83d'],
+  ['a cut name', 'r'.repeat(300), '.p\ud83d'],
+  [
+    'a cut name with a long extension',
+    'r'.repeat(300),
+    `.\ude00${'p'.repeat(40)}`,
+  ],
+])('no half of an emoji from the extension: %s', (_name, base, extension) => {
+  const name = fitFileName(base, extension, '-1');
+  expect(name).not.toMatch(/\p{Surrogate}/u);
+  expect(Buffer.byteLength(name, 'utf8')).toBeLessThanOrEqual(MAX_NAME_BYTES);
+});

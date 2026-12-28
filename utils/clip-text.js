@@ -78,7 +78,9 @@ function clipText(text, { units = Infinity, bytes = Infinity }) {
  * @returns {string}
  */
 function clipWithMark(text, units, mark = '...') {
-  return `${clipText(text, { units })}${text.length > units ? mark : ''}`;
+  return wellFormed(
+    `${clipText(text, { units })}${text.length > units ? mark : ''}`
+  );
 }
 
 /**

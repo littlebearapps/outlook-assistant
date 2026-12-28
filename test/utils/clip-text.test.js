@@ -115,6 +115,11 @@ describe('wellFormed', () => {
   });
 });
 
+test('clipWithMark repairs a mark that is itself malformed', () => {
+  expect(clipWithMark('hello', 2, `${HIGH}.`)).toBe('he\ufffd.');
+  expect(clipWithMark('hello', 5, `${HIGH}.`)).toBe('hello');
+});
+
 describe('wellFormedValue', () => {
   test('returns a value with nothing to repair as it is', () => {
     const value = { a: ['😀', { b: new Date(0) }, null, undefined, 1, true] };

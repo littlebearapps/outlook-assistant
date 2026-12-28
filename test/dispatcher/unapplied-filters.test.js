@@ -105,8 +105,11 @@ describe.each(MODES)('%s', (name, mode) => {
     });
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatch(
-      new RegExp(`^> .*so \`${filter}\` was not applied\\..*\`${name}\``)
+      new RegExp(`^> \`${name}\` .*, so \`${filter}\` was not applied\\.$`)
     );
+    // Dropping the mode can fail, or leave the filter ignored by another one;
+    // and a thread is read up to 100 messages, so not whole.
+    expect(notes[0]).not.toMatch(/leave|whole/);
     // The same call, and the same answer below the note.
     expect(made).toEqual(plain.requests);
     expect(text.replace(`${notes[0]}\n\n`, '')).toBe(plain.text);

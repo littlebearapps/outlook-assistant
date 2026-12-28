@@ -24,7 +24,7 @@ Never list a whole mailbox to answer a narrow question. Every result goes into t
 | Folder sizes before searching               | `folders` action=`stats` or action=`list` with `includeItemCounts`                                                             |
 | Who someone is                              | `search-people` (contacts, directory, recent correspondents)                                                                   |
 
-`conversationId`, `internetMessageId` and `deltaMode` don't apply search filters. When a note at the top of the result says a filter was not applied, don't present that mail as filtered: check each message yourself, or search again without that parameter.
+`conversationId`, `internetMessageId` and `deltaMode` don't apply search filters. When a note at the top of the result says a filter was not applied, don't present that mail as filtered: check each message yourself, or run a separate search with the filters.
 
 A grouped listing reads at most 200 matching messages, newest first, with two exceptions: when Graph refuses a filter (`to`, on personal accounts) or the sort, the newest 500 messages are checked locally and every match counts; and over 200 matches for a `to` that Graph applies (Microsoft 365) come in no set order, so the newest may be missing. With a filter, each thread's counts, dates and participants cover its matching messages only: read it by `conversationId` before saying what is in it. When it reports partial coverage, "no conversations match" is not proof of absence: go on from the `receivedBefore` it gives (a thread may be listed again if it has an older matching message) or, with none, follow its note.
 

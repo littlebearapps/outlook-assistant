@@ -6,11 +6,13 @@
  */
 const { isGiven, joinNames } = require('../utils/action-fields');
 
-/** The modes, in the order `search-emails` picks one, and what each returns. */
+/** The modes, in the order `search-emails` picks one, and what each does. */
 const MODES = {
-  deltaMode: 'returns every change in one folder',
-  internetMessageId: 'looks up one message in every folder',
-  conversationId: 'returns the whole thread',
+  deltaMode: 'reads the changes in one folder, without search filters',
+  internetMessageId:
+    'looks up one message across all folders, without search filters',
+  conversationId:
+    'reads one conversation across all folders, without search filters',
 };
 
 /** Narrow a search or a grouped listing, and nothing else. */
@@ -41,6 +43,8 @@ function unappliedIn(mode, args) {
 
 /**
  * One line naming the filters `mode` did not apply, or '' when none was given.
+ * No advice to drop the mode: the call left may be refused (`query` with
+ * `groupByConversation`), or ignore the filter too (a second lookup).
  * @param {'deltaMode'|'internetMessageId'|'conversationId'} mode
  * @param {object} args - The arguments of the `search-emails` call
  * @returns {string}
@@ -48,8 +52,8 @@ function unappliedIn(mode, args) {
 function unappliedNote(mode, args) {
   const names = unappliedIn(mode, args).map((name) => `\`${name}\``);
   if (names.length === 0) return '';
-  const one = names.length === 1;
-  return `> \`${mode}\` ${MODES[mode]}, so ${joinNames(names)} ${one ? 'was' : 'were'} not applied. To use ${one ? 'it' : 'them'}, leave \`${mode}\` out.`;
+  const were = names.length === 1 ? 'was' : 'were';
+  return `> \`${mode}\` ${MODES[mode]}, so ${joinNames(names)} ${were} not applied.`;
 }
 
 /** Put the note above a result, unless the call failed. */

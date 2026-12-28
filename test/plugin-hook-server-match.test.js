@@ -86,6 +86,22 @@ const message = (id, mailbox) => ({
   body: { contentType: 'text', content: 'Hello' },
 });
 
+/** The one attachment of every message. */
+const INVOICE = {
+  '@odata.type': '#microsoft.graph.fileAttachment',
+  id: 'att1',
+  name: 'invoice.pdf',
+  contentBytes: Buffer.from('invoice').toString('base64'),
+};
+/** Take away the copies of it an export saved, and count them. */
+function takeInvoices() {
+  const saved = fs
+    .readdirSync(tmp, { recursive: true })
+    .filter((name) => name.endsWith('invoice.pdf'));
+  for (const name of saved) fs.rmSync(path.join(tmp, name));
+  return saved.length;
+}
+
 /** What Graph answers to a read. */
 function answer(method, requestPath) {
   const [resource, id] = requestPath.split('/').slice(-2);
@@ -94,6 +110,7 @@ function answer(method, requestPath) {
   if (resource === 'events') return eventWith(id);
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (id === 'attachments') return { value: [INVOICE] };
   if (id === 'messages') return { value: [message('m1', mailbox)] };
   if (id === 'messageRules') return { value: RULES };
   if (id === 'overrides') return { value: OVERRIDES };
@@ -604,6 +621,7 @@ describe('export: the hook names what is written, and where', () => {
   test.each(exportCases)('%j to %s', async (args, place, given) => {
     fs.writeFileSync(at('a.md'), 'old');
     const { result, text: said } = await serve('export', args);
+    const invoices = takeInvoices();
     const written = fs.readdirSync(dir).filter((name) => name !== 'a.md');
     const old = fs.readFileSync(at('a.md'), 'utf8');
     for (const name of fs.readdirSync(dir)) {
@@ -634,11 +652,7 @@ describe('export: the hook names what is written, and where', () => {
       given.emailIds
         ? / and their attachments/.test(text)
         : / Any attachments are saved beside it\.$/.test(text)
-    ).toBe(
-      graph.callGraphAPI.mock.calls.some(([, , p]) =>
-        p.endsWith('/attachments')
-      )
-    );
+    ).toBe(invoices > 0);
     if (given.emailIds) {
       const [, first, count] = /Writes (the first (?=\d+ of ))?(\d+)/.exec(
         text

@@ -222,9 +222,9 @@ Results and defaults that changed:
   a preview. Use `outputVerbosity: "minimal"` for previews.
 - **`receivedBefore` includes the whole second it names** (#530), so paging by
   date can repeat a message. Skip IDs you already have.
-- **With `groupByConversation`, a full address in `from` or `to` matches only
-  that address** (#531), not longer ones that contain it, and `maxResults` now
-  sets how many threads are listed (a negative one is refused). On Microsoft
+- **With `groupByConversation`, a full address in `from` matches only that
+  address** (#531), not longer ones that contain it, and `maxResults` now sets
+  how many threads are listed (a negative one is refused). On Microsoft
   365, a `to` with over 200 matches lists threads from the 200 Microsoft
   returns, in no set order, and says the list is partial.
 - **To rename a contact fully, pass `displayName`, `firstName` and `lastName`**

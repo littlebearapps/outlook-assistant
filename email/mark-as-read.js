@@ -5,7 +5,7 @@ const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -36,7 +36,9 @@ function markFailedError(error, args, isRead) {
 async function handleMarkAsRead(args) {
   const emailId = args.id;
   const isRead = args.isRead !== undefined ? args.isRead : true; // Default to true
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildWriteMailboxPrefix(
+    args.sharedMailbox || args.email || null
+  );
 
   if (!emailId) {
     // #376: `ids` is a batch parameter for the flag actions only.

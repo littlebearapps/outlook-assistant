@@ -10,7 +10,10 @@ const {
   SYSTEM_NAMES,
   WELL_KNOWN,
 } = require('./resolve');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  buildMailboxPrefix,
+  buildWriteMailboxPrefix,
+} = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -254,7 +257,8 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
 async function handleDeleteFolder(args) {
   const { folderId, folderName, dryRun = false } = args;
   const sharedMailbox = args.sharedMailbox || args.email || null;
-  const prefix = buildMailboxPrefix(sharedMailbox);
+  // First, and for a dry run too: a refused change sends nothing.
+  const prefix = buildWriteMailboxPrefix(sharedMailbox);
 
   if (!folderId && !folderName) {
     return toolError('Either folderId or folderName is required.');

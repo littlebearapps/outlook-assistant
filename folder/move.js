@@ -5,7 +5,7 @@ const { callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix } = require('../utils/mailbox');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -47,7 +47,8 @@ async function handleMoveEmails(args) {
   }
 
   try {
-    // Get access token
+    // Before sign-in and the folder lookup, so a refused change sends nothing.
+    const prefix = buildWriteMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Parse email IDs
@@ -63,6 +64,7 @@ async function handleMoveEmails(args) {
     // Move emails
     const result = await moveEmailsToFolder(
       accessToken,
+      prefix,
       ids,
       { name: targetFolder, id: targetFolderId, mailbox: sharedMailbox },
       sourceFolder
@@ -132,6 +134,7 @@ async function handleMoveEmails(args) {
 /**
  * Move emails to a folder
  * @param {string} accessToken - Access token
+ * @param {string} prefix - `me` or `users/{mailbox}`, from buildWriteMailboxPrefix
  * @param {Array<string>} emailIds - Array of email IDs to move
  * @param {{name?: string, id?: string, mailbox?: string|null}} targetSpec - Target folder name/path or ID, plus optional shared mailbox
  * @param {string} sourceFolderName - Name of the source folder (optional)
@@ -139,11 +142,11 @@ async function handleMoveEmails(args) {
  */
 async function moveEmailsToFolder(
   accessToken,
+  prefix,
   emailIds,
   targetSpec,
   _sourceFolderName
 ) {
-  const prefix = buildMailboxPrefix(targetSpec.mailbox);
   try {
     // Resolve the target folder (supports "Parent/Child" paths, aliases, and
     // explicit IDs — nested folders are now addressable). (#216)

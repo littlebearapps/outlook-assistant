@@ -15,7 +15,10 @@ const { FIELD_PRESETS } = require('../utils/field-presets');
 const { tableCell } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  buildMailboxPrefix,
+  buildWriteMailboxPrefix,
+} = require('../utils/mailbox');
 const { resolveFolder } = require('../folder/resolve');
 const {
   getAllFoldersHierarchy,
@@ -551,7 +554,9 @@ async function handleSetMessageFlag(args) {
     startDateTime,
     reminderDateTime: _reminderDateTime,
   } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildWriteMailboxPrefix(
+    args.sharedMailbox || args.email || null
+  );
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -643,7 +648,9 @@ async function handleSetMessageFlag(args) {
  */
 async function handleClearMessageFlag(args) {
   const { messageId, messageIds, markComplete } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildWriteMailboxPrefix(
+    args.sharedMailbox || args.email || null
+  );
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);

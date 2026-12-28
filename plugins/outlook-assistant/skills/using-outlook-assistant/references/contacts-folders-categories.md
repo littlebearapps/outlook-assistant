@@ -35,7 +35,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 - In a folder list, "(use the ID, not the path)" marks a folder whose path leads to another folder. Always use its ID.
 - Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) can't be deleted, whether given by name, path or ID; the refusal is final. For the user's own folder with the same name, pass its ID, or its full path if it is inside another folder (`Projects/Archive`).
 - `folders` action=`move` gives each moved message a new ID unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`. The result maps old IDs to new ones; use the new ones for follow-up calls.
-- `folders` accepts `sharedMailbox` on every action. Deleting or moving in a shared mailbox affects everyone who uses it (see [shared-mailboxes](shared-mailboxes.md)).
+- `folders` accepts `sharedMailbox` on every action; `create`, `move` and `delete` are refused when the server only allows reading shared mailboxes. Deleting or moving in a shared mailbox affects everyone who uses it (see [shared-mailboxes](shared-mailboxes.md)).
 
 ## Contacts
 

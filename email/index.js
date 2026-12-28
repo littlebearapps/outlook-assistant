@@ -526,7 +526,7 @@ const emailTools = [
         sharedMailbox: {
           type: 'string',
           description:
-            'Email address of the shared/delegated mailbox whose message(s) to update (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX (otherwise the call is refused with setup guidance).',
+            'Email address of the shared/delegated mailbox whose message(s) to update (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=true or send (otherwise, read mode included, the call is refused with setup guidance).',
         },
         email: {
           type: 'string',

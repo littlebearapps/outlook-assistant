@@ -10,7 +10,7 @@ const {
 } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
@@ -631,7 +631,7 @@ async function handleApplyCategory(args) {
   try {
     // Inside the try so an invalid mailbox returns the handler's normal
     // error object instead of a rejected promise.
-    const prefix = buildMailboxPrefix(mailbox);
+    const prefix = buildWriteMailboxPrefix(mailbox);
     const accessToken = await ensureAuthenticated();
 
     const results = [];
@@ -1143,7 +1143,7 @@ const categoriesTools = [
         sharedMailbox: {
           type: 'string',
           description:
-            'Email address of the shared/delegated mailbox whose messages to categorise (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX (otherwise the call is refused with setup guidance).',
+            'Email address of the shared/delegated mailbox whose messages to categorise (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=true or send (otherwise, read mode included, the call is refused with setup guidance).',
         },
         email: {
           type: 'string',

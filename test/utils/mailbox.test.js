@@ -190,6 +190,56 @@ describe('mailbox', () => {
   });
 });
 
+describe('changing a shared mailbox', () => {
+  const { buildWriteMailboxPrefix } = require('../../utils/mailbox');
+  const SHARED = 'team@contoso.com';
+  let saved;
+  beforeEach(() => {
+    saved = config.SHARED_MAILBOX_MODE;
+  });
+  afterEach(() => {
+    config.SHARED_MAILBOX_MODE = saved;
+  });
+
+  test.each(['readwrite', 'send'])('%s allows it', (mode) => {
+    config.SHARED_MAILBOX_MODE = mode;
+    expect(buildWriteMailboxPrefix(SHARED)).toBe(`users/${SHARED}`);
+  });
+
+  test.each([
+    ['read', /Changing a shared mailbox is turned off/],
+    ['off', /Shared-mailbox support is turned off/],
+    // Only a mode known to allow changes does.
+    ['something-new', /Changing a shared mailbox is turned off/],
+  ])('%s refuses it, in our own words with a next step', (mode, text) => {
+    config.SHARED_MAILBOX_MODE = mode;
+    expect(() => buildWriteMailboxPrefix(SHARED)).toThrow(
+      expect.objectContaining({
+        message: expect.stringMatching(text),
+        ownMessage: true,
+        nextStep: expect.any(String),
+      })
+    );
+  });
+
+  test.each(['off', 'read', 'readwrite', 'send'])(
+    '%s leaves the signed-in mailbox alone',
+    (mode) => {
+      config.SHARED_MAILBOX_MODE = mode;
+      for (const own of [null, undefined, '', ' ', 'me']) {
+        expect(buildWriteMailboxPrefix(own)).toBe('me');
+      }
+    }
+  );
+
+  test('an invalid address is named first', () => {
+    config.SHARED_MAILBOX_MODE = 'read';
+    expect(() => buildWriteMailboxPrefix('a@b.c/../x')).toThrow(
+      /Invalid mailbox/
+    );
+  });
+});
+
 describe('sending as a shared mailbox (OUTLOOK_SHARED_MAILBOX=send)', () => {
   const {
     buildSendMailboxPrefix,

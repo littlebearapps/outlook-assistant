@@ -74,6 +74,8 @@ if (
 //   OUTLOOK_SHARED_MAILBOX=read                 → Mail.Read.Shared
 //   OUTLOOK_SHARED_MAILBOX=true|readwrite|1     → Mail.Read.Shared + Mail.ReadWrite.Shared
 //   OUTLOOK_SHARED_MAILBOX=send                 → both of those + Mail.Send.Shared
+// In `read` mode every change to a shared mailbox is refused before any request
+// (utils/mailbox.js buildWriteMailboxPrefix), whatever the token's scopes.
 // Only `send` lets send-email and draft act as a shared mailbox; no other
 // mode requests Mail.Send.Shared. When enabled, the device-code flow falls back to
 // BASE_SCOPES only on errors proving the account can't use `.Shared` scopes

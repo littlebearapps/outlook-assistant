@@ -195,8 +195,13 @@ function describeSharedMailboxStatus(granted) {
     (scope) =>
       `${scope} ${lowerGranted.includes(scope.toLowerCase()) ? 'granted' : 'not granted'}`
   );
+  // The setting decides this, whatever the scopes are.
+  const limit =
+    config.SHARED_MAILBOX_MODE === 'read'
+      ? '. Reading only: changes to shared mailboxes are refused'
+      : '';
   if (granted === undefined) {
-    return `Enabled (${config.SHARED_MAILBOX_MODE}): grants unknown (the stored token couldn't be read)`;
+    return `Enabled (${config.SHARED_MAILBOX_MODE}): grants unknown (the stored token couldn't be read)${limit}`;
   }
   let status = `Enabled (${config.SHARED_MAILBOX_MODE}): ${parts.join(', ')}`;
   if (!granted) {
@@ -205,7 +210,7 @@ function describeSharedMailboxStatus(granted) {
     status +=
       ' (re-authenticate with `auth action=authenticate force=true`; personal accounts cannot be granted these)';
   }
-  return status;
+  return `${status}${limit}`;
 }
 
 /**

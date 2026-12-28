@@ -15,7 +15,7 @@ Read and organise shared mailboxes like team inboxes, support queues, or service
 Shared-mailbox support is **opt-in** and works with **work/school (Microsoft 365) accounts only**. Without it, sign-in requests the standard scopes and nothing changes for you.
 
 1. Add the setting to the MCP server's environment (for example the `env` block of your `.mcp.json`):
-   - `OUTLOOK_SHARED_MAILBOX=read` — read, search, and export shared mailboxes (`Mail.Read.Shared`)
+   - `OUTLOOK_SHARED_MAILBOX=read` — read, search, and export shared mailboxes (`Mail.Read.Shared`). Every change to a shared mailbox is refused, see [Read Mode](#read-mode)
    - `OUTLOOK_SHARED_MAILBOX=true` — also organise them: move, flag, categorise, mark read, and manage folders (adds `Mail.ReadWrite.Shared`). `readwrite` and `1` mean the same.
    - `OUTLOOK_SHARED_MAILBOX=send` — also send and draft as them (adds `Mail.Send.Shared`), see [Send and Draft as a Shared Mailbox](#send-and-draft-as-a-shared-mailbox)
 2. Restart the server.
@@ -27,6 +27,12 @@ Use the device-code flow (the default) to sign in. The browser flow (`npm run au
 If your organisation blocks user consent, an administrator has to grant consent for the shared scopes. If they won't, unset `OUTLOOK_SHARED_MAILBOX` and you'll sign in with the standard scopes again.
 
 While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made.
+
+### Read Mode
+
+With `OUTLOOK_SHARED_MAILBOX=read`, the server itself refuses every change to a shared mailbox: `update-email`, `apply-category`, `folders` create, move and delete (dry runs included), `send-email` and `draft`. It refuses before sign-in and before any request, whatever permissions your token has, so switching from `true` or `send` to `read` takes effect as soon as you restart the server.
+
+Reading, searching, exporting and downloading attachments work as usual, and so does everything in your own mailbox. For your own mailbox leave `sharedMailbox` out: your own address there counts as a shared mailbox.
 
 ## Read from a Shared Mailbox
 
@@ -128,6 +134,8 @@ params:
   targetFolder: "Inbox/Resolved"
 ```
 
+With `read`, all of these except `folders` list and stats are [refused](#read-mode).
+
 A shared-mailbox write always stays in the shared mailbox. If the token lacks `Mail.ReadWrite.Shared` it fails (usually 403); it never falls back to your own mailbox.
 
 ## Send and Draft as a Shared Mailbox
@@ -200,7 +208,8 @@ The shared mailbox address must be a plain email address in printable ASCII (for
 | `Invalid mailbox "…"` | The address isn't a plain printable-ASCII email address | Retype it without spaces, look-alike characters, `#`, `%` or `/` |
 | "No emails found in …" | The folder is empty (one that doesn't exist gives "not found" instead) | Use `listFolders: true` to see each folder's item count |
 | `404 ErrorInvalidMailboxItemId` or "folder not found" on a read, move, categorise or flag | `sharedMailbox` was omitted, so the call addressed your own mailbox where the shared ID doesn't exist | Pass the same `sharedMailbox` on every call that uses an ID from the shared mailbox |
-| 403 access denied on a move/categorise/flag with `sharedMailbox` set | Token lacks `Mail.ReadWrite.Shared` (for example `OUTLOOK_SHARED_MAILBOX=read`) or delegate access is missing — the request stays shared-mailbox-scoped and fails; it does not fall back to your own mailbox | Set `OUTLOOK_SHARED_MAILBOX=true` (or `send`, which also allows sending), add the scope in Azure, grant delegate access, and re-authenticate |
+| "Changing a shared mailbox is turned off" | `OUTLOOK_SHARED_MAILBOX=read`, which allows reading only. Nothing was sent or changed | Keep `read` if that's what you want. To allow changes, set it to `true` (or `send`, which also allows sending), restart, and re-authenticate with `force=true` |
+| 403 access denied on a move/categorise/flag with `sharedMailbox` set | Token lacks `Mail.ReadWrite.Shared` or delegate access is missing — the request stays shared-mailbox-scoped and fails; it does not fall back to your own mailbox | Add the scope in Azure, grant delegate access, and re-authenticate with `force=true` |
 | "Sending and drafting as a shared mailbox is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't `send` | Set it to `send`, restart, and re-authenticate with `force=true` |
 | "… is not allowed: it is not on the OUTLOOK_SEND_AS_MAILBOXES list" | `OUTLOOK_SEND_AS_MAILBOXES` is set and doesn't include that mailbox | Add the address to the list and restart the server, if that mailbox should be used |
 | `Draft not sent: it is from …, not …` | The draft's From was changed, or the draft belongs to another sender | Check the draft in Outlook; `draft action=update` with the same `sharedMailbox` sets the From back |

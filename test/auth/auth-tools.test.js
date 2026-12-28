@@ -854,6 +854,32 @@ describe('handleAbout — F-1/F-2/F-48', () => {
       expect(text).not.toContain('never-shown');
     });
 
+    test.each([
+      ['read', true],
+      ['readwrite', false],
+      ['send', false],
+    ])('%s mode says whether changes are refused', async (mode, refused) => {
+      config.SHARED_MAILBOX_MODE = mode;
+      config.SHARED_SCOPES = ['Mail.Read.Shared'];
+      const row = async (getTokens) => {
+        auth.tokenStorage = { isClientIdChanged: () => false, getTokens };
+        const { text } = (await handleAbout()).content[0];
+        return text.split('\n').find((l) => l.startsWith('| Shared mailboxes'));
+      };
+      const scope = 'Mail.Read.Shared Mail.ReadWrite.Shared';
+      const rows = [
+        await row(jest.fn().mockResolvedValue({ scope })),
+        await row(jest.fn().mockResolvedValue(null)),
+        await row(jest.fn().mockRejectedValue(new Error('unreadable'))),
+      ];
+      for (const line of rows) {
+        expect(line).toContain(`Enabled (${mode})`);
+        expect(/changes to shared mailboxes are refused/.test(line)).toBe(
+          refused
+        );
+      }
+    });
+
     test('says shared mailboxes are disabled when the flag is off', async () => {
       config.SHARED_MAILBOX_MODE = 'off';
       config.SHARED_SCOPES = [];

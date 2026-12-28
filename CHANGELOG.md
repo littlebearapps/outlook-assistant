@@ -127,8 +127,9 @@ Rules, folders and settings
 - **The shared mailbox folder tree is in the right order** (#541). With
   `listFolders: true`, `access-shared-mailbox` showed every subfolder under
   the last top-level folder.
-- **A `sharedMailbox` of only spaces counts as left out**, so its other name,
-  `email`, is used if you passed that.
+- **A `sharedMailbox` of only spaces counts as left out** in the tools that
+  also take `email`, its other name, so an `email` you passed is used.
+  `send-email` and `draft`, which don't take `email`, still refuse a blank one.
 - **A partly failed bulk change says which messages failed** (#542). Flag,
   category and move calls named them by the start of their IDs, which is the
   same for a whole mailbox. Each is now named by its place in your list, its
@@ -155,11 +156,6 @@ Contacts
 
 Exports and attachments
 
-- **Exporting to `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR` works
-  when that folder doesn't exist yet.** A `savePath` that names one of them, or
-  the temp folder, is always a folder, with or without a `/` at the end. It is
-  created if missing, and the email and its attachments are saved in it. The
-  name used to be taken as a file name.
 - **A CSV batch export saves attachments when you ask** (#532). With
   `includeAttachments: true` it ignored the option and reported success. The
   files now go into a folder beside the CSV, numbered by row, and any that
@@ -192,13 +188,17 @@ Sign-in
 - **Exports and downloads with no path given go into a private folder** (#589),
   such as `/tmp/outlook-assistant-3f9c2a71b0de/`. They used to go straight into
   the temp directory, where other users of the same computer could see
-  subjects and attachment names in the file names. Paths you give work as
-  before.
-- **Results mark which words are an email's own.** `read-email` and threads show
-  each body in a code fence, and so does `attachments` action=`view` with a text
-  file. In a Markdown export, every line of a body is quoted (`> `). Images,
-  links and HTML tags written in an email show as text there and in lists. A
-  plain web address in a Markdown export still works as a link.
+  subjects and attachment names in the file names.
+- **An `export` `savePath` that names an allowed folder is always a folder**,
+  with or without a `/` at the end: `~/Downloads`, `~/Documents`,
+  `OUTLOOK_EXPORT_DIR` and the temp folder, and any folder one of them is in.
+  It is created if missing, and the email and its attachments are saved in it.
+- **Results mark which words are an email's own.** `read-email` and threads
+  show each body in a code fence, and so does `attachments` action=`view` with
+  a text file. In a Markdown export, every line of a body is quoted (`> `).
+  Images, HTML tags and `[text](address)` links written in an email show as
+  text there and in lists. Plain web and email addresses, with or without `<>`
+  around them, can still be links.
 - **Names, subjects, event details and mail tips take one line** in results.
   Where a subject or name holds Markdown or HTML, a result writes a few
   characters differently, such as `&lt;` for `<`. You can usually still copy it
@@ -211,11 +211,12 @@ Sign-in
   exporting and downloading attachments work as before, and
   `auth action=about` shows that changes are off.
 - **Adding attendees to an existing event counts towards the `create-event`
-  session limit.** With the limit at `0` or used up, a `manage-event` update
-  that adds someone is refused and nothing is changed; a dry run still previews
-  it and says so. Each such update counts once, however many people it adds.
-  Cancellations, declines and updates to people already on an event aren't
-  limited.
+  session limit.** That is `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or
+  `OUTLOOK_MAX_EMAILS_PER_SESSION` if it isn't set. When the limit is `0` or
+  used up, a `manage-event` update that adds someone is refused and nothing is
+  changed; a dry run still previews it and says so. Each such update counts
+  once, however many people it adds. Cancellations, declines and updates to
+  people already on an event aren't limited.
 - **The recipient allowlist covers recipients an inbox rule already has.** With
   `OUTLOOK_ALLOWED_RECIPIENTS` set, `manage-rules` won't turn on a rule that
   forwards, redirects or forwards as attachment to a recipient that isn't
@@ -265,25 +266,30 @@ Calls that used to be accepted and are now refused:
 - **`sharedMailbox` and `email` that name two different mailboxes.** `email` was
   ignored. Pass one of them.
 - **`manage-event` updates that add attendees, once the `create-event` limit is
-  `0` or used up.** Creating an event and then adding people to it now takes two
-  of the allowance. While a limit is set, a new attendee list is also refused if
-  the event keeps changing while it is being saved, and a list that adds nobody
-  is refused if Microsoft gives no version of the event to check it against.
+  `0` or used up.** Creating an event and then adding people to it now takes
+  two of the allowance. While a limit is set, an attendee list with anyone on
+  it is also refused if the event keeps changing while it is being saved, or if
+  it adds nobody and Microsoft gives no version of the event to check it
+  against. `attendees: []` has no such check.
 - **Turning on, moving or changing what matches for a rule that sends mail to a
   recipient that isn't on your allowlist.** Add the address to
   `OUTLOOK_ALLOWED_RECIPIENTS`, or change the rule in Outlook. An internal
   Exchange address (`/o=…`) counts as not allowed. A rule that is already on
   keeps running.
-- **Exports and downloads to an allowed folder whose place a file has taken**,
-  such as a file called `Downloads` in your home folder. It may be an email an
-  earlier version saved under that name. Move or rename it, and the folder is
-  created. `overwrite: true` doesn't replace it.
+- **Exports and downloads to an allowed folder when a file has its name**, such
+  as a file called `Downloads` in your home folder. The error names the file
+  and says what to do. The file is never replaced, not even with
+  `overwrite: true`.
 
 Results and defaults that changed:
 
 - **The default folder for exports and downloads** (#589) is new each time the
   server restarts. A script that looks for files directly in the temp directory
   should use the path in the result, or pass `outputDir`.
+- **A `savePath` that names a folder an allowed folder is in is a folder too.**
+  With `OUTLOOK_EXPORT_DIR=~/Downloads/mail/2026`, a `savePath` of
+  `~/Downloads/mail` no longer names a file. The email goes into that folder
+  under a new, unique name, and the result gives its path.
 - **Reading a thread returns much more text** (#526): each message's body, not
   a preview. Use `outputVerbosity: "minimal"` for previews.
 - **If a script reads a body from the text of a result**, take what is between
@@ -302,8 +308,8 @@ Results and defaults that changed:
   tips, the replies in a `set-auto-replies` result, and the folder in a
   conversation export's result are between backticks. The JSON from
   `headersMode` with `raw` writes some characters as `\u003c`, `\u005b` or
-  `\u005d`, and parses to the same values. `_meta`, IDs and the CSV, JSON,
-  HTML, EML and MBOX exports haven't changed.
+  `\u005d`, and parses to the same values. None of this changes `_meta`, IDs,
+  or CSV, JSON, HTML, EML and MBOX exports (for CSV, see #532 and #590 below).
 - **`receivedBefore` includes the whole second it names** (#530), so paging by
   date can repeat a message. Skip IDs you already have.
 - **With `groupByConversation`, a full address in `from` matches only that

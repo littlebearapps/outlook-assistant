@@ -164,7 +164,7 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - **A browser sign-in link for another Azure app:** the sign-in server (`npm run auth-server`) refuses a link whose client ID isn't its own, before you sign in.
 - **A rule name that several rules share:** `manage-rules` update, reorder and delete refuse it and list the rules' IDs.
 - **A rule that already sends mail to a recipient that isn't allowed:** with an allowlist set, `manage-rules` update and reorder refuse to turn it on, or to change its conditions, exceptions or order while it is on, and name the recipients. Turning it off, renaming it, deleting it and replacing its actions still work.
-- **New attendees past the session limit:** a `manage-event` update that adds someone the event doesn't have counts as one `create-event` call, and is refused when that limit is `0` or used up. A dry run still previews it.
+- **New attendees past the session limit:** a `manage-event` update that adds someone the event doesn't have counts as one `create-event` call, and is refused when the limit that applies to `create-event` (its own setting, else the general one) is `0` or used up. A dry run still previews it.
 - **A rule setting that can't be switched off that way:** `manage-rules` update refuses `false` (or a blank, for text) for something the rule has, unless the call replaces that part of the rule, and says how to remove it.
 - **A folder name that means two folders:** creating, moving, deleting and rules refuse a name such as `sent` when you also have your own top-level folder with that name, and list what it could mean, with IDs. Deleting by the bare name of one of Outlook's own folders is always refused.
 - **Message IDs that disagree:** `update-email` refuses a call whose `id` and `ids` name different messages.
@@ -172,7 +172,7 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 ### Cancelled Calls and Edits Made Elsewhere
 
 - **Cancelled calls:** once your client cancels a call, the server starts no further Microsoft Graph request or file write for it, so an email still waiting to be sent or retried doesn't go out. A request already on its way can't be recalled. Three things still go ahead: deleting a new reply draft that the recipient allowlist refused or couldn't check, waiting for you to finish signing in, and renewing the sign-in. The last two save the new sign-in to the token file.
-- **Edits made elsewhere:** some writes send back content the server has just read, so they carry the version it read, and Microsoft Graph refuses them if the item has changed since. This covers a `draft` update with a new `body` (unless `replaceThread` is `true`), the fields set on a new reply or forward draft, a `manage-contact` update of `email` without `emails` or of `companyName` alone, a `manage-event` update with `body`, which looks once more and goes ahead only if the text hasn't changed, a `manage-event` update with `attendees` while a `create-event` session limit is set, which looks once more and checks again who is new, and `apply-category` add and remove, which read the message again and try once more. If Microsoft Graph gives no version, a `body` update that keeps a quoted thread, adding people to a reply, those contact updates and an attendee list that adds nobody (while that limit is set) are refused; the others go ahead without the check. Other writes have no such check.
+- **Edits made elsewhere:** some writes send back content the server has just read, so they carry the version it read, and Microsoft Graph refuses them if the item has changed since. This covers a `draft` update with a new `body` (unless `replaceThread` is `true`), the fields set on a new reply or forward draft, a `manage-contact` update of `email` without `emails` or of `companyName` alone, a `manage-event` update with `body`, which looks once more and goes ahead only if the text hasn't changed, a `manage-event` update with anyone in `attendees` while a `create-event` session limit is set, which looks once more and checks again who is new, and `apply-category` add and remove, which read the message again and try once more. If Microsoft Graph gives no version, a `body` update that keeps a quoted thread, adding people to a reply, those contact updates and an attendee list that adds nobody (while that limit is set) are refused; the others go ahead without the check. Other writes have no such check.
 
 ### Input and File Hardening
 
@@ -195,8 +195,9 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - Output paths must be absolute (a leading `~` means your home directory);
   relative paths are refused. Files are only written inside the system temp
   directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`, never to a
-  dot-prefixed name below them. Each of those folders is always treated as a
-  folder, never as a file name, and is created if missing. The folder is
+  dot-prefixed name below them. Each of those folders, and any folder one of them is
+  in, is always treated as a folder, never as a file name. An allowed folder is
+  created if missing. The folder is
   checked again just before each file the server names is written. A file in the
   place of one of those folders is never replaced or deleted. A `savePath` that
   is a symlink to a file is refused, with or without `overwrite: true`.
@@ -211,9 +212,9 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
   text attachments and a contact's full notes are in a code fence that their
   content can't close. In Markdown exports, every line of a body is quoted.
   Subjects, names, event details, contact fields and mail tips take one line.
-  Image and link syntax and HTML tags in all of these show as text, not as
-  images, links or tags. See [Limitations](#limitations) for what this
-  doesn't cover.
+  Images, HTML tags and `[text](address)` links in all of these show as text;
+  web and email addresses can still be links. See [Limitations](#limitations)
+  for what this doesn't cover.
 - Shared-mailbox addresses must be printable-ASCII email addresses, and
   shared-mailbox access is off unless `OUTLOOK_SHARED_MAILBOX` is set. While
   it is off, every call for another mailbox, `access-shared-mailbox`
@@ -251,7 +252,7 @@ These controls are not a substitute for careful oversight:
 - Session limits cover only `send-email`, `draft`, `manage-rules` and `create-event` (with new attendees added by `manage-event`). They do **not** cover cancellations (`manage-event` cancel, deleting a meeting you organised, or removing an attendee), declines, updates sent to people already on an event, or automatic replies set with `mailbox-settings`. Read-only mode refuses all of these
 - The recipient allowlist applies to `send-email` (to, cc, bcc), `draft` (create, update, forward, reply, reply-all, and the draft's current recipients on send), `manage-rules` forward/redirect targets (a rule with a blocked target is refused whole), the forward, redirect and forward-as-attachment recipients a rule already has when a call turns that rule on or changes its conditions, exceptions or order while it is on, `create-event` attendees, and the attendee list set by `manage-event` update. On a reply, the people you add are checked before the draft is created, and those Outlook fills in straight after, when a refused draft is deleted again. With an allowlist set, a recipient that isn't a single plain email address (for example `a@other.test;b@example.com` or `Name <b@example.com>`) is refused
 - The allowlist does **not** cover: cancellation messages from `manage-event` cancel (or deleting a meeting you organised), responses sent by `manage-event` decline, updates sent to attendees already on an event when you change other fields with `manage-event` update, automatic replies set with `mailbox-settings` (including replies to external senders), forwarding by a rule that is already on (it keeps running, and changing, moving or deleting an earlier rule that stops processing can let more mail reach it), or anything done outside Outlook Assistant
-- Marking text from other people shows whose words they are; it doesn't make them true or safe to act on. It doesn't cover the names of folders, rules, meeting rooms and the categories in your list, or how a client shows a result or a viewer shows an exported file: plain web addresses in a Markdown export are still links, and a viewer that draws Mermaid diagrams may draw one from an email. CSV, JSON, EML and MBOX exports, and `_meta`, hold the text as it was sent (CSV values are protected against formulas)
+- Marking text from other people shows whose words they are; it doesn't make them true or safe to act on. It doesn't cover the names of folders, rules, meeting rooms and the categories in your list, or how a client shows a result or a viewer shows an exported file: web and email addresses, with or without `<>` around them, can still be links, and a viewer that draws Mermaid diagrams may draw one from an email. CSV, JSON, EML and MBOX exports, and `_meta`, hold the text as it was sent (CSV values are protected against formulas)
 - Mail tips are Microsoft 365 only: on personal Outlook.com accounts `checkRecipients` returns no tips and can't refuse a send
 - AI models can still make mistakes in composing email content, selecting recipients, or interpreting instructions
 - No automated system can fully prevent prompt injection attacks or adversarial manipulation

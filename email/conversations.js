@@ -244,7 +244,13 @@ async function handleListConversations(args) {
             { of: 'the newest emails of the threads listed' }
           )
         : span,
-      { raise: '' }
+      {
+        raise: '',
+        repeated:
+          listed.length > 0
+            ? ', and a conversation listed here appears again if it has a message from then or earlier'
+            : '',
+      }
     );
     const notes = [];
     if (failure) {

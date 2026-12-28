@@ -326,6 +326,31 @@ describe('older mail', () => {
     expect(threads(next.text)).toContain('old');
   });
 
+  // Threads come back with their older messages, not only the last email.
+  test.each([
+    ['more threads than `count`', 2],
+    ['mail that was not read', 50],
+  ])(
+    'paging back says a conversation may be listed again: %s',
+    async (_l, count) => {
+      serve([
+        mail('both', { date: day(900) }),
+        ...filler(count === 2 ? 0 : 200),
+        ...['x', 'y'].map((id, i) => mail(id, { date: day(50 - i) })),
+        mail('earlier', { date: day(1), conv: 't-both' }),
+      ]);
+      const { text, meta } = await grouped({ count });
+      expect(threads(text)).toContain('both');
+      expect(text).toContain(
+        `\`receivedBefore: "${meta.nextReceivedBefore}"\` (UTC; that second is included, and a conversation listed here appears again if it has a message from then or earlier)`
+      );
+      expect(text).not.toContain('the last email');
+
+      const next = await grouped({ receivedBefore: meta.nextReceivedBefore });
+      expect(threads(next.text)).toContain('both');
+    }
+  );
+
   test('a later page that fails keeps what was read, and says so', async () => {
     const error = {
       message: 'API call failed with status 503: {}',
@@ -528,6 +553,13 @@ test('the description names what grouping applies and refuses', () => {
   ]) {
     expect(groupByConversation.description).toContain(`\`${name}\``);
   }
+  // Neither limit nor order holds for every `to` search.
+  expect(groupByConversation.description).toMatch(
+    /`to`.*over 200 matches.*no set order.*newest may be missing/
+  );
+  expect(groupByConversation.description).toMatch(
+    /newest 500.*every match among them/
+  );
   expect(maxResults.description).not.toMatch(/deltaMode only/);
   expect(maxResults.description).toContain('`count`');
 });

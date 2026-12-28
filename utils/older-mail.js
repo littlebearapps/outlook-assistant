@@ -51,7 +51,8 @@ function nearerSpan(a, b) {
  * @param {object} [options]
  * @param {string} [options.raise] - How to raise the limit; '' at its maximum
  * @param {string} [options.param] - The date parameter's name
- * @param {string} [options.repeated] - What happens to an email read twice
+ * @param {string} [options.repeated] - What comes again, after "that second is
+ *   included"; '' when nothing was shown
  * @returns {{before?: string, setting?: string, advice: string,
  *   raiseOnly?: boolean}|null} `advice` is a clause such as "set …";
  *   `setting` the same without "set". `before` is the date only when following
@@ -62,7 +63,7 @@ function olderMail(
   {
     raise = 'raise `count` (up to 50)',
     param = 'receivedBefore',
-    repeated = 'may appear again',
+    repeated = ', so the last email may appear again',
   } = {}
 ) {
   if (!span) return null;
@@ -72,10 +73,7 @@ function olderMail(
   const settingWith = (date, note) => `\`${param}: "${date}"\` (UTC; ${note})`;
 
   if (span.newest > span.oldest) {
-    const setting = settingWith(
-      before,
-      `that second is included, so the last email ${repeated}`
-    );
+    const setting = settingWith(before, `that second is included${repeated}`);
     return { before, setting, advice: `set ${setting}` };
   }
   const one = span.dated === 1;

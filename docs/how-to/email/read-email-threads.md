@@ -78,7 +78,7 @@ The lines at the top say how complete the list is:
 - **Conversations**: `20 of 63` means 43 more threads matched. Raise `count`, or use the `receivedBefore` the result gives.
 - **Total Messages Scanned**: how many messages were read. Microsoft Graph applies the filters first, so with a filter this can be small, or 0, in a full folder.
 - **Messages Matched**: how many of those match. It differs from the number above when `to` is checked here and not by Graph, as on personal accounts, where the newest 500 messages are checked and not 200 (`OUTLOOK_SEARCH_SCAN_LIMIT` changes that).
-- **Partial coverage**: some mail was not read. When older mail is left, the result usually gives the exact `receivedBefore` that reaches it, also in `_meta.nextReceivedBefore`. It may give none when a request failed (run the call again) or when Graph has over 200 matches for `to` (it doesn't sort those, so set `receivedAfter` and `receivedBefore` around the dates you expect).
+- **Partial coverage**: some mail was not read. When older mail is left, the result usually gives the exact `receivedBefore` that reaches it, also in `_meta.nextReceivedBefore`; a conversation already listed appears again if it has a message from then or earlier. It may give none when a request failed (run the call again) or when Graph has over 200 matches for `to` (it doesn't sort those, so the newest may be missing: set `receivedAfter` and `receivedBefore` around the dates you expect).
 
 With a filter, each thread's counts, dates and participants cover its matching messages only. Read the thread by its conversation ID to see all of it.
 

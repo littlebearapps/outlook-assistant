@@ -747,7 +747,7 @@ function olderThanExported(found, searchQuery) {
   return olderMail(spanOf(found), {
     raise: limit < 100 ? 'raise `searchQuery.maxResults` (up to 100)' : '',
     param: 'searchQuery.receivedBefore',
-    repeated: 'may be exported again',
+    repeated: ', so the last email may be exported again',
   });
 }
 

@@ -64,7 +64,7 @@ const emailTools = [
         groupByConversation: {
           type: 'boolean',
           description:
-            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads at most 200 matching messages, newest first; where `to` is matched locally (personal accounts) it checks the newest 500 for it (`OUTLOOK_SEARCH_SCAN_LIMIT`). The result says when some were not read.',
+            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads at most 200 matching messages, newest first, except with `to`: where Graph applies it (Microsoft 365), over 200 matches come in no set order, so the newest may be missing; where it is matched locally (personal accounts), the newest 500 messages are checked (`OUTLOOK_SEARCH_SCAN_LIMIT`) and every match among them counts. The result says when some were not read.',
         },
         // Search/list params
         query: {

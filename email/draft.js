@@ -20,8 +20,10 @@ const {
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
 const {
+  addressNeededStep,
   formatRecipients,
-  hasInvalidRecipientList,
+  refuseEmptyLists,
+  splitAddresses,
 } = require('../utils/recipients');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
@@ -94,17 +96,6 @@ const RECIPIENT_ARGS = {
 };
 /** Graph fields holding a message's recipients. */
 const RECIPIENT_FIELDS = Object.values(RECIPIENT_ARGS);
-
-/** A non-blank recipient list with no address, e.g. ",", or null. */
-function invalidRecipientError(args) {
-  const field = Object.keys(RECIPIENT_ARGS).find((name) =>
-    hasInvalidRecipientList(args[name])
-  );
-  if (!field) return null;
-  return toolError(`Recipient list (${field}) has no email address.`, {
-    nextStep: `Pass one or more addresses in ${field}, or leave it out.`,
-  });
-}
 
 /**
  * Every to/cc/bcc recipient on a Graph message.
@@ -406,8 +397,8 @@ async function handleDraft(args) {
  */
 async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   const { dryRun = false, checkRecipients: doCheckRecipients = false } = args;
-  const invalidRecipients = invalidRecipientError(args);
-  if (invalidRecipients) return invalidRecipients;
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
     return unusedBodyFormat(
@@ -531,8 +522,8 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     return toolError('Draft ID (id) is required for update.');
   }
 
-  const invalidRecipients = invalidRecipientError(args);
-  if (invalidRecipients) return invalidRecipients;
+  const emptyList = refuseEmptyLists(args, { canClear: true });
+  if (emptyList) return emptyList;
 
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
@@ -875,8 +866,8 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   }
 
-  const invalidRecipients = invalidRecipientError(args);
-  if (invalidRecipients) return invalidRecipients;
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
 
   if (comment && body) {
     return toolError(
@@ -1235,12 +1226,14 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     return toolError('Message ID (id) is required for forward.');
   }
 
-  if (!to?.trim()) {
-    return toolError('Forward recipient (to) is required for forward.');
+  if (splitAddresses(to).length === 0) {
+    return toolError('Forward recipient (to) is required for forward.', {
+      nextStep: addressNeededStep('to'),
+    });
   }
 
-  const invalidRecipients = invalidRecipientError(args);
-  if (invalidRecipients) return invalidRecipients;
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
 
   if (comment && body) {
     return toolError(

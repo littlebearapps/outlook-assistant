@@ -7,7 +7,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
-const { parseRecipientList } = require('../utils/recipients');
+const { addressNeededStep, splitAddresses } = require('../utils/recipients');
 const {
   graphFailureError,
   sharedSendError,
@@ -228,6 +228,27 @@ function missingRecipients(requested, mailTips) {
 }
 
 /**
+ * The addresses to check. Unlike send-email and draft, get-mail-tips also
+ * takes an array, which some clients send as JSON text.
+ * @param {string|string[]} recipients
+ * @returns {string[]} Without blank entries
+ */
+function addressesToCheck(recipients) {
+  let list = recipients;
+  const text = typeof recipients === 'string' ? recipients.trim() : '';
+  if (text.startsWith('[')) {
+    try {
+      list = JSON.parse(text);
+    } catch {
+      // Not JSON: split at its commas below
+    }
+  }
+  return Array.isArray(list)
+    ? list.map((address) => String(address).trim()).filter(Boolean)
+    : splitAddresses(list);
+}
+
+/**
  * Get mail tips for specified recipients
  * @param {object} args - Tool arguments
  * @param {{prefix: string, sharedMailbox: string|null}} [mailbox] - Sending
@@ -243,14 +264,18 @@ async function handleGetMailTips(
   const { recipients, tipTypes } = args;
 
   if (!recipients || recipients.length === 0) {
-    return toolError('At least one recipient email address is required.');
+    return toolError('At least one recipient email address is required.', {
+      nextStep: addressNeededStep('recipients'),
+    });
   }
 
-  // Normalise recipients to the same clean address list send-email and draft use
-  const recipientList = parseRecipientList(recipients);
+  const recipientList = addressesToCheck(recipients);
 
   if (recipientList.length === 0) {
-    return toolError('At least one valid recipient email address is required.');
+    return toolError(
+      'At least one valid recipient email address is required.',
+      { nextStep: addressNeededStep('recipients') }
+    );
   }
 
   try {

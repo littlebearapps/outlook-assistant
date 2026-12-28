@@ -90,6 +90,8 @@ params:
 | `cc` | Carbon copy — visible to all |
 | `bcc` | Blind carbon copy — hidden from other recipients |
 
+A stray comma does no harm: `"sarah@company.com, "` is one recipient, and the addresses checked, sent and counted are the same (v3.14.7). A `to` with no address in it is refused, dry runs included. So is a `cc` or `bcc` that holds only commas; a blank one counts as left out.
+
 ## Set Email Importance
 
 ```

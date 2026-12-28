@@ -69,7 +69,9 @@ describe('handleSendEmail', () => {
 
   it('should require to', async () => {
     const result = await handleSendEmail({ subject: 'Test', body: 'Test' });
-    expect(result.content[0].text).toBe('Recipient (to) is required.');
+    expect(result.content[0].text).toMatch(
+      /^Recipient \(to\) is required\.\n\nNext step: /
+    );
   });
 
   it('should require subject', async () => {

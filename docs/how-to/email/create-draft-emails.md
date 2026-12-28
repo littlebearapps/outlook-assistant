@@ -57,7 +57,7 @@ params:
 
 You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed.
 
-- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out.
+- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out. Stray commas are ignored, but a value of only commas (`cc: ","`) is refused rather than clearing the list (v3.14.7); the other actions that take recipients refuse it too.
 - **Body of an ordinary draft**: a new `body` replaces the whole old one, and the result says so.
 - **Body of a reply or forward**: a new `body` replaces your own text and keeps the quoted thread below it. Pass only the new text, not the thread.
 - **Nothing to change**: an update without any of these is refused. `sharedMailbox` on its own is fine, because it sets the From.

@@ -285,8 +285,8 @@ function given(value) {
 
 /**
  * The items of a comma-separated string or an array, split exactly as the
- * server splits them (email/send.js, utils/safety.js), so the prompt lists
- * the recipients the server will use.
+ * server splits them (utils/recipients.js, rules/rule-builder.js), so the
+ * prompt lists the recipients the server will use.
  */
 function listItems(value) {
   if (!value) return [];
@@ -537,6 +537,11 @@ function describe(tool, action, input) {
   }
   switch (`${tool}:${action ?? ''}`) {
     case 'send-email:': {
+      // Only commas, say: the server refuses it rather than leave it out
+      const empty = ['to', 'cc', 'bcc'].find(
+        (field) => present(input[field]) && !listItems(input[field]).length
+      );
+      if (empty) return refusal(`${empty} has no email address in it`);
       const to = recipients(input) ?? 'to the recipients given';
       const copy = falsy(input.saveToSentItems)
         ? ', and it asks for no copy in Sent Items'

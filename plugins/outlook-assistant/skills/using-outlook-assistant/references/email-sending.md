@@ -127,7 +127,7 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 - `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If any is blocked, the new draft is deleted and the call refused.
 - `draft` send: the draft's to, cc and bcc as they are now, including changes made in Outlook.
 
-Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set.
+Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 
 A per-session cap, when configured, counts `send-email` and `draft` send together, and `draft` create, update, reply, reply-all and forward separately. Dry runs don't count. A refusal from either is final (rule 5).
 

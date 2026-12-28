@@ -20,7 +20,11 @@ const {
   sharedSendError,
 } = require('../utils/graph-failure');
 const { resolveSendMailbox, sharedFrom } = require('../utils/mailbox');
-const { formatRecipients } = require('../utils/recipients');
+const {
+  addressNeededStep,
+  formatRecipients,
+  refuseEmptyLists,
+} = require('../utils/recipients');
 
 /**
  * A send may have gone through before a timeout or a server error. A shared
@@ -92,8 +96,12 @@ async function handleSendEmail(args) {
   // Validate required parameters
   const toRecipients = formatRecipients(to);
   if (toRecipients.length === 0) {
-    return toolError('Recipient (to) is required.');
+    return toolError('Recipient (to) is required.', {
+      nextStep: addressNeededStep('to'),
+    });
   }
+  const emptyList = refuseEmptyLists({ cc, bcc });
+  if (emptyList) return emptyList;
 
   if (!subject) {
     return toolError('Subject is required.');
@@ -114,7 +122,6 @@ async function handleSendEmail(args) {
   }
 
   try {
-    // Filter empty entries from stray commas so checked, sent and counted match
     const ccRecipients = formatRecipients(cc);
     const bccRecipients = formatRecipients(bcc);
 

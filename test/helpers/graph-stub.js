@@ -30,7 +30,8 @@ function json(res, body = {}, status = 200, headers = {}) {
 
 /**
  * Start the server. `answer(req, res)` handles every request once its body is
- * in; `req.path` has no `/v1.0/` prefix or query, and is decoded.
+ * in; `req.path` has no `/v1.0/` prefix or query, and is decoded, and
+ * `req.query` is the query as URLSearchParams.
  * `connectOptions` are extra `http.request` options for one request.
  */
 async function startGraphStub(answer) {
@@ -46,6 +47,7 @@ async function startGraphStub(answer) {
     const seen = {
       method: req.method,
       path: decodeURIComponent(req.url.split('?')[0]).replace('/v1.0/', ''),
+      query: new URL(req.url, ENDPOINT).searchParams,
       headers: req.headers,
       closedEarly: false,
     };

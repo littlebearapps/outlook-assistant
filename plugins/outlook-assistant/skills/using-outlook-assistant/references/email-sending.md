@@ -10,7 +10,7 @@ Read this when you are about to send, draft, reply, reply-all or forward an emai
 | Reply to the sender                                       | `draft` action=`reply` (`id`)         | Reply draft. Nothing is sent                                |
 | Reply to everyone on the thread                           | `draft` action=`reply-all` (`id`)     | Reply draft to the original To and Cc. Nothing is sent      |
 | Pass a message on                                         | `draft` action=`forward` (`id`, `to`) | Forward draft with the quoted thread. Nothing is sent       |
-| Send a draft the user has reviewed                        | `draft` action=`send` (`id`)          | Sent now. The draft ID stops working (new ID in Sent Items) |
+| Send a draft the user has reviewed                        | `draft` action=`send` (`id`)          | Sent now. The result says whether the draft ID still works  |
 | One-off send of exact content the user approved this turn | `send-email`                          | Sent now, with no draft to review in Outlook first          |
 
 Default to `draft`. Use `send-email` only when the user has seen the exact recipients, subject and body and said "send" in this turn.
@@ -135,7 +135,7 @@ A per-session cap, when configured, counts `send-email` and `draft` send togethe
 
 - `send-email` and `draft` action=`send` are not safe to repeat. After a timeout, a cancelled call or an ambiguous error, check before retrying: `search-emails` with `folder: "sent"`, `subject`, `receivedAfter` just before the attempt and `outputVerbosity: "minimal"`, plus the same `sharedMailbox` if it was sent as one (its copy is in that mailbox). `subject` also matches similar subjects, so read each candidate and compare its recipients, time and text with what you tried to send. If one is clearly it, it was sent. If you can't tell, say so. If nothing matches, that proves nothing: the first request may still be on its way. Tell the user that sending again could deliver it twice, and retry only if they agree.
 - Leave `saveToSentItems` at its default (`true`) unless the user asks; without a Sent Items copy you can't check what went out.
-- After `draft` action=`send`, the draft ID is gone. Find the sent copy in Sent Items if you need it.
+- After `draft` action=`send`, the draft ID stops working and the sent copy has a new one, unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`: then the ID in the result should find the sent copy, though it can take a moment. If you need the copy and have no working ID, find it in Sent Items.
 
 ## Deleting a draft
 

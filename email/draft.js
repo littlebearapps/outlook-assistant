@@ -748,6 +748,26 @@ function sentAs(draft) {
 }
 
 /**
+ * What a send did to the draft's ID (#574). Only an ID Graph returned while
+ * immutable IDs are on is known to be immutable; the caller's may have been
+ * saved before the setting was.
+ * @param {string} id - The ID the caller passed
+ * @param {string|undefined} returnedId - The ID the draft's look-up returned
+ * @param {string|null} sharedMailbox
+ */
+function sentIdNote(id, returnedId, sharedMailbox) {
+  const sentItems = sharedMailbox
+    ? `the Sent Items of ${sharedMailbox}`
+    : 'Sent Items';
+  if (!config.USE_IMMUTABLE_IDS) {
+    return `The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`;
+  }
+  return returnedId
+    ? `With immutable IDs enabled, \`${returnedId}\` should find the message in ${sentItems} once it has been sent; indexing can take a moment.`
+    : `The draft ID \`${id}\` may no longer work. If it doesn't, look for the message in ${sentItems}.`;
+}
+
+/**
  * Send an existing draft
  */
 async function handleSendDraft(args, { prefix, sharedMailbox }) {
@@ -804,13 +824,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
         `${prefix}/messages/${idSegment(id)}/send`
       )
     );
-    const sentItems = sharedMailbox
-      ? `the Sent Items of ${sharedMailbox}`
-      : 'Sent Items';
-    const draftId = draft.id || id;
-    const idNote = config.USE_IMMUTABLE_IDS
-      ? `With immutable IDs enabled, \`${draftId}\` should find the message in ${sentItems} once it has been sent; indexing can take a moment.`
-      : `The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`;
+    const idNote = sentIdNote(id, draft.id, sharedMailbox);
     return {
       content: [
         {

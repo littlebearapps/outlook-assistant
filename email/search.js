@@ -38,6 +38,7 @@ const {
 } = require('../utils/graph-failure');
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { MAX_COUNT } = require('./count');
+const { searchCopied } = require('./copied-text');
 const { log } = require('../utils/logger');
 const {
   parseDateFilter,
@@ -348,13 +349,21 @@ async function handleSearchEmails(args) {
     // Execute progressive search with pagination
     const tally = { succeeded: 0, failure: null, refusal: null, outright: [] };
     const response = await graphTally.run(tally, () =>
-      progressiveSearch(
-        endpoint,
-        accessToken,
+      searchCopied(
         { query, from, to, subject, kqlQuery },
-        { hasAttachments, unreadOnly, receivedAfter, receivedBefore },
-        requestedCount,
-        selectFields
+        // A `searchExpression` takes the place of the others, as written.
+        kqlQuery ? [] : SEARCH_TERM_KEYS,
+        (terms) =>
+          progressiveSearch(
+            endpoint,
+            accessToken,
+            terms,
+            { hasAttachments, unreadOnly, receivedAfter, receivedBefore },
+            requestedCount,
+            selectFields
+          ),
+        (result) => result?.value?.length > 0,
+        bothSearches
       )
     );
     // Every request failed (refusals aside): nothing was searched, so say
@@ -509,6 +518,23 @@ async function handleSearchEmails(args) {
       ...folderIdOptions(folderIsId, 'folder'),
     });
   }
+}
+
+/**
+ * The result of a search made two ways (`searchCopied`), the first of which
+ * found nothing: the second's, with every step tried, and marked incomplete
+ * when either was.
+ */
+function bothSearches(first, second) {
+  const [before, info] = [first._searchInfo, second._searchInfo];
+  if (!before || !info) return second;
+  info.strategies = [...before.strategies, ...info.strategies];
+  info.attemptsCount = info.strategies.length;
+  if (before.incomplete && !info.incomplete) {
+    info.incomplete = true;
+    info.failure = before.failure;
+  }
+  return second;
 }
 
 /**

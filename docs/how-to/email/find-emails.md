@@ -54,7 +54,7 @@ params:
   subject: "quarterly report"
 ```
 
-The `subject` parameter uses an OData filter (`contains(subject, ...)`) which works reliably on both personal and work/school accounts.
+The `subject` parameter uses an OData filter (`contains(subject, ...)`) which works reliably on both personal and work/school accounts. You can copy a subject or a name from a result: the few characters a result writes differently, such as `&lt;` for `<`, are read back.
 
 ## Search by Keywords
 

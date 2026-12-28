@@ -53,6 +53,7 @@ const {
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { unappliedNote } = require('./unapplied-filters');
 const { MAX_COUNT } = require('./count');
+const { searchCopied } = require('./copied-text');
 const {
   readForGrouping,
   activeWindowFilters,
@@ -197,12 +198,18 @@ async function handleListConversations(args) {
       ? `${prefix}/messages`
       : await resolveFolderPath(accessToken, folder, sharedMailbox);
     const { messages, read, more, unsorted, span, atScanLimit, failure } =
-      await readForGrouping(
-        accessToken,
-        endpoint,
+      await searchCopied(
         searchTerms,
-        filterTerms,
-        GROUPED_FIELDS
+        Object.keys(searchTerms),
+        (terms) =>
+          readForGrouping(
+            accessToken,
+            endpoint,
+            terms,
+            filterTerms,
+            GROUPED_FIELDS
+          ),
+        (result) => result.messages.length > 0
       );
     const threads = groupIntoThreads(messages);
     const listed = threads.slice(0, count);

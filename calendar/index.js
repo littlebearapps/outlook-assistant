@@ -97,7 +97,8 @@ const calendarTools = [
       properties: {
         subject: {
           type: 'string',
-          description: 'The subject of the event',
+          description:
+            'The subject of the event. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         start: {
           ...EVENT_TIME_SCHEMA,
@@ -175,7 +176,8 @@ const calendarTools = [
         },
         subject: {
           type: 'string',
-          description: 'New subject (action=update only)',
+          description:
+            'New subject (action=update only). Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         start: {
           ...EVENT_TIME_SCHEMA,

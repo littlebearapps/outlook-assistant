@@ -344,7 +344,8 @@ const emailTools = [
         },
         subject: {
           type: 'string',
-          description: 'Email subject',
+          description:
+            'Email subject. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         body: {
           type: 'string',
@@ -438,7 +439,7 @@ const emailTools = [
         subject: {
           type: 'string',
           description:
-            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in.',
+            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         body: {
           type: 'string',

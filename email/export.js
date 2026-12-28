@@ -30,6 +30,7 @@ const {
 } = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const { exportInOrder } = require('./export-in-order');
+const { searchCopied } = require('./copied-text');
 const {
   writeClaimedFile,
   writeExplicitFile,
@@ -361,10 +362,11 @@ async function handleBatchExportEmails(args) {
 
     // If searchQuery provided, fetch matching emails
     if (emailIds.length === 0) {
-      const searchResults = await searchEmailsForExport(
-        accessToken,
+      const searchResults = await searchCopied(
         searchQuery,
-        mailbox
+        ['from', 'subject'],
+        (query) => searchEmailsForExport(accessToken, query, mailbox),
+        (messages) => messages.length > 0
       );
       idsToExport = searchResults.map((e) => e.id);
       older = olderThanExported(searchResults, searchQuery);

@@ -94,8 +94,8 @@ test('the formatters repair one too, cut or not', () => {
         maxFullBodyChars,
       }
     );
-  expect(body(2)).toContain('\n\nx\ufffd\n');
-  expect(body(4)).toMatch(/\n\nx\ufffdyz$/);
+  expect(body(2)).toContain('\n\n```\nx\ufffd\n```\n');
+  expect(body(4)).toMatch(/\n\n```\nx\ufffdyz\n```$/);
   expect(truncateText(text, 3)).toBe('...');
   expect(truncateText(`${text}1234`, 5)).toBe('x\ufffd...');
   expect(truncateText(text, 4)).toBe('x\ufffdyz');

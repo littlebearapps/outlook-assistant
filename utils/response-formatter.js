@@ -91,7 +91,7 @@ function formatEmailMinimal(email, index) {
     email.from === undefined
       ? '(no sender)'
       : email.from?.emailAddress?.address || 'unknown';
-  return `${index}. ${email.id} | ${email.subject || '(no subject)'} | ${from}`;
+  return `${index}. ${email.id} | ${inlineText(email.subject) || '(no subject)'} | ${inlineText(from)}`;
 }
 
 /**
@@ -115,8 +115,8 @@ function formatEmailStandard(email, index) {
     email.isRead === undefined || email.isRead ? '' : '**[UNREAD]** ';
   const attachIcon = email.hasAttachments ? ' 📎' : '';
 
-  return `${index}. ${readStatus}**${email.subject || '(no subject)'}**${attachIcon}
-${given(email.from, `   From: ${from.name} <${from.address}>\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
+  return `${index}. ${readStatus}**${inlineText(email.subject) || '(no subject)'}**${attachIcon}
+${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
 }
 
 /**
@@ -133,8 +133,11 @@ function formatEmailFull(email, index) {
   const to = formatRecipients(email.toRecipients);
   const cc = formatRecipients(email.ccRecipients);
   const rows = [
-    given(email.from, `From | ${tableCell(`${from.name} <${from.address}>`)}`),
-    given(email.toRecipients, `To | ${tableCell(to)}`),
+    given(
+      email.from,
+      `From | ${tableCell(inlineText(`${from.name} <${from.address}>`))}`
+    ),
+    given(email.toRecipients, `To | ${tableCell(inlineText(to))}`),
     given(
       email.receivedDateTime,
       `Date | ${formatDate(email.receivedDateTime)}`
@@ -146,14 +149,14 @@ function formatEmailFull(email, index) {
       `Attachments | ${email.hasAttachments ? 'Yes' : 'No'}`
     ),
     `ID | \`${email.id}\``,
-    cc && `CC | ${tableCell(cc)}`,
+    cc && `CC | ${tableCell(inlineText(cc))}`,
   ].filter(Boolean);
   const bodyPreview = cleanBodyText(email.bodyPreview);
   const preview = bodyPreview
-    ? truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
+    ? inlineText(truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength))
     : '';
 
-  let output = `### ${index}. ${email.subject || '(no subject)'}
+  let output = `### ${index}. ${inlineText(email.subject) || '(no subject)'}
 
 | Field | Value |
 |-------|-------|
@@ -301,7 +304,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
     const subject = truncateText(email.subject || '(no subject)', 40);
     const shortId = `${clipText(email.id, { units: 20 })}...`;
 
-    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(truncateText(from, 20))} | ${tableCell(subject)} | \`${shortId}\` |\n`;
+    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(inlineText(truncateText(from, 20)))} | ${tableCell(inlineText(subject))} | \`${shortId}\` |\n`;
   });
 
   if (emails.length > DEFAULT_LIMITS.maxTableRows) {
@@ -346,14 +349,17 @@ function prepareEmailContent(
     const from = formatEmailAddress(email.from?.emailAddress);
 
     const fields = [
-      given(email.from, `**From:** ${truncateText(from, listChars)}`),
-      to && `**To:** ${to}`,
+      given(
+        email.from,
+        `**From:** ${inlineText(truncateText(from, listChars))}`
+      ),
+      to && `**To:** ${inlineText(to)}`,
       given(
         email.receivedDateTime,
         `**Date:** ${formatDate(email.receivedDateTime)}`
       ),
-      cc && `**CC:** ${cc}`,
-      bcc && `**BCC:** ${bcc}`,
+      cc && `**CC:** ${inlineText(cc)}`,
+      bcc && `**BCC:** ${inlineText(bcc)}`,
       given(
         email.importance,
         `**Importance:** ${email.importance || 'normal'}`
@@ -370,7 +376,7 @@ function prepareEmailContent(
         email.internetMessageId &&
         `**Message-ID:** ${codeSpan(email.internetMessageId)}`,
     ].filter(Boolean);
-    return `# ${email.subject || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
+    return `# ${inlineText(email.subject) || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
   };
 
   // Body content
@@ -379,13 +385,14 @@ function prepareEmailContent(
   // budget: stripHtml does it for HTML, cleanBodyText for plain text and
   // bodyPreview. A body that was all padding gets the placeholder.
   let body;
+  let placeholder = ''; // shown in place of a body, in words of our own
   let previewNote = '';
   if (verbosity !== VERBOSITY.MINIMAL && email.body) {
     body =
       email.body.contentType === 'html'
         ? stripHtml(email.body.content)
         : cleanBodyText(email.body.content);
-    body = body || 'No content';
+    if (!body) placeholder = 'No content';
   } else {
     // Graph's preview is about the first 255 characters: say so, or it reads
     // as the whole message. (#526)
@@ -396,12 +403,17 @@ function prepareEmailContent(
           ? '\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
           : '\n\n_(Preview only: the body was not returned)_';
     } else {
-      body =
+      placeholder =
         verbosity === VERBOSITY.MINIMAL
           ? '_(Body omitted at minimal verbosity)_'
           : 'No content';
     }
   }
+
+  body = body || '';
+  // The body is marked as the sender's text, so that nothing in it reads as
+  // another message or as part of this layout.
+  const asBody = options.forFile ? quoteBlock : fencedBody;
 
   // Headers if requested
   const headersWith = (listChars) =>
@@ -433,8 +445,10 @@ function prepareEmailContent(
     const bodyCut = body.length > cap;
     let shown;
     if (bodyCut) {
-      shown = clipText(body, { units: cap });
-      const cutAt = truncatedAt(shown, total());
+      // Cut first, so that the cut can't leave the fence open
+      const start = clipText(body, { units: cap });
+      const cutAt = truncatedAt(start, total());
+      shown = asBody(start);
       shown +=
         maxBodyChars === Infinity
           ? bodyTruncationNote(email, cutAt, body, {
@@ -443,7 +457,7 @@ function prepareEmailContent(
             })
           : `\n\n_${cutAt}${atFull ? '' : ` id=\`${email.id}\``}_`;
     } else {
-      shown = wellFormed(body);
+      shown = placeholder || asBody(wellFormed(body));
     }
     return {
       text: `${head}${shown}${previewNote}${headers}`,
@@ -459,8 +473,9 @@ function prepareEmailContent(
  * @param {object} email - Email object from Graph API
  * @param {string} verbosity - Verbosity level
  * @param {object} options - Additional options (includeHeaders,
- *   includeAllHeaders, sharedMailbox for hints, and maxFullBodyChars to cap
- *   the body at full verbosity; uncapped when omitted, as file exports need)
+ *   includeAllHeaders, sharedMailbox for hints, maxFullBodyChars to cap the
+ *   body at full verbosity; uncapped when omitted, as file exports need; and
+ *   forFile, for a Markdown file: the body is a quote there, not a fence)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailContent(email, verbosity, options) {
@@ -721,6 +736,20 @@ function inlineText(text) {
   return escapeMarkup(oneLine(text));
 }
 
+/**
+ * Text from someone else as a Markdown quote, for a file: every line is
+ * marked, so none reads as the file's own heading or separator, and markup in
+ * it shows as text. Web addresses still work as links.
+ * @param {string} text
+ * @returns {string}
+ */
+function quoteBlock(text) {
+  return escapeMarkup(String(text ?? ''))
+    .split(/\r\n?|[\n\v\f\x85\u2028\u2029]/)
+    .map((line) => (line.trim() ? `> ${line}` : '>'))
+    .join('\n');
+}
+
 /** The most backticks `text` has in a row. */
 function longestBacktickRun(text) {
   let longest = 0;
@@ -752,6 +781,17 @@ function codeSpan(text) {
 function codeBlock(text) {
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(text) + 1));
   return `${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * A body in a fence, for a result. The fence is longer than any run of
+ * backticks in it, so a run of thousands would triple the length: one over 50
+ * is shown shortened, which no ordinary mail has.
+ * @param {string} text
+ * @returns {string}
+ */
+function fencedBody(text) {
+  return codeBlock(text.replace(/`{51,}/g, `${'`'.repeat(50)}…`));
 }
 
 /**
@@ -1915,6 +1955,7 @@ module.exports = {
   codeSpan,
   codeBlock,
   inlineText,
+  quoteBlock,
   headerLine,
   tableCell,
   stripHtml,

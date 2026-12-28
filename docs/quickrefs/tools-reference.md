@@ -217,7 +217,7 @@ These are the names you pass in `tipTypes`. Graph's response uses some different
 |-------|-------------|
 | `minimal` | Essential fields only (token efficient) |
 | `standard` | Common fields (default) |
-| `full` | All available fields (`read-email` and thread bodies up to 40,000 characters, a whole thread up to 80,000; `standard` stops a body at 2,000) |
+| `full` | All available fields (`read-email` and thread bodies, each in a code fence, up to 40,000 characters, a whole thread up to 80,000; `standard` stops a body at 2,000) |
 
 ## draft Safety Controls
 

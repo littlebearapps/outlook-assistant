@@ -189,6 +189,8 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 
 A `markdown` file from `message` or `messages` ends with a list of all the message's headers and their complete values, which often adds 10 to 20 KB. Line breaks inside a value become spaces; for the headers exactly as sent, use `eml`. (Before v3.14.5, values were cut at 60 characters and batch exports listed only the main headers.)
 
+In a `markdown` file each body is a quote: every line starts with `>`, so you can see where one message ends and the next begins. Image and link syntax and HTML tags in an email are written so that they show as text (`!\[`, `]\(`, `&lt;`). Web addresses in the text still work as links. For the text exactly as sent, use `json` or `eml`.
+
 Not every target takes every format:
 
 | Target | Formats |

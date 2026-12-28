@@ -255,7 +255,14 @@ describe('view', () => {
 
   test.each(BREAKS)('text: %s in the name or type', async (_, brk) => {
     const { lines } = await run('view', attachment(evil(brk)));
-    expect(lines).toEqual([...HEAD, '', '--- Content ---', 'payload']);
+    expect(lines).toEqual([
+      ...HEAD,
+      '',
+      '--- Content ---',
+      '```',
+      'payload',
+      '```',
+    ]);
   });
 
   test.each(BREAKS)('an empty file: %s in the name or type', async (_, brk) => {
@@ -297,7 +304,9 @@ describe('view', () => {
       'view',
       attachment({ contentBytes: Buffer.from(content).toString('base64') })
     );
-    expect(text.endsWith(`--- Content ---\n${content}`)).toBe(true);
+    expect(text.endsWith(`--- Content ---\n\`\`\`\n${content}\n\`\`\``)).toBe(
+      true
+    );
   });
 });
 

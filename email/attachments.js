@@ -34,7 +34,12 @@ function attachmentFailedError(error, args, what) {
   });
 }
 const { log } = require('../utils/logger');
-const { countOf, oneLine } = require('../utils/response-formatter');
+const {
+  codeBlock,
+  countOf,
+  inlineText,
+  oneLine,
+} = require('../utils/response-formatter');
 const { fitFileName } = require('../utils/file-name');
 
 /**
@@ -79,11 +84,11 @@ function isFileAttachment(att) {
 }
 
 /** An attachment's name on one line, for the result. */
-const shownName = (att) => oneLine(att.name) || 'attachment';
+const shownName = (att) => inlineText(att.name) || 'attachment';
 
 /** An attachment's content type on one line, for the result. */
 const shownType = (att) =>
-  oneLine(att.contentType) || 'application/octet-stream';
+  inlineText(att.contentType) || 'application/octet-stream';
 
 /**
  * Where a download was saved, as one line of the result (#591). A line
@@ -347,7 +352,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
+              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\n--- Content ---\n${codeBlock(content)}`,
             },
           ],
         };

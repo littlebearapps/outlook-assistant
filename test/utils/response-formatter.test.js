@@ -9,6 +9,7 @@ const {
   DEFAULT_LIMITS,
   countOf,
 } = require('../../utils/response-formatter');
+const { bodyOf } = require('../helpers/markdown-cells');
 
 describe('countOf (#376)', () => {
   test('singular for one, plural otherwise', () => {
@@ -138,7 +139,6 @@ describe('invisible preheader padding (#370)', () => {
     receivedDateTime: '2026-11-02T12:00:00Z',
     body: { contentType, content },
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
   const PADDING_CHARS = /[\u00AD\u200B-\u200F\u2060\uFEFF]|\u034F/;
 
   it('removes Substack-style padding from an HTML body', () => {
@@ -264,7 +264,6 @@ describe('body cleanup edge cases (#370 review)', () => {
     body: { contentType, content },
     ...extra,
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
 
   it('decodes entities once: an escaped entity stays as text', () => {
     expect(stripHtml('<p>Type &amp;#8203; or &amp;shy; to pad</p>')).toBe(
@@ -660,7 +659,6 @@ describe('stripHtml drops non-content markup (#414)', () => {
     receivedDateTime: '2026-11-17T09:00:00Z',
     body: { contentType: 'html', content },
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
 
   it('drops a <style> block inside a comment (the live-test case)', () => {
     const html = `<html><head><!--\n<style type="text/css">\n${CSS_LINES}\n</style>\n--></head><body><p>Hello Nathan,</p><p>Our spring sale starts today.</p></body></html>`;

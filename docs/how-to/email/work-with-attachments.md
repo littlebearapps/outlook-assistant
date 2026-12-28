@@ -75,7 +75,7 @@ The attachments will be listed, then downloaded sequentially.
 ## Tips
 
 - Use `list` first to see attachment names and IDs before downloading
-- `view` works well for text-based files (`.txt`, `.csv`, `.md`) — binary files need `download`
+- `view` works well for text-based files (`.txt`, `.csv`, `.md`) and shows the content in a code fence — binary files need `download`
 - Find emails with attachments using `search-emails` with `hasAttachments: true`
 - For a message from a shared mailbox, pass the same `sharedMailbox` you searched with — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md)
 - Embedded Outlook items and cloud-link (reference) attachments can't be downloaded as files; the tool tells you when an attachment is one of these

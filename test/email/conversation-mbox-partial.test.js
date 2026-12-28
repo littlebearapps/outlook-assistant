@@ -100,7 +100,7 @@ test('a deleted message is named and the rest are still exported', async () => {
   expect(exported()).toEqual(['m1', 'm3', 'm4']);
   expect(text).toContain('# Conversation Partly Exported');
   expect(text).toContain('**Messages**: 3 of 4 exported');
-  expect(text).toContain(`**Output Directory**: ${outputDir}\n`);
+  expect(text).toContain(`**Output Directory**: \`${outputDir}\`\n`);
   expect(text).toContain('## Not Exported (1)');
   expect(text).toContain('- Message 2 (ID `m2`): 404 ErrorItemNotFound');
   expect(text).toMatch(/Next step: .*search-emails/);

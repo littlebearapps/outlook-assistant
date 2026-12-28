@@ -13,6 +13,7 @@ const {
   formatEmailContent,
   formatEmailsAsCSV,
   codeSpan,
+  inlineText,
   oneLine,
   tableCell,
   VERBOSITY,
@@ -220,8 +221,8 @@ async function handleExportEmail(args) {
     if (replaced) resultText += `| Replaced | yes (existing file) |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
     resultText += `| Size | ${sizeBytes.toLocaleString()} bytes |\n`;
-    resultText += `| Subject | ${tableCell(email.subject || '(no subject)')} |\n`;
-    resultText += `| From | ${tableCell(email.from?.emailAddress?.name || email.from?.emailAddress?.address || 'Unknown')} |\n`;
+    resultText += `| Subject | ${tableCell(inlineText(email.subject) || '(no subject)')} |\n`;
+    resultText += `| From | ${tableCell(inlineText(email.from?.emailAddress?.name || email.from?.emailAddress?.address || 'Unknown'))} |\n`;
     resultText += `| Date | ${new Date(email.receivedDateTime).toLocaleString('en-AU')} |\n`;
 
     if (attachmentsSaved.length > 0) {
@@ -988,6 +989,7 @@ function messageContent(accessToken, email, emailId, format, prefix) {
       return formatEmailContent(email, VERBOSITY.FULL, {
         includeHeaders: true,
         includeAllHeaders: true,
+        forFile: true,
       });
     case EXPORT_FORMATS.CSV:
       return formatEmailsAsCSV(email);

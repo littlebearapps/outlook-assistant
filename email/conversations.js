@@ -34,6 +34,8 @@ const { spanOf, olderMail } = require('../utils/older-mail');
 const {
   prepareEmailContent,
   codeSpan,
+  inlineText,
+  quoteBlock,
   formatEmailsAsCSV,
   stripHtml,
   VERBOSITY,
@@ -290,13 +292,15 @@ async function handleListConversations(args) {
     listed.forEach((thread, index) => {
       const participants = participantsOf(thread);
       const [latest] = thread;
-      output.push(`## ${index + 1}. ${latest.subject || '(no subject)'}`);
+      output.push(
+        `## ${index + 1}. ${inlineText(latest.subject) || '(no subject)'}`
+      );
       output.push(`- **Messages**: ${thread.length}`);
       output.push(
         `- **Unread**: ${thread.filter((msg) => !msg.isRead).length}`
       );
       output.push(
-        `- **Participants**: ${participants.slice(0, 5).join(', ')}${participants.length > 5 ? '...' : ''}`
+        `- **Participants**: ${inlineText(participants.slice(0, 5).join(', '))}${participants.length > 5 ? '...' : ''}`
       );
       output.push(
         `- **Date Range**: ${formatDateForFilename(thread.at(-1).receivedDateTime)} → ${formatDateForFilename(latest.receivedDateTime)}`
@@ -305,7 +309,9 @@ async function handleListConversations(args) {
 
       const preview = latest.bodyPreview;
       if (verbosity === VERBOSITY.FULL && preview) {
-        output.push(`\n**Latest Preview**: ${clipWithMark(preview, 100)}`);
+        output.push(
+          `\n**Latest Preview**: ${inlineText(clipWithMark(preview, 100))}`
+        );
       }
       output.push('');
     });
@@ -434,6 +440,10 @@ function sortByReceivedDate(messages, newestFirst) {
   });
 }
 
+/** Above the messages of a thread: whose words are in the fences. */
+const SENDERS_TEXT =
+  "_The text between code fences is each sender's own, not part of this layout._\n";
+
 /**
  * Get conversation handler - retrieves all messages in a thread
  * @param {object} args - Tool arguments
@@ -479,9 +489,10 @@ async function handleGetConversation(args) {
     // Format output
     const intro = [
       `# Email Conversation\n`,
-      `**Subject**: ${messages[0].subject || '(no subject)'}`,
+      `**Subject**: ${inlineText(messages[0].subject) || '(no subject)'}`,
       `**Messages**: ${messages.length}`,
       `**Conversation ID**: \`${conversationId}\`\n`,
+      SENDERS_TEXT,
     ];
     const unapplied = unappliedNote('conversationId', args);
     if (unapplied) intro.push(`${unapplied}\n`);
@@ -834,7 +845,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     const total = saved.reduce((sum, att) => sum + att.size, 0);
     lines.push(
       `\n## Attachments (${saved.length}, ${formatSize(total)})\n`,
-      `Saved in ${folder}, each named after its message's number:\n`,
+      `Saved in ${codeSpan(folder)}, each named after its message's number:\n`,
       ...capLines(
         saved.map(
           (att) =>
@@ -995,7 +1006,7 @@ async function handleExportConversation(args) {
         const mdContent = [];
 
         mdContent.push(
-          `# Email Conversation: ${messages[0].subject || '(no subject)'}\n`
+          `# Email Conversation: ${inlineText(messages[0].subject) || '(no subject)'}\n`
         );
         mdContent.push(`**Exported**: ${new Date().toISOString()}`);
         mdContent.push(`**Messages**: ${messages.length}`);
@@ -1006,25 +1017,27 @@ async function handleExportConversation(args) {
           const msg = messages[i];
           mdContent.push(`## Message ${i + 1}/${messages.length}\n`);
           mdContent.push(
-            `**From**: ${msg.from?.emailAddress?.name || ''} <${msg.from?.emailAddress?.address || ''}>`
+            `**From**: ${inlineText(`${msg.from?.emailAddress?.name || ''} <${msg.from?.emailAddress?.address || ''}>`)}`
           );
           mdContent.push(
-            `**To**: ${msg.toRecipients?.map((r) => r.emailAddress?.address).join(', ') || ''}`
+            `**To**: ${inlineText(msg.toRecipients?.map((r) => r.emailAddress?.address).join(', '))}`
           );
           if (msg.ccRecipients?.length) {
             mdContent.push(
-              `**CC**: ${msg.ccRecipients.map((r) => r.emailAddress?.address).join(', ')}`
+              `**CC**: ${inlineText(msg.ccRecipients.map((r) => r.emailAddress?.address).join(', '))}`
             );
           }
           mdContent.push(`**Date**: ${msg.receivedDateTime}`);
-          mdContent.push(`**Subject**: ${msg.subject || '(no subject)'}\n`);
+          mdContent.push(
+            `**Subject**: ${inlineText(msg.subject) || '(no subject)'}\n`
+          );
 
           // Body content
           if (msg.body?.content) {
             if (msg.body.contentType === 'html') {
-              mdContent.push(stripHtml(msg.body.content));
+              mdContent.push(quoteBlock(stripHtml(msg.body.content)));
             } else {
-              mdContent.push(msg.body.content);
+              mdContent.push(quoteBlock(msg.body.content));
             }
           }
 
@@ -1116,7 +1129,9 @@ async function handleExportConversation(args) {
 
     const output = [];
     output.push(`# Conversation ${partial ? 'Partly ' : ''}Exported\n`);
-    output.push(`**Subject**: ${messages[0].subject || '(no subject)'}`);
+    output.push(
+      `**Subject**: ${inlineText(messages[0].subject) || '(no subject)'}`
+    );
     output.push(`**Format**: ${format.toUpperCase()}`);
     output.push(
       partial
@@ -1126,7 +1141,7 @@ async function handleExportConversation(args) {
     if (truncated) output.push(truncationNote(exportStats.messages));
     output.push(`**Total Size**: ${formatSize(exportStats.bytes)}`);
     output.push(
-      `**Output Directory**: ${mime?.folder || path.dirname(exportedFiles[0])}\n`
+      `**Output Directory**: ${codeSpan(mime?.folder || path.dirname(exportedFiles[0]))}\n`
     );
     output.push('## Exported Files\n');
     exportedFiles.forEach((f) =>

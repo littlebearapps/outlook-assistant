@@ -28,6 +28,7 @@ const {
   describeUnlistedSequence,
 } = require('./sequence');
 const { findRule } = require('./lookup');
+const { refuseStoredForwarding } = require('./stored-forwarding');
 const { exact, quoted } = require('./format');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -134,6 +135,9 @@ async function handleEditRuleSequence(args) {
     const { rule, error: lookupError } = findRule(rules, { ruleId, ruleName });
     if (lookupError) return lookupError;
 
+    const forwardingError = refuseStoredForwarding({ sequence }, rule);
+    if (forwardingError) return forwardingError;
+
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
@@ -193,7 +197,7 @@ const rulesTools = [
   {
     name: 'manage-rules',
     description:
-      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
+      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds what each does. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, hasAttachments, importance), action params (9, e.g. moveToFolder/copyToFolder — name, path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist covers forwardTo/redirectTo, and recipients already in a rule when it is turned on, moved or matches differently. There is no `permanentDelete` action. Changes count towards a session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
     ...toolMetadata('manage-rules', 'Inbox Rules'),
     inputSchema: {
       type: 'object',

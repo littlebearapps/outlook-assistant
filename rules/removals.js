@@ -4,6 +4,7 @@
  * setting off. Ignoring it could turn on a rule that still deletes; where the
  * rule has no such setting, it is only a client filling in unused fields.
  */
+const { findBlockedRecipients } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { joinNames } = require('../utils/action-fields');
 const { PARAMS, paramFor, quoted, settingsOf } = require('./format');
@@ -33,7 +34,8 @@ const LAST_ONE = {
 
 /**
  * A stored setting as the argument that writes it again, or null when none
- * does, or when it would come out changed: a comma splits text in two.
+ * does, when it would come out changed (a comma splits text in two), or when
+ * it sends mail to an address the recipient allowlist refuses in a call.
  */
 function asArgument(section, key, value) {
   const param = paramFor(section, key);
@@ -41,6 +43,8 @@ function asArgument(section, key, value) {
   if (!Array.isArray(value)) {
     return `${param}: ${value === true ? value : quoted(value)}`;
   }
+  const sendsOn = section === 'actions' && value.some((v) => v?.emailAddress);
+  if (sendsOn && findBlockedRecipients(value)) return null;
   const items = value.map((v) => v?.emailAddress?.address ?? v);
   const survives = (item) =>
     typeof item === 'string' &&
@@ -48,6 +52,25 @@ function asArgument(section, key, value) {
     item === item.trim() &&
     !item.includes(',');
   return items.every(survives) ? `${param}: ${quoted(items.join(', '))}` : null;
+}
+
+/**
+ * How to send a section again with only `kept` in it.
+ * @param {string} section
+ * @param {Array<{key: string, text: string|null}>} kept - From `settingsOf`
+ * @param {object} held - The section's values
+ * @returns {{lost: string}|{args: string}} args: the arguments to pass; lost:
+ *   the settings no argument can write again as they are
+ */
+function toKeep(section, kept, held) {
+  const lost = kept.filter(({ key }) => !asArgument(section, key, held[key]));
+  return lost.length > 0
+    ? { lost: lost.map(({ key, text }) => text || key).join('; ') }
+    : {
+        args: kept
+          .map(({ key }) => asArgument(section, key, held[key]))
+          .join(', '),
+      };
 }
 
 /** How to remove `params` from one section of the rule. */
@@ -62,16 +85,42 @@ function removalStep(rule, section, params) {
     const noun = one ? section.slice(0, -1) : section;
     return `${names} ${one ? 'is' : 'are'} the rule's only ${noun}, and ${LAST_ONE[section]}.`;
   }
-  const lost = kept.filter(
-    ({ key }) => !asArgument(section, key, rule[section][key])
-  );
-  if (lost.length > 0) {
-    return `To remove ${names}, the user can change the rule ${IN_OUTLOOK}. Here, passing any of the ${section} replaces them all, and this tool can't write these again as they are: ${lost.map(({ key, text }) => text || key).join('; ')}.`;
-  }
-  const args = kept.map(({ key }) =>
-    asArgument(section, key, rule[section][key])
-  );
-  return `To remove ${names}, pass the ${section} the rule should keep, which replaces them all: ${args.join(', ')}.`;
+  const { lost, args } = toKeep(section, kept, rule[section]);
+  return lost
+    ? `To remove ${names}, the user can change the rule ${IN_OUTLOOK}. Here, passing any of the ${section} replaces them all, and this tool can't write these again as they are: ${lost}.`
+    : `To remove ${names}, pass the ${section} the rule should keep, which replaces them all: ${args}.`;
+}
+
+/**
+ * The arguments that set to `false` or a blank something the rule has, by
+ * section, without the sections the call replaces anyway.
+ * @param {object} args - Tool arguments
+ * @param {object} rule - The stored rule
+ * @returns {Array<{section: string, params: string[], has: string[]}>} has:
+ *   what the rule has for each of `params`, in words
+ */
+function blankedParams(args, rule) {
+  return Object.entries(PARAMS)
+    .filter(([section]) => !REPLACES[section](args))
+    .map(([section, table]) => {
+      const held = settingsOf(rule, section);
+      const blanked = Object.keys(table)
+        .filter((param) => args[param] === false || args[param] === '')
+        .map((param) => ({
+          param,
+          found: held.filter(({ key }) => table[param].includes(key)),
+        }))
+        .filter(({ found }) => found.length > 0);
+      return {
+        section,
+        params: blanked.map(({ param }) => param),
+        has: blanked.map(({ param, found }) => {
+          const words = found.map(({ key, text }) => text || key).join('; ');
+          return `\`${param}: ${JSON.stringify(args[param])}\` (${words})`;
+        }),
+      };
+    })
+    .filter(({ params }) => params.length > 0);
 }
 
 /**
@@ -82,41 +131,32 @@ function removalStep(rule, section, params) {
  * @returns {object|null} MCP tool error or null
  */
 function refuseRemovals(args, rule) {
-  const has = [];
-  const steps = [];
-  for (const [section, params] of Object.entries(PARAMS)) {
-    if (REPLACES[section](args)) continue;
-    const held = settingsOf(rule, section);
-    const off = Object.keys(params).filter((param) => {
-      const given = args[param] === false || args[param] === '';
-      const found = given
-        ? held.filter(({ key }) => params[param].includes(key))
-        : [];
-      if (found.length === 0) return false;
-      const words = found.map(({ key, text }) => text || key).join('; ');
-      has.push(`\`${param}: ${JSON.stringify(args[param])}\` (${words})`);
-      return true;
-    });
-    if (off.length > 0) {
-      steps.push({ off, text: removalStep(rule, section, off) });
-    }
-  }
-  if (has.length === 0) return null;
+  const blanked = blankedParams(args, rule);
+  if (blanked.length === 0) return null;
 
   const lead = args.dryRun
     ? 'DRY RUN — rule update would be refused'
     : 'Rule update refused';
-  const names = steps.flatMap(({ off }) => off).map((p) => `\`${p}\``);
+  const names = blanked.flatMap(({ params }) => params).map((p) => `\`${p}\``);
   const it = names.length === 1 ? 'it' : 'them';
   return toolError(
-    `${lead}: rule ${quoted(rule.displayName)} has what this call sets to false or blank, and an update can't switch ${it} off that way: ${has.join(', ')}. Nothing was changed.`,
+    `${lead}: rule ${quoted(rule.displayName)} has what this call sets to false or blank, and an update can't switch ${it} off that way: ${blanked.flatMap(({ has }) => has).join(', ')}. Nothing was changed.`,
     {
       nextStep: [
         `To keep ${it}, leave ${joinNames(names)} out (or send null) and retry.`,
-        ...steps.map(({ text }) => text),
+        ...blanked.map(({ section, params }) =>
+          removalStep(rule, section, params)
+        ),
       ],
     }
   );
 }
 
-module.exports = { refuseRemovals };
+module.exports = {
+  IN_OUTLOOK,
+  OFF_OR_DELETE,
+  REPLACES,
+  blankedParams,
+  refuseRemovals,
+  toKeep,
+};

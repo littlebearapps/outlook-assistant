@@ -349,6 +349,7 @@ module.exports = {
   describeWritten,
   exact,
   paramFor,
+  person,
   quoted,
   removedLines,
   ruleAfterWrite,

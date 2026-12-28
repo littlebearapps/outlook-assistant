@@ -20,6 +20,7 @@ const {
 const { getInboxRules } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
+const { refuseStoredForwarding } = require('./stored-forwarding');
 const {
   buildConditions,
   buildActions,
@@ -98,7 +99,11 @@ async function handleUpdateRule(args) {
     if (found.error) return found.error;
     const currentRule = found.rule;
     const resolvedId = currentRule.id;
-    // Before any folder is looked up, dry runs included (#540)
+    // Both before any folder is looked up, dry runs included. This one first:
+    // it says what the other would, which can't be followed on such a rule.
+    const forwardingError = refuseStoredForwarding(args, currentRule);
+    if (forwardingError) return forwardingError;
+    // (#540)
     const removalError = refuseRemovals(args, currentRule);
     if (removalError) return removalError;
     const currentName = quoted(currentRule.displayName);

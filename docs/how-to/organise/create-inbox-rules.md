@@ -124,7 +124,7 @@ params:
   stopProcessingRules: true
 ```
 
-If `OUTLOOK_ALLOWED_RECIPIENTS` is set and any `forwardTo` or `redirectTo` address isn't on it, the whole rule is refused with an error naming the blocked addresses. Nothing is created, and a rule is never saved with the blocked forwarding quietly dropped. The same applies to `update`, and a `dryRun` reports that the rule would be refused.
+If `OUTLOOK_ALLOWED_RECIPIENTS` is set and any `forwardTo` or `redirectTo` address isn't on it, the whole rule is refused with an error naming the blocked addresses. Nothing is created, and a rule is never saved with the blocked forwarding quietly dropped. The same applies to `update`, and a `dryRun` reports that the rule would be refused. An address the rule already has counts too: see [Forwarding a rule already has](#forwarding-a-rule-already-has).
 
 ### Assign Categories
 
@@ -218,6 +218,22 @@ Some removals need another way:
 - **The only action or condition**: pass a different one, turn the rule off with `isEnabled: false`, or delete the rule.
 - **The only exception**: remove it in Outlook (Settings > Mail > Rules).
 - **A kind with other settings this tool can't write as they are**, such as a forward as attachment or a keyword that contains a comma: change the rule in Outlook.
+
+### Forwarding a Rule Already Has
+
+A rule made in Outlook, or before you set `OUTLOOK_ALLOWED_RECIPIENTS`, can forward, redirect or forward as attachment to a recipient that isn't on the list. For such a rule, `update` and `reorder` refuse to:
+
+- turn it on;
+- change its conditions, exceptions or sequence while it is on.
+
+Nothing is changed, a `dryRun` of the update gives the same refusal, and the message names the recipients. A recipient without a plain email address, such as an internal Exchange address starting `/o=`, counts as not allowed.
+
+These still work:
+
+- turning the rule off, or replacing its actions with ones that don't use those recipients, in one call with any other changes. The refusal gives you the actions to pass, or says which this tool can't write;
+- renaming the rule or deleting it.
+
+To use the rule as it is, add the addresses to the allowlist and restart the server, or change the rule in Outlook. A rule that is already on keeps forwarding until you turn it off: the allowlist doesn't switch rules off. With no allowlist set, none of this applies.
 
 ## Reorder Rule Priority
 
@@ -324,7 +340,7 @@ Exceptions use the same conditions with `except` prefix. The rule is skipped whe
 
 - **`dryRun`**: Preview rules before creating or updating. A dry run doesn't count towards the rate limit, and still previews once the limit is reached.
 - **Rate limiting**: every change (create, update, reorder and delete) counts towards one per-session cap, set with `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). Unset means no limit; `0` blocks every rule change. Once it's reached, further changes return a "Rate limit reached" error until the server restarts. `list` is never counted, and neither is a change that is refused, that fails at sign-in or that Graph rejects (a 4xx error); a timeout or server error is, because the change may have been made.
-- **Recipient allowlist**: `forwardTo` and `redirectTo` are checked against `OUTLOOK_ALLOWED_RECIPIENTS`. If any address is blocked, the whole rule (or update) is refused rather than saved without the forwarding.
+- **Recipient allowlist**: `forwardTo` and `redirectTo` are checked against `OUTLOOK_ALLOWED_RECIPIENTS`. If any address is blocked, the whole rule (or update) is refused rather than saved without the forwarding. Recipients a rule already has are checked when a call turns it on, or changes its conditions, exceptions or sequence while it is on: see [Forwarding a Rule Already Has](#forwarding-a-rule-already-has).
 - **Unknown folder**: if `moveToFolder` or `copyToFolder` can't be found, or its name matches more than one folder, the whole rule (or update) is refused, dry runs included, whatever other actions it has. Nothing is saved. That includes a shortcut such as `sent` or `spam` when you also have a top-level folder with that name: pass the folder's ID (see [When a name means two folders](organise-with-folders.md#when-a-name-means-two-folders)). The preview and the result name the folder the rule uses.
 - **Empty value**: a condition, exception or action whose value has nothing usable in it (such as `","`) refuses the whole rule (or update), dry runs included. Nothing is saved. On `create`, an empty string counts as not given; for `update`, see [Remove a Condition, Action or Exception](#remove-a-condition-action-or-exception).
 - **No permanent delete**: `deleteMessage` moves to Deleted Items (recoverable). This tool can't add permanent deletion, but a rule made in Outlook can already have it, and turning that rule on starts it. A preview warns you.

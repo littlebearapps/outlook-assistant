@@ -40,6 +40,7 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 - Confirm the address character by character with the user, and say what will be forwarded (the rule's conditions) and for how long (until the rule is removed).
 - A forward to an external address or a personal webmail account deserves an explicit "are you sure".
 - If the recipient allowlist blocks any `forwardTo` or `redirectTo` address, the whole rule is refused and nothing is saved. Tell the user. Don't drop the address and retry unless they ask, and never move it into a different action to get it through.
+- With an allowlist set, recipients a rule already has count too, forward as attachment included. If any isn't allowed, `update` and `reorder` won't turn the rule on, or change its conditions, exceptions or sequence while it is on; the dry run says the same. Tell the user the rule and the recipients named. Turning it off, renaming it and deleting it still work, and so does replacing its actions, but only do that if they ask.
 
 ### Review on suspicion
 

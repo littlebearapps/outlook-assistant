@@ -236,7 +236,10 @@ async function handleListConversations(args) {
     const cut = threads.length > listed.length;
     const older = olderMail(
       cut ? spanOf(listed.map((thread) => thread[0])) : span,
-      { raise: '' }
+      {
+        raise: '',
+        ...(cut && { read: 'the newest emails of the threads listed' }),
+      }
     );
     const notes = [];
     if (failure) {
@@ -255,14 +258,14 @@ async function handleListConversations(args) {
     }
     if (cut) {
       const left = threads.length - listed.length;
-      // No date when the threads listed all end in one second: it would skip
-      // the others from that second.
+      // When the threads listed all end in one second, a date skips the others
+      // from it: only given, saying so, once `count` can't go higher.
       const steps = [
-        count < MAX_COUNT && 'raise `count` (up to 50)',
-        older?.before && older.advice,
+        count < MAX_COUNT ? 'raise `count` (up to 50)' : 'narrow the filters',
+        (older?.before || count >= MAX_COUNT) && older?.advice,
       ].filter(Boolean);
       notes.push(
-        `> **Note**: ${left} more conversation${left === 1 ? '' : 's'} matched. To list ${left === 1 ? 'it' : 'them'}, ${steps.join(', or ') || 'narrow the filters'}.`
+        `> **Note**: ${left} more conversation${left === 1 ? '' : 's'} matched. To list ${left === 1 ? 'it' : 'them'}, ${steps.join(', or ')}.`
       );
     }
     for (const note of notes) output.push(`${note}\n`);

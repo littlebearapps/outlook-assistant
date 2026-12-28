@@ -86,13 +86,17 @@ function readReceivedWindow(source = {}, prefix = '') {
  * A valid `receivedBefore` as the instant to compare with, for `le`. Graph
  * shows received times to the second but compares the fraction it stored
  * (measured: `le …:31.000Z` misses a message shown as :31), so a whole second
- * is taken to its end. A fraction the caller gave is kept. (#530)
+ * is taken to its end. A fraction the caller gave is kept, rounded up to the
+ * next millisecond. (#530)
  * @param {string} value
  * @returns {string} - UTC, ISO 8601 with milliseconds
  */
 function receivedBeforeBound(value) {
   const time = Date.parse(value);
-  return new Date(time % 1000 === 0 ? time + 999 : time).toISOString();
+  const fraction = /\.(\d+)/.exec(value)?.[1] || '';
+  if (!Number(fraction)) return new Date(time + 999).toISOString();
+  const finer = Number(fraction.slice(3)) > 0;
+  return new Date(finer ? time + 1 : time).toISOString();
 }
 
 module.exports = {

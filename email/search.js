@@ -721,7 +721,7 @@ async function progressiveSearch(
     // Older mail is unread from where the first of the two stopped. (#530)
     response._readSpan = nearerSpan(
       response.hasMore && pagesBackByDate(response)
-        ? response._readSpan || spanOf(response.value)
+        ? endOfRead(response)
         : null,
       scan._readSpan
     );
@@ -763,6 +763,10 @@ async function progressiveSearch(
   if (scanState.searchWindowPartlyRead && result?._searchInfo) {
     result._searchInfo.searchWindowPartlyRead =
       scanState.searchWindowPartlyRead;
+  }
+  // Matches in a body, older than that read's end, are in no later step: the
+  // date to go on from is there (#530).
+  if (scanState.partlyReadSpan && result?._searchInfo) {
     result._searchInfo.partlyReadSpan = scanState.partlyReadSpan;
   }
   // The `query` step reads subjects only, so what it found can leave out a
@@ -2215,7 +2219,7 @@ const LATE_DELIVERY_MS = 5 * 24 * 60 * 60 * 1000;
  * @returns {Promise<{kept: Array, scanned: number, pages: number, more: boolean,
  *   crossed: boolean, cutOff: boolean, failed: boolean, span: object|null}>}
  *   `crossed`: stopped at `stopBefore`; `cutOff`: with pages left after it;
- *   `span`: the time span of everything read
+ *   `span`: the time span of what was read inside the date window
  */
 async function collectNarrowed(first, narrow, ctx, stopBefore) {
   let rows = first.value || [];
@@ -2278,7 +2282,13 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   if (crossed) more = false;
   // They can, though, if they were sent before the window and delivered in it.
   const cutOff = crossed && Boolean(nextLink);
-  const span = spanOf(read, { capped: scanned >= NARROW_SCAN_LIMIT });
+  // Without the rows the widened window let in (windowedSearch): one received
+  // just after `receivedBefore` would give that same date again (#530).
+  const { receivedAfter, receivedBefore } = ctx.filterTerms;
+  const span = spanOf(
+    applyBooleanDateFilters(read, { receivedAfter, receivedBefore }),
+    { capped: scanned >= NARROW_SCAN_LIMIT }
+  );
   return { kept, scanned, pages, more, crossed, cutOff, failed, span };
 }
 
@@ -2305,7 +2315,7 @@ function finishNarrowed(
   if (hasMore) {
     response.hasMore = true;
     if (ordered.length > maxCount) response.moreSeen = true;
-    else if (!response._unsortedPage) response._readSpan = span;
+    if (more && !response._unsortedPage) response._readSpan = span;
     // Only when Graph may have rows this read didn't reach: with none, `count`
     // alone left matches out, and every message was checked. (#486)
     if (more && scanned > kept.length) {
@@ -2561,7 +2571,7 @@ async function narrowSearchPage(response, ctx) {
         ? 'searchWindowPartlyRead'
         : 'searchWindowUnreached';
       scanState[read] = collected.scanned;
-      if (readInWindow) scanState.partlyReadSpan = collected.span;
+      scanState.partlyReadSpan = collected.span;
     }
     log.debug(
       `$search returned ${collected.scanned} results, none passing the other filters — continuing`
@@ -3464,6 +3474,19 @@ function pagesBackByDate(response) {
 }
 
 /**
+ * Where a newest-first read stopped (#530). Every match read is shown: at the
+ * end of the read, since from the oldest match the next read could cover the
+ * same mail again. Some are not: at the oldest one shown, or sooner where part
+ * of the read (one folder of two) stopped before that.
+ */
+function endOfRead(response) {
+  if (response.moreSeen) {
+    return nearerSpan(spanOf(response.value), response._readSpan);
+  }
+  return response._readSpan || spanOf(response.value);
+}
+
+/**
  * The date that reaches mail older than this result read (#530).
  * @param {object} response - The ladder's response
  * @param {boolean} hasMore
@@ -3475,12 +3498,11 @@ function olderThanRead(response, hasMore, countAtMax) {
   let span;
   if (info.noResults) {
     span = info.unreadSpan;
-  } else if (!response.moreSeen && response._readSpan) {
-    // Every match read is shown, so the read's end is where to go on from:
-    // from the oldest match, the next read could cover the same mail again.
-    span = response._readSpan;
   } else if (hasMore && pagesBackByDate(response)) {
-    span = spanOf(response.value);
+    span = endOfRead(response);
+  } else if (!response.moreSeen) {
+    // A local scan beside it stopped early: everything newer was checked.
+    span = response._readSpan;
   }
   span = nearerSpan(span, info.partlyReadSpan);
   return olderMail(
@@ -3510,7 +3532,7 @@ function searchWindowNote(searchInfo, older) {
   const partlyRead = searchInfo.searchWindowPartlyRead;
   const found = partlyRead
     ? `Graph \`$search\` returned its ${partlyRead} newest results in the date window and none passed the other filters; older ones there were not read; to reach them, ${olderAdvice(older)}.`
-    : `Graph \`$search\` returned its ${searchInfo.searchWindowUnreached} newest results and none fell inside the date window or passed the other filters, so the window may lie beyond what \`$search\` paging can reach.`;
+    : `Graph \`$search\` returned its ${searchInfo.searchWindowUnreached} newest results and none fell inside the date window or passed the other filters, so the window may lie beyond what \`$search\` paging can reach${searchInfo.partlyReadSpan && older ? `; to reach older ones, ${older.advice}` : ''}.`;
   const window = searchInfo.filterTerms || {};
   const day = (value) => new Date(value).toISOString().slice(0, 10);
   const bounds = [

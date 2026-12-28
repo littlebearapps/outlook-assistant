@@ -338,13 +338,17 @@ describe('older mail', () => {
 
   test.each([
     [1, /To list them, raise `count` \(up to 50\)\./],
-    [50, /To list them, narrow the filters\./],
-  ])('%i thread(s) ending in one second give no date', async (count, step) => {
-    serve(Array.from({ length: 60 }, (_, i) => mail(`m${i}`)));
-    const { text, meta } = await grouped({ count });
-    expect(text).toMatch(step);
-    expect(meta).not.toHaveProperty('nextReceivedBefore');
-  });
+    // At the maximum: the second before, saying what that leaves out (#530)
+    [50, /To list them, narrow the filters, or set .* skips any others/],
+  ])(
+    '%i thread(s) ending in one second give no paging date',
+    async (count, step) => {
+      serve(Array.from({ length: 60 }, (_, i) => mail(`m${i}`)));
+      const { text, meta } = await grouped({ count });
+      expect(text).toMatch(step);
+      expect(meta).not.toHaveProperty('nextReceivedBefore');
+    }
+  );
 
   test('following the date given reaches every thread', async () => {
     // Two messages a day, so threads share an instant.

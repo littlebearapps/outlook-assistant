@@ -205,7 +205,7 @@ describe('following the advice loses nothing', () => {
     expect(meta.nextReceivedBefore).toBeUndefined();
     expect(dateIn(text)).toBe('2026-03-01T08:59:59Z');
     expect(text).toContain('received in the same second');
-    expect(text).toMatch(/skips any others/);
+    expect(text).toMatch(/that second is included.*skips any others/);
     expect(text).not.toMatch(INCLUSIVE);
 
     const next = await run('search-emails', {
@@ -270,6 +270,141 @@ describe('a search that read more than it shows', () => {
 
     expect([...dates]).toEqual([meta.nextReceivedBefore]);
     expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(695)));
+  });
+});
+
+describe('the date never passes mail that was not read', () => {
+  const sec = (n) => `2026-03-01T10:00:${String(n).padStart(2, '0')}Z`;
+  const body = (id, date, more) =>
+    at(date, id, { subject: 'Note', body: 'hello', ...more });
+  // 250 messages that match only in the body and have no attachment: a
+  // filtered `$search` stops at the last of them.
+  const plain = (more) =>
+    Array.from({ length: 250 }, (_, i) =>
+      body(`p${i}`, sec(i < 125 ? 50 : 40), more)
+    );
+  const wanted = (more) =>
+    body('w20', sec(20), { hasAttachments: true, ...more });
+
+  test('Junk Email unread to its end, Deleted Items with more than `count`', async () => {
+    const junk = { folder: 'junkemail' };
+    const deleted = { folder: 'deleteditems', hasAttachments: true };
+    serve([
+      ...plain(junk),
+      wanted(junk),
+      ...[13, 12, 11].map((n) => body(`w${n}`, sec(n), deleted)),
+    ]);
+    const args = {
+      query: 'hello',
+      hasAttachments: true,
+      searchAllFolders: true,
+      count: 2,
+    };
+    const first = await run('search-emails', args);
+    expect(first.text).toContain('w12');
+    expect(first.meta.nextReceivedBefore).toBe(sec(40));
+
+    const { seen, stuck } = await followOlder(run, args);
+    expect(stuck).toBe(false);
+    expect(seen).toEqual(expect.arrayContaining(['w20', 'w13', 'w12', 'w11']));
+  });
+
+  test.each([2, 10])(
+    'a subject step after a `$search` that stopped at its limit, count %i',
+    async (count) => {
+      serve([
+        ...plain(),
+        wanted(),
+        ...[13, 12, 11].map((n) =>
+          at(sec(n), `w${n}`, { hasAttachments: true })
+        ),
+      ]);
+      const args = { query: 'hello', hasAttachments: true, count };
+      const first = await run('search-emails', args);
+      expect(first.text).toContain('w12');
+      expect(dateIn(first.text)).toBe(sec(40));
+      expect(first.meta.nextReceivedBefore).toBe(sec(40));
+
+      const { seen, stuck } = await followOlder(run, args);
+      expect(stuck).toBe(false);
+      expect(seen).toEqual(
+        expect.arrayContaining(['w20', 'w13', 'w12', 'w11'])
+      );
+    }
+  );
+
+  test('a query: messages just after `receivedBefore` do not count', async () => {
+    const many = (n) =>
+      Array.from({ length: 50 }, (_, i) => at(sec(n), `s${n}x${i}`));
+    serve([...many(31), ...many(30), at(sec(15), 'last')]);
+    const { text, meta } = await run('search-emails', {
+      query: 'hello',
+      count: 50,
+      receivedBefore: sec(30),
+    });
+
+    expect(text).not.toContain('s31x');
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(dateIn(text)).toBe(sec(29));
+    const next = await run('search-emails', {
+      query: 'hello',
+      count: 50,
+      receivedBefore: dateIn(text),
+    });
+    expect(next.text).toContain('last');
+  });
+
+  test('grouped: more threads in one second than `count` can list', async () => {
+    serve([
+      ...Array.from({ length: 60 }, (_, i) =>
+        at(sec(30), `s${i}`, { conversationId: `conv-s${i}` })
+      ),
+      at(sec(15), 'last', { conversationId: 'conv-last' }),
+    ]);
+    const grouped = { groupByConversation: true, count: 50 };
+    const { text, meta } = await run('search-emails', grouped);
+
+    expect(text).toContain('11 more conversations matched');
+    expect(dateIn(text)).toBe(sec(29));
+    expect(text).toMatch(/that second is included.*skips any others/);
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    const next = await run('search-emails', {
+      ...grouped,
+      receivedBefore: dateIn(text),
+    });
+    expect(next.text).toContain('conv-last');
+
+    const fewer = await run('search-emails', { ...grouped, count: 5 });
+    expect(fewer.text).toContain('raise `count`');
+    expect(dateIn(fewer.text)).toBeUndefined();
+  });
+
+  test('times returned with a fraction: the second they are in', async () => {
+    const box = ['31.800', '30.200', '15.100', '02.900'].map((s, i) =>
+      at(`2026-03-01T10:00:${s}Z`, `f${i}`)
+    );
+    serve(box);
+    const first = await run('search-emails', { count: 2 });
+    expect(first.meta.nextReceivedBefore).toBe(sec(30));
+
+    const { seen, stuck } = await followOlder(run, { count: 2 });
+    expect(stuck).toBe(false);
+    expect(seen.sort()).toEqual(['f0', 'f1', 'f2', 'f3']);
+  });
+
+  test('a fraction the caller gives is not widened', async () => {
+    const calls = serve([
+      at(sec(31), 'late', { storedDateTime: '2026-03-01T10:00:31.437Z' }),
+      at(sec(15), 'b'),
+    ]);
+    const { text } = await run('search-emails', {
+      receivedBefore: '2026-03-01T10:00:31.0001Z',
+    });
+
+    expect(text).toContain('`b`');
+    expect(text).not.toContain('late');
+    // Up to the next millisecond, so that nothing it names is missed.
+    expect(calls[0].$filter).toContain('le 2026-03-01T10:00:31.001Z');
   });
 });
 

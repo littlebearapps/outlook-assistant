@@ -18,13 +18,13 @@ const SECOND = 1000;
  * @param {{capped?: boolean}} [options] - capped: the read stopped at a limit
  *   of its own, so a higher `count` would read no further
  * @returns {{newest: number, oldest: number, capped: boolean}|null} - Whole
- *   seconds, a fraction rounded up; null when no row has a date
+ *   seconds, a fraction left out; null when no row has a date
  */
 function spanOf(rows, { capped = false } = {}) {
   let newest = -Infinity;
   let oldest = Infinity;
   for (const row of rows || []) {
-    const time = Math.ceil(Date.parse(row.receivedDateTime) / SECOND);
+    const time = Math.floor(Date.parse(row.receivedDateTime) / SECOND);
     if (Number.isNaN(time)) continue;
     newest = Math.max(newest, time);
     oldest = Math.min(oldest, time);
@@ -47,6 +47,7 @@ function nearerSpan(a, b) {
  * @param {string} [options.raise] - How to raise the limit; '' at its maximum
  * @param {string} [options.param] - The date parameter's name
  * @param {string} [options.repeated] - What happens to an email read twice
+ * @param {string} [options.read] - What the span is of, when all one second
  * @returns {{before?: string, setting?: string, advice: string,
  *   raiseOnly?: boolean}|null} `advice` is a clause such as "set …";
  *   `setting` the same without "set". `before` is the date only when following
@@ -58,6 +59,7 @@ function olderMail(
     raise = 'raise `count` (up to 50)',
     param = 'receivedBefore',
     repeated = 'may appear again',
+    read = 'the emails read there',
   } = {}
 ) {
   if (!span) return null;
@@ -73,16 +75,16 @@ function olderMail(
     );
     return { before, setting, advice: `set ${setting}` };
   }
-  const why = `every email read was received in the same second, ${before}`;
+  const why = `${read} were all received in the same second, ${before}`;
   if (raise) {
     return {
       raiseOnly: true,
-      advice: `${raise}: ${why}, so a date can't page past it yet`,
+      advice: `${raise}: ${why}, so a date can't page past them yet`,
     };
   }
   const setting = settingWith(
     utc(span.oldest - 1),
-    `${why}, so this skips any others from that second`
+    `that second is included; ${why}, so this skips any others from it`
   );
   return { setting, advice: `set ${setting}` };
 }

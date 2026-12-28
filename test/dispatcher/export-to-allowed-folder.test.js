@@ -225,9 +225,9 @@ describe.each(FOLDERS)('savePath is %s', (_, folder, written) => {
 
     test('the call is cancelled', async () => {
       const controller = new AbortController();
-      graph.callGraphAPI.mockImplementation(async () => {
+      graph.callGraphAPI.mockImplementation(() => {
         controller.abort();
-        return MESSAGE;
+        return Promise.resolve(MESSAGE);
       });
       await exportTo(written(), {}, { signal: controller.signal }).catch(
         () => {}

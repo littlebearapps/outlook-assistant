@@ -489,6 +489,19 @@ function graphFailureError(error, what, options = {}) {
 }
 
 /**
+ * What has to come before checking on a change, if anything: signing in
+ * again, or the wait a long throttle asked for (#535).
+ */
+function beforeChecking(error) {
+  if (classifyFailure(error) === 'auth') {
+    return 'Sign in with the `auth` tool with action=authenticate first. ';
+  }
+  return isLongThrottle(error)
+    ? `Wait at least ${throttleWait(error.retryAfter)} first, as Microsoft Graph asked. `
+    : '';
+}
+
+/**
  * The result of a write Graph accepted when reading it back then failed
  * (#583): a success with a warning. Reported as an error, a change that was
  * made would read as one that wasn't.
@@ -504,12 +517,6 @@ function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
   const label = isCancelled(error)
     ? 'the call was cancelled'
     : shortLabel(error);
-  let first = '';
-  if (classifyFailure(error) === 'auth') {
-    first = 'Sign in with the `auth` tool with action=authenticate first. ';
-  } else if (isLongThrottle(error)) {
-    first = `Wait at least ${throttleWait(error.retryAfter)} first, as Microsoft Graph asked. `;
-  }
   log.debug(
     `${what}: the read-back failed: ${redact(String(error?.message || error))}`
   );
@@ -517,7 +524,7 @@ function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
     `${what} was accepted, but it could not be confirmed.`,
     details,
     `**⚠ Warning**: Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`,
-    nextStepText(`${first}${nextStep}`),
+    nextStepText(`${beforeChecking(error)}${nextStep}`),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -558,6 +565,15 @@ function failureParts(
       message: `${what}: ${refusal}`,
       nextStep:
         error.nextStep || byStatus[400] || nextStep || BAD_REQUEST_NEXT_STEP,
+    };
+  }
+
+  // An earlier attempt got a 5xx and may be the change, whatever the last one
+  // was refused for (#535). A cancel already says so itself.
+  if (uncertainNextStep && error?.afterServerError && !isOwnError(error)) {
+    return {
+      message: `${what} (${label}).`,
+      nextStep: `${beforeChecking(error)}${uncertainNextStep}`,
     };
   }
 

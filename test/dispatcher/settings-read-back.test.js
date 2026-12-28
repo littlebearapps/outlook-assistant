@@ -232,16 +232,116 @@ describe('automatic replies that may be on', () => {
   });
 
   test('a different status that was read back keeps its own warning', async () => {
-    readBack = reply({ status: 'disabled' });
+    const stored = {
+      status: 'disabled',
+      externalAudience: 'all',
+      externalReplyMessage: 'Away until Monday',
+    };
+    readBack = reply(stored);
     const { text, isError, _meta } = await run(REPLIES);
     expect(isError).toBeUndefined();
     expect(text).toMatch(/Requested status `alwaysEnabled` but Graph applied/);
-    expect(text).not.toMatch(/could not be confirmed/);
-    expect(_meta).toEqual({ settings: { status: 'disabled' } });
+    expect(text).not.toMatch(/could not be confirmed|left out/);
+    expect(_meta).toEqual({ settings: stored });
+  });
+
+  test('what was asked for but left out of the read-back is not confirmed', async () => {
+    readBack = reply({ status: 'alwaysEnabled' });
+    const { text, isError, _meta } = await run(REPLIES);
+    expect(isError).toBeUndefined();
+    expect(text).toMatch(/^Automatic replies updated!/);
+    expect(text).toMatch(
+      /Warning.*left out `externalReplyMessage` and `externalAudience`.*unknown/
+    );
+    expect(text).toMatch(/Next step: .*action=get/);
+    // No default is passed off as what is stored
+    expect(text).not.toMatch(/Audience\*\*: none|blank reply|undefined/);
+    expect(_meta).toEqual({
+      settings: { status: 'alwaysEnabled' },
+      confirmed: false,
+      unconfirmed: ['externalReplyMessage', 'externalAudience'],
+    });
+  });
+
+  test('a schedule left out of the read-back is not confirmed', async () => {
+    readBack = reply({ status: 'scheduled' });
+    const { _meta } = await run({
+      action: 'set-auto-replies',
+      startDateTime: '2030-03-01T09:00:00Z',
+      endDateTime: '2030-03-08T09:00:00Z',
+    });
+    expect(_meta.unconfirmed).toEqual(['startDateTime', 'endDateTime']);
+  });
+
+  test('a message cleared to nothing may come back as null', async () => {
+    readBack = reply({ status: 'disabled', internalReplyMessage: null });
+    const { text, _meta } = await run({
+      action: 'set-auto-replies',
+      internalReplyMessage: '',
+    });
+    expect(text).not.toContain('left out');
+    expect(_meta.confirmed).toBeUndefined();
+  });
+
+  test('a reply message is quoted as one line of plain text', async () => {
+    const { text } = await run({
+      ...REPLIES,
+      externalReplyMessage: 'Away\n\n<b>until `Monday`',
+    });
+    expect(text).toContain('External reply: `` Away <b>until `Monday` ``');
+  });
+});
+
+describe('action=get says when Graph leaves something out', () => {
+  const get = (section, settings) => {
+    readBefore = reply(settings);
+    return run({ action: 'get', section });
+  };
+
+  test.each([
+    ['empty', {}],
+    ['null', null],
+    ['without a status', { internalReplyMessage: 'Away' }],
+  ])('automatic replies: %s', async (_, settings) => {
+    const { text } = await get('automaticRepliesSetting', settings);
+    expect(text).toMatch(/\*\*Status\*\*: not given by Microsoft Graph/);
+    expect(text).toMatch(/\*\*External Audience\*\*: not given/);
+    expect(text).toMatch(/Outlook on the web/);
+    expect(text).not.toMatch(/Scheduled|Not configured|: none/);
+  });
+
+  test('automatic replies: no audience', async () => {
+    const { text } = await get('automaticRepliesSetting', {
+      status: 'alwaysEnabled',
+    });
+    expect(text).toContain('Always Enabled');
+    expect(text).toMatch(/\*\*External Audience\*\*: not given/);
+  });
+
+  test('automatic replies in all settings', async () => {
+    const { text } = await get('all', { automaticRepliesSetting: {} });
+    expect(text).toMatch(/\*\*Status\*\*: not given/);
+  });
+
+  test.each([
+    ['empty', {}],
+    ['null', null],
+  ])('working hours: %s', async (_, settings) => {
+    const { text } = await get('workingHours', settings);
+    expect(text).toMatch(/\*\*Start Time\*\*: not given by Microsoft Graph/);
+    expect(text).not.toMatch(/Not set|Not configured/);
   });
 });
 
 describe('working hours', () => {
+  test('lists only what was sent', async () => {
+    readBefore = reply({});
+    readBack = refuse(403, 'ErrorAccessDenied');
+    const { text } = await run(NEW_HOURS);
+    expect(text).toMatch(/\*\*Sent\*\*:\n\*\*Start Time\*\*: 08:30\n\n/);
+    expect(text).not.toMatch(/End Time|Time Zone|not given|Not set/);
+  });
+
   test('hours that come back without what was asked for confirm nothing', async () => {
     readBack = reply({ ...HOURS, startTime: undefined });
     const result = await run(NEW_HOURS);
@@ -299,6 +399,23 @@ describe.each(ACTIONS)('%s: a write that fails', (what, args) => {
     const result = await run(args);
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(new RegExp(`^Error setting ${what}`));
+    expect(result.text).toMatch(/Next step: .*may have been made.*action=get/);
+  });
+
+  test.each([
+    ['401', refuse(401, 'InvalidAuthenticationToken'), /action=authenticate/],
+    ['403', refuse(403, 'ErrorAccessDenied'), /403 ErrorAccessDenied/],
+    ['400', refuse(400, 'ErrorInvalidRequest'), /400 ErrorInvalidRequest/],
+  ])('after a 503, a %s: the first try may have worked', async (_, fail, w) => {
+    write = (res) =>
+      graph.seen('PATCH').length > 1
+        ? fail(res)
+        : refuse(503, 'ServiceUnavailable', { 'retry-after': '1' })(res);
+    const result = await run(args);
+    expect(graph.seen('PATCH')).toHaveLength(2);
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(new RegExp(`^Error setting ${what} \\(4`));
+    expect(result.text).toMatch(w);
     expect(result.text).toMatch(/Next step: .*may have been made.*action=get/);
   });
 });

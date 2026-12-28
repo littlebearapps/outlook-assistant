@@ -322,6 +322,8 @@ describe('handleSetAutomaticReplies', () => {
       .mockResolvedValueOnce({}) // PATCH
       .mockResolvedValueOnce({
         status: 'alwaysEnabled',
+        internalReplyMessage: '',
+        externalReplyMessage: '',
       }); // GET updated — no messages
 
     const result = await handleSetAutomaticReplies({ enabled: true });

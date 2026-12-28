@@ -129,7 +129,7 @@ params:
   dryRun: true
 ```
 
-The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. It says exactly who would be emailed:
+The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. An all-day event is named by its date or dates, as in `list-events`, for example "on 2026-12-26 to 2026-12-28 (all day)". It says exactly who would be emailed:
 
 - **cancel**: "Cancels 'Team sync' on 3 Apr 2026, 9:00 am GMT+11:00 and emails a cancellation to 6 attendees (2 external)", followed by your message and the attendee list
 - **decline**: the organiser who would get your response (and whether they're external), or that nobody is told when `sendResponse: false`

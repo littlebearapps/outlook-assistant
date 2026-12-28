@@ -30,6 +30,7 @@ const PREVIEW_FIELDS = [
   'subject',
   'start',
   'end',
+  'isAllDay',
   'isOrganizer',
   'isCancelled',
   'organizer',

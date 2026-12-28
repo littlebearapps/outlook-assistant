@@ -39,7 +39,7 @@ Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP sa
 | List | No query params | Lists recent emails (like old `list-emails`) |
 | Search | `query`, `from`, `to`, etc. | Full search with OData filters; `searchExpression` for a raw Graph `$search` expression; `searchAllFolders: true` for cross-folder |
 | Delta | `deltaMode: true` | Incremental sync, returns `deltaToken` |
-| Conversation list | `groupByConversation: true` | Groups by thread |
+| Conversation list | `groupByConversation: true` | Groups by thread; takes every filter but `query`, `searchExpression` and `kqlQuery`, which are refused |
 | Conversation get | `conversationId` | Messages in a thread, oldest first (up to 100, and 80,000 characters in all, with a note when anything is cut to fit; `export target=conversation` takes up to 1000 messages, uncut) |
 | Message-ID lookup | `internetMessageId` | Find by RFC Message-ID header |
 

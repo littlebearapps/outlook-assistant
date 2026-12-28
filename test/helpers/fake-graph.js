@@ -72,11 +72,16 @@ function makeGraph(mailbox, opts = {}) {
     if (c === 'isRead eq false') return m.isRead === false;
     if ((x = c.match(/^toRecipients\/any\(r: (.*)\)$/))) {
       const v = (x[1].match(/'([^']*)'/) || [])[1].toLowerCase();
-      return (m.toRecipients || []).some((r) =>
-        `${r.emailAddress.address} ${r.emailAddress.name}`
-          .toLowerCase()
-          .includes(v)
-      );
+      const whole = x[1].startsWith('r/emailAddress/address eq ');
+      const byName = x[1].includes('r/emailAddress/name');
+      return (m.toRecipients || []).some(({ emailAddress }) => {
+        const address = emailAddress.address.toLowerCase();
+        if (whole) return address === v;
+        return (
+          address.includes(v) ||
+          (byName && emailAddress.name.toLowerCase().includes(v))
+        );
+      });
     }
     throw new Error(`fake-graph: unparsed clause ${c}`);
   }
@@ -269,6 +274,7 @@ function msg(o = {}) {
     isRead: o.isRead ?? true,
     hasAttachments: o.att ?? false,
     ...(o.folder && { folder: o.folder }),
+    ...(o.conv && { conversationId: o.conv }),
   };
 }
 const day = (n) => new Date(Date.UTC(2015, 0, 1) + n * 86400000).toISOString(); // n days after 2015-01-01

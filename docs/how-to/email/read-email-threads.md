@@ -51,7 +51,36 @@ params:
   groupByConversation: true
 ```
 
-This groups the 200 most recent messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. It lists 20 threads unless you pass `count` (up to 50). Add `outputVerbosity: "full"` for a preview of the latest message.
+This groups the 200 newest messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. Participants are the senders and then the To recipients, each once (the first five are shown). It lists 20 threads unless you pass `count` (up to 50). Add `outputVerbosity: "full"` for a preview of the latest message.
+
+To list only some threads, add the filters an ordinary search takes:
+
+> "Show me unread threads with attachments from example.com"
+
+```
+tool: search-emails
+params:
+  groupByConversation: true
+  from: "@example.com"
+  unreadOnly: true
+  hasAttachments: true
+```
+
+| Parameter | With `groupByConversation` |
+|-----------|----------------------------|
+| `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore` | Applied as in an ordinary search. A thread is listed when at least one message in it matches |
+| `folder`, `searchAllFolders`, `sharedMailbox` (alias `email`) | Choose where to look (default: the inbox) |
+| `count` (or `maxResults`), `outputVerbosity` | How many threads to list, and in how much detail |
+| `query`, `searchExpression`, `kqlQuery` | Refused by name: use the filters above, or search without grouping |
+
+The lines at the top say how complete the list is:
+
+- **Conversations**: `20 of 63` means 43 more threads matched. Raise `count`, or use the `receivedBefore` the result gives.
+- **Total Messages Scanned**: how many messages were read. Microsoft Graph applies the filters first, so with a filter this can be small, or 0, in a full folder.
+- **Messages Matched**: how many of those match. It differs from the number above when `to` is checked here and not by Graph, as on personal accounts, where the newest 500 messages are checked (`OUTLOOK_SEARCH_SCAN_LIMIT`).
+- **Partial coverage**: older mail was not read, or a request failed. The note gives the exact `receivedBefore` that reaches older mail, also in `_meta.nextReceivedBefore`.
+
+With a filter, each thread's counts, dates and participants cover its matching messages only. Read the thread by its conversation ID to see all of it.
 
 ## Read an Entire Thread
 
@@ -85,7 +114,7 @@ For forensic header analysis (DKIM, SPF, delivery chain), see [Investigate Email
 ## Tips
 
 - Search first with `search-emails`, then read with `read-email` using the returned ID
-- Use `groupByConversation: true` to get a bird's-eye view of your inbox threads
+- Use `groupByConversation: true` to get a bird's-eye view of your inbox threads, or with `folder: "sent"` to see who you have written to
 - Use `outputVerbosity: "minimal"` when you're scanning multiple emails and only need subject lines
 - For a message or thread from a shared mailbox, pass the same `sharedMailbox` (alias `email`) to `read-email` and `search-emails` that you found it with, or the ID won't be found — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md)
 

@@ -64,7 +64,7 @@ const emailTools = [
         groupByConversation: {
           type: 'boolean',
           description:
-            'List conversations (threads) grouped by conversationId, not individual emails. Honors `sharedMailbox`/`email` (and custom `folder` paths) to group within a shared/delegated mailbox.',
+            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads the 200 newest matching messages (with `to` on a personal account, it checks the newest 500 for it) and says when older mail was not read.',
         },
         // Search/list params
         query: {
@@ -181,13 +181,17 @@ const emailTools = [
       if (args.conversationId) {
         return handleGetConversation(args);
       }
-      if (args.groupByConversation) {
-        // 0 has always meant the default here.
-        const grouped = { ...args, count: args.count || undefined };
-        return withCount(handleListConversations, grouped, ['count']);
-      }
       // `maxResults` sizes delta pages; here it is another name for `count`.
       const countNames = ['count', 'maxResults'];
+      if (args.groupByConversation) {
+        // 0 has always meant the default here.
+        const grouped = {
+          ...args,
+          count: args.count || undefined,
+          maxResults: args.maxResults || undefined,
+        };
+        return withCount(handleListConversations, grouped, countNames);
+      }
       // If any search params provided, use search handler
       if (
         args.query ||

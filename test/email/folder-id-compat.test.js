@@ -9,7 +9,10 @@ jest.mock('../../auth');
 const handleListEmailsDelta = require('../../email/delta');
 const { handleListConversations } = require('../../email/conversations');
 const { looksLikeFolderId } = require('../../folder/resolve');
-const { callGraphAPI } = require('../../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIPaginated,
+} = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 
 const FOLDER_ID =
@@ -64,11 +67,11 @@ describe('raw folder IDs keep working', () => {
   });
 
   test('conversation listing uses the ID as-is', async () => {
-    callGraphAPI.mockResolvedValue({ value: [] });
+    callGraphAPIPaginated.mockResolvedValue({ value: [] });
 
     await handleListConversations({ folder: FOLDER_ID });
 
-    expect(callGraphAPI.mock.calls[0][2]).toBe(
+    expect(callGraphAPIPaginated.mock.calls[0][2]).toBe(
       `me/mailFolders/${FOLDER_ID}/messages`
     );
   });

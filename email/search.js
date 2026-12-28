@@ -2791,19 +2791,21 @@ async function narrowStructuredPage(response, ctx) {
  * @param {string} accessToken - Access token
  * @param {string} endpoint - API endpoint
  * @param {number} scanLimit - Max messages to scan
+ * @param {object} [filterTerms] - The date window is read from these
+ * @param {string} [selectFields] - The fields to read
  * @returns {Promise<{messages: Array, candidatesScanned: number, truncated: boolean}>}
  */
 async function fetchRecentCandidates(
   accessToken,
   endpoint,
   scanLimit,
-  filterTerms = {}
+  filterTerms = {},
+  selectFields = getEmailFields('search')
 ) {
-  const searchFields = getEmailFields('search');
   const readTo = scanLimit + 1;
   const params = {
     $top: pageSizePastLimit(scanLimit, 50),
-    $select: searchFields,
+    $select: selectFields,
     $orderby: 'receivedDateTime desc',
   };
   // Scan inside the caller's date window, not from today backwards: the
@@ -3023,6 +3025,125 @@ async function runClientSideFallback(
       ...(windowRead && { scanWindowRead: true }),
     },
   };
+}
+
+/** Most messages a grouped listing reads when Graph applies its filters. */
+const GROUP_READ_LIMIT = 200;
+/** Page size of the longer scan it makes when `to` is matched locally. */
+const GROUP_SCAN_PAGE_SIZE = 250;
+
+/**
+ * The messages a grouped listing (`groupByConversation`) sorts into threads:
+ * the newest that match, by the filters and matchers of an ordinary search,
+ * so that both find the same mail (#531).
+ *
+ * One request, as Graph applies everything but `to`. The recipient filter goes
+ * out as an ordinary search sends it (whole address, unsorted), and its answer
+ * is used when it holds every match. When Graph refuses it, as it does on
+ * personal accounts, or has more, the newest messages passing the other
+ * filters are scanned and `to` is matched locally. Should Graph refuse those
+ * filters too, recent mail is scanned and everything is matched locally.
+ *
+ * @param {string} accessToken - Access token
+ * @param {string} endpoint - API endpoint
+ * @param {{from: string, to: string, subject: string}} searchTerms
+ * @param {object} filterTerms - hasAttachments, unreadOnly, receivedAfter,
+ *   receivedBefore
+ * @param {string} selectFields - `$select` fields, with those the matchers read
+ * @returns {Promise<{messages: Array<object>, read: number, more: boolean,
+ *   span: object|null, atScanLimit: boolean,
+ *   failure: {label: string, advice: string}|null}>} `messages` match, newest
+ *   first; `read` were read; `more`: older mail was not; `span`: the time span
+ *   read, when a date reaches what is older; `atScanLimit`: the user's setting
+ *   stopped the read; `failure`: a later page failed
+ */
+async function readForGrouping(
+  accessToken,
+  endpoint,
+  searchTerms,
+  filterTerms,
+  selectFields
+) {
+  // The page, or null when Graph refuses the shape of the request.
+  const request = async (terms, limit) => {
+    const params = buildSearchParams(
+      terms,
+      filterTerms,
+      pageSizePastLimit(limit, GROUP_SCAN_PAGE_SIZE),
+      selectFields
+    );
+    try {
+      return await graphPage(accessToken, 'GET', endpoint, params, limit + 1);
+    } catch (error) {
+      if (classifyFailure(error) !== 'refusal') throw error;
+      log.debug(`Grouping filter refused: ${error.message}`);
+      return null;
+    }
+  };
+  const finish = (rows, limit, { local, more, failed, noDates = false }) => {
+    const read = rows.slice(0, limit);
+    const { matched } = applySecondarySearchTerms(read, local, null);
+    return {
+      messages: newestFirstUnique(
+        applyBooleanDateFilters(matched, filterTerms)
+      ),
+      read: read.length,
+      more: more || rows.length > limit,
+      span: noDates ? null : spanOf(read, { capped: true }),
+      atScanLimit: Boolean(local.to) && rows.length > limit,
+      failure: failed
+        ? {
+            label: failureLabel(failed),
+            advice: rerunAdvice({
+              pageRefused: isRefusedPage(failed),
+              retryAfter: isLongThrottle(failed) && failed.retryAfter,
+            }),
+          }
+        : null,
+    };
+  };
+
+  try {
+    if (searchTerms.to) {
+      const page = await request(searchTerms, GROUP_READ_LIMIT);
+      if (page && !hadMore(page) && !page._pageFailure) {
+        return finish(page.value, page.value.length, { local: {} });
+      }
+    }
+
+    const local = searchTerms.to ? { to: searchTerms.to } : {};
+    const limit = searchTerms.to ? CLIENT_SCAN_LIMIT : GROUP_READ_LIMIT;
+    const page = await request({ ...searchTerms, to: '' }, limit);
+    if (page) {
+      return finish(page.value, limit, {
+        local,
+        more: hadMore(page),
+        failed: page._pageFailure,
+      });
+    }
+
+    const scan = await fetchRecentCandidates(
+      accessToken,
+      endpoint,
+      CLIENT_SCAN_LIMIT,
+      filterTerms,
+      selectFields
+    );
+    return {
+      ...finish(scan.messages, CLIENT_SCAN_LIMIT, {
+        local: searchTerms,
+        more: scan.truncated || scan.cutShort,
+        failed: scan.stoppedBy,
+        // Graph refused the date window, so another date is refused as well.
+        noDates:
+          !scan.windowRead &&
+          Boolean(filterTerms.receivedAfter || filterTerms.receivedBefore),
+      }),
+      atScanLimit: scan.truncated,
+    };
+  } catch (error) {
+    throw error instanceof SearchAbort ? error.cause : error;
+  }
 }
 
 /** Lower bound that is true for every message; see receivedFirstClauses. */
@@ -4068,4 +4189,7 @@ module.exports = {
   filterSubjectClientSide,
   receivedFirstClauses,
   isSentItemsEndpoint,
+  readForGrouping,
+  activeWindowFilters,
+  listParams,
 };

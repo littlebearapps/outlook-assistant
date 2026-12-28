@@ -18,11 +18,13 @@ Never list a whole mailbox to answer a narrow question. Every result goes into t
 | Sender, subject, date, unread, attachments  | `search-emails` structured filters: `from`, `to`, `subject`, `receivedAfter`, `receivedBefore`, `unreadOnly`, `hasAttachments` |
 | Words that may be in the body, or KQL        | `searchExpression`, optionally with `searchAllFolders: true`                                                                   |
 | A thread                                    | `conversationId` (up to 100 messages, oldest first)                                                                            |
-| Threads rather than messages                | `groupByConversation: true`                                                                                                    |
+| Threads rather than messages                | `groupByConversation: true`, with any structured filter (not `query` or `searchExpression`)                                    |
 | One message by RFC Message-ID               | `internetMessageId`                                                                                                            |
 | Only what changed since last time           | `deltaMode: true` (see below)                                                                                                  |
 | Folder sizes before searching               | `folders` action=`stats` or action=`list` with `includeItemCounts`                                                             |
 | Who someone is                              | `search-people` (contacts, directory, recent correspondents)                                                                   |
+
+A grouped listing reads the 200 newest matching messages. With a filter, each thread's counts, dates and participants cover its matching messages only: read it by `conversationId` before saying what is in it. When it says older mail was not checked, "no conversations match" is not proof of absence: go on from the `receivedBefore` it gives.
 
 ## Personal vs work/school search
 

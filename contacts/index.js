@@ -834,14 +834,22 @@ async function handleUpdateContact(args) {
       ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
 
+    // A display name that was sent back counts as sent
+    const kept = keptName !== undefined;
+    const nameNote = kept
+      ? '**Display name**: kept as it was.\n\n'
+      : namesNote(contact, updatedFields);
     return {
       content: [
         {
           type: 'text',
-          text: `# Contact Updated\n\n${addressNote}${keptName === undefined ? namesNote(contact, updatedFields) : ''}${formatContact(contact, 'full')}`,
+          text: `# Contact Updated\n\n${addressNote}${nameNote}${formatContact(contact, 'full')}`,
         },
       ],
-      _meta: { contactId: contact.id, updatedFields },
+      _meta: {
+        contactId: contact.id,
+        updatedFields: [...(kept ? ['displayName'] : []), ...updatedFields],
+      },
     };
   } catch (error) {
     if (isStaleWrite(error)) {
@@ -1108,12 +1116,12 @@ const contactsTools = [
         firstName: {
           type: 'string',
           description:
-            'Given name (action=create/update). Maps to Graph `givenName`. On create without `displayName`, combined with `lastName` to make it. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
+            'Given name (action=create/update). Maps to Graph `givenName`. On create without `displayName`, combined with `lastName` to make it. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name, unless it clears the only one.',
         },
         lastName: {
           type: 'string',
           description:
-            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
+            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name, unless it clears the only one.',
         },
         email: {
           type: 'string',

@@ -95,7 +95,7 @@ params:
 
 When `firstName` or `lastName` changes without `displayName`, Outlook itself rebuilds the display name from the first and last name, so "Dr Jane Smith" becomes "Jane Doe". The result shows the display name as it is now. To keep a different one, pass it as `displayName` in the same call.
 
-Outlook would do the same when only `companyName` changes, or leave the display name blank when a contact has no first or last name. So the display name is read first and kept as it was; if it can't be read, or the contact is changed somewhere else at the same moment, nothing is changed. Clearing both `firstName` and `lastName` without a `displayName` does leave it blank.
+There are two exceptions where the display name is kept as it was: when only `companyName` changes, and when you clear a first or last name and the contact doesn't have the other one. Outlook would replace the name or leave it blank, so it is read first and sent back (`_meta.updatedFields` lists it); if it can't be read, or the contact is changed somewhere else at the same moment, nothing is changed. Clearing both `firstName` and `lastName` without a `displayName` does leave it blank.
 
 ## Delete a Contact
 
@@ -121,7 +121,7 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `action` | `list`, `list-folders`, `search`, `get`, `create`, `update`, `delete` | All |
 | `id` | Contact ID | `get`, `update`, `delete` |
 | `displayName` | Full name. On `update`, leaves `firstName` and `lastName` as they are | `create`, `update` |
-| `firstName`, `lastName` | Given name and surname. Without `displayName`, `create` combines them to make it, and on `update` Outlook rebuilds it from them | `create`, `update` |
+| `firstName`, `lastName` | Given name and surname. Without `displayName`, `create` combines them to make it, and on `update` Outlook rebuilds it from them (it is kept when the only one is cleared) | `create`, `update` |
 | `email` | Primary email address. On `update`, replaces only the first address and keeps the others | `create`, `update` |
 | `emails` | Several email addresses; the first is primary. On `update`, replaces every address the contact has | `create`, `update` |
 | `mobilePhone` | Mobile phone number | `create`, `update` |

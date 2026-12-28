@@ -182,14 +182,19 @@ describe('a display name Outlook would lose is read and sent back', () => {
     const { text, writes, _meta } = await update(fields);
     const { displayName } = contact;
     expect(text).toContain(`### ${displayName}\n`);
-    expect(text).not.toMatch(/\*\*(Display name|Names)\*\*/);
+    expect(text).toContain('**Display name**: kept as it was.\n');
+    const [sent] = writes;
     expect(writes).toHaveLength(1);
-    expect(writes[0].displayName).toBe(displayName);
+    expect(sent.displayName).toBe(displayName);
     expect(calls('GET')).toHaveLength(1);
     // Held to the version read, so a newer edit is never undone
     expect(calls('PATCH')[0].slice(4)).toEqual([{}, { 'If-Match': 'W/"v1"' }]);
-    // Only what the caller changed
-    expect(_meta.updatedFields).toEqual(Object.keys(fields));
+    // Every field sent, the kept name included
+    expect(Object.keys(sent)).toHaveLength(Object.keys(fields).length + 1);
+    expect(_meta.updatedFields).toEqual([
+      'displayName',
+      ...Object.keys(fields),
+    ]);
   });
 
   test('with `email`, in the same read', async () => {
@@ -211,7 +216,11 @@ describe('a display name Outlook would lose is read and sent back', () => {
         ],
       },
     ]);
-    expect(_meta.updatedFields).toEqual(['emails', 'companyName']);
+    expect(_meta.updatedFields).toEqual([
+      'displayName',
+      'emails',
+      'companyName',
+    ]);
   });
 
   test.each([
@@ -395,6 +404,7 @@ test('the parameters say what happens to the other names', () => {
   );
   expect(firstName.description).toMatch(/On create without `displayName`/);
   expect(companyName.description).not.toMatch(/display name/);
+  expect(firstName.description).toMatch(/unless it clears the only one/);
   for (const { description } of [firstName, lastName]) {
     expect(description).toMatch(
       /A change without `displayName` makes Outlook rebuild the display name/

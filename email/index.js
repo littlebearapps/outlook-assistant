@@ -41,16 +41,21 @@ const { toolError } = require('../utils/tool-error');
  * `ids`. An action uses only one of them, so a call where they disagree would
  * leave a message unchanged and still report success: it is refused.
  * @param {{action: string, id?: string, ids?: string[]}} args
- * @returns {{id?: string, ids?: string[], refusal?: object}} a blank `id` or
- *   `ids` is left out
+ * @returns {{id?: string, ids?: string[], places?: number[], refusal?: object}}
+ *   The IDs to send: spaces around them and blanks are dropped. places: where
+ *   each of `ids` was in the caller's list, from 1, to name a failure by (#542)
  */
 function messagesToUpdate({ action, id, ids }) {
-  const listed = (ids || []).map((item) => item.trim()).filter(Boolean);
+  const given = (ids || [])
+    .map((item, i) => ({ item: item.trim(), place: i + 1 }))
+    .filter(({ item }) => item);
+  const listed = given.map(({ item }) => item);
+  const batch = { ids: listed, places: given.map(({ place }) => place) };
   const single = id?.trim();
-  if (listed.length === 0) return single ? { id } : {};
-  if (!single) return { ids };
+  if (listed.length === 0) return single ? { id: single } : {};
+  if (!single) return batch;
   if (action === 'mark-read' || action === 'mark-unread') {
-    if (listed.every((item) => item === single)) return { id };
+    if (listed.every((item) => item === single)) return { id: single };
     return {
       refusal: toolError(
         `${action} changes one message, \`id\`, but \`ids\` names others too. Nothing was changed.`,
@@ -61,7 +66,7 @@ function messagesToUpdate({ action, id, ids }) {
       ),
     };
   }
-  if (listed.includes(single)) return { ids };
+  if (listed.includes(single)) return batch;
   return {
     refusal: toolError(
       "`id` names a message that isn't in `ids`. Nothing was changed.",
@@ -532,7 +537,7 @@ const emailTools = [
       required: ['action'],
     },
     handler: async (args) => {
-      const { id, ids, refusal } = messagesToUpdate(args);
+      const { id, ids, places, refusal } = messagesToUpdate(args);
       if (refusal) return refusal;
       const sharedMailbox = args.sharedMailbox || args.email || null;
       switch (args.action) {
@@ -554,6 +559,7 @@ const emailTools = [
           return handleSetMessageFlag({
             messageId: id,
             messageIds: ids,
+            places,
             dueDateTime: args.dueDateTime,
             startDateTime: args.startDateTime,
             sharedMailbox,
@@ -562,6 +568,7 @@ const emailTools = [
           return handleClearMessageFlag({
             messageId: id,
             messageIds: ids,
+            places,
             markComplete: false,
             sharedMailbox,
           });
@@ -569,6 +576,7 @@ const emailTools = [
           return handleClearMessageFlag({
             messageId: id,
             messageIds: ids,
+            places,
             markComplete: true,
             sharedMailbox,
           });

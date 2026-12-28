@@ -91,6 +91,45 @@ describe('`id` and `ids` that name different messages are refused', () => {
   );
 });
 
+describe('the IDs compared are the IDs sent', () => {
+  test.each(
+    each(FLAG, [
+      { id: 'm1', ids: [' m1 ', 'm2', ''] },
+      { id: ' m2', ids: ['', 'm1', ' ', 'm2\n'] },
+      { ids: [' m1', '', 'm2 '] },
+    ])
+  )('%s, %j', async (action, given) => {
+    const { isError, changed } = await update({ action, ...given });
+    expect(isError).toBe(false);
+    expect(changed).toEqual(['m1', 'm2']);
+  });
+
+  test.each(
+    each([...MARK, ...FLAG], [{ id: ' m1 ' }, { id: ' m1 ', ids: ['', 'm1 '] }])
+  )('%s, %j', async (action, given) => {
+    const { isError, changed } = await update({ action, ...given });
+    expect(isError).toBe(false);
+    expect(changed).toEqual(['m1']);
+  });
+
+  test.each(FLAG)(
+    '%s: a failure is named by its place in the list given',
+    async (action) => {
+      graph.callGraphAPI.mockImplementation((_token, _method, path) =>
+        path.endsWith('m3')
+          ? Promise.reject(
+              Object.assign(new Error('API call failed with status 404: {}'), {
+                status: 404,
+              })
+            )
+          : Promise.resolve({})
+      );
+      const { text } = await update({ action, ids: ['m1', '', ' m3 ', 'm4'] });
+      expect(text).toContain('- Message 3 (ID `m3`): 404');
+    }
+  );
+});
+
 describe('any other combination works', () => {
   const SAME = [
     { ids: undefined },

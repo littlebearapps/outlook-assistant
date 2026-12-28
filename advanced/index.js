@@ -498,8 +498,9 @@ function describeFlagTime(envelope) {
 /**
  * Set the same flag on every message (#245). Each ID is reported once, in
  * order, whether it worked or not.
+ * @param {number[]} [places] - Where each ID was in the caller's list, from 1
  */
-async function patchFlags(accessToken, prefix, ids, flag) {
+async function patchFlags(accessToken, prefix, ids, flag, places) {
   const answers = await callGraphAPIBatch(
     accessToken,
     ids.map((id) => ({
@@ -523,7 +524,8 @@ async function patchFlags(accessToken, prefix, ids, flag) {
       error: failureReason(error),
       ...(unconfirmed && { unconfirmed }),
     });
-    failures.push(failedItem('Message', index + 1, id, error));
+    const place = places?.[index] ?? index + 1;
+    failures.push(failedItem('Message', place, id, error));
   });
   return { results, errors, failures };
 }
@@ -595,7 +597,8 @@ async function handleSetMessageFlag(args) {
       accessToken,
       prefix,
       ids,
-      flag
+      flag,
+      args.places
     );
 
     const output = [];
@@ -669,7 +672,8 @@ async function handleClearMessageFlag(args) {
       accessToken,
       prefix,
       ids,
-      flag
+      flag,
+      args.places
     );
 
     const action = markComplete ? 'marked complete' : 'cleared';

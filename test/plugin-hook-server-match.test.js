@@ -688,7 +688,7 @@ describe('dryRun: silent for a preview, and only for one', () => {
  */
 describe('a field the action does not take: the hook says it is refused', () => {
   const VALUES = {
-    string: ['x', '', ' ', 'false', '0', 0, false],
+    string: ['x', '', ' ', 'false', '0', 0, false, '{}', '{"a":""}', '[]'],
     boolean: [true, 'true', 1, '1', false, 'false', 0, '0'],
     number: [15, '15', 0, '0', '00', ' 0 '],
     array: [['monday'], '["monday"]', [], '[]', [''], '[""]'],
@@ -698,8 +698,12 @@ describe('a field the action does not take: the hook says it is refused', () => 
     start: [
       ...[TIME, '', ' ', 0, { dateTime: TIME }, `{"dateTime":"${TIME}"}`],
       ...[{ dateTime: '' }, { dateTime: ' ', timeZone: '' }],
-      ...['{"dateTime":""}', '{"dateTime":null}', { dateTime: null }],
+      ...['{"dateTime":""}', '{"dateTime":null}', { dateTime: null }, '[]'],
       { dateTime: '', timeZone: 'UTC' },
+    ],
+    attendees: [
+      ...[['a@example.com'], '[{"email":"a@example.com"}]', [], ''],
+      ...[[{ email: '' }], '[{"email":""}]', ['{"email":""}']],
     ],
     startTime: ['09:00', '', 0],
     endTime: ['09:00', '', 0],
@@ -727,6 +731,10 @@ describe('a field the action does not take: the hook says it is refused', () => 
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
     const refusedFields = new Set();
     const wrong = [];
+    const effect = hookText(tool, { action, ...plain }, env).replace(
+      'Outlook Assistant: ',
+      ''
+    );
     for (const [name, schema] of Object.entries(properties)) {
       if (name in plain || ['action', 'dryRun', 'scope'].includes(name)) {
         continue;
@@ -736,9 +744,10 @@ describe('a field the action does not take: the hook says it is refused', () => 
         const { text: said, result, writes: made } = await serve(tool, args);
         const text = hookText(tool, args, env);
         const refused = /does not take/.test(said);
-        const says = text.includes(
-          `The server will refuse this and change nothing: action=${action} doesn't take ${name}`
-        );
+        // An older server would run it, so what it does is still said.
+        const says =
+          text ===
+          `Outlook Assistant: The server should refuse this, because action=${action} doesn't take ${name}. If it runs anyway (an older server): ${effect}`;
         if (refused) refusedFields.add(name);
         // Refused as unusable text: the hook needn't know.
         const invalid = result.isError && !refused;
@@ -763,6 +772,18 @@ describe('a field the action does not take: the hook says it is refused', () => 
         sendResponse: false,
       })
     ).toMatch(/action=cancel doesn't take subject and sendResponse\./);
+  });
+
+  test('a call that every version refuses is only called refused', async () => {
+    const args = {
+      action: 'set-auto-replies',
+      startDateTime: '2027-03-01T09:00:00',
+      timeZone: 'UTC',
+    };
+    expect((await serve('mailbox-settings', args)).result.isError).toBe(true);
+    const text = hookText('mailbox-settings', args);
+    expect(text).toMatch(/will refuse this and change nothing: a start time/);
+    expect(text).not.toMatch(/older server/);
   });
 
   test('a dry run of such a call stays silent: nothing runs either way', async () => {

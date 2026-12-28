@@ -229,7 +229,12 @@ describe('sendResponse: false can be honoured only by decline', () => {
       dryRun,
     });
     expectRefused(outcome, 'manage-event', action, 'sendResponse');
-    expect(outcome.text).toMatch(/emailed/);
+    // An update of your own reminder, say, emails nobody.
+    expect(outcome.text).toMatch(
+      action === 'cancel' ? /to every attendee/ : /can email/
+    );
+    // The preview is refused too while the field is there.
+    expect(outcome.text).toMatch(/without `sendResponse`.*dryRun: true/);
   });
 
   test('decline still takes it', async () => {

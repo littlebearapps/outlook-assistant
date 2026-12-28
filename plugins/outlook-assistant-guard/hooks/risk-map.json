@@ -51,7 +51,8 @@
           "cancel": ["comment"],
           "delete": []
         },
-        "defaults": { "sendResponse": true }
+        "defaults": { "sendResponse": true },
+        "objects": ["start", "end", "attendees"]
       },
       "text": [
         "eventId",
@@ -165,7 +166,8 @@
             "bodyFormat",
             "comment"
           ]
-        }
+        },
+        "objects": []
       },
       "text": ["id", "to", "cc", "bcc", "subject", "body", "comment"]
     },
@@ -356,7 +358,8 @@
             "timeZone"
           ]
         },
-        "defaults": { "section": "all" }
+        "defaults": { "section": "all" },
+        "objects": []
       },
       "text": [
         "startDateTime",

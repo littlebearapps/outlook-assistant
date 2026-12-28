@@ -715,7 +715,18 @@ function describeExport(input) {
  * call that might go through.
  */
 function refusal(why) {
-  return `The server will refuse this and change nothing: ${why}.`;
+  return `${WILL_REFUSE} ${why}.`;
+}
+const WILL_REFUSE = 'The server will refuse this and change nothing:';
+
+/**
+ * The reason for a call with fields of another action. Servers before v3.14.7
+ * ignore those on some tools and run the call, and the user may have set up
+ * their own server, so what the call does is still said.
+ */
+function strayReason(stray, action, effect) {
+  if (effect.startsWith(WILL_REFUSE)) return effect;
+  return `The server should refuse this, because action=${action} doesn't take ${sentenceList(stray)}. If it runs anyway (an older server): ${effect}`;
 }
 
 /** Whether a folder name, alias, path or ID means Deleted Items (or a folder in it). */
@@ -1035,25 +1046,32 @@ function withoutFiller(input, entry) {
 
 /**
  * Whether a value asks for something, as the server judges it after turning
- * text into the field's own type (utils/action-fields.js).
+ * text into the field's own type (utils/schema-coerce.js).
  * @param {*} value
- * @param {boolean} [isText] - a free-text field, where "false" is a word
+ * @param {{text?: boolean, object?: boolean}} [takes] - text: the field, or a
+ *   list item, takes free text, where "false" or "[]" are words; object: an
+ *   object too, which may come as JSON text
  */
-function asksForSomething(value, isText) {
+function asksForSomething(value, { text = false, object = false } = {}) {
   if (value == null || value === false || value === 0) return false;
-  if (typeof value === 'object') {
-    return Object.values(value).some((item) => asksForSomething(item, true));
+  if (Array.isArray(value)) {
+    return value.some((item) => asksForSomething(item, { text: true, object }));
   }
-  const text = String(value).trim();
-  if (text === '') return false;
-  if (/^[[{]/.test(text)) {
+  if (typeof value === 'object') {
+    return Object.values(value).some((v) =>
+      asksForSomething(v, { text: true })
+    );
+  }
+  const words = String(value).trim();
+  if (words === '') return false;
+  if ((object && words[0] === '{') || (!text && words[0] === '[')) {
     try {
-      return asksForSomething(JSON.parse(text));
+      return asksForSomething(JSON.parse(words), { text: true, object });
     } catch {
       return true;
     }
   }
-  return isText || !(text === 'false' || Number(text) === 0);
+  return text || !(words === 'false' || Number(words) === 0);
 }
 
 /** Whether a value is the field's default, which some clients fill in. */
@@ -1067,7 +1085,7 @@ function isDefault(value, standard) {
  * refuses an unknown one too, but it could carry any text.
  */
 function strayFields(entry, action, input) {
-  const { common, actions, defaults = {} } = entry.fields ?? {};
+  const { common, actions, objects = [], defaults = {} } = entry.fields ?? {};
   if (!actions) return [];
   const taken = new Set([...common, ...actions[action]]);
   const known = new Set(Object.values(actions).flat());
@@ -1077,7 +1095,10 @@ function strayFields(entry, action, input) {
       known.has(name) &&
       !taken.has(name) &&
       !isDefault(input[name], defaults[name]) &&
-      (asksForSomething(input[name], text.has(name)) ||
+      (asksForSomething(input[name], {
+        text: text.has(name),
+        object: objects.includes(name),
+      }) ||
         (defaults[name] === true && falsy(input[name])))
   );
 }
@@ -1128,12 +1149,12 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
+  const effect = describe(tool, action, input);
   const stray = strayFields(entry, action, input);
-  if (stray.length) {
-    const why = `action=${action} doesn't take ${sentenceList(stray)}`;
-    return ask(refusal(why), client);
-  }
-  return ask(describe(tool, action, input), client);
+  return ask(
+    stray.length ? strayReason(stray, action, effect) : effect,
+    client
+  );
 }
 
 /**

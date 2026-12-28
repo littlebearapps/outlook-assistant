@@ -61,7 +61,7 @@ The plugin adds two safety layers on top of the server's own checks.
 
 > Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
-- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. It says so too when a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action.
+- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. When a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action, it says the server should refuse it, and what the call does if an older server runs it.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
 - **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.

@@ -104,6 +104,8 @@ params:
   enabled: false
 ```
 
+Pass the `action` too. `enabled: false` without it only reads your settings and leaves replies as they are.
+
 ## Check Current Auto-Reply Status
 
 > "What's my current out-of-office status?"
@@ -132,7 +134,7 @@ This shows whether auto-replies are enabled, the schedule (UTC plus a labelled l
 | `externalAudience` | Who gets the external reply: `none`, `contactsOnly`, `all` | `"all"` |
 | `dryRun` | Preview who would get replies, the schedule and message lengths without changing anything | `true` |
 
-`startTime`, `endTime`, `daysOfWeek` and `timeZone` belong to [working hours](configure-working-hours.md). `set-auto-replies` refuses them and changes nothing, dry runs included: replies run from one date and time to another, not at set hours each day. To name a time zone, add `Z` or an offset to both times.
+`startTime`, `endTime`, `daysOfWeek` and `timeZone` belong to [working hours](configure-working-hours.md). `set-auto-replies` refuses them and changes nothing, dry runs included: replies run from one date and time to another, not at set hours each day. To name a time zone, add `Z` or an offset to both times. Blank values count as left out.
 
 ## Tips
 

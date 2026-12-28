@@ -1,13 +1,10 @@
 /** Which fields each `manage-event` action takes (#536). */
 
-/** Who hears of each action, whatever `sendResponse` says. */
-const ALWAYS_EMAILED = {
-  update:
-    "When the user organised the meeting, its attendees are emailed the update, and `sendResponse` can't stop that.",
-  cancel:
-    "Cancelling emails a cancellation to every attendee, and `sendResponse` can't stop that.",
-  delete:
-    "When the user organised the meeting, its attendees are emailed a cancellation, and `sendResponse` can't stop that.",
+/** Who can hear of each action, whatever `sendResponse` says. */
+const EMAILS = {
+  update: 'An update can email the attendees',
+  cancel: 'Cancelling emails a cancellation to every attendee',
+  delete: 'Deleting can email the attendees a cancellation',
 };
 
 const EVENT_ACTION_FIELDS = {
@@ -27,7 +24,7 @@ const EVENT_ACTION_FIELDS = {
   defaults: { sendResponse: true },
   step: (name, { action }) => {
     if (name === 'sendResponse') {
-      return `${ALWAYS_EMAILED[action]} It goes with action=decline only. Preview with \`dryRun: true\` to see who would be emailed, ask the user, then repeat the call without \`sendResponse\`.`;
+      return `\`sendResponse\` goes with action=decline only. ${EMAILS[action]}, and it can't stop that. Repeat the call without \`sendResponse\`, with \`dryRun: true\` first to see who would be emailed, and ask the user before the real one.`;
     }
     if (name === 'comment' && action === 'delete') {
       return '`comment` goes with action=decline (sent to the organiser) or action=cancel (sent to the attendees). A deletion carries no message: use one of those, or leave `comment` out.';

@@ -160,7 +160,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 | `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
 
-A field that belongs to another action, such as `subject` on `cancel` or `comment` on `delete`, is refused by name before anything is sent, dry runs included. Empty values (`null`, blank text, `0`, `false`, `[]`) and `sendResponse: true` count as left out there.
+A field that belongs to another action, such as `subject` on `cancel` or `comment` on `delete`, is refused by name before anything is sent, dry runs included. The exceptions are values that AI clients send for fields they aren't using: `null`, blank text, `0`, `false`, `[]` and `sendResponse: true` count as left out there. `sendResponse: false` never does: only `decline` takes it.
 
 > **Note**: `manage-event` is marked as destructive and open-world at the tool level, because every action can email other people: a decline goes to the organiser, a cancel or delete to the attendees, and an organiser's update to the attendees. Clients that honour MCP annotations ask for confirmation before any action — including `update`. Use `dryRun: true` to preview any action first.
 

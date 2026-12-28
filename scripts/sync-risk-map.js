@@ -74,7 +74,17 @@ function riskMap() {
       ...(entry.defaultAction && { defaultAction: entry.defaultAction }),
       ...(entry.untrustedContent && { untrustedContent: true }),
       ...(DRY_RUN_ACTIONS[name] && { dryRun: DRY_RUN_ACTIONS[name] }),
-      ...(ACTION_FIELDS[name] && { fields: ACTION_FIELDS[name] }),
+      ...(ACTION_FIELDS[name] && {
+        fields: {
+          ...ACTION_FIELDS[name],
+          // An object here may come as JSON text
+          objects: Object.keys(properties).filter((p) =>
+            (properties[p].items || properties[p]).oneOf?.some(
+              ({ type }) => type === 'object'
+            )
+          ),
+        },
+      }),
       text: Object.keys(properties).filter((p) => takesFreeText(properties[p])),
     };
   }

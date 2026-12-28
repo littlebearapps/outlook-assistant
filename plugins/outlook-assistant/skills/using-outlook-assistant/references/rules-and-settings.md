@@ -61,7 +61,7 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 - `startTime`, `endTime`, `daysOfWeek` and `timeZone` are for working hours. `set-auto-replies` refuses them and changes nothing: it can't repeat at set hours each day, so tell the user that and ask for a start and an end.
 - Keep external messages short: no itinerary, phone numbers, colleague names or reasons for absence unless the user wrote them.
 - On a personal Outlook.com account, Graph saves automatic replies but Outlook.com may not send them (live-tested: neither a schedule nor always-on produced a reply). Tell the user so, and suggest checking them in Outlook on the web (Settings > Mail > Automatic replies) or the Outlook app. Some personal accounts also turn `enabled: true` alone off; the result warns when the applied status differs.
-- Turn them off with `enabled: false`.
+- Turn them off with action=`set-auto-replies` and `enabled: false`. Without the action the call only reads the settings, and replies stay as they are.
 
 ## Working hours
 

@@ -161,8 +161,8 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 - **A new draft body that could remove the quoted thread:** `draft` update keeps the thread of a reply or forward, and refuses when it can't tell where the thread starts. `replaceThread: true` replaces the whole body.
 - **A browser sign-in link for another Azure app:** the sign-in server (`npm run auth-server`) refuses a link whose client ID isn't its own, before you sign in.
 - **A rule name that several rules share:** `manage-rules` update, reorder and delete refuse it and list the rules' IDs.
-- **A rule setting that can't be switched off that way:** `manage-rules` update refuses `false` or a blank for something the rule has, unless the call replaces that part of the rule, and says how to remove it.
-- **A folder name that means two folders:** creating, moving, deleting and rules refuse a name such as `sent` when you also have your own top-level folder with that name, and list what it could mean, with IDs.
+- **A rule setting that can't be switched off that way:** `manage-rules` update refuses `false` (or a blank, for text) for something the rule has, unless the call replaces that part of the rule, and says how to remove it.
+- **A folder name that means two folders:** creating, moving, deleting and rules refuse a name such as `sent` when you also have your own top-level folder with that name, and list what it could mean, with IDs. Deleting by the bare name of one of Outlook's own folders is always refused.
 - **Message IDs that disagree:** `update-email` refuses a call whose `id` and `ids` name different messages.
 
 ### Cancelled Calls and Edits Made Elsewhere

@@ -40,7 +40,8 @@ Reading and searching
   `receivedBefore`, at every verbosity, for exports and shared mailboxes too
   (also in `_meta.nextReceivedBefore`). The old advice was to use a date from
   the list, which has no seconds or time zone. If a date can't reach
-  everything, the result says so and what to do.
+  everything, the result says so and what to do: when more emails than a page
+  holds arrived in the same second, it tells you the next date skips the rest.
 - **`groupByConversation` applies your filters** (#531). `unreadOnly` and
   `searchAllFolders` were ignored, and `hasAttachments` failed on personal
   accounts. Every filter now works as in an ordinary search, except `query`,
@@ -73,7 +74,7 @@ Calendar
   included; the time, subject, attendees and location can still be changed. If
   an ordinary event's new text leaves out a Teams, Zoom, Google Meet or Webex
   link, the preview and the result show that link. A new body isn't saved if
-  someone else changed the text in the meantime. And when any update ends in a
+  Microsoft says someone else changed the text in the meantime. And when any update ends in a
   server error or timeout, the error says the change may have been made, so
   check before repeating it.
 - **`manage-event` and `mailbox-settings` refuse a field meant for another
@@ -100,7 +101,8 @@ Rules, folders and settings
   `sent`, `spam`, `archive` and similar names are shortcuts for Outlook's own
   folders. If you also had a top-level folder with that name, creating, moving,
   deleting and rules used Outlook's folder without a word. They now stop and
-  list what the name could mean, with IDs. Reads still use Outlook's folder and
+  list what the name could mean, with IDs. (Deleting by the bare name of one of
+  Outlook's own folders is refused outright, as before.) Reads still use Outlook's folder and
   name it, and the folder list marks paths that lead somewhere else.
 - **A failed check no longer looks like a failed change** (#535).
   `mailbox-settings` could say automatic replies weren't set when only reading
@@ -191,10 +193,13 @@ Calls that used to be accepted and are now refused:
   (#536). `sendResponse` works only with `decline`: other actions refuse
   `false` and `0`, because they can email people whatever it says. If your
   client fills unused fields, `null`, blank text, `0`, `false` and
-  `sendResponse: true` still count as left out in the others, but a real value
+  `sendResponse: true` still count as left out in the others (a blank
+  `importance` or `showAs` was and is refused), but a real value
   such as `importance: "normal"` on `cancel` or `timeZone` on `get` doesn't.
 - **`manage-rules` update that sends `false` or `""` for a setting the rule
-  has** (#540), even just to rename it. Leave the field out or send `null`.
+  has** (#540), even just to rename it, unless the call replaces that part of
+  the rule. Leave the field out or send `null`. In a text field such as
+  `forwardTo`, `false` still counts as left out.
 - **A folder shortcut that is also the name of your own top-level folder**
   (#539), for creating, moving, deleting and rules. Pass the folder's ID. In a
   shared mailbox whose folder list can't be read, a change by a shortcut such
@@ -205,8 +210,9 @@ Calls that used to be accepted and are now refused:
 - **`to`, `cc` or `bcc` with only commas in it** on `send-email` and `draft`
   (#577). A blank `cc` or `bcc` still counts as left out, or clears the list on
   `draft` update.
-- **`count` of 0 or a fraction, and a negative `skip`,** in contact lists and
-  searches and `search-people` (#582). Leave `count` out for the default.
+- **`count` of 0 or a fraction** in contact lists and searches and
+  `search-people`, and a negative `skip` in contact lists (#582). Leave `count`
+  out for the default.
 - **`update-email` with an `id` and `ids` that disagree.** `mark-read` and
   `mark-unread` take one `id` per call and refuse an `ids` that names other
   messages. `flag`, `unflag` and `complete` refuse an `id` that isn't in `ids`.

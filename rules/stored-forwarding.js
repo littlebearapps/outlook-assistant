@@ -14,7 +14,15 @@ const {
 } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { joinNames } = require('../utils/action-fields');
-const { PARAMS, exact, person, quoted, settingsOf } = require('./format');
+const {
+  PARAMS,
+  describeWritten,
+  exact,
+  person,
+  quoted,
+  settingsOf,
+  warningLines,
+} = require('./format');
 const {
   IN_OUTLOOK,
   OFF_OR_DELETE,
@@ -75,16 +83,29 @@ function widening(args, rule) {
   ].filter(Boolean);
 }
 
+/** What a suggestion leaves out, and how to keep it; '' for nothing. */
+function leftOut(names, off, allowed) {
+  if (!names) return '';
+  const out = settingsOf({ actions: allowed }, 'actions').filter(({ key }) =>
+    off.includes(key)
+  );
+  const it = out.length === 1 ? 'it' : 'them';
+  const { lost } = toKeep('actions', out, allowed);
+  const how = lost
+    ? `This tool can't add back ${lost}, so to keep that the user has to change the rule ${IN_OUTLOOK}.`
+    : `To keep ${it}, add ${it} to those actions.`;
+  return ` That leaves out ${names}, which the rule has and this call sets to false or blank. ${how}`;
+}
+
 /**
  * How the rule can go on without the forwarding that isn't allowed. An action
  * the call switches off is left out, and named: a client that fills in unused
  * fields may not have meant it.
  */
 function withoutStep(allowed, switchedOff) {
+  const off = switchedOff.flatMap((p) => PARAMS.actions[p]);
   const wanted = { ...allowed };
-  for (const key of switchedOff.flatMap((p) => PARAMS.actions[p])) {
-    delete wanted[key];
-  }
+  for (const key of off) delete wanted[key];
   const names = joinNames(switchedOff.map((p) => `\`${p}\``));
   const kept = settingsOf({ actions: wanted }, 'actions');
   if (kept.length === 0) {
@@ -97,10 +118,7 @@ function withoutStep(allowed, switchedOff) {
   if (lost) {
     return `If the user wants the rule without that forwarding, they can change it ${IN_OUTLOOK}. Here, passing any of the actions replaces them all, and this tool can't write these again as they are: ${lost}.`;
   }
-  const left = names
-    ? ` That leaves out ${names}, which the rule has and this call sets to false or blank: add ${switchedOff.length === 1 ? 'it' : 'them'} if the rule should keep ${switchedOff.length === 1 ? 'it' : 'them'}.`
-    : '';
-  return `If the user wants the rule without that forwarding, use action=update with the actions it should keep, which replaces them all: ${args}.${left}`;
+  return `If the user wants the rule without that forwarding, use action=update with the actions it should keep, which replaces them all: ${args}.${leftOut(names, off, allowed)}`;
 }
 
 /** What to do about other settings the call blanks, refused next (#540). */
@@ -120,9 +138,7 @@ function keptForwarding(args, rule) {
 }
 
 /**
- * What a call says that such a rule already is: on, or at that place. It isn't
- * sent, as it could undo what the user changed since the rule was read, and
- * start the forwarding again.
+ * For a rule that keeps such recipients, leaves out fields that don't change.
  * @param {object} args - Tool arguments; for a reorder, only its `sequence`
  * @param {object} rule - The stored rule
  * @returns {Array<'isEnabled'|'sequence'>} The fields to leave out
@@ -136,13 +152,22 @@ function alreadySo(args, rule) {
   return fields.length > 0 && keptForwarding(args, rule) ? fields : [];
 }
 
-/** The result of a call that says only what the rule already is. */
-function nothingToSend(rule, fields) {
+/** "Rule "Ops" is already on", for the fields left out. */
+function alreadyText(rule, fields) {
   const state = {
     isEnabled: 'is already on',
     sequence: `already has sequence ${rule.sequence}`,
   };
-  const text = `Rule ${quoted(rule.displayName)} ${fields.map((f) => state[f]).join(' and ')}, so nothing was sent or changed.`;
+  return `Rule ${quoted(rule.displayName)} ${fields.map((f) => state[f]).join(' and ')}`;
+}
+
+/** The result when that leaves nothing to send: the rule as it was read. */
+function nothingToSend(rule, fields) {
+  const text = [
+    `${alreadyText(rule, fields)}, so nothing was sent or changed.`,
+    ...warningLines(rule, rule),
+    describeWritten({ rule, returned: true }),
+  ].join('\n\n');
   return { content: [{ type: 'text', text }] };
 }
 
@@ -188,4 +213,9 @@ function refuseStoredForwarding(args, rule) {
   );
 }
 
-module.exports = { alreadySo, nothingToSend, refuseStoredForwarding };
+module.exports = {
+  alreadySo,
+  alreadyText,
+  nothingToSend,
+  refuseStoredForwarding,
+};

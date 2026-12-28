@@ -22,6 +22,7 @@ const { findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
 const {
   alreadySo,
+  alreadyText,
   nothingToSend,
   refuseStoredForwarding,
 } = require('./stored-forwarding');
@@ -180,9 +181,14 @@ async function handleUpdateRule(args) {
 
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
-      if (already.length > 0) return nothingToSend(currentRule, already);
-      return toolError(
-        `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+      if (already.length === 0) {
+        return toolError(
+          `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+        );
+      }
+      if (!dryRun) return nothingToSend(currentRule, already);
+      allWarnings.push(
+        `${alreadyText(currentRule, already)}, so nothing would be sent.`
       );
     }
 

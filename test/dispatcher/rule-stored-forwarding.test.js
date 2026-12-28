@@ -218,15 +218,21 @@ describe('what still works on such a rule', () => {
     for (const dryRun of [false, true]) {
       const result = await update(rule(true, both), { ...args, dryRun });
       expect(result.isError).toBe(false);
-      expect(result.text).toMatch(/already/);
+      expect(result.text).toMatch(/is already on|already has sequence 3/);
       expect(result.write).toBeUndefined();
+      // What the rule does is shown as for any other update.
+      expect(result.text).toMatch(/^WARNING: .*outside@example\.net/m);
+      expect(result.text).toContain('Mark as read');
+      expect(result.text.includes('AFTER UPDATE:')).toBe(dryRun);
+      expect(result.text.startsWith('DRY RUN')).toBe(dryRun);
     }
   });
 
   test('reorder to the place it already has sends nothing', async () => {
     const result = await reorder(rule(true, both), 3);
     expect(result.isError).toBe(false);
-    expect(result.text).toMatch(/already/);
+    expect(result.text).toMatch(/already has sequence 3/);
+    expect(result.text).toMatch(/^WARNING: .*outside@example\.net/m);
     expect(result.write).toBeUndefined();
   });
 
@@ -401,6 +407,26 @@ describe('one message, with a next step that works', () => {
     expect(text).not.toContain('deleteMessage: true');
     // A client may only have filled the field in, so leaving it out is said.
     expect(text).toMatch(/leaves out `deleteMessage`/);
+  });
+
+  test.each([
+    ['alone', { permanentDelete: true }],
+    ['beside a delete', { permanentDelete: true, delete: true }],
+  ])('a permanent delete %s can only be kept in Outlook', async (_n, has) => {
+    const actions = { forwardTo: to(OUTSIDE), markAsRead: true, ...has };
+    const args = { isEnabled: true, deleteMessage: false };
+    const { text } = await update(rule(false, actions), args);
+    const step = text.split('\n').find((line) => line.includes('leaves out'));
+    expect(step).toContain('Permanently delete');
+    expect(step).toMatch(/in Outlook/);
+    expect(step).not.toMatch(/add it to those/);
+  });
+
+  test('a delete can be added back here', async () => {
+    const actions = { forwardTo: to(OUTSIDE), markAsRead: true, delete: true };
+    const args = { isEnabled: true, deleteMessage: false };
+    const { text } = await update(rule(false, actions), args);
+    expect(text).toMatch(/leaves out `deleteMessage`.*add it to those actions/);
   });
 
   test('nothing is suggested when the call switches off the rest', async () => {

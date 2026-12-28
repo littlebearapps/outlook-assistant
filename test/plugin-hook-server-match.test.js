@@ -700,11 +700,17 @@ describe('a field the action does not take: the hook says it is refused', () => 
       ...[TIME, '', ' ', 0, { dateTime: TIME }, `{"dateTime":"${TIME}"}`],
       ...[{ dateTime: '' }, { dateTime: ' ', timeZone: '' }],
       ...['{"dateTime":""}', '{"dateTime":null}', { dateTime: null }, '[]'],
-      { dateTime: '', timeZone: 'UTC' },
+      ...[
+        { dateTime: '', timeZone: 'UTC' },
+        { dateTime: TIME, timeZone: '' },
+      ],
+      '{"dateTime":" ","timeZone":"UTC"}',
     ],
     attendees: [
       ...[['a@example.com'], '[{"email":"a@example.com"}]', [], ''],
       ...[[{ email: '' }], '[{"email":""}]', ['{"email":""}']],
+      ...[[{ email: '', type: 'required' }], [' ', { email: 'a@example.com' }]],
+      '[{"email":"","type":"optional"}]',
     ],
     startTime: ['09:00', '', 0],
     endTime: ['09:00', '', 0],

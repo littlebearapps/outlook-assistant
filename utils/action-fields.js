@@ -13,15 +13,23 @@ function joinNames(names) {
     .join(' and ');
 }
 
+/** The part an event time or an attendee means nothing without. */
+const MAIN_PARTS = ['dateTime', 'email'];
+
 /**
  * Whether a value asks for something. Null means left out (#494), and so does
  * a blank, false or 0 one here, or a list or object of only those: some
- * clients fill every unused field with them.
+ * clients fill every unused field with them. An event time without its
+ * `dateTime`, or an attendee without an `email`, asks for nothing either,
+ * whatever zone or type stands beside it.
  */
 function isGiven(value) {
   if (value === undefined || value === null) return false;
   if (value === false || value === 0) return false;
-  if (typeof value === 'object') return Object.values(value).some(isGiven);
+  if (typeof value === 'object') {
+    const main = MAIN_PARTS.find((part) => Object.hasOwn(value, part));
+    return main ? isGiven(value[main]) : Object.values(value).some(isGiven);
+  }
   return String(value).trim() !== '';
 }
 

@@ -308,6 +308,10 @@ describe('what clients send for unused fields still counts as left out', () => {
     // Its default, which some clients fill in, asks for nothing.
     if (name === 'sendResponse') return [null, true, 'true', 1];
     if (name === 'section') return [null, 'all'];
+    if (name === 'attendees') {
+      const blank = { email: '', type: 'required' };
+      return [null, [], '[]', [''], [blank], [' ', blank], ['{"email":""}']];
+    }
     if (type === 'array') return [null, [], '[]'];
     if (type === 'boolean') return [null, false, 'false', 0];
     if (type === 'number') return [null, 0, '0'];
@@ -318,6 +322,9 @@ describe('what clients send for unused fields still counts as left out', () => {
           ...text,
           { dateTime: null },
           { dateTime: '', timeZone: '' },
+          // The rest of an object asks for nothing without its main part.
+          { dateTime: ' ', timeZone: 'UTC' },
+          '{"dateTime":"","timeZone":"UTC"}',
           '{"dateTime":""}',
         ]
       : text;

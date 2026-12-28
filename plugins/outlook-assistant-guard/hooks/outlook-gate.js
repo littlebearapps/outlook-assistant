@@ -1067,9 +1067,10 @@ function asksForSomething(value, { text = false, object = false } = {}) {
     return value.some((item) => asksForSomething(item, { text: true, object }));
   }
   if (typeof value === 'object') {
-    return Object.values(value).some((v) =>
-      asksForSomething(v, { text: true })
-    );
+    // An event time or an attendee means nothing without this part.
+    const main = ['dateTime', 'email'].find((p) => Object.hasOwn(value, p));
+    const parts = main ? [value[main]] : Object.values(value);
+    return parts.some((v) => asksForSomething(v, { text: true }));
   }
   const words = String(value).trim();
   if (words === '') return false;

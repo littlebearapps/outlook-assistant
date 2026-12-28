@@ -3,7 +3,12 @@ const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
-const { describeAuthError, authErrorLogLabel } = require('./auth-errors');
+const {
+  describeAuthError,
+  authErrorLogLabel,
+  clientSecretProblem,
+  describeSecretProblem,
+} = require('./auth-errors');
 const {
   readReply,
   parseReply,
@@ -171,6 +176,22 @@ function clientIdChangedError() {
     }
   );
   error.code = CLIENT_ID_CHANGED;
+  return error;
+}
+
+/**
+ * `error.code` when Microsoft refuses a refresh for the client secret (#528).
+ * Browser sign-ins need it for every refresh, and that is up to this server,
+ * not the auth server. The session is kept: it works again once that is fixed.
+ */
+const CLIENT_SECRET_REFUSED = 'CLIENT_SECRET_REFUSED';
+
+function clientSecretError(problem) {
+  const { message, fix } = describeSecretProblem(problem, 'this MCP server');
+  const error = ownError(`The access token could not be renewed: ${message}`, {
+    nextStep: `${fix} The auth server's own copy doesn't count here. The session is kept, so it then works without a new sign-in. Or sign in with a device code, which needs no secret (the Azure app must allow public client flows): call \`auth\` with action=authenticate, method=device-code. The user changes the setting: don't ask for the secret in the chat.`,
+  });
+  error.code = CLIENT_SECRET_REFUSED;
   return error;
 }
 
@@ -473,6 +494,9 @@ class TokenStorage {
           log.debug('Failed to refresh access token:', refreshError);
           // No answer says nothing about the session, so it is kept (#428).
           if (isOwnError(refreshError)) throw refreshError;
+          if (refreshError.secretProblem) {
+            throw clientSecretError(refreshError.secretProblem);
+          }
           // Unless Microsoft has rejected it, a session from the file is
           // kept: the file may be unreadable by now, or hold only an older,
           // already used refresh token.
@@ -663,13 +687,19 @@ class TokenStorage {
     }
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
+      const text =
+        responseBody.error_description ||
+        `Token refresh failed with status ${statusCode}`;
+      const secretProblem = isDeviceCode
+        ? null
+        : clientSecretProblem(responseBody, this.config.clientSecret);
       const error = new Error(
-        describeAuthError(
-          responseBody.error_description ||
-            `Token refresh failed with status ${statusCode}`
-        )
+        secretProblem
+          ? `${text}\n\n${describeSecretProblem(secretProblem, 'this MCP server').fix}`
+          : describeAuthError(text)
       );
       error.oauthError = responseBody.error;
+      if (secretProblem) error.secretProblem = secretProblem;
       throw error;
     }
     return {
@@ -780,4 +810,5 @@ class TokenStorage {
 module.exports = TokenStorage;
 module.exports.resolveRefreshScopes = resolveRefreshScopes;
 module.exports.CLIENT_ID_CHANGED = CLIENT_ID_CHANGED;
+module.exports.CLIENT_SECRET_REFUSED = CLIENT_SECRET_REFUSED;
 // Adding a newline at the end of the file as requested by Gemini Code Assist

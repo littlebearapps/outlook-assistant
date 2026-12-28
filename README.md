@@ -249,7 +249,7 @@ You need a Microsoft Azure app registration to authenticate. See the **[Azure Se
         OUTLOOK_ALLOWED_RECIPIENTS: 'example.com'
   ```
 
-**Manual config.** Use this for Claude Desktop, Codex CLI, Gemini CLI, Windsurf and other MCP clients, or in place of a plugin (you then get no hook). Add to your MCP client config. Only `OUTLOOK_CLIENT_ID` is needed for the default device-code sign-in; add `OUTLOOK_CLIENT_SECRET` only if you use the [browser flow](#browser-redirect-flow-alternative). You can also leave the client ID out and give it to your assistant when you first connect (`auth action=authenticate clientId=…`), which saves it to `~/.outlook-assistant-config.json`. An `OUTLOOK_CLIENT_ID` in the environment always takes precedence.
+**Manual config.** Use this for Claude Desktop, Codex CLI, Gemini CLI, Windsurf and other MCP clients, or in place of a plugin (you then get no hook). Add to your MCP client config. Only `OUTLOOK_CLIENT_ID` is needed for the default device-code sign-in; add `OUTLOOK_CLIENT_SECRET` only if you use the [browser flow](#browser-redirect-flow-alternative), which needs it both here and in the auth server. You can also leave the client ID out and give it to your assistant when you first connect (`auth action=authenticate clientId=…`), which saves it to `~/.outlook-assistant-config.json`. An `OUTLOOK_CLIENT_ID` in the environment always takes precedence.
 
 <details>
 <summary><strong>Claude Desktop</strong> (<code>claude_desktop_config.json</code>)</summary>
@@ -533,6 +533,8 @@ This starts a local server on port 3333 to handle the OAuth callback. (The `outl
 
 > **Note**: The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from environment variables or a `.env` file in the directory you start it from. Your MCP client's `"env"` config only applies to the MCP server process, not a separately-started auth server. Both must use the same Azure app: the auth server refuses a sign-in link made with a different client ID.
 >
+> **Both need the client secret.** The auth server uses it to sign you in, and the MCP server uses it to renew the session, about once an hour, even after you've stopped the auth server. Without it in the MCP client's `"env"` block, tools stop working after about an hour.
+>
 > **Shared mailboxes**: the browser flow requests the configured scopes with no fallback. If you enable `OUTLOOK_SHARED_MAILBOX`, sign in with the device-code flow.
 
 ## Directory Structure
@@ -595,9 +597,9 @@ npm run auth-server
 
 You're using the Secret **ID** instead of the Secret **Value**. Go to Azure Portal > Certificates & secrets and copy the **Value** column into `OUTLOOK_CLIENT_SECRET`.
 
-The Value is shown only once, when the secret is created — if you've navigated away it can't be read again, so create a new secret. An **expired** secret produces this same error, so check the Expires column too.
+The Value is shown only once, when the secret is created — if you've navigated away it can't be read again, so create a new secret. Check the Expires column too: an expired secret gives `AADSTS7000222`, or sometimes this error.
 
-Since v3.11.0 the server detects this error and appends the explanation to Microsoft's original message, so you see both the raw error code and what to do about it.
+With browser sign-in, both the auth server and the MCP server need the secret. When a tool says `OUTLOOK_CLIENT_SECRET` isn't set, wasn't accepted or has expired, change it in your MCP client's `"env"` block and restart the server; you don't need to sign in again. When the auth server's page says so, change it for the auth server.
 
 ### Authentication URL doesn't work
 

@@ -15,6 +15,7 @@ const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
 const { takenArgs } = require('../helpers/action-args');
 const { AUTH_NEXT_STEP } = require('../../utils/tool-error');
+const { ownError } = require('../../utils/graph-failure');
 
 const call = createRequestHandler(TOOLS);
 
@@ -88,6 +89,30 @@ test.each(cases)('%s returns isError', async (_label, name, args) => {
   if (/Authentication required/.test(text)) {
     expect(text).toContain(AUTH_NEXT_STEP);
   }
+});
+
+test('a session that a setting stops from being renewed is named by every tool (#528)', async () => {
+  tokenStorage.getValidAccessToken.mockImplementation(() =>
+    Promise.reject(ownError('SETTING TO FIX', { nextStep: 'FIX IT' }))
+  );
+  const wrong = [];
+  let named = 0;
+  for (const [, name, args] of cases) {
+    const result = await call({
+      method: 'tools/call',
+      params: { name, arguments: args },
+      id: 1,
+    });
+    const text = result.content?.[0]?.text || '';
+    const shown = text.includes('SETTING TO FIX');
+    if (shown) named++;
+    const complete = shown === text.includes('Next step: FIX IT');
+    if (!result.isError || !complete || /Authentication required/.test(text)) {
+      wrong.push([name, args, text]);
+    }
+  }
+  expect(wrong).toEqual([]);
+  expect(named).toBeGreaterThanOrEqual(30);
 });
 
 test('a good share of calls get as far as the sign-in check', async () => {

@@ -4,7 +4,7 @@
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
 const tokenManager = require('./token-manager');
-const { CLIENT_ID_CHANGED } = require('./token-storage');
+const { CLIENT_ID_CHANGED, CLIENT_SECRET_REFUSED } = require('./token-storage');
 const {
   CONFIG_FILE_NAME,
   isValidClientId,
@@ -232,6 +232,18 @@ function isClientIdChanged(error) {
   return isOwnError(error) && error.code === CLIENT_ID_CHANGED;
 }
 
+/**
+ * The session can't be renewed until a setting is fixed (#484, #528). It isn't
+ * a sign-out, but a new sign-in may be the way out, so one must be able to
+ * start.
+ */
+function needsSettingFixed(error) {
+  return (
+    isClientIdChanged(error) ||
+    (isOwnError(error) && error.code === CLIENT_SECRET_REFUSED)
+  );
+}
+
 /** The same while its access token still works, for `status` and `about`. */
 const CLIENT_ID_CHANGED_NOTE =
   'The Azure Application (client) ID has changed since the last sign-in, so this session ends when its access token expires. To sign in with the new ID, call `auth action=authenticate force=true`; to keep this session, go back to the earlier ID.';
@@ -246,7 +258,7 @@ const CLIENT_ID_CHANGED_NOTE =
  */
 function describeMailboxFailure(error) {
   if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
-  if (isClientIdChanged(error)) return `${error.message} ${error.nextStep}`;
+  if (needsSettingFixed(error)) return `${error.message} ${error.nextStep}`;
   const kind = classifyFailure(error);
   if (kind === 'auth') return NOT_SIGNED_IN;
   log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
@@ -410,7 +422,8 @@ async function handleAbout() {
 /**
  * The answer to `authenticate` without `force` when a session already works,
  * or null when a sign-in is needed: nobody is signed in, the session belongs
- * to an earlier client ID, or Microsoft Graph rejects the token. Other Graph failures don't mean signed out.
+ * to an earlier client ID or can't be renewed without a client secret, or
+ * Microsoft Graph rejects the token. Other Graph failures don't mean signed out.
  * @returns {Promise<object|null>}
  */
 async function alreadySignedIn() {
@@ -418,7 +431,7 @@ async function alreadySignedIn() {
   try {
     who = ` as ${await readMailboxIdentity()}`;
   } catch (error) {
-    if (isClientIdChanged(error)) return null;
+    if (needsSettingFixed(error)) return null;
     // The sign-in service didn't answer: a new sign-in needs it too.
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return null;
@@ -495,6 +508,12 @@ async function handleAuthenticate(args) {
   lines.push(
     `Authentication required. Please visit the following URL to authenticate with Microsoft: ${authUrl}\n\nAfter authentication, you will be redirected back to this application.\n\nNote: The auth server must be running on port 3333. If working remotely, consider using method=device-code instead.`
   );
+  if (!config.AUTH_CONFIG.clientSecret) {
+    lines.push(
+      '',
+      "OUTLOOK_CLIENT_SECRET is not set for this MCP server. The auth server needs it to sign the user in, and this server needs the same one to renew the session: without it, the sign-in stops working after about an hour. Ask the user to add it to this server's settings and restart it (not to paste it in the chat), or use method=device-code, which needs no secret."
+    );
+  }
   if (getClientIdSource() !== 'env') {
     lines.push(
       '',

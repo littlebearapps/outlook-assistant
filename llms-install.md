@@ -49,7 +49,7 @@ Users must create an Azure app registration to get credentials:
 If the client ID is left out of the config, the `auth` tool asks for it at sign-in (`auth action=authenticate clientId=<id>`) and saves it to `~/.outlook-assistant-config.json`.
 
 ### Create a client secret (browser flow only):
-The default device-code sign-in doesn't need a secret; skip this unless you'll use `method=browser`, and then add `OUTLOOK_CLIENT_SECRET` to the `env` block.
+The default device-code sign-in doesn't need a secret; skip this unless you'll use `method=browser`, and then add `OUTLOOK_CLIENT_SECRET` to the `env` block as well as to the auth server's environment: the auth server signs in with it, and the MCP server renews the session with it.
 1. Go to "Certificates & secrets" → "New client secret"
 2. Add a description, select expiration, click "Add"
 3. **Copy the Value immediately** (not the Secret ID) → this is `OUTLOOK_CLIENT_SECRET`
@@ -72,7 +72,7 @@ After configuring the MCP server (device code flow, no auth server needed):
 2. Open the URL on any device (a private/incognito window avoids cached sessions), enter the code, type the email address and select **Next** (don't pick a suggested passkey on that page), then sign in and grant permissions
 3. Use the `auth` tool with `action=device-code-complete` — tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically
 
-**Browser redirect flow (alternative)**: start the auth server with `npm run auth-server` from a source checkout, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install, then call `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from the environment or a `.env` file in the directory you start it from. The client ID must be the one the MCP server uses, or the auth server refuses the sign-in link.
+**Browser redirect flow (alternative)**: start the auth server with `npm run auth-server` from a source checkout, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install, then call `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` from the environment or a `.env` file in the directory you start it from. The client ID must be the one the MCP server uses, or the auth server refuses the sign-in link. The MCP server needs `OUTLOOK_CLIENT_SECRET` in its `env` block too, or the session ends after about an hour.
 
 ## Optional Settings
 
@@ -126,7 +126,8 @@ After authentication, test with:
 
 | Problem | Solution |
 |---------|----------|
-| "Invalid client secret" (AADSTS7000215) | Use the secret **Value**, not the Secret ID. Also check it hasn't expired. v3.11.0+ appends an explanation to Microsoft's raw error |
+| "Invalid client secret" (AADSTS7000215) | Use the secret **Value**, not the Secret ID. Also check it hasn't expired (`AADSTS7000222`) |
+| A tool names `OUTLOOK_CLIENT_SECRET` | Browser flow only: set the current secret's **Value** in the MCP server's `env` block and restart it. No new sign-in is needed |
 | Auth URL doesn't work | Browser flow only: start the auth server first. With the default device code flow, use the URL shown with the code (usually `login.microsoft.com/device`) |
 | Device code "invalid_client" | Enable "Allow public client flows" in Azure → Authentication → Advanced settings |
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a passkey was picked on Microsoft's email page and the user ended on a page mentioning a phishing attempt. Leave the call waiting, open `login.microsoft.com/device` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address. If the call was cancelled, check `action=status` first |

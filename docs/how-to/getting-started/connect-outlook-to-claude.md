@@ -152,7 +152,7 @@ Any MCP-compatible client can use Outlook Assistant, including VS Code, Cursor, 
 
 If your client supports Agent Skills, you can also copy the skill folder, `plugins/outlook-assistant/skills/using-outlook-assistant/`, to wherever it loads skills from.
 
-`OUTLOOK_CLIENT_SECRET` is only used by the [browser redirect flow](#browser-redirect-flow-alternative). With device code sign-in (the default) you can leave it out and set just `OUTLOOK_CLIENT_ID`.
+`OUTLOOK_CLIENT_SECRET` is only used by the [browser redirect flow](#browser-redirect-flow-alternative). If you sign in that way, set it here as well as for the auth server: the MCP server needs it to renew your session about once an hour. With device code sign-in (the default) you can leave it out and set just `OUTLOOK_CLIENT_ID`.
 
 ### Clients That Can't Set Environment Variables
 
@@ -163,7 +163,7 @@ Some clients, such as the GitHub Copilot, Cursor and Hermes Agent plugins, insta
 Your AI assistant calls the `auth` tool with `action: authenticate, clientId: <your ID>`. If you don't mention the ID, sign-in reports that `OUTLOOK_CLIENT_ID` is not configured and your assistant should ask you for it.
 
 - The ID is saved to `~/.outlook-assistant-config.json` (owner read/write only) and used from then on, including for token refresh, without restarting the server. It identifies your app registration and isn't a secret.
-- Only device code sign-in works this way. The browser flow also needs the client secret, which the auth server reads from its own environment.
+- Only device code sign-in works this way. The browser flow also needs the client secret, in the environment of both the auth server and the MCP server.
 - `OUTLOOK_CLIENT_ID` takes precedence when it's set. If it holds a different ID, the `auth` tool refuses the new one rather than saving an ID that would be ignored. Change or remove the environment variable instead.
 - `auth action=about` shows whether the client ID comes from the environment or the saved file (never the ID itself). To forget a saved ID, delete `~/.outlook-assistant-config.json`.
 
@@ -223,6 +223,8 @@ node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"
 > - Create a `.env` file in the directory you start it from (copy from `.env.example`), or
 > - Export the variables in your shell before running the command
 >
+> **The MCP server needs `OUTLOOK_CLIENT_SECRET` too**, in your MCP client's `env` block. The auth server uses the secret to sign you in; the MCP server uses it to renew the session about once an hour, whether or not the auth server is running. If only the auth server has it, tools stop working after about an hour.
+>
 > Use the same Azure app as the MCP server. If the client IDs differ, the auth server refuses the sign-in link.
 >
 > The `outlook-assistant` command itself only accepts `--version` and `--help`, so `npx @littlebearapps/outlook-assistant auth-server` exits with an error.
@@ -237,7 +239,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate, method: 
 
 3. Open the URL in your browser, sign in, and grant permissions. Finish within 10 minutes of opening it; after that you'll see "Invalid Request" and need to open it again. After granting access, the browser redirects to `localhost:3333` and tokens are saved automatically to `~/.outlook-assistant-tokens.json`.
 
-4. You can stop the auth server after authentication succeeds.
+4. You can stop the auth server after authentication succeeds. The MCP server renews the session itself, with its own copy of the client secret.
 
 ## Understanding the Processes
 
@@ -249,6 +251,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate, method: 
 **Key points:**
 - With **device code flow** (default), you only need the MCP server — no auth server needed at all.
 - The **auth server** is only required for the browser redirect flow. It runs on port 3333 to receive the OAuth callback.
+- After a **browser** sign-in, the MCP server renews the session, not the auth server, so both need `OUTLOOK_CLIENT_SECRET`. Device code sign-ins need no secret.
 - **Tokens auto-refresh** in the background. You rarely need to re-authenticate (only after ~90 days of inactivity).
 
 ## Verify It's Working
@@ -273,6 +276,7 @@ If you see your recent emails, everything is connected.
 |---------|----------|
 | "OUTLOOK_CLIENT_ID is not configured" | Set `OUTLOOK_CLIENT_ID` in your client's `env` block, or give your assistant the Application (client) ID so it can call `auth action=authenticate clientId=<id>` (see [Clients That Can't Set Environment Variables](#clients-that-cant-set-environment-variables)) |
 | `AADSTS7000215` (invalid secret) | Use the secret **Value**, not the Secret ID |
+| A tool says `OUTLOOK_CLIENT_SECRET` is not set, wasn't accepted or has expired | Browser flow only: set the current secret's **Value** in your MCP client's `env` block (not only for the auth server) and restart the server. You don't need to sign in again |
 | `AADSTS50011` (redirect URI mismatch) | Browser flow only: add the **Web** redirect URI `http://localhost:3333/auth/callback` to your Azure app |
 | Auth server says "Different Client ID" | Give the auth server the same `OUTLOOK_CLIENT_ID` as the MCP server, and that app's secret, then restart it |
 | `EADDRINUSE :3333` | Run `npx kill-port 3333` then restart the auth server |

@@ -36,6 +36,8 @@ const REPLIES = {
   empty: () => [200, '{}'],
   refused: () => [400, JSON.stringify({ error: 'invalid_grant', error_description: 'AADSTS70000: code used', extra: 'SECRET' })],
   echo: (form) => [400, JSON.stringify({ error: 'invalid_client', error_description: 'AADSTS1: ' + form.client_secret + ' for ' + form.code })],
+  wrongsecret: (form) => [401, JSON.stringify({ error: 'invalid_client', error_description: 'AADSTS7000215: Invalid <b>secret</b> ' + form.client_secret + ' raw-text' })],
+  expiredsecret: () => [401, JSON.stringify({ error: 'invalid_client', error_description: 'AADSTS7000222: raw-text' })],
   untimed: () => [500, '{}'],
   tokens: () => [200, JSON.stringify({ access_token: 'stub-access', refresh_token: 'stub-refresh', expires_in: 3600 })],
 };
@@ -275,6 +277,34 @@ test('a secret or code echoed in the error is masked', async () => {
   expect(output).toMatch(/invalid_client: AADSTS1: \S+ for /);
   expect(res.body + output).not.toContain(SECRET);
   expect(res.body + output).not.toContain('echo-1234-auth-code');
+});
+
+test.each([
+  ['wrongsecret', /did not accept .*AADSTS7000215/],
+  ['expiredsecret', /has expired .*AADSTS7000222/],
+])(
+  'the page explains a refused client secret: %s (#528)',
+  async (code, message) => {
+    if (!available) return;
+    output = '';
+    const res = await callback(code);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatch(message);
+    expect(res.body).toMatch(/Set OUTLOOK_CLIENT_SECRET .*the auth server/);
+    expect(res.body).toMatch(/MCP server needs the same secret/);
+    // Our own text only, never the reply.
+    expect(res.body).not.toMatch(/raw-text|<b>|&lt;b/);
+    await pause(100);
+    expect(output).toMatch(/AADSTS70002/);
+    expect(res.body + output).not.toContain(SECRET);
+  }
+);
+
+test('any other refusal keeps the general page', async () => {
+  if (!available) return;
+  const res = await callback('refused');
+  expect(res.body).toContain('Please try authenticating again');
+  expect(res.body).not.toMatch(/OUTLOOK_CLIENT_SECRET|code used/);
 });
 
 test('the same for an error on the callback itself', async () => {

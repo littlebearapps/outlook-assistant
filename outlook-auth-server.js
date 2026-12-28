@@ -54,6 +54,10 @@ const {
   parseReply,
   requireAccessToken,
 } = require('./auth/sign-in-response');
+const {
+  clientSecretProblem,
+  describeSecretProblem,
+} = require('./auth/auth-errors');
 const { saveSignIn } = require('./auth/token-file');
 const { isTestMode } = require('./utils/test-mode');
 
@@ -188,6 +192,18 @@ const server = http.createServer((req, res) => {
         })
         .catch((error) => {
           console.error(redact(`Token exchange error: ${error.message}`));
+          // Our own text for a refused secret (#528), never Microsoft's reply.
+          const secret =
+            error.secretProblem &&
+            describeSecretProblem(error.secretProblem, 'the auth server');
+          if (secret) console.error(secret.fix);
+          const reason = secret
+            ? [
+                `Token exchange failed: ${secret.message}`,
+                `${secret.fix} Then open the sign-in link again.`,
+                "Your AI assistant's MCP server needs the same secret in its own settings, to renew the sign-in every hour or so.",
+              ]
+            : ['Token exchange failed. Please try authenticating again.'];
           res.writeHead(500, SECURITY_HEADERS);
           res.end(`
             <html>
@@ -202,7 +218,7 @@ const server = http.createServer((req, res) => {
               <body>
                 <h1>Token Exchange Error</h1>
                 <div class="error-box">
-                  <p>Token exchange failed. Please try authenticating again.</p>
+                  ${reason.map((line) => `<p>${escapeHtml(line)}</p>`).join('\n                  ')}
                 </div>
                 <p>Please close this window and try again.</p>
               </body>
@@ -396,8 +412,16 @@ function exchangeCodeForTokens(code) {
               .filter((field) => typeof field === 'string')
               .map((field) => `: ${field}`)
               .join('');
-            throw new Error(
-              `Token exchange failed with status ${statusCode}${reason}`
+            throw Object.assign(
+              new Error(
+                `Token exchange failed with status ${statusCode}${reason}`
+              ),
+              {
+                secretProblem: clientSecretProblem(
+                  reply,
+                  AUTH_CONFIG.clientSecret
+                ),
+              }
             );
           }
           const tokens = {

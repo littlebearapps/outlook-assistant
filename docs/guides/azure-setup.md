@@ -135,7 +135,7 @@ If you're using a work/school Microsoft 365 account, your organisation may requi
 
 > **Only needed for the browser redirect flow.** The default device-code sign-in (step 5) doesn't use a client secret, so you can skip this step and leave `OUTLOOK_CLIENT_SECRET` unset.
 
-The client secret proves your app's identity when the browser flow exchanges its authorisation code for tokens.
+The client secret proves your app's identity when the browser flow exchanges its authorisation code for tokens, and again each time the session is renewed (about once an hour). The auth server does the first and the MCP server the second, so **both** need `OUTLOOK_CLIENT_SECRET`.
 
 1. From your app registration, click **Certificates & secrets** in the left sidebar
 2. Click the **Client secrets** tab
@@ -170,8 +170,8 @@ The most common setup error is using the **Secret ID** (a UUID) instead of the *
 Set a calendar reminder before your secret expires. To rotate:
 
 1. Create a new secret (while the old one still works)
-2. Update your `OUTLOOK_CLIENT_SECRET` configuration
-3. Verify authentication works
+2. Update `OUTLOOK_CLIENT_SECRET` in your MCP client's `env` block and for the auth server, and restart the MCP server
+3. Check that `auth` with `action=status` still says "Authenticated and ready" after an hour or more, once the session has been renewed (no new sign-in is needed)
 4. Delete the old secret
 
 ## 5. Enable Device Code Flow (Recommended)
@@ -245,7 +245,7 @@ In your AI assistant, use the `auth` tool with `action=authenticate`. With the d
 
 Tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically. No auth server is needed.
 
-> **Browser redirect flow instead?** Start the auth server first (`npm run auth-server` from source, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install), then use `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` (or the legacy `MS_CLIENT_ID`/`MS_CLIENT_SECRET`) from the environment or a `.env` file in the directory you start it from. They must be for the same app as the MCP server's client ID, or it refuses the sign-in link ("Different Client ID"). The app also needs the **Web** redirect URI from [Step 2](#create-the-registration).
+> **Browser redirect flow instead?** Start the auth server first (`npm run auth-server` from source, or `node "$(npm root -g)/@littlebearapps/outlook-assistant/outlook-auth-server.js"` from a global install), then use `auth` with `action=authenticate` and `method=browser`. The auth server reads `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` (or the legacy `MS_CLIENT_ID`/`MS_CLIENT_SECRET`) from the environment or a `.env` file in the directory you start it from. They must be for the same app as the MCP server's client ID, or it refuses the sign-in link ("Different Client ID"). Set `OUTLOOK_CLIENT_SECRET` in the MCP client's `env` block too: the MCP server needs it to renew the session. The app also needs the **Web** redirect URI from [Step 2](#create-the-registration).
 
 ### 2. Verify Access
 
@@ -262,7 +262,8 @@ Then try `search-emails` to confirm email access is working.
 **Fix**: Go to Azure Portal > your app > **Certificates & secrets**. If you can still see the Value, copy it. If not, create a new secret and copy the Value immediately.
 
 **Other causes**:
-- Secret has expired (check the expiration date)
+- Secret has expired (check the expiration date). Usually reported as `AADSTS7000222`
+- The secret was updated for the auth server but not in the MCP client's `env` block, or the other way round. The error names which of the two to change
 - Whitespace was accidentally included when copying
 - The secret belongs to a different app registration
 

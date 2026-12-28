@@ -233,7 +233,7 @@ These still work:
 - turning the rule off, or replacing its actions with ones that don't use those recipients, in one call with any other changes. The refusal gives you the actions to pass, or says which this tool can't write;
 - renaming the rule or deleting it.
 
-To use the rule as it is, add the addresses to the allowlist and restart the server, or change the rule in Outlook. A rule that is already on keeps forwarding until you turn it off: the allowlist doesn't switch rules off. With no allowlist set, none of this applies.
+To use the rule as it is, add the addresses to the allowlist and restart the server, or change the rule in Outlook. A rule that is already on keeps forwarding until you turn it off: the allowlist doesn't switch rules off. Changing, moving or deleting an earlier rule that stops processing isn't refused, and can let more mail reach a forwarding rule after it. With no allowlist set, none of this applies.
 
 ## Reorder Rule Priority
 

@@ -144,17 +144,17 @@ describe('what still works on such a rule', () => {
     [
       'renaming it with isEnabled: true filled in',
       { name: 'New', isEnabled: true },
-      { displayName: 'New', isEnabled: true },
-    ],
-    [
-      'isEnabled: true when it is on already',
-      { isEnabled: true },
-      { isEnabled: true },
+      { displayName: 'New' },
     ],
     [
       'renaming it with its own sequence filled in',
       { name: 'New', sequence: 3 },
-      { displayName: 'New', sequence: 3 },
+      { displayName: 'New' },
+    ],
+    [
+      'turning it off with its own sequence filled in',
+      { isEnabled: false, sequence: 3 },
+      { isEnabled: false },
     ],
     [
       'turning it off with everything else changed',
@@ -208,8 +208,51 @@ describe('what still works on such a rule', () => {
     expect(result.write[1]).toBe('DELETE');
   });
 
-  test('reorder to the place it already has', async () => {
-    expectWritten(await reorder(rule(true, both), 3), { sequence: 3 });
+  // The rule was read a moment ago: sending what it had then could undo what
+  // the user changed since, such as turning it off.
+  test.each([
+    ['isEnabled: true when it is on', { isEnabled: true }],
+    ['the sequence it has', { sequence: 3 }],
+    ['both', { isEnabled: true, sequence: 3 }],
+  ])('%s, and nothing else, sends nothing', async (_name, args) => {
+    for (const dryRun of [false, true]) {
+      const result = await update(rule(true, both), { ...args, dryRun });
+      expect(result.isError).toBe(false);
+      expect(result.text).toMatch(/already/);
+      expect(result.write).toBeUndefined();
+    }
+  });
+
+  test('reorder to the place it already has sends nothing', async () => {
+    const result = await reorder(rule(true, both), 3);
+    expect(result.isError).toBe(false);
+    expect(result.text).toMatch(/already/);
+    expect(result.write).toBeUndefined();
+  });
+
+  test('a rename leaves it off if the user turned it off meanwhile', async () => {
+    let stored = rule(true, both);
+    let reads = 0;
+    const outlook = { isEnabled: false, sequence: 9 };
+    callGraphAPI.mockReset().mockImplementation((_t, method, _path, body) => {
+      if (method === 'GET') {
+        const read = { value: [stored] };
+        // Changed in Outlook just after the first read
+        if (reads++ === 0) stored = { ...stored, ...outlook };
+        return Promise.resolve(read);
+      }
+      stored = { ...stored, ...body };
+      return Promise.resolve(stored);
+    });
+    const args = { action: 'update', ruleId: 'r', name: 'New' };
+    await handler({
+      method: 'tools/call',
+      params: {
+        name: 'manage-rules',
+        arguments: { ...args, isEnabled: true, sequence: 3 },
+      },
+    });
+    expect(stored).toMatchObject({ displayName: 'New', ...outlook });
   });
 });
 
@@ -229,10 +272,22 @@ describe('stored recipients that are not plain addresses', () => {
     expect(result.text).toMatch(/Outlook/);
   });
 
-  test('a list in a shape Graph does not document is not allowed', async () => {
-    const actions = { forwardTo: { address: OUTSIDE } };
-    const result = await update(rule(false, actions), { isEnabled: true });
-    expectRefused(result, 'forwardTo');
+  test.each([
+    ['a single recipient', { emailAddress: { address: OUTSIDE } }],
+    ['an address alone', { address: OUTSIDE }],
+    ['a list of addresses alone', [{ address: OUTSIDE }]],
+    ['text', OUTSIDE],
+  ])('%s, a shape Graph does not document, is named', async (_n, value) => {
+    const stored = rule(false, { forwardTo: value });
+    const result = await update(stored, { isEnabled: true });
+    expectRefused(result, `forwardTo: ${OUTSIDE}`);
+    expect(result.text).not.toContain('(no address)');
+  });
+
+  test('something without any address is still named', async () => {
+    const stored = rule(false, { forwardTo: { id: 7 } });
+    const result = await update(stored, { isEnabled: true });
+    expectRefused(result, 'forwardTo: (no address)');
   });
 
   test('a line break in one stays on one line', async () => {
@@ -254,6 +309,10 @@ test('a rule whose stored addresses are all allowed is not affected', async () =
     conditions: { subjectContains: ['a'] },
   });
   expectWritten(await reorder(rule(true, actions), 1), { sequence: 1 });
+  // What it already has is sent as before.
+  const same = { isEnabled: true, sequence: 3 };
+  expectWritten(await update(rule(true, actions), same), same);
+  expectWritten(await reorder(rule(true, actions), 3), { sequence: 3 });
 });
 
 test('an address in the call is still refused before the rule is read', async () => {
@@ -329,6 +388,28 @@ describe('one message, with a next step that works', () => {
     expectRefused(result, '`deleteMessage`', '`containsSubject`');
     // The refusal is about the forward itself, so it isn't listed again.
     expect(result.text).not.toContain('`forwardTo`');
+  });
+
+  test.each([
+    ['delete', { delete: true, markAsRead: true }],
+    ['permanent delete', { permanentDelete: true, markAsRead: true }],
+  ])('a %s the call switches off is not suggested', async (_name, other) => {
+    const stored = rule(false, { forwardTo: to(OUTSIDE), ...other });
+    const args = { isEnabled: true, deleteMessage: false };
+    const { text } = await update(stored, args);
+    expect(keepArgs(text)).toEqual({ markAsRead: true });
+    expect(text).not.toContain('deleteMessage: true');
+    // A client may only have filled the field in, so leaving it out is said.
+    expect(text).toMatch(/leaves out `deleteMessage`/);
+  });
+
+  test('nothing is suggested when the call switches off the rest', async () => {
+    const stored = rule(false, { forwardTo: to(OUTSIDE), delete: true });
+    const args = { isEnabled: true, deleteMessage: false };
+    const { text } = await update(stored, args);
+    expect(text).toMatch(/pass a different action/);
+    expect(text).toContain('`deleteMessage`');
+    expect(text).not.toContain('is all the rule does');
   });
 
   test('a folder that does not exist costs no second try', async () => {

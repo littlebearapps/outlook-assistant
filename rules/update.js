@@ -20,7 +20,11 @@ const {
 const { getInboxRules } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
-const { refuseStoredForwarding } = require('./stored-forwarding');
+const {
+  alreadySo,
+  nothingToSend,
+  refuseStoredForwarding,
+} = require('./stored-forwarding');
 const {
   buildConditions,
   buildActions,
@@ -120,8 +124,11 @@ async function handleUpdateRule(args) {
         allWarnings.push(duplicate);
       }
     }
-    if (isEnabled !== undefined) patch.isEnabled = isEnabled;
-    if (sequence) patch.sequence = sequence;
+    const already = alreadySo(args, currentRule);
+    if (isEnabled !== undefined && !already.includes('isEnabled')) {
+      patch.isEnabled = isEnabled;
+    }
+    if (sequence && !already.includes('sequence')) patch.sequence = sequence;
 
     // Build conditions if any condition param was provided
     const { conditions, warnings: condWarnings } = buildConditions(args);
@@ -173,6 +180,7 @@ async function handleUpdateRule(args) {
 
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
+      if (already.length > 0) return nothingToSend(currentRule, already);
       return toolError(
         `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
       );

@@ -28,7 +28,11 @@ const {
   describeUnlistedSequence,
 } = require('./sequence');
 const { findRule } = require('./lookup');
-const { refuseStoredForwarding } = require('./stored-forwarding');
+const {
+  alreadySo,
+  nothingToSend,
+  refuseStoredForwarding,
+} = require('./stored-forwarding');
 const { exact, quoted } = require('./format');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
@@ -137,6 +141,8 @@ async function handleEditRuleSequence(args) {
 
     const forwardingError = refuseStoredForwarding({ sequence }, rule);
     if (forwardingError) return forwardingError;
+    const already = alreadySo({ sequence }, rule);
+    if (already.length > 0) return nothingToSend(rule, already);
 
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');

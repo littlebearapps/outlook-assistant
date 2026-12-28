@@ -14,7 +14,7 @@ const {
 } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { joinNames } = require('../utils/action-fields');
-const { person, quoted, settingsOf } = require('./format');
+const { PARAMS, exact, person, quoted, settingsOf } = require('./format');
 const {
   IN_OUTLOOK,
   OFF_OR_DELETE,
@@ -26,8 +26,15 @@ const {
 /** Every action that sends matching mail on, those set in Outlook included. */
 const SENDS_ON = ['forwardTo', 'redirectTo', 'forwardAsAttachmentTo'];
 
-/** A recipient as found: its address, or its name and that it has none. */
+/**
+ * A recipient as found: its address, or its name and that it has none. One in
+ * a shape Graph doesn't document may hold its address elsewhere.
+ */
 function found(recipient) {
+  const stray = [recipient, recipient?.address, recipient?.emailAddress].find(
+    (value) => typeof value === 'string' && value !== ''
+  );
+  if (stray) return `${exact(stray)} (not stored as a recipient)`;
   const who = person(recipient);
   const bare = !recipient?.emailAddress?.address && who !== '(no address)';
   return bare ? `${who} (no address)` : who;
@@ -68,26 +75,75 @@ function widening(args, rule) {
   ].filter(Boolean);
 }
 
-/** How the rule can go on without the forwarding that isn't allowed. */
-function withoutStep(rule, allowed) {
-  const kept = settingsOf({ actions: allowed }, 'actions');
-  if (kept.length === 0) {
-    return `That forwarding is all the rule does. If the user wants to drop it, pass a different action with action=update, ${OFF_OR_DELETE}.`;
+/**
+ * How the rule can go on without the forwarding that isn't allowed. An action
+ * the call switches off is left out, and named: a client that fills in unused
+ * fields may not have meant it.
+ */
+function withoutStep(allowed, switchedOff) {
+  const wanted = { ...allowed };
+  for (const key of switchedOff.flatMap((p) => PARAMS.actions[p])) {
+    delete wanted[key];
   }
-  const { lost, args } = toKeep('actions', kept, allowed);
-  return lost
-    ? `If the user wants the rule without that forwarding, they can change it ${IN_OUTLOOK}. Here, passing any of the actions replaces them all, and this tool can't write these again as they are: ${lost}.`
-    : `If the user wants the rule without that forwarding, use action=update with the actions it should keep, which replaces them all: ${args}.`;
+  const names = joinNames(switchedOff.map((p) => `\`${p}\``));
+  const kept = settingsOf({ actions: wanted }, 'actions');
+  if (kept.length === 0) {
+    const nothing = names
+      ? `Without that forwarding, and ${names}, which this call sets to false or blank, the rule does nothing.`
+      : 'That forwarding is all the rule does.';
+    return `${nothing} If the user wants to drop the forwarding, pass a different action with action=update, ${OFF_OR_DELETE}.`;
+  }
+  const { lost, args } = toKeep('actions', kept, wanted);
+  if (lost) {
+    return `If the user wants the rule without that forwarding, they can change it ${IN_OUTLOOK}. Here, passing any of the actions replaces them all, and this tool can't write these again as they are: ${lost}.`;
+  }
+  const left = names
+    ? ` That leaves out ${names}, which the rule has and this call sets to false or blank: add ${switchedOff.length === 1 ? 'it' : 'them'} if the rule should keep ${switchedOff.length === 1 ? 'it' : 'them'}.`
+    : '';
+  return `If the user wants the rule without that forwarding, use action=update with the actions it should keep, which replaces them all: ${args}.${left}`;
 }
 
-/** What to do about settings the call blanks, which would be refused next. */
-function blankedStep(args, rule, allowed) {
-  const names = blankedParams(args, { ...rule, actions: allowed })
-    .flatMap(({ params }) => params)
-    .map((p) => `\`${p}\``);
-  if (names.length === 0) return null;
-  const it = names.length === 1 ? 'it' : 'them';
-  return `The rule has ${joinNames(names)}, which this call sets to false or blank. An update can't switch ${it} off that way: leave ${it} out to keep ${it}, or send the rest of that section to remove ${it}.`;
+/** What to do about other settings the call blanks, refused next (#540). */
+function blankedStep(params) {
+  if (params.length === 0) return null;
+  const it = params.length === 1 ? 'it' : 'them';
+  return `The rule has ${joinNames(params.map((p) => `\`${p}\``))}, which this call sets to false or blank. An update can't switch ${it} off that way: leave ${it} out to keep ${it}, or send the rest of that section to remove ${it}.`;
+}
+
+/** The stored recipients that aren't allowed and that a call would keep. */
+function keptForwarding(args, rule) {
+  // Without an allowlist nothing is checked. Actions sent replace the stored
+  // ones whole, with addresses that were checked before sign-in.
+  if (!getRecipientAllowlist() || REPLACES.actions(args)) return null;
+  const split = splitActions(rule.actions);
+  return split.named.length > 0 ? split : null;
+}
+
+/**
+ * What a call says that such a rule already is: on, or at that place. It isn't
+ * sent, as it could undo what the user changed since the rule was read, and
+ * start the forwarding again.
+ * @param {object} args - Tool arguments; for a reorder, only its `sequence`
+ * @param {object} rule - The stored rule
+ * @returns {Array<'isEnabled'|'sequence'>} The fields to leave out
+ */
+function alreadySo(args, rule) {
+  const { isEnabled, sequence } = args;
+  const fields = [
+    isEnabled === true && rule.isEnabled === true && 'isEnabled',
+    sequence && sequence === rule.sequence && 'sequence',
+  ].filter(Boolean);
+  return fields.length > 0 && keptForwarding(args, rule) ? fields : [];
+}
+
+/** The result of a call that says only what the rule already is. */
+function nothingToSend(rule, fields) {
+  const state = {
+    isEnabled: 'is already on',
+    sequence: `already has sequence ${rule.sequence}`,
+  };
+  const text = `Rule ${quoted(rule.displayName)} ${fields.map((f) => state[f]).join(' and ')}, so nothing was sent or changed.`;
+  return { content: [{ type: 'text', text }] };
 }
 
 /**
@@ -99,14 +155,17 @@ function blankedStep(args, rule, allowed) {
  * @returns {object|null} MCP tool error or null
  */
 function refuseStoredForwarding(args, rule) {
-  if (!getRecipientAllowlist()) return null;
-  // Replaced whole, by addresses that were checked before sign-in
-  if (REPLACES.actions(args)) return null;
   if ((args.isEnabled ?? rule.isEnabled) === false) return null;
   const changes = widening(args, rule);
   if (changes.length === 0) return null;
-  const { named, plain, allowed } = splitActions(rule.actions);
-  if (named.length === 0) return null;
+  const kept = keptForwarding(args, rule);
+  if (!kept) return null;
+  const { named, plain, allowed } = kept;
+  const blanked = blankedParams(args, { ...rule, actions: allowed });
+  const inSection = (wanted) =>
+    blanked
+      .filter(({ section }) => (section === 'actions') === wanted)
+      .flatMap(({ params }) => params);
 
   const lead = args.dryRun
     ? 'DRY RUN — rule update would be refused'
@@ -117,16 +176,16 @@ function refuseStoredForwarding(args, rule) {
     {
       nextStep: [
         'Tell the user which rule and recipients these are, and let them decide. Turning the rule off, renaming it and deleting it still work here.',
-        withoutStep(rule, allowed),
+        withoutStep(allowed, inSection(true)),
         onlyMoves &&
           `The user can change its order ${IN_OUTLOOK}, or it can be changed here while the rule is off, but then only Outlook can turn it on again.`,
         plain
           ? 'To allow the recipients, the user can add them to OUTLOOK_ALLOWED_RECIPIENTS in the server configuration and restart the server.'
-          : `OUTLOOK_ALLOWED_RECIPIENTS takes only plain email addresses, and at least one of these isn't one, so to keep them the user has to change the rule ${IN_OUTLOOK}.`,
-        blankedStep(args, rule, allowed),
+          : `OUTLOOK_ALLOWED_RECIPIENTS takes only plain email addresses, and at least one of these isn't stored as one, so to keep them the user has to change the rule ${IN_OUTLOOK}.`,
+        blankedStep(inSection(false)),
       ],
     }
   );
 }
 
-module.exports = { refuseStoredForwarding };
+module.exports = { alreadySo, nothingToSend, refuseStoredForwarding };

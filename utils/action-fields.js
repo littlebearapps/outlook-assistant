@@ -96,4 +96,4 @@ function refuseStrayFields(args, action, spec) {
   );
 }
 
-module.exports = { joinNames, refuseStrayFields, strayFields };
+module.exports = { isGiven, joinNames, refuseStrayFields, strayFields };

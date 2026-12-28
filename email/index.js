@@ -23,6 +23,7 @@ const {
   handleExportConversation,
 } = require('./conversations');
 const { withCount } = require('./count');
+const { withUnappliedNote } = require('./unapplied-filters');
 const { handleGetMailTips } = require('./mail-tips');
 const handleDraft = require('./draft');
 
@@ -86,17 +87,17 @@ const emailTools = [
         deltaMode: {
           type: 'boolean',
           description:
-            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox. In `_meta.changesSummary` after the first sync, `updated` counts new and changed messages together (Graph does not say which) and `deleted` counts messages moved out of the folder or deleted.',
+            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox. In `_meta.changesSummary` after the first sync, `updated` counts new and changed messages together (Graph does not say which) and `deleted` counts messages moved out of the folder or deleted.',
         },
         internetMessageId: {
           type: 'string',
           description:
-            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
+            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Looks in every folder; search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
         },
         conversationId: {
           type: 'string',
           description:
-            'Get the messages in a conversation thread by conversationId, oldest first (up to 100; a longer thread is marked truncated — use `export target=conversation` for up to 1000). At most 80,000 characters in all: to fit, long bodies and recipient lists are shortened, then the oldest messages left out, and a note says what. Honors `sharedMailbox`/`email` to thread within a shared/delegated mailbox.',
+            'Get the messages in a conversation thread by conversationId, oldest first (up to 100; a longer thread is marked truncated — use `export target=conversation` for up to 1000). At most 80,000 characters in all: to fit, long bodies and recipient lists are shortened, then the oldest messages left out, and a note says what. Search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to thread within a shared/delegated mailbox.',
         },
         groupByConversation: {
           type: 'boolean',
@@ -206,14 +207,16 @@ const emailTools = [
     handler: async (args) => {
       // Route to appropriate handler based on mode
       if (args.deltaMode) {
-        return handleListEmailsDelta(args);
+        const changes = await handleListEmailsDelta(args);
+        return withUnappliedNote(changes, 'deltaMode', args);
       }
       if (args.internetMessageId) {
-        return handleSearchByMessageId({
+        const found = await handleSearchByMessageId({
           messageId: args.internetMessageId,
           outputVerbosity: args.outputVerbosity,
           sharedMailbox: args.sharedMailbox || args.email || null,
         });
+        return withUnappliedNote(found, 'internetMessageId', args);
       }
       if (args.conversationId) {
         return handleGetConversation(args);

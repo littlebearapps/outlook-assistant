@@ -234,6 +234,8 @@ params:
   deltaToken: "previous-token-here"
 ```
 
+A delta sync returns every change in one folder. Search filters such as `from` or `unreadOnly` are not applied, and a note at the top names any you gave.
+
 Delta sync is useful for inbox monitoring workflows, audit trails, and notification triggers. See [Monitor Your Inbox with Delta Sync](../ai-agents/monitor-inbox-with-delta-sync.md) for agent integration patterns.
 
 ## Parameter Reference

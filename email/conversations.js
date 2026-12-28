@@ -49,6 +49,7 @@ const {
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
+const { unappliedNote } = require('./unapplied-filters');
 const { MAX_COUNT } = require('./count');
 const {
   readForGrouping,
@@ -482,6 +483,8 @@ async function handleGetConversation(args) {
       `**Messages**: ${messages.length}`,
       `**Conversation ID**: \`${conversationId}\`\n`,
     ];
+    const unapplied = unappliedNote('conversationId', args);
+    if (unapplied) intro.push(`${unapplied}\n`);
     if (truncated) intro.push(`${truncationNote(messages.length)}\n`);
 
     const startOf = (cuts) => {

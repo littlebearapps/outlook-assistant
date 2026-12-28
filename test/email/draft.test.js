@@ -283,6 +283,14 @@ describe('action=update', () => {
 // action=send
 // ──────────────────────────────────────────────────
 describe('action=send', () => {
+  const savedImmutable = config.USE_IMMUTABLE_IDS;
+  beforeEach(() => {
+    config.USE_IMMUTABLE_IDS = false;
+  });
+  afterEach(() => {
+    config.USE_IMMUTABLE_IDS = savedImmutable;
+  });
+
   it('should send a draft', async () => {
     callGraphAPI
       .mockResolvedValueOnce({ id: 'draft-123', isDraft: true })

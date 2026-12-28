@@ -112,7 +112,7 @@ params:
 The draft is sent and moved to Sent Items. The result's **From** line says who it went out as, and its **Note** says what happened to the draft ID:
 
 - **By default**, the draft ID stops working. The message gets a new ID in Sent Items.
-- **With `OUTLOOK_IMMUTABLE_IDS=true`**, the ID in the note should find the message in Sent Items, though it can take a moment to appear there. Use that ID, not one you saved before turning the setting on: turning it on doesn't convert older IDs.
+- **With `OUTLOOK_IMMUTABLE_IDS=true`**, the note normally gives an ID that should find the message in Sent Items, though it can take a moment to appear there. Use that ID, not one you saved before turning the setting on: turning it on doesn't convert older IDs. If the note says the ID may no longer work, look for the message in Sent Items.
 
 The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
 

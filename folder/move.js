@@ -12,9 +12,15 @@ const {
   isOwnError,
   failureReason,
   batchNextSteps,
+  failedItem,
+  failureLines,
   batchFailureError,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
+
+/** A failed move, as `failureLines` takes it. */
+const emailFailure = ({ id, position, cause }) =>
+  failedItem('Email', position, id, cause);
 
 /**
  * Move emails handler
@@ -82,7 +88,7 @@ async function handleMoveEmails(args) {
           ids.length === 1
             ? "Couldn't move the email"
             : `Couldn't move any of the ${ids.length} emails`,
-          failed.map((f) => ({ label: `Email ${f.position}`, error: f.cause })),
+          failed.map(emailFailure),
           failureOptions
         ),
         _meta: {
@@ -217,19 +223,8 @@ async function moveEmailsToFolder(
 
     if (results.failed.length > 0) {
       if (message) message += '\n\n';
-      message += `Failed to move ${results.failed.length} email(s). Errors:`;
-
-      // Show first few errors with details
-      const maxErrors = Math.min(results.failed.length, 3);
-      for (let i = 0; i < maxErrors; i++) {
-        const failure = results.failed[i];
-        message += `\n- Email ${failure.position}: ${failure.error}`;
-      }
-
-      // If there are more errors, just mention the count
-      if (results.failed.length > maxErrors) {
-        message += `\n...and ${results.failed.length - maxErrors} more.`;
-      }
+      message += `Failed to move ${results.failed.length} email(s). Errors:\n`;
+      message += failureLines(results.failed.map(emailFailure)).join('\n');
     }
 
     return {

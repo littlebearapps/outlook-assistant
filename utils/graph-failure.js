@@ -10,7 +10,8 @@ const {
   AUTH_NEXT_STEP,
 } = require('./tool-error');
 const { log, redact } = require('./logger');
-const { clipText } = require('./clip-text');
+const { clipText, clipWithMark } = require('./clip-text');
+const { codeSpan } = require('./response-formatter');
 const { STATUS_CODES } = require('http');
 
 /**
@@ -633,8 +634,75 @@ function batchNextSteps(errors, options = {}) {
   return unique.length > 0 ? unique : null;
 }
 
-/** Most failed items `batchFailureError` lists one by one. */
+/** Most failed items a result lists one by one. */
 const MAX_BATCH_LINES = 10;
+
+/** Longest ID shown: Graph's are about 150 characters, a caller's may be any. */
+const MAX_ID_CHARS = 512;
+
+/**
+ * How a result names one item of a list the caller gave (#542): its place in
+ * that list, and its whole ID. IDs of one mailbox differ only at the end.
+ * @param {string} noun - "Message" or "Email"
+ * @param {number} position - From 1
+ * @param {string} id
+ * @returns {string}
+ */
+function itemLabel(noun, position, id) {
+  return `${noun} ${position} (ID ${codeSpan(clipWithMark(String(id), MAX_ID_CHARS))})`;
+}
+
+/**
+ * A failed item of such a list, as `failureLines` and `batchFailureError`
+ * take it.
+ */
+function failedItem(noun, position, id, error) {
+  return { label: itemLabel(noun, position, id), noun, position, error };
+}
+
+/** Positions in ascending order as "3, 5 to 9, 12". */
+function positionRanges(positions) {
+  const runs = [];
+  for (const position of positions) {
+    const last = runs.at(-1);
+    if (last && position === last[1] + 1) last[1] = position;
+    else runs.push([position, position]);
+  }
+  return runs
+    .map(([from, to]) => (from === to ? `${from}` : `${from} to ${to}`))
+    .join(', ');
+}
+
+/**
+ * One line per failed item, up to `MAX_BATCH_LINES`. The rest are named by
+ * position, one line per reason, so that each can be found (#542); without
+ * positions they are only counted.
+ * @param {Array<{label: string, error: unknown, noun?: string, position?: number}>} failures
+ *   In the order given
+ * @returns {string[]}
+ */
+function failureLines(failures) {
+  const lines = failures
+    .slice(0, MAX_BATCH_LINES)
+    .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
+  const rest = failures.slice(MAX_BATCH_LINES);
+  if (rest.length === 0) return lines;
+  if (!rest.every((f) => f.position)) {
+    return [...lines, `- ... and ${rest.length} more`];
+  }
+  const byReason = new Map();
+  for (const { error, position } of rest) {
+    const reason = failureReason(error);
+    if (byReason.has(reason)) byReason.get(reason).push(position);
+    else byReason.set(reason, [position]);
+  }
+  const [{ noun }] = rest;
+  for (const [reason, positions] of byReason) {
+    const items = positions.length === 1 ? noun : `${noun}s`;
+    lines.push(`- ${items} ${positionRanges(positions)}: ${reason}`);
+  }
+  return lines;
+}
 
 /**
  * The tool error for a batch in which every item failed (#420): what
@@ -642,23 +710,18 @@ const MAX_BATCH_LINES = 10;
  * A batch where some items succeeded keeps its result and adds
  * `batchNextStep` instead.
  * @param {string} summary - What happened, e.g. "No message was flagged"
- * @param {Array<{label: string, error: unknown}>} failures - Each failed item
+ * @param {Array<{label: string, error: unknown}>} failures - Each failed item, by
+ *   `failedItem` if it has a place in the caller's list
  * @param {object} [options] - As for `graphFailureError`
  * @param {string} [note] - A paragraph after the item lines
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
  */
 function batchFailureError(summary, failures, options = {}, note = '') {
-  const lines = failures
-    .slice(0, MAX_BATCH_LINES)
-    .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
-  if (failures.length > MAX_BATCH_LINES) {
-    lines.push(`- ... and ${failures.length - MAX_BATCH_LINES} more`);
-  }
   const nextStep = batchNextSteps(
     failures.map((f) => f.error),
     options
   );
-  const text = `${summary}.\n${lines.join('\n')}`;
+  const text = `${summary}.\n${failureLines(failures).join('\n')}`;
   return toolError(note ? `${text}\n\n${note}` : text, {
     nextStep: nextStep || undefined,
   });
@@ -723,6 +786,9 @@ module.exports = {
   graphFailureError,
   acceptedUnconfirmed,
   batchNextSteps,
+  itemLabel,
+  failedItem,
+  failureLines,
   batchFailureError,
   ownError,
   isOwnError,

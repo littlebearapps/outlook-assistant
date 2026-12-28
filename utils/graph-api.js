@@ -52,10 +52,19 @@ function assertGraphUrl(url) {
   }
 }
 
-/** Thrown before any request; `graph-failure.js` recognises the prefix. */
+/**
+ * Thrown before the request; `graph-failure.js` recognises the prefix and
+ * gives this next step.
+ */
 function unsafePathError() {
-  return new Error(
-    'Invalid resource path: IDs must not contain "." or ".." path segments'
+  return Object.assign(
+    new Error(
+      'Invalid resource path: IDs must not contain "." or ".." path segments'
+    ),
+    {
+      nextStep:
+        'Pass the ID exactly as the matching list or search tool returned it. The server refused this one itself, because no Outlook ID has a "." or ".." segment.',
+    }
   );
 }
 

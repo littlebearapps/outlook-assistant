@@ -267,7 +267,7 @@ const CUTS = [
     ['apply-category', (messageIds) => ({ messageIds, categories: ['x'] })],
   ].map(([tool, args]) => [
     `${tool} message label`,
-    20,
+    512,
     (text) => {
       graph.callGraphAPI.mockImplementation((_token, _method, path) =>
         decodeURIComponent(path).includes('fail')

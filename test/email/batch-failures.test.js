@@ -184,7 +184,7 @@ test('a long 429 on a single flag says how long to wait, not "a minute"', async 
 
   expect(result.isError).toBe(true);
   expect(text).toBe(
-    "Couldn't flag the message.\n- AAMkBAD1...: 429 TooManyRequests\n\nNext step: Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way."
+    "Couldn't flag the message.\n- Message 1 (ID `AAMkBAD1`): 429 TooManyRequests\n\nNext step: Microsoft Graph is throttling this account and asked to wait 120 seconds (about 2 minutes): wait at least that long, then retry. Retrying sooner is refused the same way."
   );
 });
 

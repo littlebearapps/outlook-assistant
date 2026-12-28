@@ -38,6 +38,8 @@ const {
   failureReason,
   graphFailureError,
   batchNextSteps,
+  failedItem,
+  failureLines,
   batchFailureError,
   isOwnError,
   isUnknownMailbox,
@@ -77,9 +79,7 @@ function flagBatchResult(output, results, errors, failures, meta, opts) {
   }
   if (errors.length > 0) {
     output.push(`\n${errors.length} error(s):`);
-    errors.forEach((e) => {
-      output.push(`- ${clipText(e.id, { units: 20 })}...: ${e.error}`);
-    });
+    output.push(...failureLines(failures));
     const step = nextStepText(
       batchNextSteps(
         failures.map((f) => f.error),
@@ -523,7 +523,7 @@ async function patchFlags(accessToken, prefix, ids, flag) {
       error: failureReason(error),
       ...(unconfirmed && { unconfirmed }),
     });
-    failures.push({ label: `${clipText(id, { units: 20 })}...`, error });
+    failures.push(failedItem('Message', index + 1, id, error));
   });
   return { results, errors, failures };
 }

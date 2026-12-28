@@ -14,12 +14,14 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { clipText } = require('../utils/clip-text');
 const { codeSpan, tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
   batchNextSteps,
+  itemLabel,
+  failedItem,
+  failureLines,
   batchFailureError,
   graphFailureError,
   acceptedUnconfirmed,
@@ -643,9 +645,15 @@ async function handleApplyCategory(args) {
       categories,
       applyAction
     );
-    outcomes.forEach(({ id, categories: written, error, unconfirmed }) => {
+    // One outcome per ID, in the order given.
+    const changed = [];
+    outcomes.forEach((outcome, index) => {
+      const { id, categories: written, error, unconfirmed } = outcome;
+      const position = index + 1;
       if (!error) {
         results.push({ id, success: true, categories: written });
+        const label = itemLabel('Message', position, id);
+        changed.push(`- ${label}: [${written.join(', ')}]`);
         return;
       }
       // Status and code only, never the Graph body (#408).
@@ -654,7 +662,7 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push({ label: `${clipText(id, { units: 20 })}...`, error });
+      failures.push(failedItem('Message', position, id, error));
     });
 
     // Every message failed: an error with the failures' next step (#420).
@@ -696,13 +704,7 @@ async function handleApplyCategory(args) {
         `Categories ${applyAction === 'remove' ? 'removed from' : 'applied to'} ${results.length} message(s)\n`
       );
 
-      if (ids.length <= 5) {
-        results.forEach((r) => {
-          output.push(
-            `- ${clipText(r.id, { units: 20 })}...: [${r.categories.join(', ')}]`
-          );
-        });
-      }
+      if (ids.length <= 5) output.push(...changed);
     }
 
     if (notInMasterList.length > 0) {
@@ -725,9 +727,7 @@ async function handleApplyCategory(args) {
 
     if (errors.length > 0) {
       output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${clipText(e.id, { units: 20 })}...: ${e.error}`);
-      });
+      output.push(...failureLines(failures));
       const step = nextStepText(
         batchNextSteps(
           failures.map((f) => f.error),

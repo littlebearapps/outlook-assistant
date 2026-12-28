@@ -14,6 +14,8 @@ const {
 } = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { refuseStrayFields } = require('../utils/action-fields');
+const { EVENT_ACTION_FIELDS } = require('./event-fields');
 
 // One attendee: an email string, or {email, type} (#249).
 const ATTENDEE_ITEM_SCHEMA = {
@@ -136,7 +138,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action.',
+      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -169,7 +171,7 @@ const calendarTools = [
         sendResponse: {
           type: 'boolean',
           description:
-            'Send the decline to the organiser (action=decline only; default true). Pass false to decline without notifying the organiser.',
+            "Send the decline to the organiser (action=decline only; default true). Pass false to decline without notifying the organiser. Other actions refuse false: it can't stop the emails they send.",
         },
         subject: {
           type: 'string',
@@ -252,6 +254,8 @@ const calendarTools = [
       required: ['action'],
     },
     handler: async (args, call) => {
+      const stray = refuseStrayFields(args, args.action, EVENT_ACTION_FIELDS);
+      if (stray) return stray;
       // F-37: accept `id` as alias for `eventId` so callers don't have
       // to remember which tool uses which name. Both work; eventId
       // remains the canonical Graph param.

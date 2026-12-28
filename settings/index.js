@@ -8,6 +8,8 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { refuseStrayFields } = require('../utils/action-fields');
+const { SETTINGS_ACTION_FIELDS } = require('./action-fields');
 const { stripODataKeys } = require('../utils/odata-helpers');
 const { graphFailureError } = require('../utils/graph-failure');
 const { clipText, clipWithMark } = require('../utils/clip-text');
@@ -669,7 +671,7 @@ const settingsTools = [
   {
     name: 'mailbox-settings',
     description:
-      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
+      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions. A field that belongs to another action is refused.',
     ...toolMetadata('mailbox-settings', 'Mailbox Settings'),
     inputSchema: {
       type: 'object',
@@ -751,7 +753,7 @@ const settingsTools = [
         timeZone: {
           type: 'string',
           description:
-            "Time zone name, e.g. 'Australia/Melbourne' (action=set-working-hours)",
+            "Time zone name, e.g. 'Australia/Melbourne' (action=set-working-hours). For automatic replies, put an offset on startDateTime and endDateTime.",
         },
       },
       additionalProperties: false,
@@ -766,6 +768,8 @@ const settingsTools = [
           'set-auto-replies'
         );
       }
+      const stray = refuseStrayFields(args, action, SETTINGS_ACTION_FIELDS);
+      if (stray) return stray;
       switch (action) {
         case 'set-auto-replies':
           return handleSetAutomaticReplies(args);

@@ -67,7 +67,7 @@ jest.mock('../../utils/graph-api', () => {
 
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
-const { takesArg } = require('../helpers/draft-args');
+const { takenArgs } = require('../helpers/action-args');
 const { ruleFolderNextStep } = require('../../rules/rule-builder');
 const { tokenStorage } = require('../../auth');
 
@@ -210,7 +210,6 @@ function argsFor(tool, action, { omitIds, folder }) {
     tool.inputSchema?.properties || {}
   )) {
     if (SKIP.includes(name) || drop.includes(name)) continue;
-    if (!takesArg(tool.name, action, name)) continue;
     if (omitIds && /id$/i.test(name)) continue;
     args[name] = sampleValue(name, schema);
     if (/folder/i.test(name) && typeof args[name] === 'string') {
@@ -219,7 +218,7 @@ function argsFor(tool, action, { omitIds, folder }) {
   }
   Object.assign(args, OVERRIDES[tool.name]);
   if (action) args.action = action;
-  return args;
+  return takenArgs(tool.name, action, args);
 }
 
 const cases = [];

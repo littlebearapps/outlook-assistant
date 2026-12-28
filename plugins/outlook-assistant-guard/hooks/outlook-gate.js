@@ -1034,6 +1034,55 @@ function withoutFiller(input, entry) {
 }
 
 /**
+ * Whether a value asks for something, as the server judges it after turning
+ * text into the field's own type (utils/action-fields.js).
+ * @param {*} value
+ * @param {boolean} [isText] - a free-text field, where "false" is a word
+ */
+function asksForSomething(value, isText) {
+  if (value == null || value === false || value === 0) return false;
+  if (typeof value === 'object') {
+    return Object.values(value).some((item) => asksForSomething(item, true));
+  }
+  const text = String(value).trim();
+  if (text === '') return false;
+  if (/^[[{]/.test(text)) {
+    try {
+      return asksForSomething(JSON.parse(text));
+    } catch {
+      return true;
+    }
+  }
+  return isText || !(text === 'false' || Number(text) === 0);
+}
+
+/** Whether a value is the field's default, which some clients fill in. */
+function isDefault(value, standard) {
+  return standard === true ? truthy(value) : value === standard;
+}
+
+/**
+ * The fields of a call that belong to another action, which the server
+ * refuses (utils/action-fields.js). Only names from the risk map: the server
+ * refuses an unknown one too, but it could carry any text.
+ */
+function strayFields(entry, action, input) {
+  const { common, actions, defaults = {} } = entry.fields ?? {};
+  if (!actions) return [];
+  const taken = new Set([...common, ...actions[action]]);
+  const known = new Set(Object.values(actions).flat());
+  const text = new Set(entry.text);
+  return Object.keys(input).filter(
+    (name) =>
+      known.has(name) &&
+      !taken.has(name) &&
+      !isDefault(input[name], defaults[name]) &&
+      (asksForSomething(input[name], text.has(name)) ||
+        (defaults[name] === true && falsy(input[name])))
+  );
+}
+
+/**
  * The hook's output for one PreToolUse call, or null to stay silent.
  * @param {object} payload - hook input (tool_name, tool_input)
  * @param {object} [env]
@@ -1078,6 +1127,11 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (truthy(input.dryRun)) {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
+  }
+  const stray = strayFields(entry, action, input);
+  if (stray.length) {
+    const why = `action=${action} doesn't take ${sentenceList(stray)}`;
+    return ask(refusal(why), client);
   }
   return ask(describe(tool, action, input), client);
 }

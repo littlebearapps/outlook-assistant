@@ -369,16 +369,18 @@ describe('manage-event decline/cancel request bodies (#242)', () => {
     );
   });
 
-  it('manage-event cancel does not forward sendResponse (decline only)', async () => {
+  // It used to be dropped, and the cancellation went out anyway (#536).
+  it('manage-event cancel refuses sendResponse: false (decline only)', async () => {
     callGraphAPI.mockResolvedValue({ type: 'singleInstance' });
 
-    await callManageEvent({
+    const result = await callManageEvent({
       action: 'cancel',
       eventId: 'event-1',
       sendResponse: false,
     });
 
-    expect(writes()[0][3]).toEqual({});
+    expect(result.isError).toBe(true);
+    expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
   it('manage-event schema exposes a boolean sendResponse for decline', () => {

@@ -29,6 +29,30 @@
         "delete": "outward"
       },
       "dryRun": ["update", "decline", "cancel", "delete"],
+      "fields": {
+        "common": ["action", "eventId", "id", "scope", "dryRun"],
+        "actions": {
+          "update": [
+            "subject",
+            "start",
+            "end",
+            "attendees",
+            "body",
+            "bodyFormat",
+            "location",
+            "isOnlineMeeting",
+            "sensitivity",
+            "showAs",
+            "importance",
+            "categories",
+            "reminderMinutesBeforeStart"
+          ],
+          "decline": ["comment", "sendResponse"],
+          "cancel": ["comment"],
+          "delete": []
+        },
+        "defaults": { "sendResponse": true }
+      },
       "text": [
         "eventId",
         "id",
@@ -82,6 +106,67 @@
       },
       "untrustedContent": true,
       "dryRun": ["create"],
+      "fields": {
+        "common": ["action", "sharedMailbox", "dryRun"],
+        "actions": {
+          "create": [
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "importance",
+            "body",
+            "bodyFormat",
+            "checkRecipients"
+          ],
+          "update": [
+            "id",
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "importance",
+            "body",
+            "bodyFormat",
+            "replaceThread"
+          ],
+          "send": ["id"],
+          "delete": ["id"],
+          "reply": [
+            "id",
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "importance",
+            "body",
+            "bodyFormat",
+            "comment"
+          ],
+          "reply-all": [
+            "id",
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "importance",
+            "body",
+            "bodyFormat",
+            "comment"
+          ],
+          "forward": [
+            "id",
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "importance",
+            "body",
+            "bodyFormat",
+            "comment"
+          ]
+        }
+      },
       "text": ["id", "to", "cc", "bcc", "subject", "body", "comment"]
     },
     "update-email": {
@@ -252,6 +337,27 @@
       },
       "defaultAction": "get",
       "dryRun": ["set-auto-replies"],
+      "fields": {
+        "common": ["action", "dryRun"],
+        "actions": {
+          "get": ["section"],
+          "set-auto-replies": [
+            "enabled",
+            "startDateTime",
+            "endDateTime",
+            "internalReplyMessage",
+            "externalReplyMessage",
+            "externalAudience"
+          ],
+          "set-working-hours": [
+            "startTime",
+            "endTime",
+            "daysOfWeek",
+            "timeZone"
+          ]
+        },
+        "defaults": { "section": "all" }
+      },
       "text": [
         "startDateTime",
         "endDateTime",

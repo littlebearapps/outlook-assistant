@@ -67,6 +67,8 @@ params:
   sendResponse: false
 ```
 
+This works only with `decline`. An update, a cancellation or a deletion can email the attendees and `sendResponse` can't stop that, so those actions refuse `sendResponse: false` and nothing is sent.
+
 ## Cancel an Event You Organised
 
 > "Cancel tomorrow's team standup"
@@ -153,10 +155,12 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 | `eventId` | The event ID (from `list-events`) | Yes |
 | `scope` | `series` acts on every occurrence; needs the series ID | Only for a whole recurring series |
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
-| `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only) |
+| `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only; the other actions refuse `false`) |
 | `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
 | `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
+
+A field that belongs to another action, such as `subject` on `cancel` or `comment` on `delete`, is refused by name before anything is sent, dry runs included. Empty values (`null`, blank text, `0`, `false`, `[]`) and `sendResponse: true` count as left out there.
 
 > **Note**: `manage-event` is marked as destructive and open-world at the tool level, because every action can email other people: a decline goes to the organiser, a cancel or delete to the attendees, and an organiser's update to the attendees. Clients that honour MCP annotations ask for confirmation before any action — including `update`. Use `dryRun: true` to preview any action first.
 

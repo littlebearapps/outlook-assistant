@@ -13,6 +13,7 @@
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
+const { takenArgs } = require('../helpers/action-args');
 const { AUTH_NEXT_STEP } = require('../../utils/tool-error');
 
 const call = createRequestHandler(TOOLS);
@@ -47,7 +48,7 @@ function fullArgs(tool, action) {
     args[name] = sampleValue(name, schema);
   }
   if (action) args.action = action;
-  return args;
+  return takenArgs(tool.name, action, args);
 }
 
 const cases = [];

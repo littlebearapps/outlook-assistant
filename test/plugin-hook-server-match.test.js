@@ -204,7 +204,7 @@ const CASES = {
     { id: 'e1', categories: [], showAs: 'busy', reminderMinutesBeforeStart: 0 },
     { id: 'e1', showAs: 'busy', importance: 'high' },
     { id: 'e1', isOnlineMeeting: false, sensitivity: 'private' },
-    { id: 'e1', subject: 'New', comment: 'ignored', sendResponse: false },
+    { id: 'e1', subject: 'New', comment: '' },
   ],
   'manage-event decline': [
     ...IDS('eventId', 'id'),
@@ -677,6 +677,98 @@ describe('dryRun: silent for a preview, and only for one', () => {
         }
       }
     }
+  });
+});
+
+/**
+ * A field that belongs to another action is refused by the server (#505, #536), and
+ * the hook must say so for exactly those calls: "nothing changes" said of a
+ * call that runs would hide it. Each field is sent with a value, and with what
+ * clients send for a field they don't use.
+ */
+describe('a field the action does not take: the hook says it is refused', () => {
+  const VALUES = {
+    string: ['x', '', ' ', 'false', '0', 0, false],
+    boolean: [true, 'true', 1, '1', false, 'false', 0, '0'],
+    number: [15, '15', 0, '0', '00', ' 0 '],
+    array: [['monday'], '["monday"]', [], '[]', [''], '[""]'],
+  };
+  const TIME = '2027-03-01T09:00:00';
+  const FIELD_VALUES = {
+    start: [
+      ...[TIME, '', ' ', 0, { dateTime: TIME }, `{"dateTime":"${TIME}"}`],
+      ...[{ dateTime: '' }, { dateTime: ' ', timeZone: '' }],
+      ...['{"dateTime":""}', '{"dateTime":null}', { dateTime: null }],
+      { dateTime: '', timeZone: 'UTC' },
+    ],
+    startTime: ['09:00', '', 0],
+    endTime: ['09:00', '', 0],
+  };
+  FIELD_VALUES.end = FIELD_VALUES.start;
+  const valuesFor = (name, { type, enum: choices }) =>
+    FIELD_VALUES[name] ||
+    (choices ? [choices[0], choices.at(-1), ''] : VALUES[type]);
+
+  test.each([
+    ['draft', 'create', { subject: 'Hi' }],
+    ['draft', 'update', { id: 'm1', subject: 'Hi' }],
+    ['draft', 'send', { id: 'm1' }],
+    ['draft', 'delete', { id: 'm1' }],
+    ['draft', 'reply', { id: 'm1' }],
+    ['draft', 'forward', { id: 'm1', to: 'a@example.com' }],
+    ['manage-event', 'update', { id: 'e1', location: 'Room 1' }],
+    ['manage-event', 'decline', { id: 'e1' }],
+    ['manage-event', 'cancel', { id: 'e1' }],
+    ['manage-event', 'delete', { id: 'e1' }],
+    ['mailbox-settings', 'set-auto-replies', { enabled: true }],
+    ['mailbox-settings', 'set-working-hours', { startTime: '08:00' }],
+  ])('%s %s', async (tool, action, plain) => {
+    const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    const refusedFields = new Set();
+    const wrong = [];
+    for (const [name, schema] of Object.entries(properties)) {
+      if (name in plain || ['action', 'dryRun', 'scope'].includes(name)) {
+        continue;
+      }
+      for (const value of valuesFor(name, schema)) {
+        const args = { action, ...plain, [name]: value };
+        const { text: said, result, writes: made } = await serve(tool, args);
+        const text = hookText(tool, args, env);
+        const refused = /does not take/.test(said);
+        const says = text.includes(
+          `The server will refuse this and change nothing: action=${action} doesn't take ${name}`
+        );
+        if (refused) refusedFields.add(name);
+        // Refused as unusable text: the hook needn't know.
+        const invalid = result.isError && !refused;
+        if (made.length === 0 && !result.isError) {
+          wrong.push({ name, value, said });
+        }
+        if (says !== refused && !invalid) {
+          wrong.push({ name, value, refused, text });
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(refusedFields.size).toBeGreaterThan(1);
+  });
+
+  test('several fields are named together', () => {
+    expect(
+      hookText('manage-event', {
+        action: 'cancel',
+        id: 'e1',
+        subject: 'New',
+        sendResponse: false,
+      })
+    ).toMatch(/action=cancel doesn't take subject and sendResponse\./);
+  });
+
+  test('a dry run of such a call stays silent: nothing runs either way', async () => {
+    const args = { action: 'cancel', id: 'e1', subject: 'New', dryRun: true };
+    expect((await serve('manage-event', args)).result.isError).toBe(true);
+    expect(hookText('manage-event', args)).toBeNull();
   });
 });
 

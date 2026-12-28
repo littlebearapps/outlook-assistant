@@ -22,6 +22,7 @@ const { TOOLS } = require('../../tools');
 const { classify } = require('../../utils/risk-classes');
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
+const { takenArgs } = require('../helpers/action-args');
 const { batchThrough } = require('../helpers/graph-batch');
 
 const call = createRequestHandler(TOOLS);
@@ -67,7 +68,7 @@ function argShapes(tool, action) {
       args[name] = sampleValue(name, props[name], booleans);
     }
     if (action !== undefined) args.action = action;
-    return args;
+    return takenArgs(tool.name, action, args);
   };
   // Mailbox targeting and aliases have their own suites and validation.
   const all = Object.keys(props).filter(

@@ -66,7 +66,7 @@ const graphApi = require('../../utils/graph-api');
 const config = require('../../config');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
-const { takesArg } = require('../helpers/draft-args');
+const { takenArgs } = require('../helpers/action-args');
 const { tokenStorage } = require('../../auth');
 
 const call = createRequestHandler(TOOLS);
@@ -155,12 +155,12 @@ function fullArgs(tool, action) {
     if (['email', 'sharedMailbox', 'kqlQuery', 'dryRun'].includes(name)) {
       continue;
     }
-    if (drop.includes(name) || !takesArg(tool.name, action, name)) continue;
+    if (drop.includes(name)) continue;
     args[name] = sampleValue(name, schema);
   }
   Object.assign(args, OVERRIDES[tool.name]);
   if (action) args.action = action;
-  return args;
+  return takenArgs(tool.name, action, args);
 }
 
 /**

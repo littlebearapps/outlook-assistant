@@ -68,6 +68,8 @@ This sets the time zone your working hours are in. Anything you leave out (start
 | `daysOfWeek` | Array of work days | `["monday", "friday"]` |
 | `timeZone` | IANA time zone name | `"Australia/Melbourne"` |
 
+A field that belongs to another action, such as `startDateTime` or `enabled`, is refused by name and nothing changes.
+
 ## Tips
 
 - Working hours affect scheduling suggestions and free/busy visibility

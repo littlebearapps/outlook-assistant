@@ -34,6 +34,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 - Attending someone else's meeting and can't go: `decline`. Add a `comment` if the user wants one; nothing is added on their behalf.
 - Decline without telling the organiser (for example a mailing-list invite): `decline` with `sendResponse: false`.
 - Organised it and it's off: `cancel` with a `comment`. Prefer this to `delete`, which sends a bare cancellation.
+- `sendResponse` works only with `decline`. The other actions refuse `sendResponse: false` because it can't stop their emails: tell the user who would be emailed (`dryRun: true` shows it) and ask before calling again without it.
+- A field that belongs to another action, such as `subject` on `cancel`, is refused by name and nothing is sent. Make that change in its own call.
 - Remove an event from the user's calendar: `delete`. Graph documents no guaranteed recovery, so treat it as permanent.
 - There is no `accept` action. Tell the user to accept in Outlook; don't try to fake it with `update`.
 

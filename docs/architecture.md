@@ -48,6 +48,7 @@ calendar/             # 3 tools: list-events, create-event, manage-event
   ├── create.js, update.js, cancel.js, decline.js, delete.js  # create-event and the manage-event actions
   ├── pending-creates.js  # Creates whose outcome is unknown: an identical one within 5 minutes reuses the transactionId
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
+  ├── event-fields.js     # Which fields each manage-event action takes; any other is refused by name
   ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
   └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
@@ -66,10 +67,12 @@ contacts/             # 2 tools: manage-contact (full CRUD, list-folders), searc
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
+  ├── action-fields.js    # Which fields each mailbox-settings action takes; any other is refused by name
   └── schedule.js         # Automatic-reply schedule: validation, default zone, display
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
 utils/
+  ├── action-fields.js    # Refuses a field that belongs to another action (draft, manage-event, mailbox-settings), and says which one takes it
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js

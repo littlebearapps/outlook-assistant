@@ -76,7 +76,7 @@ const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 
 /** For an update with no clear answer: Graph can save it, then fail (#527). */
 const MAYBE_UPDATED_NEXT_STEP =
-  'The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing.';
+  "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
 
 /**
  * Update event handler

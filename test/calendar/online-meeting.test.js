@@ -506,6 +506,7 @@ describe('an event that changes after it was read', () => {
       expect(text).toContain(`Error updating event (${label}).`);
       expect(text).toMatch(UNCERTAIN);
       expect(text).toMatch(/emailed/);
+      expect(text).toMatch(/only the start of the body.*in Outlook/);
       // The old body may be gone, so this is the last sight of its link.
       expect(text).toContain(`\`${ZOOM}\``);
       expect(text).not.toMatch(/nothing was changed|refused|SECRET/i);

@@ -211,7 +211,7 @@ params:
   markAsRead: true
 ```
 
-`false` or an empty value never counts as sending a section. If the rule has that setting and you send nothing else in the section, the update is refused, dry runs included, and the refusal gives you the exact values to pass. If the rule doesn't have it, the value is ignored. When you do send something else in the section, that replaces it, and the setting goes: `deleteMessage: false` with `markAsRead: true` also removes the delete.
+`false` or an empty value never counts as sending a section. If the rule has that setting and you send nothing else in the section, the update is refused, dry runs included, and the refusal gives you the exact values to pass. If the rule doesn't have it, the value is ignored. The exceptions are `importance`, `sensitivity` and `markImportance`: an empty value there is always refused as invalid, so leave them out. When you do send something else in the section, that replaces it, and the setting goes: `deleteMessage: false` with `markAsRead: true` also removes the delete.
 
 Some removals need another way:
 

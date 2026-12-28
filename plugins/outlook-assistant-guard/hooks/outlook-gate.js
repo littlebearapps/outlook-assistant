@@ -81,6 +81,8 @@ const MAX_LIST = 10;
  * and end.
  */
 const MAX_ID = 512;
+/** Shorter for names: they can hold spaces, so a sentence (see `clip`). */
+const MAX_NAME = 120;
 const MAX_ADDRESS = 320;
 /** The longest domain DNS allows. */
 const MAX_DOMAIN = 253;
@@ -269,16 +271,6 @@ const PLAIN_ADDRESS =
 /** A Graph-style ID or folder path: no spaces, so it can't carry a sentence. */
 const PLAIN_ID = /^[A-Za-z0-9+/=_.:-]+$/;
 
-/**
- * An identifier or name for the prompt. A plain ID or path is shown whole
- * (Graph IDs often pass 150 characters and share long prefixes, so cutting
- * one could make two targets look the same); anything else is clipped.
- */
-function idText(value) {
-  const text = oneLine(value);
-  return PLAIN_ID.test(text) ? whole(text, MAX_ID) : clip(text);
-}
-
 /** One line of text shown whole, or its start and end if over `max`. */
 function whole(value, max) {
   const text = oneLine(value);
@@ -410,12 +402,21 @@ function named(noun, input, fields, { trims = false } = {}) {
  * put in double quotes with that escaped, as the server shows it
  * (rules/format.js): "A\nB" and "A  B" can be two rules. So is one that starts
  * with a quote, to tell it from those.
+ *
+ * A long one keeps its start and end, and a checksum tells it from others
+ * that share both.
  */
 function exactName(text) {
-  if (text === oneLine(text) && !text.startsWith('"')) return idText(text);
-  return text.length > MAX_TEXT
-    ? `"${escaped(startOf(text, 50))}...${escaped(endOf(text, 20))}" (${text.length} characters)`
-    : `"${escaped(text)}"`;
+  const plain = text === oneLine(text) && !text.startsWith('"');
+  const show = (part) => (plain ? part : escaped(part));
+  const inQuotes = (shown) => (plain ? shown : `"${shown}"`);
+  const all = show(text);
+  if (all.length <= (PLAIN_ID.test(text) ? MAX_ID : MAX_NAME)) {
+    return inQuotes(all);
+  }
+  const ends = `${show(startOf(text, 50))}...${show(endOf(text, 20))}`;
+  const sum = crypto.createHash('sha256').update(text).digest('hex');
+  return `${inQuotes(ends)} (${text.length} characters, checksum ${sum.slice(0, 8)})`;
 }
 
 /** Text as in a JSON string, with all that can't be seen as its code. */

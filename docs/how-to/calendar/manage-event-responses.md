@@ -28,7 +28,7 @@ Update changes only the fields you pass; everything else stays as it was. Availa
 
 If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event while a new `body` is being saved, the update is refused and nothing is changed.
 
-**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. If a new `body` left out a join link, the error shows the link too.
+**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 

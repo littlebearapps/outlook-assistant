@@ -418,3 +418,87 @@ describe('the rest of the rule (#534)', () => {
     expect(text).toMatch(/forward to: .*Ann.*,.*no address/i);
   });
 });
+
+describe('names and keywords are shown exactly (#534)', () => {
+  /** A stored name, and how a list shows it: plain when nothing is hidden. */
+  const NAMES = [
+    ['Ops Europe', 'Ops Europe'],
+    ['Say "hi" to C:\\x', 'Say "hi" to C:\\x'],
+    ['Ops\nEurope', '"Ops\\nEurope"'],
+    ['Ops  Europe', '"Ops  Europe"'],
+    [' PO ', '" PO "'],
+    ['" PO "', '"\\" PO \\""'],
+    ['Ops\u00a0Europe', '"Ops\\u00a0Europe"'],
+    ['Ops\u2028Europe', '"Ops\\u2028Europe"'],
+    ['Ops\u200bEurope', '"Ops\\u200bEurope"'],
+    ['Ops 👩‍💻', 'Ops 👩‍💻'],
+  ];
+
+  test.each(NAMES)('%j', async (displayName, shown) => {
+    const rule = { ...RULE, displayName, actions: { markAsRead: true } };
+    const inQuotes = shown.startsWith('"')
+      ? shown
+      : `"${shown.replace(/["\\]/g, '\\$&')}"`;
+    expect(JSON.parse(inQuotes)).toBe(displayName);
+
+    const listed = [
+      (await run(rule, { action: 'list' })).text,
+      (await list(rule)).text,
+    ];
+    for (const text of listed) {
+      expect(text).toContain(`[1] ${shown} (Disabled) - ID \`r\``);
+    }
+    const dry = (await preview(rule)).text;
+    expect(dry).toContain(`Update preview for ${inQuotes} (not applied)`);
+    expect(halves(dry).after).toContain(`\nName: ${shown}\n`);
+    expect((await update(rule, { name: 'New' })).text).toContain(
+      `rule ${inQuotes}: name: ${inQuotes} → "New".`
+    );
+    const reorder = { action: 'reorder', ruleId: 'r', sequence: 2 };
+    const reordered = (await run(rule, reorder)).text;
+    expect(reordered).toContain(`rule ${inQuotes} `);
+    expect(reordered.split('\n')).toContain(`1: ${shown}`);
+    expect((await run(rule, { action: 'delete', ruleId: 'r' })).text).toContain(
+      `rule ${inQuotes}.`
+    );
+  });
+
+  test.each([
+    [['PO'], '"PO"'],
+    [[' PO '], '" PO "'],
+    [['a\tb', 'c  d'], '"a\\tb", "c  d"'],
+    [['x", "y'], '"x\\", \\"y"'],
+  ])('keywords %j', async (subjectContains, shown) => {
+    const rule = { ...RULE, conditions: { subjectContains } };
+    const line = `Conditions: Subject contains (any): ${shown}`;
+    expect((await list(rule)).text.split('\n')).toContain(`   ${line}`);
+    expect(halves((await preview(rule)).text).after.split('\n')).toContain(
+      line
+    );
+  });
+
+  test('a category with a comma does not read as two', async () => {
+    const rule = { ...RULE, actions: { assignCategories: ['A, B', 'C'] } };
+    expect((await list(rule)).text).toContain('Assign categories: "A, B", C');
+  });
+});
+
+describe('a rule left disabled is warned of for when it is enabled', () => {
+  const rule = {
+    ...{ ...RULE, isEnabled: true },
+    actions: { permanentDelete: true, forwardTo: to('a@example.com') },
+  };
+
+  test.each([
+    [{ isEnabled: false }, true],
+    [{ name: 'New' }, false],
+  ])('%j', async (args, off) => {
+    const warned = (await preview(rule, args)).text
+      .split('\n')
+      .filter((line) => line.startsWith('WARNING'));
+    expect(warned).toHaveLength(2);
+    for (const line of warned) {
+      expect(/^WARNING: when it is enabled, /.test(line)).toBe(off);
+    }
+  });
+});

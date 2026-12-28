@@ -28,6 +28,7 @@ const {
   describeUnlistedSequence,
 } = require('./sequence');
 const { findRule } = require('./lookup');
+const { exact, quoted } = require('./format');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
@@ -75,7 +76,7 @@ async function handleDeleteRule(args) {
     }
     const resolvedId = rule.id;
     const deletedLabel = rule.displayName
-      ? `rule "${rule.displayName}"`
+      ? `rule ${quoted(rule.displayName)}`
       : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
@@ -156,7 +157,7 @@ async function handleEditRuleSequence(args) {
     if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
-        .map((r) => `${r.sequence}: ${r.displayName}`);
+        .map((r) => `${r.sequence}: ${exact(r.displayName)}`);
       order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}\n\n${renumberNote(rules, after, rule.id)}`;
     }
 
@@ -168,8 +169,8 @@ async function handleEditRuleSequence(args) {
       ? describeSequence(stored, sequence)
       : describeUnlistedSequence(stored, sequence);
     const summary = number
-      ? `Successfully updated the sequence of rule "${rule.displayName}" to ${number}.${note}`
-      : `Updated the sequence of rule "${rule.displayName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
+      ? `Successfully updated the sequence of rule ${quoted(rule.displayName)} to ${number}.${note}`
+      : `Updated the sequence of rule ${quoted(rule.displayName)} (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [

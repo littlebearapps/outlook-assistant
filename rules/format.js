@@ -7,16 +7,54 @@
  */
 const { oneLine } = require('../utils/response-formatter');
 
-const quoted = (values) => `"${values.map(oneLine).join('", "')}"`;
+// Line breaks, other control and invisible characters, and any space but the
+// plain one. Joiners stay: emoji and some scripts are written with them.
+const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}]|(?! )\p{Zs}|(?![\u200c\u200d])\p{Cf}/gu;
+
+/**
+ * Text in double quotes and on one line, with nothing lost: what can't be
+ * seen is escaped as in a JSON string. Two rules can be named the same but
+ * for a line break or a space, and `ruleName` matches exactly.
+ * @param {string} text
+ * @returns {string}
+ */
+function quoted(text) {
+  return JSON.stringify(String(text ?? '')).replace(HIDDEN, (char) =>
+    Array.from(
+      { length: char.length },
+      (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`
+    ).join('')
+  );
+}
+
+/**
+ * Text as it is, or `quoted` when it holds something a plain line would hide:
+ * outer or double spaces, a control character, or quotes of its own in front.
+ * @param {string} text
+ * @returns {string}
+ */
+function exact(text) {
+  const plain = String(text ?? '');
+  const hides =
+    plain !== plain.trim() ||
+    plain.includes('  ') ||
+    plain.startsWith('"') ||
+    plain.search(HIDDEN) !== -1;
+  return hides ? quoted(plain) : plain;
+}
+
+/** One name in a list that commas separate. */
+const listed = (name) => (name.includes(',') ? quoted(name) : exact(name));
+
 const isTextList = (value) =>
   Array.isArray(value) && value.every((v) => typeof v === 'string');
 
 /** A recipient's address, with its name when it isn't an email address. */
 function person(recipient) {
   const { address, name } = recipient?.emailAddress || {};
-  if (!address) return oneLine(name) || '(no address)';
+  if (!address) return exact(name) || '(no address)';
   const named = name && !address.includes('@') ? ` (${name})` : '';
-  return oneLine(address + named);
+  return exact(address + named);
 }
 
 /**
@@ -28,15 +66,15 @@ const KINDS = {
   value: (label, value) =>
     typeof value === 'string' ? `${label}: ${oneLine(value)}` : null,
   texts: (label, value) =>
-    isTextList(value) ? `${label}: ${quoted(value)}` : null,
+    isTextList(value) ? `${label}: ${value.map(quoted).join(', ')}` : null,
   names: (label, value) =>
-    isTextList(value) ? `${label}: ${value.map(oneLine).join(', ')}` : null,
+    isTextList(value) ? `${label}: ${value.map(listed).join(', ')}` : null,
   people: (label, value) =>
     Array.isArray(value) ? `${label}: ${value.map(person).join(', ')}` : null,
   folder: (label, value, folderNames) => {
     if (typeof value !== 'string') return null;
     const id = `ID ${oneLine(value)}`;
-    const name = oneLine(folderNames[value]);
+    const name = exact(folderNames[value]);
     return `${label}: ${name ? `${name} (${id})` : id}`;
   },
   // In kilobytes, by Microsoft's messageRulePredicates page.
@@ -165,7 +203,9 @@ function joinSettings(settings) {
   const unknown = settings.filter(({ text }) => !text).map(({ key }) => key);
   const parts = settings.map(({ text }) => text).filter(Boolean);
   if (unknown.length > 0) {
-    parts.push(`Also set, not described here: ${oneLine(unknown.join(', '))}`);
+    parts.push(
+      `Also set, not described here: ${unknown.map(exact).join(', ')}`
+    );
   }
   return parts.join('; ');
 }
@@ -207,7 +247,7 @@ function stateLines(rule) {
 /** A whole rule for a preview, as it is or would be. */
 function describeRule(rule, folderNames) {
   return [
-    `Name: ${oneLine(rule.displayName)}`,
+    `Name: ${exact(rule.displayName)}`,
     ...stateLines(rule),
     ...(rule.sequence ? [`Sequence: ${rule.sequence}`] : []),
     ...sectionLines(rule, folderNames),
@@ -222,11 +262,12 @@ function describeRule(rule, folderNames) {
  */
 function warningLines(rule, before = {}) {
   const had = settingsOf(before, 'actions').map(({ text }) => text);
+  const when = rule.isEnabled === false ? 'when it is enabled, ' : '';
   return settingsOf(rule, 'actions')
     .filter(({ key }) => Object.hasOwn(WARNED, key))
     .map(({ key, text }) => {
       const kept = text && had.includes(text);
-      return `WARNING: this rule ${WARNED[key]}: ${text || key}${kept ? ' (already in the rule, and kept)' : ''}`;
+      return `WARNING: ${when}this rule ${WARNED[key]}: ${text || key}${kept ? ' (already in the rule, and kept)' : ''}`;
     });
 }
 
@@ -278,6 +319,8 @@ function describeWritten({ rule, returned }, folderNames) {
 module.exports = {
   describeRule,
   describeWritten,
+  exact,
+  quoted,
   removedLines,
   ruleAfterWrite,
   sectionLines,

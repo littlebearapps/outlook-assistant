@@ -12,6 +12,7 @@ const {
 const {
   describeRule,
   describeWritten,
+  quoted,
   removedLines,
   ruleAfterWrite,
   warningLines,
@@ -28,7 +29,6 @@ const {
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
-const { oneLine } = require('../utils/response-formatter');
 
 /** Dry-run notes only, left out of a real update's result (#376). */
 const CONDITIONS_REPLACED = 'Conditions replaced (not merged).';
@@ -97,7 +97,7 @@ async function handleUpdateRule(args) {
     if (found.error) return found.error;
     const currentRule = found.rule;
     const resolvedId = currentRule.id;
-    const currentName = oneLine(currentRule.displayName);
+    const currentName = quoted(currentRule.displayName);
 
     // Build PATCH payload — only include fields the user provided
     const patch = {};
@@ -159,7 +159,7 @@ async function handleUpdateRule(args) {
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
       return toolError(
-        `No changes specified for rule "${currentName}". Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+        `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
       );
     }
 
@@ -171,7 +171,7 @@ async function handleUpdateRule(args) {
       const currentPreview = describeRule(currentRule, folderNames);
       const updatedPreview = describeRule(updatedRule, folderNames);
 
-      let text = `Update preview for "${currentName}" (not applied):\n\n`;
+      let text = `Update preview for ${currentName} (not applied):\n\n`;
       // First, so a long rule can't bury them
       for (const line of [
         ...warningLines(updatedRule, currentRule),
@@ -225,7 +225,7 @@ async function handleUpdateRule(args) {
     const changedFields = Object.keys(patch)
       .map((k) => {
         if (k === 'displayName') {
-          return `name: "${currentName}" → "${patch.displayName}"`;
+          return `name: ${currentName} → ${quoted(patch.displayName)}`;
         }
         if (k === 'isEnabled') {
           // Show explicit before/after to remove the F-45 ambiguity:
@@ -246,7 +246,7 @@ async function handleUpdateRule(args) {
       })
       .join(', ');
 
-    let text = `Successfully updated rule "${currentName}": ${changedFields}.`;
+    let text = `Successfully updated rule ${currentName}: ${changedFields}.`;
     if (sequenceReport) text += sequenceReport.note;
     const written = ruleAfterWrite(updated, updatedRule);
     for (const line of removedLines(currentRule, written.rule, folderNames)) {

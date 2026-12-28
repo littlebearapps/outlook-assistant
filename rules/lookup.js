@@ -6,6 +6,7 @@
  * refused: acting on whichever Graph lists first could change the wrong one.
  */
 const { toolError } = require('../utils/tool-error');
+const { quoted } = require('./format');
 
 /** Next step for a rule that isn't there (#376). */
 const LIST_RULES_STEP =
@@ -38,7 +39,7 @@ function findRule(rules, { ruleId, ruleName }) {
   if (matches.length === 1) return { rule: matches[0] };
   if (matches.length === 0) {
     return {
-      error: toolError(`Rule with name "${ruleName}" not found.`, {
+      error: toolError(`Rule with name ${quoted(ruleName)} not found.`, {
         nextStep: LIST_RULES_STEP,
       }),
     };
@@ -46,7 +47,7 @@ function findRule(rules, { ruleId, ruleName }) {
   const lines = matches.map((r) => `- ${ruleSummary(r)}`);
   return {
     error: toolError(
-      `${matches.length} rules are named "${ruleName}", so nothing was changed:\n${lines.join('\n')}`,
+      `${matches.length} rules are named ${quoted(ruleName)}, so nothing was changed:\n${lines.join('\n')}`,
       {
         nextStep:
           'Call again with the `ruleId` of the one you mean. `manage-rules` action=list with includeDetails: true shows what each ID does; if it is still unclear, ask the user.',
@@ -70,7 +71,7 @@ function duplicateNameWarning(rules, name, ownId) {
   if (taken.length === 0) return null;
   const who =
     taken.length === 1 ? 'Another rule is' : `${taken.length} rules are`;
-  return `${who} already named "${name}": ${taken.map(ruleSummary).join('; ')}. To update, reorder or delete any of them, pass \`ruleId\`.`;
+  return `${who} already named ${quoted(name)}: ${taken.map(ruleSummary).join('; ')}. To update, reorder or delete any of them, pass \`ruleId\`.`;
 }
 
 module.exports = { findRule, duplicateNameWarning };

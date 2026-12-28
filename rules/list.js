@@ -5,8 +5,8 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { graphFailureError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
-const { countOf, oneLine } = require('../utils/response-formatter');
-const { sectionLines, stateTags } = require('./format');
+const { countOf } = require('../utils/response-formatter');
+const { exact, sectionLines, stateTags } = require('./format');
 
 /**
  * List rules handler
@@ -77,7 +77,7 @@ function sortBySequence(rules) {
  * short, unlike message IDs.
  */
 function ruleLine(rule) {
-  return `[${rule.sequence || 'N/A'}] ${oneLine(rule.displayName)}${stateTags(rule)} - ID \`${rule.id}\``;
+  return `[${rule.sequence || 'N/A'}] ${exact(rule.displayName)}${stateTags(rule)} - ID \`${rule.id}\``;
 }
 
 /**

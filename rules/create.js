@@ -11,6 +11,7 @@ const {
 const {
   describeRule,
   describeWritten,
+  quoted,
   ruleAfterWrite,
   warningLines,
 } = require('./format');
@@ -190,8 +191,8 @@ async function handleCreateRule(args) {
         sequence ? ruleSequence : undefined
       );
       const created = number
-        ? `Successfully created rule "${name}" with sequence ${number}.${note}`
-        : `Successfully created rule "${name}".${note}`;
+        ? `Successfully created rule ${quoted(name)} with sequence ${number}.${note}`
+        : `Successfully created rule ${quoted(name)}.${note}`;
       const written = ruleAfterWrite(response, rule);
       let text = `${created}\n\n**ID**: ${response.id}`;
       text += `\n\n${describeWritten(written, folderNames)}`;

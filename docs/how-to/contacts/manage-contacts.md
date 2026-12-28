@@ -43,7 +43,7 @@ params:
   notes: "Met at the Melbourne conference"
 ```
 
-If `displayName` contains a space, it's automatically split into first and last name.
+If `displayName` contains a space and you give no `firstName` or `lastName`, it's split at the first space into first and last name.
 
 ## Update an Existing Contact
 
@@ -57,7 +57,7 @@ params:
   email: "jane.smith@newcompany.com"
 ```
 
-Only the fields you specify are updated — existing fields are preserved. If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, or the contact is changed somewhere else at the same moment, nothing is changed.
+Only the fields you specify are updated — existing fields are preserved, apart from the display name (see [Change a name](#change-a-name)). If Jane has several email addresses, `email` replaces the first one and keeps the others, with their names and in the same order. The result says which address was replaced and which were kept. If the new address is already on the contact, it moves to first place and none is removed. The current addresses are read first; if they can't be read, or the contact is changed somewhere else at the same moment, nothing is changed.
 
 `emails` replaces every address the contact has, along with the names stored with them, so include the ones to keep:
 
@@ -72,6 +72,22 @@ params:
 If you pass both, the list is replaced and `email` goes first in it.
 
 To clear `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`; to remove every email address, pass `emails: []` (a blank `email` on its own is refused). `null` counts as left out, so it clears nothing.
+
+### Change a name
+
+The display name and the first and last name are stored separately. `displayName` on its own changes only the display name, and the result says when the first or last name no longer matches it. To rename someone fully, pass all three:
+
+```
+tool: manage-contact
+params:
+  action: "update"
+  id: "contact-id..."
+  displayName: "Dr Jane Doe"
+  firstName: "Jane"
+  lastName: "Doe"
+```
+
+When `firstName`, `lastName` or `companyName` changes without `displayName`, Outlook itself rebuilds the display name from the first and last name, so "Dr Jane Smith" becomes "Jane Smith", and a contact with neither name can end up with a blank one. The result shows the display name as it is now. To keep a different one, pass it as `displayName` in the same call.
 
 ## Delete a Contact
 
@@ -96,12 +112,12 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 |-----------|-------------|-----------|
 | `action` | `list`, `list-folders`, `search`, `get`, `create`, `update`, `delete` | All |
 | `id` | Contact ID | `get`, `update`, `delete` |
-| `displayName` | Full name | `create`, `update` |
-| `firstName`, `lastName` | Given name and surname (combined into `displayName` when that's left out) | `create`, `update` |
+| `displayName` | Full name. On `update`, leaves `firstName` and `lastName` as they are | `create`, `update` |
+| `firstName`, `lastName` | Given name and surname. Without `displayName`, `create` combines them to make it, and on `update` Outlook rebuilds it from them | `create`, `update` |
 | `email` | Primary email address. On `update`, replaces only the first address and keeps the others | `create`, `update` |
 | `emails` | Several email addresses; the first is primary. On `update`, replaces every address the contact has | `create`, `update` |
 | `mobilePhone` | Mobile phone number | `create`, `update` |
-| `companyName` | Company name | `create`, `update` |
+| `companyName` | Company name. On `update` without `displayName`, Outlook rebuilds the display name from the first and last name | `create`, `update` |
 | `jobTitle` | Job title | `create`, `update` |
 | `notes` | Personal notes | `create`, `update` |
 | `query` | Search text | `search` |

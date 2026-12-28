@@ -11,6 +11,7 @@ const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { clipWithMark } = require('../utils/clip-text');
+const { oneLine } = require('../utils/response-formatter');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
@@ -814,6 +815,41 @@ async function readAndReplaceFirst(accessToken, endpoint, email) {
   return { ...replaceFirstAddress(current, email), etag };
 }
 
+/** The fields whose change makes Outlook rebuild the display name. */
+const DISPLAY_NAME_SOURCES = ['firstName', 'lastName', 'companyName'];
+
+/**
+ * What an update did to the names it wasn't given (#533). A new display name
+ * leaves the first and last name alone, but Outlook replaces the display name
+ * with "first last" when either of them or the company is sent without it.
+ * @param {object} contact - As Graph returned it after the write
+ * @param {string[]} updatedFields
+ * @returns {string} A paragraph for the result, or ''
+ */
+function namesNote(contact, updatedFields) {
+  const passed = (field) => updatedFields.includes(field);
+  const displayName = oneLine(contact.displayName);
+
+  if (!passed('displayName')) {
+    // A reply without the name can't say what it is now
+    const rebuilt = DISPLAY_NAME_SOURCES.some(passed);
+    if (!rebuilt || contact.displayName === undefined) return '';
+    return `**Display name**: now ${displayName || 'blank'}. Outlook rebuilds it from the first and last name when either of them or the company changes; to keep a different one, pass \`displayName\` in the same call.\n\n`;
+  }
+
+  const whole = displayName.toLowerCase();
+  const stale = [
+    ['firstName', 'first name', oneLine(contact.givenName)],
+    ['lastName', 'last name', oneLine(contact.surname)],
+  ].filter(
+    ([field, , name]) => !passed(field) && !whole.includes(name.toLowerCase())
+  );
+  if (stale.length === 0) return '';
+  const names = stale.map(([, label, name]) => `the ${label} is still ${name}`);
+  const fields = stale.map(([field]) => `\`${field}\``);
+  return `**Names**: ${names.join(' and ')}; pass ${fields.join(' and ')} to change ${stale.length === 1 ? 'it' : 'them'}.\n\n`;
+}
+
 /**
  * Update contact handler
  */
@@ -849,14 +885,8 @@ async function handleUpdateContact(args) {
 
   if (displayName !== undefined) {
     contactData.displayName = displayName;
-    if (displayName && displayName.includes(' ')) {
-      const parts = displayName.split(' ');
-      contactData.givenName = parts[0];
-      contactData.surname = parts.slice(1).join(' ');
-    }
     updatedFields.push('displayName');
   }
-  // Explicit names win over the split of displayName.
   if (firstName !== undefined) {
     contactData.givenName = firstName;
     updatedFields.push('firstName');
@@ -918,7 +948,7 @@ async function handleUpdateContact(args) {
       content: [
         {
           type: 'text',
-          text: `# Contact Updated\n\n${addressNote}${formatContact(contact, 'full')}`,
+          text: `# Contact Updated\n\n${addressNote}${namesNote(contact, updatedFields)}${formatContact(contact, 'full')}`,
         },
       ],
       _meta: { contactId: contact.id, updatedFields },
@@ -1182,17 +1212,18 @@ const contactsTools = [
         // create/update params
         displayName: {
           type: 'string',
-          description: 'Full name (action=create/update)',
+          description:
+            'Full name (action=create/update). On create, one with a space is split into first and last name when neither is given. On update, `firstName` and `lastName` stay as they are.',
         },
         firstName: {
           type: 'string',
           description:
-            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName. On update, "" clears it.',
+            'Given name (action=create/update). Maps to Graph `givenName`. On create without `displayName`, combined with `lastName` to make it. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
         },
         lastName: {
           type: 'string',
           description:
-            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it.',
+            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
         },
         email: {
           type: 'string',
@@ -1213,7 +1244,7 @@ const contactsTools = [
         companyName: {
           type: 'string',
           description:
-            'Company name (action=create/update). On update, "" clears it.',
+            'Company name (action=create/update). On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name.',
         },
         jobTitle: {
           type: 'string',

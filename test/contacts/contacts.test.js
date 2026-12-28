@@ -411,7 +411,7 @@ describe('handleUpdateContact', () => {
       expect(patchBody()).toEqual({ givenName: 'Jane', surname: 'Doe' });
     });
 
-    it('lets firstName/lastName win over a split displayName', async () => {
+    it('sends firstName next to displayName, and no other name (#533)', async () => {
       await handleUpdateContact({
         id: 'contact-1',
         displayName: 'J. R. Doe',
@@ -420,7 +420,6 @@ describe('handleUpdateContact', () => {
       expect(patchBody()).toEqual({
         displayName: 'J. R. Doe',
         givenName: 'Jane',
-        surname: 'R. Doe',
       });
     });
 

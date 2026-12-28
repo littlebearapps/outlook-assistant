@@ -128,7 +128,18 @@ params:
   outputDir: "~/Documents/finance-audit/"
 ```
 
-Batch CSV exports produce a single aggregated file with one row per email. CSV values are protected against formula injection (OWASP mitigation).
+Batch CSV exports produce a single aggregated file with one row per email.
+
+CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value:
+
+| In the email | In the CSV |
+|--------------|------------|
+| `=1+2` | `'=1+2` |
+| `memo;=1+2` | `memo;'=1+2` |
+| `Thanks ;-)` | `Thanks ;'-)` |
+| `Re: Q3; = plan` | unchanged (there's a space after the semicolon) |
+
+Nothing else in the text changes. This covers commas, semicolons and tabs. If you import the file by hand, choose the comma as the separator, and don't choose another one, such as `|`, or an option that trims spaces. We test this by parsing the files, not in Excel itself.
 
 ## Get Raw MIME Content
 

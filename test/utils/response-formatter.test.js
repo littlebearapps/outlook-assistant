@@ -440,11 +440,11 @@ describe('escapeCSV', () => {
   });
 
   it('prefixes with single-quote when value starts with a tab character', () => {
-    expect(escapeCSV('\t=formula')).toBe('"\'\t=formula"');
+    expect(escapeCSV('\t=formula')).toBe('"\'\t\'=formula"');
   });
 
   it('prefixes with single-quote when value starts with a newline character', () => {
-    expect(escapeCSV('\n=formula')).toBe('"\'\n=formula"');
+    expect(escapeCSV('\n=formula')).toBe('"\'\n\'=formula"');
   });
 
   it('does not double-protect a safe value that happens to contain =', () => {

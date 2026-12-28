@@ -1813,9 +1813,24 @@ function cleanBodyText(text) {
     .trimEnd();
 }
 
+/**
+ * Where a cell could start inside a value: after a semicolon or a tab when a
+ * spreadsheet splits on those, or after a line break when it does (the quotes
+ * around the value then no longer count). Quotes straight after it are
+ * skipped, because a doubled quote opens and closes an empty string there.
+ */
+const FORMULA_IN_VALUE = /([;\t\r\n])(?="*[=+\-@])/g;
+
+/**
+ * One CSV value. An apostrophe goes before anything a spreadsheet could take
+ * for a formula: at the start, and where the file is split on semicolons or
+ * tabs instead of commas (#590). Nothing else in the text changes.
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeCSV(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const str = String(value).replace(FORMULA_IN_VALUE, "$1'");
   const needsQuoting =
     str.includes(',') ||
     str.includes('"') ||

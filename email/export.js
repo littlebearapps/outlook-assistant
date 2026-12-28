@@ -20,7 +20,7 @@ const {
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
 const { resolveFolderPath } = require('./folder-utils');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { buildFromFilter, receivedFirstClauses } = require('./search');
 const {
@@ -86,7 +86,7 @@ async function handleExportEmail(args) {
   const overwrite = args.overwrite === true;
   // Message IDs are mailbox-scoped: route to /users/{mailbox} for a shared/
   // delegated mailbox, else /me.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   // A format this target can't write is refused before anything else (#447).
   const refusal = formatRefusal('message', format);
@@ -267,7 +267,7 @@ async function handleExportEmail(args) {
     // Graph (incl. MIME) failures by status and code; a file-write failure
     // by its errno code, without the local path (#408).
     return graphFailureError(error, 'Export failed', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'export',
       byStatus: {
         400: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -319,7 +319,7 @@ async function handleBatchExportEmails(args) {
   const includeAttachments = args.includeAttachments === true; // Default false for batch
   // Scope the whole batch (search + per-message fetch + attachments) to a
   // shared/delegated mailbox when supplied.
-  const mailbox = args.sharedMailbox || args.email || null;
+  const mailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(mailbox);
 
   // Refused before the directory is created: this target used to write any

@@ -19,6 +19,7 @@ const {
   assertSharedMailboxEnabled,
   buildMailboxPrefix,
   validateMailboxPrefix,
+  namedMailbox,
 } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
@@ -300,7 +301,7 @@ async function handleListEmailsDelta(args) {
   const verbosity = args.outputVerbosity || 'standard';
   // Optional: scope the delta sync to a shared/delegated mailbox rather than
   // the signed-in account. Accepts a custom/localized folder name or path.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
   if (deltaToken) {
     const refusal = deltaTokenRefusal(deltaToken, prefix);

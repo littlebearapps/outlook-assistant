@@ -35,6 +35,12 @@ const SHARED_MAILBOX_DISABLED_NEXT_STEP =
 const INVALID_MAILBOX_NEXT_STEP =
   "Pass the shared mailbox's full email address, or leave `sharedMailbox` out for the signed-in mailbox.";
 
+const TWO_MAILBOXES_MESSAGE =
+  '`sharedMailbox` and `email` name different mailboxes. Nothing was sent or changed.';
+
+const TWO_MAILBOXES_NEXT_STEP =
+  '`email` is another name for `sharedMailbox`: pass only one of them, with the mailbox the user means.';
+
 const SHARED_MAILBOX_SEND_DISABLED_MESSAGE =
   'Sending and drafting as a shared mailbox is turned off. It is opt-in and ' +
   'work/school only: set OUTLOOK_SHARED_MAILBOX=send in the MCP server ' +
@@ -129,6 +135,28 @@ function validateMailboxPrefix(mailbox) {
   // Pre-encoding here double-encoded addresses like `team+archive@…` into
   // `%252B`. The pattern above already confines the value to one segment.
   return `users/${trimmed}`;
+}
+
+/**
+ * The mailbox a call names, for every tool that takes `sharedMailbox` and its
+ * alias `email`. A blank or null one counts as left out, so it can't hide the
+ * other. Call it before sign-in.
+ * @param {object} args - Tool arguments
+ * @returns {string|null} The address without spaces around it (or `me`), null
+ *   when neither names one
+ * @throws {Error} If they name two different mailboxes
+ */
+function namedMailbox({ sharedMailbox, email }) {
+  const named = [sharedMailbox, email]
+    .map((value) => (typeof value === 'string' ? value.trim() : value))
+    .filter(Boolean);
+  const [first = null, second = first] = named;
+  if (String(first).toLowerCase() !== String(second).toLowerCase()) {
+    throw ownError(TWO_MAILBOXES_MESSAGE, {
+      nextStep: TWO_MAILBOXES_NEXT_STEP,
+    });
+  }
+  return first;
 }
 
 /**
@@ -255,6 +283,7 @@ module.exports = {
   buildWriteMailboxPrefix,
   checkSendAsMailboxes,
   getSendAsMailboxes,
+  namedMailbox,
   resolveSendMailbox,
   sharedFrom,
   validateMailboxPrefix,

@@ -10,7 +10,7 @@ const {
 } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildWriteMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
@@ -604,7 +604,7 @@ async function writeCategories(accessToken, prefix, ids, categories, action) {
  */
 async function handleApplyCategory(args) {
   const { messageId, messageIds, categories, action } = args;
-  const mailbox = args.sharedMailbox || args.email || null;
+  const mailbox = namedMailbox(args);
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);

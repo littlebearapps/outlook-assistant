@@ -5,7 +5,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders } = require('./resolve');
-const { buildWriteMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError, isOwnError } = require('../utils/graph-failure');
 
@@ -24,7 +24,7 @@ async function handleCreateFolder(args) {
   const folderName = (args.name || '').trim();
   const parentFolder = args.parentFolder || '';
   const parentFolderId = args.parentFolderId || '';
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   if (!folderName) {
     return toolError('Folder name is required.');

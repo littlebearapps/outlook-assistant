@@ -190,6 +190,38 @@ describe('mailbox', () => {
   });
 });
 
+describe('namedMailbox', () => {
+  const { namedMailbox } = require('../../utils/mailbox');
+  const TEAM = 'team@contoso.com';
+
+  test.each([
+    [undefined, undefined, null],
+    [null, '', null],
+    [' ', '\t', null],
+    [TEAM, undefined, TEAM],
+    [undefined, ` ${TEAM} `, TEAM],
+    [' ', TEAM, TEAM],
+    [TEAM, ' ', TEAM],
+    [TEAM, 'Team@Contoso.com', TEAM],
+    ['me', null, 'me'],
+  ])('sharedMailbox %j, email %j: %j', (sharedMailbox, email, expected) => {
+    expect(namedMailbox({ sharedMailbox, email })).toBe(expected);
+  });
+
+  test.each([
+    [TEAM, 'other@contoso.com'],
+    ['me', TEAM],
+    [TEAM, 'me'],
+  ])('%j and %j are two mailboxes', (sharedMailbox, email) => {
+    expect(() => namedMailbox({ sharedMailbox, email })).toThrow(
+      expect.objectContaining({
+        ownMessage: true,
+        nextStep: expect.any(String),
+      })
+    );
+  });
+});
+
 describe('changing a shared mailbox', () => {
   const { buildWriteMailboxPrefix } = require('../../utils/mailbox');
   const SHARED = 'team@contoso.com';

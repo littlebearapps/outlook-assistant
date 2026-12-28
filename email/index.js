@@ -35,6 +35,7 @@ const {
 } = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { namedMailbox } = require('../utils/mailbox');
 
 /**
  * Which messages an `update-email` call means when it gives both `id` and
@@ -219,7 +220,7 @@ const emailTools = [
         const found = await handleSearchByMessageId({
           messageId: args.internetMessageId,
           outputVerbosity: args.outputVerbosity,
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
         });
         return withUnappliedNote(found, 'internetMessageId', args);
       }
@@ -539,7 +540,7 @@ const emailTools = [
     handler: async (args) => {
       const { id, ids, places, refusal } = messagesToUpdate(args);
       if (refusal) return refusal;
-      const sharedMailbox = args.sharedMailbox || args.email || null;
+      const sharedMailbox = namedMailbox(args);
       switch (args.action) {
         case 'mark-read':
           return handleMarkAsRead({

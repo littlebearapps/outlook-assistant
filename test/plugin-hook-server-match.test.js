@@ -319,7 +319,8 @@ const CASES = {
     { folderId: 'f1', email: TEAM },
     { folderId: 'f1', sharedMailbox: '', email: TEAM },
     { folderId: 'f1', sharedMailbox: ' ', email: TEAM },
-    { folderId: 'f1', sharedMailbox: 'me', email: TEAM },
+    { folderId: 'f1', sharedMailbox: TEAM, email: ' ' },
+    { folderId: 'f1', sharedMailbox: TEAM, email: TEAM.toUpperCase() },
   ],
   'manage-contact delete': [{ id: 'c1' }, { id: 'c1', email: 'c@example.com' }],
   'manage-category delete': [
@@ -1002,6 +1003,29 @@ describe('null, blank and zero', () => {
       }
     }
   );
+
+  test.each([
+    ['me', TEAM],
+    [TEAM, 'other@example.com'],
+  ])('sharedMailbox %j with email %j is refused', async (...both) => {
+    const [sharedMailbox, email] = both;
+    for (const [tool, args] of [
+      ['folders', { action: 'delete', folderId: 'f1' }],
+      ['export', { id: 'm1' }],
+    ]) {
+      const input = { ...args, sharedMailbox, email };
+      // An older server would run it, so what it does is still said.
+      expect(hookText(tool, input)).toBe(
+        hookText(tool, { ...args, sharedMailbox }).replace(
+          'Outlook Assistant: ',
+          'Outlook Assistant: The server should refuse this, because sharedMailbox and email differ. If it runs anyway (an older server): '
+        )
+      );
+      const { result, writes: made } = await serve(tool, input);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+    }
+  });
 
   test('a blank ID the server would send is not replaced by the alias', async () => {
     const args = { action: 'delete', eventId: ' ', id: 'e1' };

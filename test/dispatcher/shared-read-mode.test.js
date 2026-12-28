@@ -457,3 +457,85 @@ describe('beside the other refusals, still before sign-in', () => {
     expectRefused(await run('read', 'folders', args), /Invalid mailbox "team"/);
   });
 });
+
+/**
+ * `email` is an alias of `sharedMailbox`, so a call may carry both: one of
+ * them blank or null is left out, whichever it is.
+ */
+describe('both names for the mailbox at once', () => {
+  const BOTH = CASES.filter(
+    (c) =>
+      c.mailboxName === 'sharedMailbox' &&
+      CASES.some((o) => o.key === c.key && o.mailboxName === 'email')
+  );
+  const PAIRS = [
+    [' ', SHARED],
+    ['', SHARED],
+    ['\t\n', ` ${SHARED} `],
+    [null, SHARED],
+    [SHARED, ' '],
+    [SHARED, null],
+    [SHARED, SHARED.toUpperCase()],
+  ];
+
+  test('there are tools to check', () => {
+    expect(new Set(BOTH.map((c) => c.tool)).size).toBeGreaterThan(6);
+  });
+
+  test.each(BOTH)('$key uses the one that names a mailbox', async (c) => {
+    for (const args of callsOf(c)) {
+      const alone = await run('readwrite', c.tool, args);
+      expect(alone.isError).toBe(false);
+      for (const [sharedMailbox, email] of PAIRS) {
+        const both = await run('readwrite', c.tool, {
+          ...args,
+          sharedMailbox,
+          email,
+        });
+        expect({ sharedMailbox, email, ...both, text: '' }).toEqual({
+          sharedMailbox,
+          email,
+          ...alone,
+          sent: expect.arrayContaining(alone.sent),
+          text: '',
+        });
+        expect(both.sent.join('\n')).not.toMatch(/ me\//);
+        if (!c.reads) {
+          expectRefused(
+            await run('read', c.tool, { ...args, sharedMailbox, email })
+          );
+        }
+      }
+    }
+  });
+
+  test.each(BOTH)('$key refuses two different mailboxes', async (c) => {
+    for (const args of callsOf(c)) {
+      for (const [sharedMailbox, email] of [
+        [SHARED, 'other@example.com'],
+        ['me', SHARED],
+        [SHARED, 'me'],
+      ]) {
+        for (const mode of ['off', 'read', 'readwrite', 'send']) {
+          expectRefused(
+            await run(mode, c.tool, { ...args, sharedMailbox, email }),
+            /^`sharedMailbox` and `email` name different mailboxes\. Nothing was sent or changed\./
+          );
+        }
+      }
+    }
+  });
+
+  test.each(BOTH.filter((c) => c.tool !== 'access-shared-mailbox'))(
+    '$key means your own mailbox when both are blank',
+    async (c) => {
+      for (const args of callsOf(c)) {
+        const own = { ...args, sharedMailbox: ' ', email: '' };
+        const outcome = await run('off', c.tool, own);
+        expect(outcome.isError).toBe(false);
+        expect(outcome.sent.join('\n')).toMatch(/ me\//);
+        expect(outcome.sent.join('\n')).not.toMatch(/ users\//);
+      }
+    }
+  );
+});

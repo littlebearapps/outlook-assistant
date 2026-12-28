@@ -5,7 +5,7 @@ const { callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
-const { buildWriteMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
@@ -32,7 +32,7 @@ async function handleMoveEmails(args) {
   const targetFolder = args.targetFolder || '';
   const targetFolderId = args.targetFolderId || '';
   const sourceFolder = args.sourceFolder || '';
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   if (!emailIds) {
     return toolError(

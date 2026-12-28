@@ -9,6 +9,7 @@ const {
   callGraphAPIPaginated,
 } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
+const { namedMailbox } = require('../utils/mailbox');
 const { resolveFolderPath } = require('./folder-utils');
 const {
   formatEmailList,
@@ -62,7 +63,7 @@ async function handleListEmails(args) {
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // `search-emails` falls through to list mode when no filters are supplied,
   // so the shared-mailbox scope has to be honoured here too.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   try {
     // Get access token

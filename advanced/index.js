@@ -18,6 +18,7 @@ const { DEFAULT_TIMEZONE } = config;
 const {
   buildMailboxPrefix,
   buildWriteMailboxPrefix,
+  namedMailbox,
 } = require('../utils/mailbox');
 const { resolveFolder } = require('../folder/resolve');
 const {
@@ -155,7 +156,7 @@ async function handleAccessSharedMailbox(args) {
   // F-46: accept `email` as alias for `sharedMailbox`. The original
   // param name is awkward; most callers reach for `email` first.
   const { folder, folderId, count, outputVerbosity, listFolders } = args;
-  const sharedMailbox = args.sharedMailbox || args.email;
+  const sharedMailbox = namedMailbox(args);
 
   if (!sharedMailbox) {
     return toolError(
@@ -554,9 +555,7 @@ async function handleSetMessageFlag(args) {
     startDateTime,
     reminderDateTime: _reminderDateTime,
   } = args;
-  const prefix = buildWriteMailboxPrefix(
-    args.sharedMailbox || args.email || null
-  );
+  const prefix = buildWriteMailboxPrefix(namedMailbox(args));
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -628,7 +627,7 @@ async function handleSetMessageFlag(args) {
       {
         summary: noMessageUpdated('flag', ids.length),
         failureOptions: {
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
           refused: 'flag update',
           byStatus: MESSAGE_ID_STEPS,
         },
@@ -636,7 +635,7 @@ async function handleSetMessageFlag(args) {
     );
   } catch (error) {
     return graphFailureError(error, 'Error setting message flag', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'flag update',
       byStatus: MESSAGE_ID_STEPS,
     });
@@ -648,9 +647,7 @@ async function handleSetMessageFlag(args) {
  */
 async function handleClearMessageFlag(args) {
   const { messageId, messageIds, markComplete } = args;
-  const prefix = buildWriteMailboxPrefix(
-    args.sharedMailbox || args.email || null
-  );
+  const prefix = buildWriteMailboxPrefix(namedMailbox(args));
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -707,7 +704,7 @@ async function handleClearMessageFlag(args) {
           ? noMessageUpdated('mark', ids.length, ' complete')
           : noMessageUpdated('clear the flag on', ids.length),
         failureOptions: {
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
           refused: 'flag update',
           byStatus: MESSAGE_ID_STEPS,
         },
@@ -715,7 +712,7 @@ async function handleClearMessageFlag(args) {
     );
   } catch (error) {
     return graphFailureError(error, 'Error clearing message flag', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'flag update',
       byStatus: MESSAGE_ID_STEPS,
     });

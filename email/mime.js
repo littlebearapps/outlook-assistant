@@ -7,7 +7,7 @@
 const { isUtf8 } = require('buffer');
 const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const { codeBlock } = require('../utils/response-formatter');
 const {
@@ -171,7 +171,7 @@ function getMimeStats(raw, mimeContent) {
 /** Any other failure, by status and code only (#408). */
 function mimeFailedError(error, args) {
   return graphFailureError(error, 'Failed to get MIME content', {
-    sharedMailbox: args.sharedMailbox || args.email || null,
+    sharedMailbox: namedMailbox(args),
     refused: 'MIME read',
     byStatus: {
       400: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -186,7 +186,7 @@ async function handleGetMimeContent(args) {
   const returnBase64 = args.base64 || false;
   const maxSize = args.maxSize !== undefined ? args.maxSize : 1024 * 1024; // 1MB default
   // Mailbox-scoped IDs: route to /users/{mailbox} for a shared/delegated mailbox.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!emailId) {
     return toolError('Email ID is required.');

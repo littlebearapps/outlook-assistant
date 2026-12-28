@@ -7,7 +7,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const { codeSpan, headerLine } = require('../utils/response-formatter');
 const {
@@ -149,7 +149,7 @@ function formatHeaders(headers, options = {}) {
 /** Any other failure, by status and code only (#408). */
 function headersFailedError(error, args) {
   return graphFailureError(error, 'Failed to get email headers', {
-    sharedMailbox: args.sharedMailbox || args.email || null,
+    sharedMailbox: namedMailbox(args),
     refused: 'header read',
     byStatus: {
       400: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -165,7 +165,7 @@ async function handleGetEmailHeaders(args) {
   const raw = args.raw || false;
   // Shared-mailbox message IDs aren't resolvable under /me — route to the
   // owning mailbox when a sharedMailbox/email is supplied.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!emailId) {
     return toolError('Email ID is required.');

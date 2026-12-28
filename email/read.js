@@ -16,7 +16,7 @@ const {
   getEmailFields,
   getReadFieldPreset,
 } = require('../utils/field-presets');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -72,7 +72,7 @@ async function handleReadEmail(args) {
   const includeHeaders = args.includeHeaders || false;
   // Message IDs are mailbox-scoped: an ID issued by a shared/delegated mailbox
   // is not resolvable under /me. Route to /users/{mailbox} when supplied.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
 
   if (!emailId) {

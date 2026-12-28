@@ -2,6 +2,7 @@
  * List folders functionality
  */
 const { ensureAuthenticated } = require('../auth');
+const { namedMailbox } = require('../utils/mailbox');
 const {
   listChildFolders,
   misread,
@@ -26,7 +27,7 @@ async function handleListFolders(args) {
   const includeItemCounts = args.includeItemCounts === true;
   const includeChildren = args.includeChildren === true;
   // Target a shared/delegated mailbox instead of the signed-in account.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   try {
     // Get access token

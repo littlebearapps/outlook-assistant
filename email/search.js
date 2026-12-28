@@ -7,7 +7,7 @@ const _config = require('../config'); // Reserved for future use
 const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolderPath } = require('./folder-utils');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   codeSpan,
   formatEmailList,
@@ -297,7 +297,7 @@ async function handleSearchEmails(args) {
     (args.searchExpression || '').trim() || (args.kqlQuery || '').trim();
   // Optional: scope the search to a shared/delegated mailbox rather than the
   // signed-in account. Accepts a custom/localized folder name or nested path.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   // Select fields based on verbosity — but never at the cost of correctness.
   // When more than one search term is supplied, the ladder may satisfy one
@@ -4144,7 +4144,7 @@ async function handleSearchByMessageId(args) {
   const messageId = args.messageId;
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope the lookup to a shared/delegated mailbox.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId) {
     return toolError(
@@ -4216,7 +4216,7 @@ async function handleSearchByMessageId(args) {
     };
   } catch (error) {
     return graphFailureError(error, 'Error searching by Message-ID', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'search',
     });
   }

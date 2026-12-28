@@ -13,6 +13,7 @@ const {
 const {
   buildMailboxPrefix,
   buildWriteMailboxPrefix,
+  namedMailbox,
 } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
@@ -256,7 +257,7 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
  */
 async function handleDeleteFolder(args) {
   const { folderId, folderName, dryRun = false } = args;
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   // First, and for a dry run too: a refused change sends nothing.
   const prefix = buildWriteMailboxPrefix(sharedMailbox);
 

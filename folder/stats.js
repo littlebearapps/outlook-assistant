@@ -8,7 +8,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const config = require('../config');
 const { toolError } = require('../utils/tool-error');
 const { tableCell } = require('../utils/response-formatter');
@@ -31,7 +31,7 @@ async function handleGetFolderStats(args) {
   const folderName = args.folder || 'inbox';
   const folderIdArg = args.folderId || '';
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
 
   try {

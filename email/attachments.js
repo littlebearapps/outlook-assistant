@@ -8,7 +8,7 @@ const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
   writeInDir,
@@ -28,7 +28,7 @@ const ATTACHMENT_ID_NEXT_STEP =
  */
 function attachmentFailedError(error, args, what) {
   return graphFailureError(error, what, {
-    sharedMailbox: args.sharedMailbox || args.email || null,
+    sharedMailbox: namedMailbox(args),
     refused: 'attachment request',
     byStatus: { 400: ATTACHMENT_ID_NEXT_STEP, 404: ATTACHMENT_ID_NEXT_STEP },
   });
@@ -112,7 +112,7 @@ async function handleListAttachments(args) {
   const messageId = args.messageId;
   // Attachment IDs live under a mailbox-scoped message ID; route to the owning
   // shared/delegated mailbox when supplied, else the signed-in account.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId) {
     return toolError('Error: messageId is required');
@@ -184,7 +184,7 @@ async function handleDownloadAttachment(args) {
   // tree with downloaded files.
   const { messageId, attachmentId } = args;
   const savePath = args.outputDir || args.savePath;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
     return toolError('Error: Both messageId and attachmentId are required');
@@ -294,7 +294,7 @@ async function handleDownloadAttachment(args) {
  */
 async function handleGetAttachmentContent(args) {
   const { messageId, attachmentId } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
     return toolError('Error: Both messageId and attachmentId are required');

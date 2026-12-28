@@ -569,14 +569,28 @@ function count(n, noun) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
+/** What `sharedMailbox` and its alias `email` name, without blank ones. */
+function mailboxesNamed({ sharedMailbox, email }) {
+  return [sharedMailbox, email]
+    .map((value) => (typeof value === 'string' ? value.trim() : value))
+    .filter(Boolean);
+}
+
+/** Whether a call names two different mailboxes, which the server refuses. */
+function namesTwoMailboxes(tool, input) {
+  if (!SHARED_MAILBOX_TOOLS.has(tool) || SEND_TOOLS.has(tool)) return false;
+  const [first, second = first] = mailboxesNamed(input);
+  return String(first).toLowerCase() !== String(second).toLowerCase();
+}
+
 /** " in the shared mailbox x@y" (or " as …" with `as`), or '' for your own. */
 function mailbox(tool, input, as = 'in') {
   if (!SHARED_MAILBOX_TOOLS.has(tool)) return '';
-  // The server takes `sharedMailbox || email`, but send-email and draft
-  // take `sharedMailbox` only (`resolveSendMailbox`, #422).
+  // The server takes the one that isn't blank (`namedMailbox`), but send-email
+  // and draft take `sharedMailbox` only (`resolveSendMailbox`, #422).
   const shared = SEND_TOOLS.has(tool)
     ? input.sharedMailbox
-    : input.sharedMailbox || input.email;
+    : mailboxesNamed(input)[0];
   return typeof shared === 'string' && shared.includes('@')
     ? ` ${as} the shared mailbox ${cleanAddress(shared)}`
     : '';
@@ -768,14 +782,22 @@ function refusal(why) {
 }
 const WILL_REFUSE = 'The server will refuse this and change nothing:';
 
+/** A refusal that servers before v3.14.7 don't make: they run the call. */
+function orOlderServer(why, effect) {
+  if (effect.startsWith(WILL_REFUSE)) return effect;
+  return `The server should refuse this, because ${why}. If it runs anyway (an older server): ${effect}`;
+}
+
 /**
  * The reason for a call with fields of another action. Servers before v3.14.7
  * ignore those on some tools and run the call, and the user may have set up
  * their own server, so what the call does is still said.
  */
 function strayReason(stray, action, effect) {
-  if (effect.startsWith(WILL_REFUSE)) return effect;
-  return `The server should refuse this, because action=${action} doesn't take ${sentenceList(stray)}. If it runs anyway (an older server): ${effect}`;
+  return orOlderServer(
+    `action=${action} doesn't take ${sentenceList(stray)}`,
+    effect
+  );
 }
 
 /** Whether a folder name, alias, path or ID means Deleted Items (or a folder in it). */
@@ -1207,6 +1229,9 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
   const effect = describe(tool, action, input);
+  if (namesTwoMailboxes(tool, input)) {
+    return ask(orOlderServer('sharedMailbox and email differ', effect), client);
+  }
   const stray = strayFields(entry, action, input);
   return ask(
     stray.length ? strayReason(stray, action, effect) : effect,

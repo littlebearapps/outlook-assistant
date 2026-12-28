@@ -16,7 +16,7 @@ const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
 const { createStopRule, exportInOrder } = require('./export-in-order');
 const { saveAttachments } = require('./export');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
   writeInDir,
@@ -172,7 +172,7 @@ async function handleListConversations(args) {
   const count = Math.min(args.count || 20, MAX_COUNT);
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const searchTerms = {
     from: args.from || '',
     to: args.to || '',
@@ -446,7 +446,7 @@ async function handleGetConversation(args) {
   const conversationId = args.conversationId;
   const includeHeaders = args.includeHeaders || false;
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
 
   if (!conversationId) {
@@ -897,7 +897,7 @@ async function handleExportConversation(args) {
   const attachmentsInside = ['eml', 'mbox'].includes(format);
   const includeAttachments = args.includeAttachments ?? !attachmentsInside;
   const order = args.order || 'chronological';
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
 
   // A format this target can't write is refused before anything else (#447).

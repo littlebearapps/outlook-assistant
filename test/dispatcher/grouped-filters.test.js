@@ -10,6 +10,7 @@ const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
+const config = require('../../config');
 const { makeGraph, msg, day } = require('../helpers/fake-graph');
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 
@@ -95,6 +96,24 @@ describe('free text and KQL are refused by name before sign-in', () => {
     }
   );
 });
+
+test.each([[{}], [{ searchAllFolders: true }], [{ folder: 'Projects' }]])(
+  'a shared mailbox is refused before sign-in when the setting is off, %j',
+  async (args) => {
+    jest.replaceProperty(config, 'SHARED_MAILBOX_MODE', 'off');
+    serve([mail('a')]);
+    const { text, isError } = await grouped({
+      ...args,
+      sharedMailbox: 'team@example.com',
+    });
+
+    expect(isError).toBe(true);
+    expect(text).toContain('OUTLOOK_SHARED_MAILBOX');
+    expect(signIn).not.toHaveBeenCalled();
+    expect(graph.callGraphAPI).not.toHaveBeenCalled();
+    expect(graph.callGraphAPIPaginated).not.toHaveBeenCalled();
+  }
+);
 
 describe('the same threads as an ordinary search', () => {
   const BOX = [
@@ -198,6 +217,14 @@ describe('the same threads as an ordinary search', () => {
       expect(threaded.isError).toBe(false);
       expect(threads(threaded.text)).toEqual(messages(plain.text));
     });
+  });
+
+  // Graph's filter finds nothing, so both go on to the local match.
+  test.each(ACCOUNTS)('only a longer address, %s', async (_name, opts) => {
+    serve([mail('longer', { to: 'bbob@example.com' }), mail('a')], opts);
+    const args = { to: 'bob@example.com' };
+    expect(messages((await call(args)).text)).toEqual(['longer']);
+    expect(threads((await grouped(args)).text)).toEqual(['longer']);
   });
 
   test('the table finds something, and not everything', async () => {
@@ -370,14 +397,34 @@ describe('older mail', () => {
     expect(seen.size).toBe(330);
   });
 
-  test('more recipient matches than one read: the newest are scanned', async () => {
-    serve(
-      Array.from({ length: 260 }, (_, i) => mail(`m${i}`, { date: day(i) })),
+  // Graph's recipient filter matches a whole address and is sent unsorted.
+  test('over 200 recipient matches: those Graph gave are kept, and it says so', async () => {
+    const calls = serve(
+      [
+        ...Array.from({ length: 202 }, (_, i) =>
+          mail(`m${i}`, { date: day(i), to: 'bob@x.com' })
+        ),
+        ...filler(550, { date: day(900) }),
+        mail('longer', { date: day(901), to: 'bbob@x.com' }),
+      ],
       { lambdaOk: true }
     );
-    const { text, meta } = await grouped({ to: 'me@live.com', count: 3 });
-    expect(threads(text)).toEqual(['m257', 'm258', 'm259']);
-    expect(meta.messagesMatched).toBe(260);
+    const { text, meta } = await grouped({ to: 'bob@x.com', count: 50 });
+
+    expect(threads(text)).toHaveLength(50);
+    expect(threads(text)).not.toContain('longer');
+    expect(meta).toMatchObject({
+      totalMessagesScanned: 200,
+      messagesMatched: 200,
+      partialCoverage: true,
+      unsorted: true,
+    });
+    expect(text).toMatch(/Partial coverage.*does not sort/);
+    expect(text).toMatch(/`receivedAfter` and `receivedBefore` around/);
+    expect(text).not.toContain('newest messages');
+    // Going back from here would skip whatever Graph left out.
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(calls).toHaveLength(1);
   });
 
   test('no date is given when Graph refuses date filters', async () => {
@@ -471,8 +518,9 @@ describe('participants', () => {
 });
 
 test('the description names what grouping applies and refuses', () => {
-  const { groupByConversation } = TOOLS.find((t) => t.name === 'search-emails')
-    .inputSchema.properties;
+  const { groupByConversation, maxResults } = TOOLS.find(
+    (t) => t.name === 'search-emails'
+  ).inputSchema.properties;
   for (const name of [
     ...['from', 'to', 'subject', 'hasAttachments', 'unreadOnly'],
     ...['receivedAfter', 'receivedBefore', 'searchAllFolders', 'folder'],
@@ -480,4 +528,6 @@ test('the description names what grouping applies and refuses', () => {
   ]) {
     expect(groupByConversation.description).toContain(`\`${name}\``);
   }
+  expect(maxResults.description).not.toMatch(/deltaMode only/);
+  expect(maxResults.description).toContain('`count`');
 });

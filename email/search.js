@@ -3048,10 +3048,11 @@ const GROUP_SCAN_PAGE_SIZE = 250;
  * so that both find the same mail (#531).
  *
  * One request, as Graph applies everything but `to`. The recipient filter goes
- * out as an ordinary search sends it (whole address, unsorted), and its answer
- * is used when it holds every match. When Graph refuses it, as it does on
- * personal accounts, or has more, the newest messages passing the other
- * filters are scanned and `to` is matched locally. Should Graph refuse those
+ * out as an ordinary search sends it (whole address, unsorted), and what it
+ * finds is the answer, in part when there is more. When Graph refuses it, as
+ * it does on personal accounts, or finds nothing, the newest messages passing
+ * the other filters are scanned and `to` is matched locally, more broadly, as
+ * an ordinary search goes on to do. Should Graph refuse those
  * filters too, recent mail is scanned and everything is matched locally.
  *
  * @param {string} accessToken - Access token
@@ -3061,9 +3062,10 @@ const GROUP_SCAN_PAGE_SIZE = 250;
  *   receivedBefore
  * @param {string} selectFields - `$select` fields, with those the matchers read
  * @returns {Promise<{messages: Array<object>, read: number, more: boolean,
- *   span: object|null, atScanLimit: boolean,
+ *   unsorted: boolean, span: object|null, atScanLimit: boolean,
  *   failure: {label: string, advice: string}|null}>} `messages` match, newest
- *   first; `read` were read; `more`: older mail was not; `span`: the time span
+ *   first; `read` were read; `more`: others were not, the older ones
+ *   unless `unsorted`; `span`: the time span
  *   read, when a date reaches what is older; `atScanLimit`: the user's setting
  *   stopped the read; `failure`: a later page failed
  */
@@ -3090,7 +3092,11 @@ async function readForGrouping(
       return null;
     }
   };
-  const finish = (rows, limit, { local, more, failed, noDates = false }) => {
+  const finish = (
+    rows,
+    limit,
+    { local, more, failed, unsorted = false, noDates = false }
+  ) => {
     const read = rows.slice(0, limit);
     const { matched } = applySecondarySearchTerms(read, local, null);
     return {
@@ -3099,7 +3105,9 @@ async function readForGrouping(
       ),
       read: read.length,
       more: more || rows.length > limit,
-      span: noDates ? null : spanOf(read, { capped: true }),
+      unsorted,
+      // Going back by date from an unsorted read could skip mail.
+      span: noDates || unsorted ? null : spanOf(read, { capped: true }),
       atScanLimit: Boolean(local.to) && rows.length > limit,
       failure: failed
         ? {
@@ -3116,8 +3124,13 @@ async function readForGrouping(
   try {
     if (searchTerms.to) {
       const page = await request(searchTerms, GROUP_READ_LIMIT);
-      if (page && !hadMore(page) && !page._pageFailure) {
-        return finish(page.value, page.value.length, { local: {} });
+      if (page?.value.length > 0) {
+        return finish(page.value, GROUP_READ_LIMIT, {
+          local: {},
+          more: hadMore(page),
+          failed: page._pageFailure,
+          unsorted: true,
+        });
       }
     }
 

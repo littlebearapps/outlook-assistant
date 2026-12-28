@@ -182,6 +182,8 @@ async function handleListConversations(args) {
     unreadOnly: args.unreadOnly,
     ...dates.window,
   };
+  // Refuses a shared mailbox that isn't switched on, before sign-in (#338).
+  const prefix = buildMailboxPrefix(sharedMailbox);
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -189,9 +191,9 @@ async function handleListConversations(args) {
     // resolveFolderPath handles well-known names, custom/localized names, nested
     // paths, and raw IDs, scoped to the signed-in user or the shared mailbox.
     const endpoint = allFolders
-      ? `${buildMailboxPrefix(sharedMailbox)}/messages`
+      ? `${prefix}/messages`
       : await resolveFolderPath(accessToken, folder, sharedMailbox);
-    const { messages, read, more, span, atScanLimit, failure } =
+    const { messages, read, more, unsorted, span, atScanLimit, failure } =
       await readForGrouping(
         accessToken,
         endpoint,
@@ -234,8 +236,11 @@ async function handleListConversations(args) {
     // by their newest message, so those left out by `count` go on from the
     // last one listed, which is never older than the end of the read. (#530)
     const cut = threads.length > listed.length;
+    // No date after an unsorted read that left any out: it could skip mail.
     const older = olderMail(
-      cut ? spanOf(listed.map((thread) => thread[0])) : span,
+      cut && !(unsorted && (more || failure))
+        ? spanOf(listed.map((thread) => thread[0]))
+        : span,
       {
         raise: '',
         ...(cut && { read: 'the newest emails of the threads listed' }),
@@ -247,7 +252,11 @@ async function handleListConversations(args) {
         `> **Partial coverage**: A request to Microsoft Graph failed (${failure.label}), so these results may be incomplete. ${failure.advice}.`
       );
     }
-    if (more) {
+    if (more && unsorted) {
+      notes.push(
+        `> **Partial coverage**: Microsoft Graph has more matches than the ${read} read and does not sort a search by recipient, so newer ones may be missing too. Set \`receivedAfter\` and \`receivedBefore\` around the dates you expect.`
+      );
+    } else if (more) {
       const reach = !cut && older ? ` To reach it, ${older.advice}.` : '';
       const setting = atScanLimit
         ? ' The limit is the `OUTLOOK_SEARCH_SCAN_LIMIT` setting, which the user can raise.'
@@ -304,6 +313,7 @@ async function handleListConversations(args) {
         totalMessagesScanned: read,
         messagesMatched: messages.length,
         ...((more || failure) && { partialCoverage: true }),
+        ...(more && unsorted && { unsorted: true }),
         // Only when the text gives it, as in a search (#530).
         ...(older?.before &&
           text.includes(older.setting) && { nextReceivedBefore: older.before }),

@@ -24,7 +24,7 @@ Never list a whole mailbox to answer a narrow question. Every result goes into t
 | Folder sizes before searching               | `folders` action=`stats` or action=`list` with `includeItemCounts`                                                             |
 | Who someone is                              | `search-people` (contacts, directory, recent correspondents)                                                                   |
 
-A grouped listing reads the 200 newest matching messages. With a filter, each thread's counts, dates and participants cover its matching messages only: read it by `conversationId` before saying what is in it. When it says older mail was not checked, "no conversations match" is not proof of absence: go on from the `receivedBefore` it gives.
+A grouped listing reads at most 200 matching messages, newest first (500 are checked for `to` on a personal account). With a filter, each thread's counts, dates and participants cover its matching messages only: read it by `conversationId` before saying what is in it. When it reports partial coverage, "no conversations match" is not proof of absence: go on from the `receivedBefore` it gives or, with none, follow its note.
 
 ## Personal vs work/school search
 

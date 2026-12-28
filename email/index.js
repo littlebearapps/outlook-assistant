@@ -64,7 +64,7 @@ const emailTools = [
         groupByConversation: {
           type: 'boolean',
           description:
-            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads the 200 newest matching messages (with `to` on a personal account, it checks the newest 500 for it) and says when older mail was not read.',
+            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads at most 200 matching messages, newest first; where `to` is matched locally (personal accounts) it checks the newest 500 for it (`OUTLOOK_SEARCH_SCAN_LIMIT`). The result says when some were not read.',
         },
         // Search/list params
         query: {
@@ -154,7 +154,7 @@ const emailTools = [
         maxResults: {
           type: 'number',
           description:
-            'Delta sync page size (deltaMode only): 1-200, default 100, sent to Graph as the `Prefer: odata.maxpagesize` header. It sizes each page, not the whole sync: while a page returns a continuation token, keep calling with that token until a delta token is returned, and pass the same `maxResults` on every page (an omitted value means 100).',
+            'Delta sync page size with `deltaMode`; another name for `count` in a list, search or conversation listing. With `deltaMode`: 1-200, default 100, sent to Graph as the `Prefer: odata.maxpagesize` header. It sizes each page, not the whole sync: while a page returns a continuation token, keep calling with that token until a delta token is returned, and pass the same `maxResults` on every page (an omitted value means 100).',
         },
         // Conversation params
         includeHeaders: {

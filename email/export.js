@@ -37,6 +37,8 @@ const {
   confineOutputDir,
   confineOutputTarget,
   outputDirFor,
+  makeClaimedDir,
+  removeIfEmpty,
   fileExistsError,
   pathEntryExists,
   OutputPathError,
@@ -135,7 +137,9 @@ async function handleExportEmail(args) {
     const accessToken = await ensureAuthenticated();
 
     // Get email metadata first (for filename and markdown export)
-    const selectFields = getEmailFields('export');
+    const selectFields = getEmailFields(
+      format === EXPORT_FORMATS.CSV ? 'export-csv' : 'export'
+    );
     const email = await callGraphAPI(
       accessToken,
       'GET',
@@ -401,9 +405,10 @@ async function handleBatchExportEmails(args) {
 
     // CSV batch export: aggregate all emails into a single CSV file
     if (format === EXPORT_FORMATS.CSV) {
-      const selectFields = getEmailFields('export');
+      const selectFields = getEmailFields('export-csv');
       const emails = [];
-      const { failed, notTried } = await exportInOrder(
+      const withFiles = []; // Their IDs as asked for, and rows in the CSV
+      const { failed, notTried, stopped } = await exportInOrder(
         messages,
         ({ id }) =>
           callGraphAPI(
@@ -413,7 +418,10 @@ async function handleBatchExportEmails(args) {
             null,
             { $select: selectFields }
           ),
-        (email) => emails.push(email)
+        (email, { id }) => {
+          emails.push(email);
+          if (email.hasAttachments) withFiles.push({ id, row: emails.length });
+        }
       );
 
       // No message could be read: nothing to write, an error (#420).
@@ -440,8 +448,21 @@ async function handleBatchExportEmails(args) {
         )
       );
       const totalBytes = Buffer.byteLength(csvContent, 'utf8');
+      // After the CSV itself, which an attachment failure can't undo.
+      const attachments = includeAttachments
+        ? await saveCsvAttachments(
+            accessToken,
+            withFiles,
+            csvPath,
+            prefix,
+            stopped
+          )
+        : null;
 
-      let resultText = batchHeading(notTried);
+      let resultText = batchHeading([
+        ...notTried,
+        ...(attachments?.notTried || []),
+      ]);
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
       resultText += searchedRow;
@@ -452,10 +473,22 @@ async function handleBatchExportEmails(args) {
       resultText += `| Output File | ${tableCell(codeSpan(csvPath))} |\n`;
       resultText += `| Format | CSV |\n`;
       resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
+      if (attachments) {
+        resultText += `| Attachments Saved | ${attachments.saved} |\n`;
+        if (attachments.folder) {
+          resultText += `| Attachments Folder | ${tableCell(codeSpan(attachments.folder))} |\n`;
+        }
+      }
       resultText += limitNote({ failed, notTried }) + repeatedNote(repeated);
 
+      if (attachments) resultText += batchAttachmentsText(attachments);
       resultText += failedExportsText(failed, notTried);
-      resultText += batchNextStep([exportFailuresStep(failed, mailbox)]);
+      resultText += batchNextStep(
+        batchNextSteps(
+          [...failed.map((f) => f.cause), ...(attachments?.causes || [])],
+          exportFailureOptions(mailbox)
+        )
+      );
 
       return {
         content: [{ type: 'text', text: resultText }],
@@ -471,6 +504,7 @@ async function handleBatchExportEmails(args) {
           ...(nextDate({ failed, notTried })?.before && {
             nextReceivedBefore: older.before,
           }),
+          ...(attachments && csvAttachmentsMeta(attachments)),
         },
       };
     }
@@ -538,22 +572,16 @@ async function handleBatchExportEmails(args) {
     const attachmentErrors = successful
       .filter((r) => r.attachmentError)
       .map((r) => ({ emailId: r.emailId, error: r.attachmentError }));
-    const attachmentsSkipped = successful.reduce(
-      (sum, r) => sum + (r.attachmentsSkipped || []).length,
-      0
+    const attachmentsSkipped = successful.flatMap(
+      (r) => r.attachmentsSkipped || []
     );
     if (includeAttachments) {
       resultText += `| Attachments Saved | ${attachmentsSaved} |\n`;
     }
-    if (attachmentErrors.length > 0) {
-      resultText += `\n> For ${attachmentErrors.length} message(s), some or all attachments were not saved (the messages themselves were exported). To get them, use the \`attachments\` tool:\n`;
-      for (const a of attachmentErrors.slice(0, 10)) {
-        resultText += `> - ID \`${a.emailId}\`: ${a.error}\n`;
-      }
-    }
-    if (attachmentsSkipped > 0) {
-      resultText += `\n> ${attachmentsSkipped} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link).\n`;
-    }
+    resultText += batchAttachmentsText({
+      errors: attachmentErrors,
+      skipped: attachmentsSkipped,
+    });
 
     resultText += failedExportsText(failed, notTried);
     // One step for the failed messages and attachments together, so
@@ -630,18 +658,99 @@ const exportFailureOptions = (mailbox) => ({
   },
 });
 
+/** What a batch export says about attachments it didn't save, or ''. */
+function batchAttachmentsText({ errors, skipped, notTried = [] }) {
+  let text = '';
+  if (errors.length > 0) {
+    text += `\n> For ${errors.length} message(s), some or all attachments were not saved (the messages themselves were exported). To get them, use the \`attachments\` tool:\n`;
+    for (const { emailId, error } of errors.slice(0, 10)) {
+      text += `> - ID \`${emailId}\`: ${error}\n`;
+    }
+  }
+  if (notTried.length > 0) {
+    text += `\n> The attachments of ${notTried.length} message(s), from ID \`${notTried[0]}\` on, were not tried, because the export stopped early. To get them, export those messages again (\`_meta.attachmentsNotTried\` has their IDs).\n`;
+  }
+  if (skipped.length > 0) {
+    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link).\n`;
+  }
+  return text;
+}
+
+/** `_meta` fields for a CSV batch's attachments, named as in a conversation. */
+const csvAttachmentsMeta = ({ saved, folder, errors, skipped, notTried }) => ({
+  attachmentsSaved: saved,
+  ...(folder && { attachmentsFolder: folder }),
+  ...(errors.length > 0 && { attachmentErrors: errors }),
+  ...(skipped.length > 0 && { attachmentsSkipped: skipped }),
+  ...(notTried.length > 0 && { attachmentsNotTried: notTried }),
+});
+
 /**
- * One next step for the messages a batch export couldn't export (#420), by
- * each failure's status (the long-429 wait included) or our own refusal.
- * @param {Array<{cause: unknown}>} failed
- * @param {string|null} mailbox
- * @returns {string[]|null}
+ * Save the attachments of a CSV batch (#532) in a folder named after the
+ * file, each as `<row number>_<attachment name>`. The lists are read like the
+ * messages were: a few at a time, saved in order, under the same stop rule.
+ * @param {string} accessToken
+ * @param {Array<{id: string, row: number}>} withFiles - Messages with
+ *   attachments, in the CSV's order
+ * @param {string} csvPath
+ * @param {string} prefix - Mailbox resource prefix
+ * @param {boolean} stopped - Reading the messages had to stop: ask for nothing
  */
-function exportFailuresStep(failed, mailbox) {
-  return batchNextSteps(
-    failed.map((f) => f.cause),
-    exportFailureOptions(mailbox)
+async function saveCsvAttachments(
+  accessToken,
+  withFiles,
+  csvPath,
+  prefix,
+  stopped
+) {
+  const result = {
+    folder: null,
+    saved: 0,
+    skipped: [],
+    errors: [],
+    causes: [],
+    notTried: [],
+  };
+  if (stopped) return { ...result, notTried: withFiles.map(({ id }) => id) };
+
+  const { dir, name } = path.parse(csvPath);
+  const folder = () =>
+    (result.folder ??= makeClaimedDir(dir, `${name}_attachments`));
+  const claimed = new Set();
+  const outcomes = new Map(); // By message ID: attachments that failed
+  const { failed, notTried } = await exportInOrder(
+    withFiles,
+    async ({ id }) => {
+      const listed = await listAttachments(accessToken, id, prefix);
+      if (listed.error) throw listed.error;
+      return listed;
+    },
+    (listed, { id, row }) => {
+      const outcome = writeAttachments(listed, folder, claimed, String(row));
+      result.saved += outcome.saved.length;
+      result.skipped.push(...outcome.skipped);
+      if (!outcome.error) return;
+      outcomes.set(id, outcome);
+      // Counts for the stop rule, as a full disk does for the messages.
+      if (outcome.saved.length === 0) throw outcome.causes[0];
+    }
   );
+  for (const { emailId, cause } of failed) {
+    if (!outcomes.has(emailId)) {
+      outcomes.set(emailId, { error: failureReason(cause), causes: [cause] });
+    }
+  }
+  for (const { id } of withFiles) {
+    if (!outcomes.has(id)) continue;
+    const { error, causes } = outcomes.get(id);
+    result.errors.push({ emailId: id, error });
+    result.causes.push(...causes);
+  }
+  if (result.folder && result.saved === 0) {
+    removeIfEmpty(result.folder);
+    result.folder = null;
+  }
+  return { ...result, notTried };
 }
 
 /** A batch export's heading: whether it got through every message. */

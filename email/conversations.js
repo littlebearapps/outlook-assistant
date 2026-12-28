@@ -924,7 +924,7 @@ async function handleExportConversation(args) {
       accessToken,
       prefix,
       conversationId,
-      getEmailFields('export'),
+      getEmailFields(format === 'csv' ? 'export-csv' : 'export'),
       {
         limit: EXPORT_CONVERSATION_MESSAGE_LIMIT,
         newestFirst: order === 'reverse',

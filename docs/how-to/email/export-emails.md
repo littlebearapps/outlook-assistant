@@ -130,6 +130,8 @@ params:
 
 Batch CSV exports produce a single aggregated file with one row per email.
 
+With `includeAttachments: true`, the emails' attached files are saved too, in a folder named after the CSV: `batch_export_<time>_attachments/`. Each name starts with its email's row, so `3_invoice.pdf` came with the third email in the file (not counting the header row). The CSV is written first and kept whatever happens to the attachments. The result, and `_meta`, say which attachments couldn't be saved, which aren't files (forwarded items and cloud links), and which emails weren't tried because Microsoft throttled the export or stopped answering. Before v3.14.7, a CSV batch ignored `includeAttachments`.
+
 CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value:
 
 | In the email | In the CSV |
@@ -243,7 +245,7 @@ Two guarantees now hold:
   { "emailId": "AAMk...", "filePath": "/Users/you/Downloads/export/2023-06-15T01-26-00_Another_transfer.json" }
   ```
 
-Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`) and are never overwritten either.
+Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`; in a CSV batch, `<row number>_<attachment name>`) and are never overwritten either.
 
 - **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0). A long name is shortened to 240 bytes, keeping its extension.
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.

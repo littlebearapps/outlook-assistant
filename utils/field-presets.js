@@ -138,6 +138,19 @@ const FIELD_PRESETS = {
     'changeKey',
   ],
 
+  /** The columns of a CSV export (`formatEmailsAsCSV`), and nothing else */
+  'export-csv': [
+    'id',
+    'subject',
+    'from',
+    'toRecipients',
+    'ccRecipients',
+    'receivedDateTime',
+    'isRead',
+    'importance',
+    'hasAttachments',
+  ],
+
   /**
    * Draft fields for viewing/editing drafts
    * Use case: Draft creation, update, listing

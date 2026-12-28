@@ -120,18 +120,27 @@ async function getAllFoldersHierarchy(
     folder,
     path: folder.displayName,
     parentPath: null,
+    listedUnder: null,
     depth: 1,
-    isTopLevel: true,
     idOnly: clashes.has(folder.id) || misread(folder),
   }));
 
   for (let i = 0; i < queue.length; i++) {
-    const { folder, path, parentPath, depth, isTopLevel, idOnly } = queue[i];
+    const { folder, path, parentPath, listedUnder, depth, idOnly } = queue[i];
     if (visited.has(folder.id)) {
       continue;
     }
     visited.add(folder.id);
-    all.push({ ...folder, path, parentFolder: parentPath, isTopLevel, idOnly });
+    all.push({
+      ...folder,
+      path,
+      parentFolder: parentPath,
+      // Its place in the tree. The path can't give it, because a folder's name
+      // may hold a slash. (#541)
+      listedUnder,
+      depth,
+      idOnly,
+    });
 
     if (folder.childFolderCount > 0 && depth >= 20) {
       warnings.push(
@@ -164,8 +173,8 @@ async function getAllFoldersHierarchy(
           folder: child,
           path: `${path}/${child.displayName}`,
           parentPath: path,
+          listedUnder: folder.id,
           depth: depth + 1,
-          isTopLevel: false,
           idOnly: idOnly || misread(child),
         });
       }
@@ -274,6 +283,27 @@ function formatFolderList(folders, includeItemCounts) {
 }
 
 /**
+ * The folders in the order a tree shows them: each one directly followed by
+ * its own subfolders (#541). `getAllFoldersHierarchy` gives them level by
+ * level, each with its `depth` (1 for the top level) and `listedUnder`.
+ * @param {Array} folders - From `getAllFoldersHierarchy`
+ * @returns {Array} The same folders
+ */
+function inTreeOrder(folders) {
+  const childrenOf = new Map();
+  for (const folder of folders) {
+    const siblings = childrenOf.get(folder.listedUnder);
+    if (siblings) siblings.push(folder);
+    else childrenOf.set(folder.listedUnder, [folder]);
+  }
+  const withSubfolders = (folder) => [
+    folder,
+    ...(childrenOf.get(folder.id) || []).flatMap(withSubfolders),
+  ];
+  return (childrenOf.get(null) || []).flatMap(withSubfolders);
+}
+
+/**
  * Format folders as a hierarchical tree
  * @param {Array} folders - Array of folder objects
  * @param {boolean} includeItemCounts - Whether to include item counts
@@ -284,70 +314,25 @@ function formatFolderHierarchy(folders, includeItemCounts) {
     return 'No folders found.';
   }
 
-  // Build folder hierarchy
-  const folderMap = new Map();
-  const rootFolders = [];
+  const formattedHierarchy = inTreeOrder(folders)
+    .map((folder) => {
+      let line = `${'  '.repeat(folder.depth - 1)}${folder.displayName}`;
 
-  // First pass: create map of all folders
-  folders.forEach((folder) => {
-    folderMap.set(folder.id, {
-      ...folder,
-      children: [],
-    });
+      // Add item counts if requested
+      if (includeItemCounts) {
+        const unreadCount = folder.unreadItemCount || 0;
+        const totalCount = folder.totalItemCount || 0;
+        line += ` - ${totalCount} items`;
 
-    if (folder.isTopLevel) {
-      rootFolders.push(folder.id);
-    }
-  });
-
-  // Second pass: build hierarchy
-  folders.forEach((folder) => {
-    if (!folder.isTopLevel && folder.parentFolderId) {
-      const parent = folderMap.get(folder.parentFolderId);
-      if (parent) {
-        parent.children.push(folder.id);
-      } else {
-        // Fallback for orphaned folders
-        rootFolders.push(folder.id);
+        if (unreadCount > 0) {
+          line += ` (${unreadCount} unread)`;
+        }
       }
-    }
-  });
 
-  // Format hierarchy recursively
-  function formatSubtree(folderId, level = 0) {
-    const folder = folderMap.get(folderId);
-    if (!folder) return '';
-
-    const indent = '  '.repeat(level);
-    let line = `${indent}${folder.displayName}`;
-
-    // Add item counts if requested
-    if (includeItemCounts) {
-      const unreadCount = folder.unreadItemCount || 0;
-      const totalCount = folder.totalItemCount || 0;
-      line += ` - ${totalCount} items`;
-
-      if (unreadCount > 0) {
-        line += ` (${unreadCount} unread)`;
-      }
-    }
-
-    // Surface the folder ID so callers can address it directly. (#216)
-    line += ` [id: ${folder.id}]`;
-    if (folder.idOnly) line += ID_ONLY;
-
-    // Add children
-    const childLines = folder.children
-      .map((childId) => formatSubtree(childId, level + 1))
-      .filter((childLine) => childLine.length > 0)
-      .join('\n');
-
-    return childLines.length > 0 ? `${line}\n${childLines}` : line;
-  }
-
-  // Format all root folders
-  const formattedHierarchy = rootFolders
-    .map((folderId) => formatSubtree(folderId))
+      // Surface the folder ID so callers can address it directly. (#216)
+      line += ` [id: ${folder.id}]`;
+      return folder.idOnly ? line + ID_ONLY : line;
+    })
     .join('\n');
 
   return `Folder Hierarchy:\n\n${formattedHierarchy}`;
@@ -355,6 +340,7 @@ function formatFolderHierarchy(folders, includeItemCounts) {
 
 module.exports = handleListFolders;
 // Named export so the shared-mailbox folder listing in `access-shared-mailbox`
-// reuses this walk instead of carrying its own copy.
+// reuses this walk and tree order instead of carrying its own copy.
 module.exports.getAllFoldersHierarchy = getAllFoldersHierarchy;
+module.exports.inTreeOrder = inTreeOrder;
 module.exports.ID_ONLY = ID_ONLY;

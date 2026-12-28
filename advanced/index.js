@@ -17,7 +17,11 @@ const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { resolveFolder } = require('../folder/resolve');
-const { getAllFoldersHierarchy, ID_ONLY } = require('../folder/list');
+const {
+  getAllFoldersHierarchy,
+  inTreeOrder,
+  ID_ONLY,
+} = require('../folder/list');
 const {
   InvalidDateTimeError,
   toGraphDateTimeTimeZone,
@@ -386,9 +390,8 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       `**Folders**: ${folders.length}${warnings.length > 0 ? ' (partial)' : ''}\n`
     );
 
-    folders.forEach((f) => {
-      const depth = f.path ? f.path.split('/').length - 1 : 0;
-      const indent = '  '.repeat(depth);
+    inTreeOrder(folders).forEach((f) => {
+      const indent = '  '.repeat(f.depth - 1);
       let line = `${indent}- ${f.displayName}`;
       const total = f.totalItemCount || 0;
       const unread = f.unreadItemCount || 0;

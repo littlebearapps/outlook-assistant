@@ -4,7 +4,8 @@
  * see who is new; an update that adds nobody is never limited.
  *
  * Everything goes through the dispatcher. The Graph stub answers only the
- * fields a read selects, as Graph does. Modules are reloaded per test, so each
+ * fields a read selects, keeps what is written, gives the event a new version
+ * each time and checks `If-Match`, as Graph does. Modules are reloaded per test, so each
  * one starts with fresh counters.
  */
 jest.mock('../../utils/graph-api', () => ({
@@ -40,15 +41,33 @@ const EVENT = {
   onlineMeetingUrl: null,
   body: { contentType: 'html', content: '<p>Old agenda</p>' },
 };
-const ADDS_BOB = { attendees: ['ann@example.com', 'bob@example.com'] };
+/** An update that adds these people to the ones on EVENT. */
+const adds = (...names) => ({
+  attendees: ['ann', 'room', ...names].map((name) => `${name}@example.com`),
+});
+const ADDS_BOB = adds('bob');
 
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let handler;
 let callGraphAPI;
-/** The event as each read in turn finds it; the last one stays. */
-let events;
+/** The event as it is now. */
+let event;
+/** Someone else's change just before each write in turn, if any. */
+let meanwhile;
 /** What each write in turn throws; then every write succeeds. */
 let failures;
+
+/** Change the event, which gives it a new version. */
+let version;
+const change = (fields) => {
+  version += 1;
+  event = { ...event, ...fields, '@odata.etag': `W/"v${version}"` };
+};
+const failure = (status, extra) =>
+  Object.assign(new Error(`API call failed with status ${status}: {}`), {
+    status,
+    ...extra,
+  });
 
 beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
@@ -60,17 +79,23 @@ beforeEach(() => {
     .mockResolvedValue('token');
   const { createRequestHandler } = require('../../request-handler');
   handler = createRequestHandler(require('../../tools').TOOLS);
-  events = [EVENT];
+  event = EVENT;
+  version = 1;
+  meanwhile = [];
   failures = [];
   callGraphAPI.mockReset();
-  const answer = (method, path, body, query) => {
+  const answer = (method, path, body, query, headers = {}) => {
     if (method !== 'GET') {
-      const failure = failures.shift();
-      if (failure) throw failure;
-      return { ...EVENT, ...body };
+      const theirs = meanwhile.shift();
+      if (theirs) change(theirs);
+      const failed = failures.shift();
+      if (failed) throw failed;
+      const wanted = headers['If-Match'];
+      if (wanted && wanted !== event['@odata.etag']) throw failure(412);
+      change(body);
+      return event;
     }
     if (path === 'me') return { mail: 'me@example.com' };
-    const event = events.length > 1 ? events.shift() : events[0];
     const fields = query.$select.split(',');
     return Object.fromEntries(
       Object.entries(event).filter(
@@ -107,11 +132,11 @@ const used = () =>
     require('../../utils/safety').describeSessionLimits().join('\n')
   )?.[1];
 
-function expectRefused({ result, text }, why) {
+function expectRefused({ result, text }, why, who = 'bob') {
   expect(result.isError).toBe(true);
   expect(text).toMatch(why);
   expect(text).toMatch(/^Event not updated/);
-  expect(text).toContain('bob@example.com');
+  expect(text).toContain(`it would add ${who}@example.com, and`);
   expect(text).toMatch(/Nothing was sent or changed/);
   expect(text).toMatch(/Next step: Tell the user/);
 }
@@ -145,11 +170,13 @@ describe('a limit that allows no invitations', () => {
     ['has one without an address', { attendees: [{ emailAddress: {} }] }],
     ['is a whole series', { type: 'seriesMaster' }],
     ['is one occurrence', { type: 'occurrence' }],
-  ])('an event that %s', async (_name, change) => {
+  ])('an event that %s', async (_name, fields) => {
     process.env[DEFAULT_LIMIT] = '0';
-    events = [{ ...EVENT, ...change }];
-    const scope = change.type === 'seriesMaster' ? { scope: 'series' } : {};
-    expectRefused(await update({ ...ADDS_BOB, ...scope }), /is blocked/);
+    change(fields);
+    const scope = fields.type === 'seriesMaster' ? { scope: 'series' } : {};
+    const { result, text } = await update({ ...ADDS_BOB, ...scope });
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/would add .*bob@example\.com.*is blocked/);
     expect(writes()).toHaveLength(0);
   });
 
@@ -195,9 +222,9 @@ describe('a limit that allows no invitations', () => {
 
   test('the other refusals come first', async () => {
     process.env[DEFAULT_LIMIT] = '0';
-    events = [{ ...EVENT, type: 'seriesMaster' }];
+    change({ type: 'seriesMaster' });
     expect((await update(ADDS_BOB)).text).toMatch(/whole recurring series/);
-    events = [{ ...EVENT, isOnlineMeeting: true }];
+    change({ type: 'singleInstance', isOnlineMeeting: true });
     expect((await update({ ...ADDS_BOB, body: 'New' })).text).toMatch(
       /online meeting/
     );
@@ -209,40 +236,44 @@ describe('a limit that allows no invitations', () => {
 });
 
 describe('a limit of one', () => {
-  const failure = (status, extra) =>
-    Object.assign(new Error(`API call failed with status ${status}: {}`), {
-      status,
-      ...extra,
-    });
-
   beforeEach(() => {
     process.env[DEFAULT_LIMIT] = '1';
   });
 
   test('one update takes one slot, however many it adds', async () => {
-    const attendees = ['bob@example.com', 'cat@example.com'];
-    expect((await update({ attendees })).result.isError).toBeUndefined();
+    const both = adds('bob', 'cat');
+    expect((await update(both)).result.isError).toBeUndefined();
     expect(used()).toBe('1');
-    expectRefused(await update(ADDS_BOB), /Rate limit reached: 1 create-event/);
+    const more = adds('bob', 'cat', 'dan');
+    expectRefused(await update(more), /Rate limit reached: 1 create/, 'dan');
     expect(writes()).toHaveLength(1);
 
-    const preview = await update({ ...ADDS_BOB, dryRun: true });
+    const preview = await update({ ...more, dryRun: true });
     expect(preview.text).toMatch(/PER_SESSION=1\), which is used up/);
   });
 
-  test('is shared with create-event', async () => {
-    const event = { subject: 'S', start: EVENT.start, end: EVENT.end };
+  test('the same update again adds nobody, so it still goes through', async () => {
     await update(ADDS_BOB);
-    const refused = await call('create-event', event);
+    expect((await update(ADDS_BOB)).result.isError).toBeUndefined();
+    expect(writes()).toHaveLength(2);
+    expect(used()).toBe('1');
+  });
+
+  test('is shared with create-event', async () => {
+    const details = { subject: 'S', start: EVENT.start, end: EVENT.end };
+    await update(ADDS_BOB);
+    const refused = await call('create-event', details);
     expect(refused.text).toMatch(/Rate limit reached: 1 create-event/);
     expect(requests('POST')).toHaveLength(0);
   });
 
   test('its own setting wins over the general one', async () => {
     process.env[OWN_LIMIT] = '2';
-    await update(ADDS_BOB);
-    expect((await update(ADDS_BOB)).result.isError).toBeUndefined();
-    expect((await update(ADDS_BOB)).text).toContain(OWN_LIMIT);
+    await update(adds('bob'));
+    const second = await update(adds('bob', 'cat'));
+    expect(second.result.isError).toBeUndefined();
+    const third = await update(adds('bob', 'cat', 'dan'));
+    expect(third.text).toMatch(/Rate limit reached: 2 .*CREATE_EVENT_PER/);
   });
 
   test('previews and updates that add nobody take no slot', async () => {
@@ -253,11 +284,11 @@ describe('a limit of one', () => {
   });
 
   test('overlapping updates never invite more than the limit', async () => {
-    await Promise.all([update(ADDS_BOB), update(ADDS_BOB), update(ADDS_BOB)]);
+    await Promise.all(['bob', 'cat', 'dan'].map((name) => update(adds(name))));
     expect(writes()).toHaveLength(1);
   });
 
-  test.each([400, 401, 403, 404, 412, 429])(
+  test.each([400, 401, 403, 404, 429])(
     'a %i gives the slot back',
     async (status) => {
       failures = [failure(status)];
@@ -277,56 +308,90 @@ describe('a limit of one', () => {
     expect((await update(ADDS_BOB)).result.isError).toBe(true);
     expect(used()).toBe('1');
   });
+});
 
-  describe('with a new body, sent again after a 412', () => {
-    const args = { ...ADDS_BOB, body: 'New agenda' };
-    const stamped = (change) => ({
-      ...EVENT,
-      '@odata.etag': 'W/"v2"',
-      ...change,
-    });
+/** The update rests on who was on the event when it was read. */
+describe.each([
+  ['alone', {}],
+  ['with a new body', { body: 'New agenda' }],
+])('attendees %s, on an event that changes after it was read', (_n, extra) => {
+  const THEIRS = { subject: 'Renamed' };
+  const SAME = { ...adds(), ...extra };
+  const BOB = { ...ADDS_BOB, ...extra };
+  const versions = () => writes().map((request) => request[5]['If-Match']);
+  const GONE = { attendees: [EVENT.attendees[1]] };
 
-    test('both tries share one slot', async () => {
-      events = [EVENT, stamped()];
-      failures = [failure(412)];
-      expect((await update(args)).result.isError).toBeUndefined();
-      expect(writes()).toHaveLength(2);
-      expect(used()).toBe('1');
-    });
+  beforeEach(() => {
+    process.env[DEFAULT_LIMIT] = '1';
+  });
 
-    test('a second 412 gives it back, once', async () => {
-      process.env[DEFAULT_LIMIT] = '3';
-      await update(ADDS_BOB);
-      events = [EVENT, stamped()];
-      failures = [failure(412), failure(412)];
-      expect((await update(args)).result.isError).toBe(true);
-      expect(used()).toBe('1');
-    });
+  test('it is sent for the version that was read', async () => {
+    await update(SAME);
+    expect(versions()).toEqual(['W/"v1"']);
+  });
 
-    test('a second try without a clear answer keeps it', async () => {
-      events = [EVENT, stamped()];
-      failures = [failure(412), failure(500)];
-      expect((await update(args)).result.isError).toBe(true);
-      expect(used()).toBe('1');
-    });
+  test('both tries share one slot', async () => {
+    meanwhile = [THEIRS];
+    expect((await update(BOB)).result.isError).toBeUndefined();
+    expect(versions()).toEqual(['W/"v1"', 'W/"v2"']);
+    expect(used()).toBe('1');
+  });
 
-    test('someone taken off the event meanwhile is not invited again', async () => {
-      process.env[DEFAULT_LIMIT] = '0';
-      events = [EVENT, stamped({ attendees: [] })];
-      failures = [failure(412)];
-      const { result, text } = await update({
-        attendees: ['ann@example.com'],
-        body: 'New agenda',
-      });
-      expect(result.isError).toBe(true);
-      expect(text).toMatch(/changed after it was read, so nothing was changed/);
-      expect(writes()).toHaveLength(1);
-    });
+  test('a second 412 is refused and gives the slot back', async () => {
+    meanwhile = [THEIRS, THEIRS, THEIRS];
+    const { result, text } = await update(BOB);
+    expect(result.isError).toBe(true);
+    expect(text).toMatch(/changed after it was read, so nothing was changed/);
+    expect(writes()).toHaveLength(2);
+    expect(used()).toBe('0');
+  });
+
+  test('a second try without a clear answer keeps the slot', async () => {
+    failures = [failure(412), failure(500)];
+    expect((await update(BOB)).result.isError).toBe(true);
+    expect(used()).toBe('1');
+  });
+
+  test('someone taken off meanwhile is new, and refused at 0', async () => {
+    process.env[DEFAULT_LIMIT] = '0';
+    meanwhile = [GONE];
+    expectRefused(await update(SAME), /create-event is blocked/, 'ann');
+    expect(writes()).toHaveLength(1);
+    expect(event.attendees).toEqual(GONE.attendees);
+  });
+
+  test('or takes a slot', async () => {
+    meanwhile = [GONE];
+    expect((await update(SAME)).result.isError).toBeUndefined();
+    expect(writes()).toHaveLength(2);
+    expect(used()).toBe('1');
+  });
+
+  test('someone added meanwhile is not new, so no slot is used', async () => {
+    meanwhile = [
+      { attendees: [...EVENT.attendees, person('bob@example.com')] },
+    ];
+    expect((await update(BOB)).result.isError).toBeUndefined();
+    expect(used()).toBe('0');
+  });
+
+  test('an event that became a series is not updated', async () => {
+    meanwhile = [{ type: 'seriesMaster' }];
+    expect((await update(SAME)).result.isError).toBe(true);
+    expect(writes()).toHaveLength(1);
+  });
+
+  test('without a version from Graph it is sent as before', async () => {
+    delete (event = { ...EVENT })['@odata.etag'];
+    expect((await update(BOB)).result.isError).toBeUndefined();
+    expect(versions()).toEqual([undefined]);
+    expect(used()).toBe('1');
   });
 });
 
-test('without a limit nothing more is read or refused', async () => {
+test('without a limit nothing more is read, checked or refused', async () => {
   const typed = { email: 'bob@example.com', type: 'required' };
   expect((await update({ attendees: [typed] })).result.isError).toBeUndefined();
   expect(requests('GET')[0][4].$select).toBe('type,seriesMasterId');
+  expect(writes()[0][5]).toEqual({});
 });

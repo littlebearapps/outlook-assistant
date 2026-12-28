@@ -111,17 +111,18 @@ function inviteLimitLines(added) {
 }
 
 /**
- * Whether a new body may replace the one of `now` as it could that of
- * `before`, the same event read earlier: still no online meeting, the same
- * text, and the same one event, occurrence or series.
+ * Whether an update refused for an old version may go to the event as it is
+ * `now`: still the same one event, occurrence or series as `before`, and with
+ * a new body, still no online meeting and still the same text.
  */
-function sameForNewBody(before, now) {
+function mayResend(before, now, hasBody) {
+  if (!now['@odata.etag'] || appliesTo(now) !== appliesTo(before)) return false;
+  if (!hasBody) return true;
   return (
-    Boolean(now['@odata.etag'] && now.body) &&
+    Boolean(now.body) &&
     !onlineMeetingRefusal(now) &&
     now.body.content === before.body?.content &&
-    now.body.contentType === before.body?.contentType &&
-    appliesTo(now) === appliesTo(before)
+    now.body.contentType === before.body?.contentType
   );
 }
 
@@ -312,8 +313,6 @@ async function handleUpdateEvent(args, { signal } = {}) {
       patch.attendees = buildAttendees(untypedAttendees, event.attendees);
     }
 
-    const added = invited(event);
-
     // dryRun: show the caller what would be sent without changing anything.
     if (dryRun) {
       // Say who would be emailed, as the cancel/decline/delete previews do
@@ -325,7 +324,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return dryRunResult(
         [
           ...recipients.lines,
-          ...inviteLimitLines(added),
+          ...inviteLimitLines(invited(event)),
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           ...droppedLinks,
           '',
@@ -351,45 +350,53 @@ async function handleUpdateEvent(args, { signal } = {}) {
     const endpoint = `me/events/${idSegment(eventId)}`;
 
     // A new body only goes to the version just read: someone may have made it
-    // an online meeting since. Graph doesn't document If-Match for events, but
-    // honours it (live test, Dec 2026).
-    const send = (version) =>
-      callGraphAPI(
-        accessToken,
-        'PATCH',
-        endpoint,
-        patch,
-        {},
-        version ? { 'If-Match': version } : {}
-      );
-    const version = format && event['@odata.etag'];
-    const write = async () => {
-      try {
-        return await send(version);
-      } catch (error) {
-        if (!version || !isStaleWrite(error)) throw error;
-        // Nothing was written, and nobody emailed. Exchange gives a new event
-        // a new version within a second of its creation (live test, Dec 2026),
-        // so look once more, and send it again if nothing that matters changed.
-        const { event: now } = await read();
-        if (!now || !sameForNewBody(event, now)) throw error;
-        // Someone taken off meanwhile would be invited without a slot.
-        if (added.length === 0 && invited(now).length > 0) throw error;
-        if (untypedAttendees) {
-          patch.attendees = buildAttendees(untypedAttendees, now.attendees);
-        }
-        return send(now['@odata.etag']);
-      }
+    // an online meeting since. So do attendees under a session limit, which
+    // rests on who was on the event. Graph doesn't document If-Match for
+    // events, but honours it (live test, Dec 2026). If Graph gave no version,
+    // the update is sent without the check.
+    const versioned = Boolean(format) || limited;
+    /** One try, for the event as `current`: refused by the limit, or sent. */
+    const send = async (current) => {
+      const adding = invited(current);
+      const limitError =
+        adding.length > 0 ? checkRateLimit(INVITE_LIMIT) : null;
+      if (limitError) return { refused: inviteRefusal(limitError, adding) };
+      const version = versioned && current['@odata.etag'];
+      const write = () =>
+        callGraphAPI(
+          accessToken,
+          'PATCH',
+          endpoint,
+          patch,
+          {},
+          version ? { 'If-Match': version } : {}
+        );
+      attempted = true;
+      const response = await (adding.length > 0
+        ? writeWithSlot(INVITE_LIMIT, write)
+        : write());
+      return { response };
     };
-
-    // One slot for the call, both tries included, given back only when neither
-    // wrote anything.
-    const limitError = added.length > 0 ? checkRateLimit(INVITE_LIMIT) : null;
-    if (limitError) return inviteRefusal(limitError, added);
-    attempted = true;
-    const response = await (added.length > 0
-      ? writeWithSlot(INVITE_LIMIT, write)
-      : write());
+    let sent;
+    try {
+      sent = await send(event);
+    } catch (error) {
+      const checked = versioned && event['@odata.etag'];
+      if (!checked || !isStaleWrite(error)) throw error;
+      // Nothing was written, nobody emailed, and any slot was given back.
+      // Exchange gives a new event a new version within a second of its
+      // creation (live test, Dec 2026), so look once more, recheck who is new
+      // against the latest event, and send it again if nothing that matters
+      // changed.
+      const { event: now } = await read();
+      if (!now || !mayResend(event, now, Boolean(format))) throw error;
+      if (untypedAttendees) {
+        patch.attendees = buildAttendees(untypedAttendees, now.attendees);
+      }
+      sent = await send(now);
+    }
+    if (sent.refused) return sent.refused;
+    const { response } = sent;
 
     const output = [
       `Event '${response.subject || eventId}' updated successfully.`,

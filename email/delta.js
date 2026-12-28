@@ -220,15 +220,31 @@ function syncPhase(deltaToken) {
 }
 
 /**
- * Graph sends an incremental update with only the properties that changed
- * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread), so
- * subject and sender may be missing. Absent is not empty: don't print
- * "(no subject)" or "unknown" for them.
- * @param {object} email - Delta item
- * @returns {boolean} - True when neither subject nor sender came back
+ * What Graph sends with every whole message, empty values included, and every
+ * token has asked for. Not `from`: a draft without a sender comes without the
+ * property (live, 2026-12-28), and is otherwise whole.
  */
-function isPartialItem(email) {
-  return !('subject' in email) && !('from' in email);
+const WHOLE_MESSAGE_FIELDS = [
+  'subject',
+  'receivedDateTime',
+  'isRead',
+  'hasAttachments',
+];
+
+/**
+ * Graph sends an incremental update with only the properties that changed
+ * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread).
+ * Absent is not empty, so an item that lacks what its layout shows is listed
+ * by its changed fields, not as a message with defaults. (#526)
+ * @param {object} email - Item of an incremental sync
+ * @param {string} verbosity
+ * @returns {boolean}
+ */
+function isPartialItem(email, verbosity) {
+  if (WHOLE_MESSAGE_FIELDS.every((field) => field in email)) return false;
+  return (
+    verbosity !== VERBOSITY.MINIMAL || !('subject' in email && 'from' in email)
+  );
 }
 
 const BOOKKEEPING_FIELDS = new Set(['id', 'parentFolderId', 'changeKey']);
@@ -255,21 +271,7 @@ const UPDATED_NOTE =
   'New and changed messages both count as Created/Updated (`_meta.changesSummary.updated`): Graph does not say which.';
 
 const PARTIAL_NOTE =
-  'Graph returns only the changed properties of an updated message, so items marked `changed:` have no subject or sender here; read one by ID for the rest.';
-
-/**
- * One minimal line per changed item: the search-emails minimal format, or
- * the ID and changed fields for a partial update.
- * @param {object} email - Delta item
- * @param {number} index - 1-based position
- * @returns {string}
- */
-function formatDeltaMinimal(email, index) {
-  if (isPartialItem(email)) {
-    return `${index}. ${email.id} | changed: ${changedFields(email)}`;
-  }
-  return formatEmailMinimal(email, index);
-}
+  'Graph returns only the changed properties of an updated message, so items marked `changed:` show only which ones; read one by ID for the rest.';
 
 const PHASE_LABEL = {
   initial: 'Initial',
@@ -380,6 +382,9 @@ async function handleListEmailsDelta(args) {
 
     // Build response
     const isInitialSync = phase === 'initial';
+    // A first sync brings whole messages: what one lacks, it doesn't have.
+    const isPartial = (email) =>
+      !isInitialSync && isPartialItem(email, verbosity);
     const hasMoreChanges = Boolean(nextLink);
     const newDeltaToken = deltaLink || nextLink;
     // F-15: nextLink is a continuation token (more pages of the same
@@ -405,10 +410,14 @@ async function handleListEmailsDelta(args) {
       if (changed.length > 0) {
         resultText += `\n**${isInitialSync ? 'Synced' : 'Created/Updated'} (${changed.length})**:\n`;
         resultText += changed
-          .map((e, i) => formatDeltaMinimal(e, i + 1))
+          .map((e, i) =>
+            isPartial(e)
+              ? `${i + 1}. ${e.id} | changed: ${changedFields(e)}`
+              : formatEmailMinimal(e, i + 1)
+          )
           .join('\n');
         resultText += '\n';
-        if (changed.some(isPartialItem)) {
+        if (changed.some(isPartial)) {
           resultText += `\n${PARTIAL_NOTE}\n`;
         }
       }
@@ -446,7 +455,7 @@ async function handleListEmailsDelta(args) {
 
       // Emails list (non-deleted only)
       const activeEmails = processedEmails.filter(
-        (e) => !e.removed && !isPartialItem(e)
+        (e) => !e.removed && !isPartial(e)
       );
       if (activeEmails.length > 0) {
         resultText += `\n### Emails\n\n`;
@@ -461,7 +470,7 @@ async function handleListEmailsDelta(args) {
 
       // Updates that came back with only their changed properties (#322)
       const partialEmails = processedEmails.filter(
-        (e) => !e.removed && isPartialItem(e)
+        (e) => !e.removed && isPartial(e)
       );
       if (partialEmails.length > 0) {
         resultText += `\n### Changed Items (${partialEmails.length})\n\n`;

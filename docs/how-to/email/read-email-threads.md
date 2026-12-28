@@ -26,8 +26,8 @@ The response includes the subject, sender, recipients, date, and body content.
 
 | Level | What you get |
 |-------|-------------|
-| `minimal` | Subject, sender, To recipients, date and a short body preview |
-| `standard` | Subject, sender, To, CC and BCC recipients, date, body up to 2,000 characters (default) |
+| `minimal` | Subject, sender, To, CC and BCC recipients, date, importance, whether it has attachments, and Outlook's short preview of the body, marked as a preview |
+| `standard` | The same details, with the body up to 2,000 characters (default) |
 | `full` | The same as `standard`, plus the email ID, conversation ID and Message-ID, with a body up to 40,000 characters |
 
 A cut body ends with a note naming the call that gets the rest: `read-email` with `outputVerbosity: full`, or for a body over 40,000 characters, `export` with `target: "message"`, which writes the whole message to a file.
@@ -66,6 +66,8 @@ params:
 ```
 
 Messages are returned in chronological order (oldest first) so you can follow the discussion. Up to 100 messages are returned; a longer thread ends with a "Conversation truncated at 100 messages" note, so export it with `export target: "conversation"` (up to 1000 messages) to get the rest.
+
+`outputVerbosity` works as it does for a single message: `minimal` gives each message's preview, `standard` its body up to 2,000 characters, and `full` up to 40,000. One read returns at most 80,000 characters in all. In a longer thread the longest bodies are cut to fit, so every message still shows its beginning; if the headers alone are too much, the oldest messages are left out. A note at the top says what was cut. To get the rest, read one message with `read-email`, or export the whole thread, which has no such limit.
 
 ## Include Headers with Email Content
 

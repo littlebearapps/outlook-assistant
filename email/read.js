@@ -12,7 +12,10 @@ const {
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { getEmailFields } = require('../utils/field-presets');
+const {
+  getEmailFields,
+  getReadFieldPreset,
+} = require('../utils/field-presets');
 const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
@@ -53,27 +56,6 @@ function readFailedError(error, sharedMailbox) {
     nextStep: RETRY_NEXT_STEP,
     byStatus: { 400: FRESH_ID_NEXT_STEP },
   });
-}
-
-/**
- * Get field preset based on verbosity and options
- * @param {string} verbosity - Verbosity level
- * @param {boolean} includeHeaders - Whether headers are requested
- * @returns {string} - Field preset name
- */
-function getReadFieldPreset(verbosity, includeHeaders) {
-  if (includeHeaders) {
-    return 'forensic'; // Includes internetMessageHeaders
-  }
-  switch (verbosity) {
-    case VERBOSITY.MINIMAL:
-      return 'read-minimal'; // Includes bodyPreview + toRecipients
-    case VERBOSITY.FULL:
-      return 'read-full'; // Adds the conversation ID and Message-ID
-    case VERBOSITY.STANDARD:
-    default:
-      return 'read';
-  }
 }
 
 /**

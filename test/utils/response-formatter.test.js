@@ -188,7 +188,9 @@ describe('invisible preheader padding (#370)', () => {
       },
       VERBOSITY.MINIMAL
     );
-    expect(bodyOf(result)).toBe('Preview');
+    expect(bodyOf(result)).toBe(
+      'Preview\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
+    );
   });
 
   it('leaves no long blank runs where padding filled whole lines', () => {

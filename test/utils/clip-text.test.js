@@ -10,7 +10,7 @@ const {
 } = require('../../utils/clip-text');
 const {
   truncateText,
-  truncateWithMeta,
+  formatEmailContent,
 } = require('../../utils/response-formatter');
 
 const LONE = /\p{Surrogate}/u;
@@ -86,8 +86,16 @@ test.each([
 
 test('the formatters repair one too, cut or not', () => {
   const text = `x${HIGH}yz`;
-  expect(truncateWithMeta(text, 2).content).toBe('x\ufffd');
-  expect(truncateWithMeta(text, 4)).toBe('x\ufffdyz');
+  const body = (maxFullBodyChars) =>
+    formatEmailContent(
+      { body: { contentType: 'text', content: text } },
+      'full',
+      {
+        maxFullBodyChars,
+      }
+    );
+  expect(body(2)).toContain('\n\nx\ufffd\n');
+  expect(body(4)).toMatch(/\n\nx\ufffdyz$/);
   expect(truncateText(text, 3)).toBe('...');
   expect(truncateText(`${text}1234`, 5)).toBe('x\ufffd...');
   expect(truncateText(text, 4)).toBe('x\ufffdyz');

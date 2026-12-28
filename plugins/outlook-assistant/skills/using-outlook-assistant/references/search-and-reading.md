@@ -63,12 +63,12 @@ There is no page cursor. `count` defaults to 25 for a list and 10 for a search, 
 | `standard` (default) | Adds date, read state, attachment marker | Up to 2,000 characters            |
 | `full`               | Adds recipients, importance, preview     | Up to 40,000 characters, plus IDs |
 
-Verbosity also controls which fields are fetched, so `minimal` is cheaper as well as shorter. A cut body ends with a note on how to get the rest; only fetch more if the task needs it. `export` target=`message` writes a whole message to a file, which is a local write: ask first (see [privacy](privacy.md)).
+Verbosity also controls which fields are fetched, so `minimal` is cheaper as well as shorter. Reading a thread gives each body as `read-email` does, but at most 80,000 characters in all: in a long thread, a note at the top says how many bodies were cut short or messages left out, so don't treat those as complete. A cut body ends with a note on how to get the rest; only fetch more if the task needs it. `export` target=`message` writes a whole message to a file, which is a local write: ask first (see [privacy](privacy.md)).
 
 ## Delta sync
 
 1. `search-emails` with `deltaMode: true` and no token. A large first sync arrives over several pages, each returning a continuation token: keep calling with it until a delta token comes back. Pass the same `maxResults` on every page.
-2. Store the delta token. Next time, pass it as `deltaToken` to get only changes. Every verbosity lists changed messages by ID and removed ones by ID (only the first 10 removed per page unless `minimal`). An updated message carries only its changed properties (`changed: isRead`), with no subject or sender: read it by ID if you need them.
+2. Store the delta token. Next time, pass it as `deltaToken` to get only changes. Every verbosity lists changed messages by ID and removed ones by ID (only the first 10 removed per page unless `minimal`). An updated message carries only its changed properties, so only their names are listed (`changed: isRead`): read it by ID if you need the rest. A line missing from a result (no `To` or `Importance`, say) means Graph didn't send it, not that it is empty.
 3. Pass the token whole, exactly as returned: anything but a messages delta link is refused. It encodes its own mailbox and folder, so `folder` doesn't apply; for a shared mailbox, keep passing the same `sharedMailbox`.
 4. If the token has expired, start a fresh initial sync.
 

@@ -10,7 +10,11 @@ const {
   callGraphAPIPaginated: _callGraphAPIPaginated,
 } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { getEmailFields } = require('../utils/field-presets');
+const {
+  getEmailFields,
+  getReadFieldPreset,
+} = require('../utils/field-presets');
+const { fitThread, threadCutNote } = require('./thread-fit');
 const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
@@ -31,7 +35,7 @@ const { clipText, clipWithMark } = require('../utils/clip-text');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
 const {
-  formatEmailContent,
+  prepareEmailContent,
   codeSpan,
   formatEmailsAsCSV,
   stripHtml,
@@ -393,8 +397,9 @@ async function handleGetConversation(args) {
     const accessToken = await ensureAuthenticated();
 
     // Select appropriate fields
-    const fieldPreset = includeHeaders ? 'forensic' : 'conversation';
-    const selectFields = getEmailFields(fieldPreset);
+    const selectFields = getEmailFields(
+      getReadFieldPreset(verbosity, includeHeaders)
+    );
 
     // Search all folders for messages with this conversation ID
     const { messages, truncated } = await fetchConversationMessages(
@@ -412,37 +417,51 @@ async function handleGetConversation(args) {
     }
 
     // Format output
-    const output = [];
-    output.push(`# Email Conversation\n`);
-    output.push(`**Subject**: ${messages[0].subject || '(no subject)'}`);
-    output.push(`**Messages**: ${messages.length}`);
-    output.push(`**Conversation ID**: \`${conversationId}\`\n`);
-    if (truncated) output.push(`${truncationNote(messages.length)}\n`);
-    output.push('---\n');
+    const intro = [
+      `# Email Conversation\n`,
+      `**Subject**: ${messages[0].subject || '(no subject)'}`,
+      `**Messages**: ${messages.length}`,
+      `**Conversation ID**: \`${conversationId}\`\n`,
+    ];
+    if (truncated) intro.push(`${truncationNote(messages.length)}\n`);
 
-    messages.forEach((msg, index) => {
-      output.push(`## Message ${index + 1} of ${messages.length}`);
-      output.push(
-        formatEmailContent(msg, verbosity, {
+    const startOf = (fitted) => {
+      const note = threadCutNote(fitted, conversationId, sharedMailbox);
+      return [...intro, ...(note ? [`${note}\n`] : []), '---\n\n'].join('\n');
+    };
+
+    const prepared = messages.map((msg, index) => {
+      const { render, isCutAt } = prepareEmailContent(
+        // The conversation ID is at the top, once for the whole thread.
+        { ...msg, conversationId: undefined },
+        verbosity,
+        {
           includeHeaders,
           sharedMailbox,
           maxFullBodyChars: DEFAULT_LIMITS.maxFullBodyChars,
-        })
+        }
       );
-      output.push('\n---\n');
+      const heading = `## Message ${index + 1} of ${messages.length}`;
+      return {
+        isCutAt,
+        render: (cap) => `${heading}\n${render(cap)}\n\n---\n\n`,
+      };
     });
+    const fitted = fitThread(prepared, DEFAULT_LIMITS.maxThreadChars, startOf);
 
     return {
       content: [
         {
           type: 'text',
-          text: output.join('\n'),
+          text: fitted.text,
         },
       ],
       _meta: {
         conversationId,
         messageCount: messages.length,
         subject: messages[0]?.subject,
+        bodiesCut: fitted.cut,
+        messagesLeftOut: fitted.leftOut,
         truncated,
       },
     };

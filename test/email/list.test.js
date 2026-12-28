@@ -186,7 +186,8 @@ describe('handleListEmails', () => {
 
       const result = await handleListEmails({});
 
-      expect(result.content[0].text).toContain('Unknown <unknown>');
+      expect(result.content[0].text).toContain('No Sender Email');
+      expect(result.content[0].text).not.toMatch(/From:|unknown/i);
     });
   });
 

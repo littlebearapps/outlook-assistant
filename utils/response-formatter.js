@@ -32,24 +32,22 @@ const DEFAULT_LIMITS = {
   // 10,000 tokens, where Claude Code starts warning about MCP output, and well
   // under its 25,000-token default limit. File exports are never capped.
   maxFullBodyChars: 40000,
+  // Cap on everything a thread read puts in the chat, headers included, at
+  // every verbosity (#526; email/thread-fit.js): about 20,000 tokens of
+  // English, under that same limit.
+  maxThreadChars: 80000,
   maxTableRows: 50,
 };
 
 /**
- * Truncates text with metadata for long content
- * @param {string} text - Text to truncate
- * @param {number} maxChars - Maximum characters (default 2000)
- * @returns {object|string} - Truncated content with metadata or original text
+ * How much of a body is shown, counted in whole characters. (#529)
+ * @param {string} shown - The part shown
+ * @param {number} total - `characterCount` of the whole body
+ * @returns {string}
  */
-function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
-  if (!text) return text;
-  if (text.length <= maxChars) return wellFormed(text);
-
-  return {
-    content: clipText(text, { units: maxChars }),
-    _truncated: true,
-    _fullLength: text.length,
-  };
+function truncatedAt(shown, total) {
+  const count = (n) => n.toLocaleString('en-AU');
+  return `Body truncated at ${count(characterCount(shown))} of ${count(total)} characters.`;
 }
 
 /**
@@ -57,19 +55,18 @@ function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
  * parameters: read-email at outputVerbosity=full, then export for anything
  * longer than the full-body cap.
  * @param {object} email - Email object from Graph API
- * @param {string} shown - The part shown
+ * @param {string} cutAt - How much is shown, from `truncatedAt`
  * @param {string} body - The whole body
  * @param {object} context
  * @param {boolean} context.atFull - Whether this was already full verbosity
  * @param {string} [context.sharedMailbox] - Mailbox the email came from, if shared
  * @returns {string} - Markdown note
  */
-function bodyTruncationNote(email, shown, body, { atFull, sharedMailbox }) {
+function bodyTruncationNote(email, cutAt, body, { atFull, sharedMailbox }) {
   const id = email.id ? `id=\`${email.id}\`` : 'the same id';
   const mailbox = sharedMailbox ? `, sharedMailbox=${sharedMailbox}` : '';
   const exportHint = `For the whole message, call export with target=message, ${id}${mailbox} and format=markdown (or eml), which writes it to a file.`;
-  const count = (text) => characterCount(text).toLocaleString('en-AU');
-  let note = `Body truncated at ${count(shown)} of ${count(body)} characters.`;
+  let note = cutAt;
   if (!atFull) {
     note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${DEFAULT_LIMITS.maxFullBodyChars.toLocaleString('en-AU')} characters).`;
     // The limits themselves are in UTF-16 units, as `length` is
@@ -87,9 +84,19 @@ function bodyTruncationNote(email, shown, body, { atFull, sharedMailbox }) {
  * @returns {string} - Minimal format: ID, subject, from
  */
 function formatEmailMinimal(email, index) {
-  const from = email.from?.emailAddress?.address || 'unknown';
+  // Graph leaves `from` out for a draft without a sender. (#526)
+  const from =
+    email.from === undefined
+      ? '(no sender)'
+      : email.from?.emailAddress?.address || 'unknown';
   return `${index}. ${email.id} | ${email.subject || '(no subject)'} | ${from}`;
 }
+
+/**
+ * A property Graph didn't send is not an empty one: the layouts below leave
+ * its line out, so that a default is never read as a fact. (#526)
+ */
+const given = (value, line) => (value === undefined ? '' : line);
 
 /**
  * Formats a single email for list display (standard verbosity)
@@ -102,14 +109,12 @@ function formatEmailStandard(email, index) {
     name: 'Unknown',
     address: 'unknown',
   };
-  const date = formatDate(email.receivedDateTime);
-  const readStatus = email.isRead ? '' : '**[UNREAD]** ';
+  const readStatus =
+    email.isRead === undefined || email.isRead ? '' : '**[UNREAD]** ';
   const attachIcon = email.hasAttachments ? ' 📎' : '';
 
   return `${index}. ${readStatus}**${email.subject || '(no subject)'}**${attachIcon}
-   From: ${from.name} <${from.address}>
-   Date: ${date}
-   ID: \`${email.id}\``;
+${given(email.from, `   From: ${from.name} <${from.address}>\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
 }
 
 /**
@@ -125,9 +130,22 @@ function formatEmailFull(email, index) {
   };
   const to = formatRecipients(email.toRecipients);
   const cc = formatRecipients(email.ccRecipients);
-  const date = formatDate(email.receivedDateTime);
-  const readStatus = email.isRead ? 'Read' : '**UNREAD**';
-  const importance = email.importance || 'normal';
+  const rows = [
+    given(email.from, `From | ${tableCell(`${from.name} <${from.address}>`)}`),
+    given(email.toRecipients, `To | ${tableCell(to)}`),
+    given(
+      email.receivedDateTime,
+      `Date | ${formatDate(email.receivedDateTime)}`
+    ),
+    given(email.isRead, `Status | ${email.isRead ? 'Read' : '**UNREAD**'}`),
+    given(email.importance, `Importance | ${email.importance || 'normal'}`),
+    given(
+      email.hasAttachments,
+      `Attachments | ${email.hasAttachments ? 'Yes' : 'No'}`
+    ),
+    `ID | \`${email.id}\``,
+    cc && `CC | ${tableCell(cc)}`,
+  ].filter(Boolean);
   const bodyPreview = cleanBodyText(email.bodyPreview);
   const preview = bodyPreview
     ? truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
@@ -137,17 +155,7 @@ function formatEmailFull(email, index) {
 
 | Field | Value |
 |-------|-------|
-| From | ${tableCell(`${from.name} <${from.address}>`)} |
-| To | ${tableCell(to)} |
-| Date | ${date} |
-| Status | ${readStatus} |
-| Importance | ${importance} |
-| Attachments | ${email.hasAttachments ? 'Yes' : 'No'} |
-| ID | \`${email.id}\` |`;
-
-  if (cc) {
-    output += `\n| CC | ${tableCell(cc)} |`;
-  }
+${rows.map((row) => `| ${row} |`).join('\n')}`;
 
   if (preview) {
     output += `\n\n> ${preview}`;
@@ -308,6 +316,118 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
 }
 
 /**
+ * Read a single email once, to be shown with its body at one length or
+ * several (a long thread shortens its bodies to fit, see email/thread-fit.js).
+ * @param {object} email - Email object from Graph API
+ * @param {string} verbosity - Verbosity level
+ * @param {object} options - See `formatEmailContent`
+ * @returns {{render: (maxBodyChars?: number) => string, isCutAt: (maxBodyChars: number) => boolean}}
+ *   `render()` gives the usual text. `render(n)` stops the body at `n`
+ *   characters if that is shorter, with only a short note under it: the
+ *   caller says how to get the rest. `isCutAt(n)` is whether it leaves any out.
+ */
+function prepareEmailContent(
+  email,
+  verbosity = VERBOSITY.STANDARD,
+  options = {}
+) {
+  const atFull = verbosity === VERBOSITY.FULL;
+  const to = formatRecipients(email.toRecipients);
+  const cc = formatRecipients(email.ccRecipients);
+  const bcc = formatRecipients(email.bccRecipients);
+
+  const fields = [
+    given(
+      email.from,
+      `**From:** ${formatEmailAddress(email.from?.emailAddress)}`
+    ),
+    to && `**To:** ${to}`,
+    given(
+      email.receivedDateTime,
+      `**Date:** ${formatDate(email.receivedDateTime)}`
+    ),
+    cc && `**CC:** ${cc}`,
+    bcc && `**BCC:** ${bcc}`,
+    given(email.importance, `**Importance:** ${email.importance || 'normal'}`),
+    given(
+      email.hasAttachments,
+      `**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`
+    ),
+    atFull && `**ID:** \`${email.id}\``,
+    atFull &&
+      email.conversationId &&
+      `**Conversation ID:** \`${email.conversationId}\``,
+    atFull &&
+      email.internetMessageId &&
+      `**Message-ID:** ${codeSpan(email.internetMessageId)}`,
+  ].filter(Boolean);
+  const head = `# ${email.subject || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
+
+  // Body content
+  // F-16, #370: invisible padding (tracking zero-widths, newsletter
+  // preheader runs) is removed before the cap, so it can't use up the body
+  // budget: stripHtml does it for HTML, cleanBodyText for plain text and
+  // bodyPreview. A body that was all padding gets the placeholder.
+  let body;
+  let tail = '';
+  if (verbosity !== VERBOSITY.MINIMAL && email.body) {
+    body =
+      email.body.contentType === 'html'
+        ? stripHtml(email.body.content)
+        : cleanBodyText(email.body.content);
+    body = body || 'No content';
+  } else {
+    // Graph's preview is about the first 255 characters: say so, or it reads
+    // as the whole message. (#526)
+    body = cleanBodyText(email.bodyPreview);
+    if (body) {
+      tail =
+        verbosity === VERBOSITY.MINIMAL
+          ? '\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
+          : '\n\n_(Preview only: the body was not returned)_';
+    } else {
+      body =
+        verbosity === VERBOSITY.MINIMAL
+          ? '_(Body omitted at minimal verbosity)_'
+          : 'No content';
+    }
+  }
+
+  // Headers if requested
+  if (options.includeHeaders && email.internetMessageHeaders) {
+    tail += formatEmailHeaders(
+      email.internetMessageHeaders,
+      options.includeAllHeaders
+    );
+  }
+
+  // Standard always has a cap, full only when one is given
+  const usualCap =
+    (atFull ? options.maxFullBodyChars : DEFAULT_LIMITS.maxBodyTruncation) ||
+    Infinity;
+
+  let total; // Counted once: a long thread is rendered at many lengths
+  const render = (maxBodyChars = Infinity) => {
+    const cap = Math.min(usualCap, maxBodyChars);
+    if (body.length <= cap) return `${head}${wellFormed(body)}${tail}`;
+    const shown = clipText(body, { units: cap });
+    total ??= characterCount(body);
+    const cutAt = truncatedAt(shown, total);
+    const note =
+      maxBodyChars === Infinity
+        ? bodyTruncationNote(email, cutAt, body, {
+            atFull,
+            sharedMailbox: options.sharedMailbox,
+          })
+        : `\n\n_${cutAt}${atFull ? '' : ` id=\`${email.id}\``}_`;
+    return `${head}${shown}${note}${tail}`;
+  };
+  const isCutAt = (maxBodyChars) =>
+    body.length > Math.min(usualCap, maxBodyChars);
+  return { render, isCutAt };
+}
+
+/**
  * Formats a single email for reading (full content)
  * @param {object} email - Email object from Graph API
  * @param {string} verbosity - Verbosity level
@@ -316,89 +436,8 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
  *   the body at full verbosity; uncapped when omitted, as file exports need)
  * @returns {string} - Formatted Markdown string
  */
-function formatEmailContent(
-  email,
-  verbosity = VERBOSITY.STANDARD,
-  options = {}
-) {
-  const from = formatEmailAddress(email.from?.emailAddress);
-  const to = formatRecipients(email.toRecipients);
-  const cc = formatRecipients(email.ccRecipients);
-  const bcc = formatRecipients(email.bccRecipients);
-  const date = formatDate(email.receivedDateTime);
-
-  let output = `# ${email.subject || '(no subject)'}
-
-**From:** ${from}`;
-
-  if (to) output += `\n**To:** ${to}`;
-
-  output += `\n**Date:** ${date}`;
-
-  if (cc) output += `\n**CC:** ${cc}`;
-  if (bcc) output += `\n**BCC:** ${bcc}`;
-
-  output += `\n**Importance:** ${email.importance || 'normal'}`;
-  output += `\n**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`;
-
-  if (verbosity === VERBOSITY.FULL) {
-    output += `\n**ID:** \`${email.id}\``;
-    if (email.conversationId) {
-      output += `\n**Conversation ID:** \`${email.conversationId}\``;
-    }
-    if (email.internetMessageId) {
-      output += `\n**Message-ID:** ${codeSpan(email.internetMessageId)}`;
-    }
-  }
-
-  output += '\n\n---\n\n';
-
-  // Body content
-  // F-16, #370: invisible padding (tracking zero-widths, newsletter
-  // preheader runs) is removed before the cap, so it can't use up the body
-  // budget: stripHtml does it for HTML, cleanBodyText for plain text and
-  // bodyPreview. A body that was all padding gets the placeholder.
-  let body;
-  let placeholder = 'No content';
-  if (verbosity === VERBOSITY.MINIMAL) {
-    // At minimal verbosity, show bodyPreview only
-    body = cleanBodyText(email.bodyPreview);
-    placeholder = '_(Body omitted at minimal verbosity)_';
-  } else if (email.body) {
-    body =
-      email.body.contentType === 'html'
-        ? stripHtml(email.body.content)
-        : cleanBodyText(email.body.content);
-  } else {
-    body = cleanBodyText(email.bodyPreview);
-  }
-  if (!body) body = placeholder;
-
-  // Truncate if needed: standard always, full only when a cap is given
-  const maxChars =
-    verbosity === VERBOSITY.FULL
-      ? options.maxFullBodyChars
-      : DEFAULT_LIMITS.maxBodyTruncation;
-  const truncated = maxChars ? truncateWithMeta(body, maxChars) : body;
-  if (truncated && typeof truncated === 'object') {
-    output += truncated.content;
-    output += bodyTruncationNote(email, truncated.content, body, {
-      atFull: verbosity === VERBOSITY.FULL,
-      sharedMailbox: options.sharedMailbox,
-    });
-  } else {
-    output += body;
-  }
-
-  // Headers if requested
-  if (options.includeHeaders && email.internetMessageHeaders) {
-    output += formatEmailHeaders(
-      email.internetMessageHeaders,
-      options.includeAllHeaders
-    );
-  }
-
-  return output;
+function formatEmailContent(email, verbosity, options) {
+  return prepareEmailContent(email, verbosity, options).render();
 }
 
 /**
@@ -1762,12 +1801,12 @@ module.exports = {
   VERBOSITY,
   countOf,
   DEFAULT_LIMITS,
-  truncateWithMeta,
   formatEmailMinimal,
   formatEmailStandard,
   formatEmailFull,
   formatEmailList,
   formatEmailListAsTable,
+  prepareEmailContent,
   formatEmailContent,
   formatEmailsAsCSV,
   formatEmailHeaders,

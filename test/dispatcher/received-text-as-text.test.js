@@ -148,42 +148,34 @@ describe('subjects and names in results', () => {
     ['two that differ', '`` Sam `'],
     ['one inside an address and one after', '<1`x@example.com> Sam`'],
     ['a pair, beside an address with one', '`Sam` <1`x@example.com>'],
-  ])(
-    'a name with %s leaves the code spans below it alone',
-    async (_n, name) => {
-      serve(
-        message({
-          subject: name,
-          from: person(name, 'sam@example.com'),
-          internetMessageId: `<"${IMAGE}"@example.com>`,
-          internetMessageHeaders: [{ name: 'Received', value: IMAGE }],
-        })
-      );
-      for (const args of [
-        {},
-        { headersMode: true },
-        { includeHeaders: true },
-      ]) {
-        const { text } = await run('read-email', {
-          id: 'm1',
-          outputVerbosity: 'full',
-          ...args,
-        });
-        expect(text).toContain(IMAGE);
-        expectNothingLive(text);
-      }
-      const saved = await run('export', { id: 'm1', format: 'markdown' });
-      expectNothingLive(saved.text);
-      const file = fs.readFileSync(saved.meta.filePath, 'utf8');
-      expectNothingLive(file);
-      // An address in brackets is read before a code span, so nothing but
-      // an entity is safe on a line that has one.
-      const from = file.split('\n').find((l) => l.startsWith('**From:**'));
-      expect(from).toBe(
-        `**From:** ${name.replace(/`/g, '&#96;')} <sam@example.com>`
-      );
+  ])('names with code marks next to an address: %s', async (_n, name) => {
+    serve(
+      message({
+        subject: name,
+        from: person(name, 'sam@example.com'),
+        internetMessageId: `<"${IMAGE}"@example.com>`,
+        internetMessageHeaders: [{ name: 'Received', value: IMAGE }],
+      })
+    );
+    for (const args of [{}, { headersMode: true }, { includeHeaders: true }]) {
+      const { text } = await run('read-email', {
+        id: 'm1',
+        outputVerbosity: 'full',
+        ...args,
+      });
+      expect(text).toContain(IMAGE);
+      expectNothingLive(text);
     }
-  );
+    const saved = await run('export', { id: 'm1', format: 'markdown' });
+    expectNothingLive(saved.text);
+    const file = fs.readFileSync(saved.meta.filePath, 'utf8');
+    expectNothingLive(file);
+    // Names with code marks next to an address are written with entities.
+    const from = file.split('\n').find((l) => l.startsWith('**From:**'));
+    expect(from).toBe(
+      `**From:** ${name.replace(/`/g, '&#96;')} <sam@example.com>`
+    );
+  });
 
   test('headers as JSON keep an address and a Message-ID as they are', async () => {
     const internetMessageId = '<CAJ+a_b=c1@mail.example.com>';

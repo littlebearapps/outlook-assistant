@@ -769,7 +769,7 @@ async function handleApplyCategory(args) {
 
 /** The sender an override is for: the name saved with it, and the address. */
 const overrideSender = ({ name, address }) =>
-  `- **${inlineText(name) || inlineText(address)}** ${inlineText(`<${address}>`)}`;
+  `**${inlineText(name) || inlineText(address)}** ${inlineText(`<${address}>`)}`;
 
 /**
  * Get Focused Inbox overrides handler
@@ -813,7 +813,7 @@ async function handleGetFocusedInboxOverrides(args) {
         if (outputVerbosity === 'minimal') {
           output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(overrideSender(addr));
+          output.push(`- ${overrideSender(addr)}`);
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }
@@ -829,7 +829,7 @@ async function handleGetFocusedInboxOverrides(args) {
         if (outputVerbosity === 'minimal') {
           output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(overrideSender(addr));
+          output.push(`- ${overrideSender(addr)}`);
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }
@@ -1011,11 +1011,13 @@ async function handleSetFocusedInboxOverride(args) {
       );
     }
 
-    const shownName =
-      response.senderEmailAddress?.name ||
-      name ||
-      existing?.senderEmailAddress.name ||
-      emailAddress;
+    const sender = overrideSender({
+      name:
+        response.senderEmailAddress?.name ||
+        name ||
+        existing?.senderEmailAddress.name,
+      address: emailAddress,
+    });
     const actionWord = existing ? 'Updated' : 'Created';
     const destination = destinationName(response.classifyAs || classification);
     const requestedDestination = destinationName(classification);
@@ -1030,7 +1032,7 @@ async function handleSetFocusedInboxOverride(args) {
       content: [
         {
           type: 'text',
-          text: `${actionWord} override!\n\n**${shownName}** <${emailAddress}> was saved for **${destination}**.\n\n${notes.join('\n\n')}`,
+          text: `${actionWord} override!\n\n${sender} was saved for **${destination}**.\n\n${notes.join('\n\n')}`,
         },
       ],
       _meta: {

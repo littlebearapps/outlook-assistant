@@ -363,7 +363,7 @@ async function handleSearchEmails(args) {
             selectFields
           ),
         (result) => result?.value?.length > 0,
-        bothSearches
+        noteBothSearches
       )
     );
     // Every request failed (refusals aside): nothing was searched, so say
@@ -521,20 +521,20 @@ async function handleSearchEmails(args) {
 }
 
 /**
- * The result of a search made two ways (`searchCopied`), the first of which
- * found nothing: the second's, with every step tried, and marked incomplete
- * when either was.
+ * For a search made two ways (`searchCopied`): every step tried goes on the
+ * result returned, which is marked incomplete when either search was.
  */
-function bothSearches(first, second) {
-  const [before, info] = [first._searchInfo, second._searchInfo];
-  if (!before || !info) return second;
-  info.strategies = [...before.strategies, ...info.strategies];
-  info.attemptsCount = info.strategies.length;
-  if (before.incomplete && !info.incomplete) {
-    info.incomplete = true;
-    info.failure = before.failure;
-  }
-  return second;
+function noteBothSearches(result, both) {
+  const infos = both.map((response) => response._searchInfo);
+  if (!infos.every(Boolean)) return result;
+  const strategies = infos.flatMap((info) => info.strategies);
+  const cutShort = infos.find((info) => info.incomplete);
+  Object.assign(result._searchInfo, {
+    strategies,
+    attemptsCount: strategies.length,
+    ...(cutShort && { incomplete: true, failure: cutShort.failure }),
+  });
+  return result;
 }
 
 /**

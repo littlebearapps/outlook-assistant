@@ -5,33 +5,37 @@
 const { asStored } = require('../utils/response-formatter');
 
 /**
- * Search for the text behind what a result shows, then for the text as given.
- * A subject can really hold `&lt;`, and nothing in the text says which one is
- * meant, so the second search runs when the first finds nothing. That first
- * one is the likelier: a result writes `<b>` as `&lt;b>`, and few subjects
- * hold that themselves. Text with none of those characters is searched for
- * once. A subject with both kinds in it is found by its other words only.
+ * Search for the text as given and, only if that finds nothing, for the text
+ * behind what a result shows. A subject can really hold `&lt;`, so the text
+ * as given comes first: another message never takes the place of the one
+ * asked for. Text with none of those characters is searched for once. A
+ * subject that held some of them already and has others written by a result
+ * (`<b> about &lt;b>`) is found neither way, only by its other words.
  * @template T
  * @param {object} terms - The search terms, by name
  * @param {string[]} names - Those that take a subject, a name or free text
  * @param {(terms: object) => Promise<T>} search
  * @param {(result: T) => boolean} found - Whether a result holds a match
- * @param {(result: T, other: T) => T} [combine] - What the first and second
- *   searches found, as one result; by default the second only if it found any
- * @returns {Promise<T>}
+ * @param {(result: T, both: T[]) => T} [noteBoth] - After two searches, adds
+ *   what `both` did (in order) to the one that is returned
+ * @returns {Promise<T>} The second result only if it found something
  */
-async function searchCopied(terms, names, search, found, combine) {
+async function searchCopied(
+  terms,
+  names,
+  search,
+  found,
+  noteBoth = (result) => result
+) {
+  const first = await search(terms);
+  if (found(first)) return first;
   const stored = { ...terms };
   for (const name of names) {
     if (stored[name]) stored[name] = asStored(stored[name]);
   }
-  const first = await search(stored);
-  if (found(first) || names.every((name) => stored[name] === terms[name])) {
-    return first;
-  }
-  const second = await search(terms);
-  if (combine) return combine(first, second);
-  return found(second) ? second : first;
+  if (names.every((name) => stored[name] === terms[name])) return first;
+  const second = await search(stored);
+  return noteBoth(found(second) ? second : first, [first, second]);
 }
 
 module.exports = { searchCopied };

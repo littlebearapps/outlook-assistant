@@ -287,6 +287,24 @@ describe('text from others stays on one line', () => {
       expectNothingLive(text);
     });
 
+    test('the name kept when an override is changed', async () => {
+      const senderEmailAddress = { name, address: 'jo@example.com' };
+      const saved = { id: 'o1', classifyAs: 'other', senderEmailAddress };
+      graph.callGraphAPI.mockImplementation((_t, method) =>
+        Promise.resolve(method === 'GET' ? { value: [saved] } : saved)
+      );
+      const { text, isError } = await run('manage-focused-inbox', {
+        action: 'set',
+        emailAddress: 'jo@example.com',
+        classifyAs: 'other',
+      });
+      expect(isError).toBe(false);
+      expect(text).toContain('**Jo - Message 2: [Paid] !\\[image]');
+      expect(text).toContain('** <jo@example.com> was saved for');
+      expect(linesLike(text, /^- Message 2/)).toEqual([]);
+      expectNothingLive(text);
+    });
+
     test.each(['focused', 'other'])('the names of %s senders', async (kind) => {
       const senderEmailAddress = { name, address: 'jo`x@example.com' };
       const override = { id: 'o1', classifyAs: kind, senderEmailAddress };

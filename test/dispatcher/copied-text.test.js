@@ -183,6 +183,58 @@ describe('text that really holds those characters', () => {
   });
 });
 
+describe('two messages, one with the characters and one shown with them', () => {
+  // The newer one is shown as the older one is written.
+  const box = [
+    msg({ id: 'as-given', subject: '&lt;b> Report', conv: 't-as-given' }),
+    msg({
+      id: 'behind',
+      subject: '<b> Report',
+      conv: 't-behind',
+      date: '2026-02-01T00:00:00Z',
+    }),
+  ];
+  const subject = '&lt;b> Report';
+
+  test.each([[{ subject }], [{ query: subject }]])(
+    'a search for %j finds the text as given',
+    async (args) => {
+      serve(box);
+      expect(idsIn((await run('search-emails', args)).text)).toEqual([
+        'as-given',
+      ]);
+    }
+  );
+
+  test('so does a grouped one', async () => {
+    serve(box);
+    const { text } = await run('search-emails', {
+      subject,
+      groupByConversation: true,
+    });
+    expect(text).toContain('`t-as-given`');
+    expect(text).not.toContain('`t-behind`');
+  });
+
+  test.each([[{ searchQuery: { subject } }], [{ query: subject }]])(
+    'an export of %j saves the text as given',
+    async (how) => {
+      serve(box);
+      const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-copied-'));
+      await run('export', {
+        target: 'messages',
+        format: 'json',
+        outputDir,
+        ...how,
+      });
+      const saved = fs
+        .readdirSync(outputDir)
+        .map((f) => fs.readFileSync(path.join(outputDir, f), 'utf8'));
+      expect(saved.map((file) => JSON.parse(file).id)).toEqual(['as-given']);
+    }
+  );
+});
+
 describe('requests', () => {
   const TEXTS = ['Q3 &lt;3', 'a &lt; b', '[a]\\: b', '&amp;lt;b', 'a \\[b]'];
 
@@ -199,16 +251,17 @@ describe('requests', () => {
     expect(text).toMatch(/^No emails found matching your filters/);
     expect(meta.returned).toBe(0);
     expect(calls.map((c) => /subject, '(.*)'/.exec(c.$filter)[1])).toEqual([
-      '<b> x',
       '&lt;b> x',
+      '<b> x',
     ]);
+    expect(meta.searchMetadata.originalFilters.subject).toBe('&lt;b> x');
   });
 
   test('a failure in the first search is not lost', async () => {
     const down = Object.assign(new Error('API call failed with status 500: '), {
       status: 500,
     });
-    const box = [msg({ id: 'it', subject: '&lt;b> x' })];
+    const box = [msg({ id: 'it', subject: '<b> x' })];
     serve(box, { fail: (n) => (n < 1 ? down : null) });
     const found = await run('search-emails', { subject: '&lt;b> x' });
     expect(idsIn(found.text)).toEqual(['it']);

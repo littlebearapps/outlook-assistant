@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.7] - 2026-12-28
+
 Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24
 issues). Reading a thread shows what each message really holds (#526), going
 back to older mail no longer skips messages (#530), and calls that quietly did

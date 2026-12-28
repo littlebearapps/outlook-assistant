@@ -14,6 +14,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
+const { clipText } = require('../utils/clip-text');
 const { codeSpan, tableCell } = require('../utils/response-formatter');
 const {
   failureDetails,
@@ -647,7 +648,7 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push({ label: `${id.substring(0, 20)}...`, error });
+      failures.push({ label: `${clipText(id, { units: 20 })}...`, error });
     });
 
     // Every message failed: an error with the failures' next step (#420).
@@ -692,7 +693,7 @@ async function handleApplyCategory(args) {
       if (ids.length <= 5) {
         results.forEach((r) => {
           output.push(
-            `- ${r.id.substring(0, 20)}...: [${r.categories.join(', ')}]`
+            `- ${clipText(r.id, { units: 20 })}...: [${r.categories.join(', ')}]`
           );
         });
       }
@@ -719,7 +720,7 @@ async function handleApplyCategory(args) {
     if (errors.length > 0) {
       output.push(`\n${errors.length} error(s):`);
       errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
+        output.push(`- ${clipText(e.id, { units: 20 })}...: ${e.error}`);
       });
       const step = nextStepText(
         batchNextSteps(

@@ -17,6 +17,7 @@
  * Tracks GH #160 (param-shape mismatches) and #162 (unknown-action
  * fallthrough — enums caught here instead of in switch defaults).
  */
+const { clipWithMark } = require('./clip-text');
 
 class CoercionError extends Error {
   constructor(message) {
@@ -41,8 +42,7 @@ function commaStringHint(values) {
   if (!values.every((v) => typeof v === 'string')) {
     return 'a comma-separated string instead of an array';
   }
-  const clip = (v) =>
-    v.length > HINT_VALUE_CHARS ? `${v.slice(0, HINT_VALUE_CHARS)}…` : v;
+  const clip = (v) => clipWithMark(v, HINT_VALUE_CHARS, '…');
   const shown = values.slice(0, HINT_VALUES).map(clip);
   const more = values.length > HINT_VALUES ? ',…' : '';
   const given = `[${shown.map((v) => JSON.stringify(v)).join(',')}${more}]`;
@@ -339,8 +339,7 @@ function describeType(value) {
 }
 
 function truncate(s, n = 60) {
-  if (typeof s !== 'string') s = String(s);
-  return s.length > n ? `${s.slice(0, n)}…` : s;
+  return clipWithMark(String(s), n, '…');
 }
 
 module.exports = {

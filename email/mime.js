@@ -15,6 +15,7 @@ const {
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { decodeWindows1252 } = require('../utils/windows-1252');
+const { clipWithMark } = require('../utils/clip-text');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -249,7 +250,7 @@ async function handleGetMimeContent(args) {
                 `**Size**: ${stats.formattedSize}\n` +
                 `**Limit**: ${(maxSize / 1024).toFixed(0)} KB\n\n` +
                 `Use \`headersOnly: true\` to get just headers, or increase \`maxSize\` parameter.\n\n` +
-                `## MIME Headers Preview\n\n${codeBlock(`${parsed.headerSection.substring(0, 2000)}${parsed.headerSection.length > 2000 ? '\n...' : ''}`)}`,
+                `## MIME Headers Preview\n\n${codeBlock(clipWithMark(parsed.headerSection, 2000, '\n...'))}`,
             },
           ],
           _meta: {

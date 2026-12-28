@@ -16,6 +16,7 @@ const {
 const { VERBOSITY, DEFAULT_LIMITS } = require('./utils/response-formatter');
 const { resolveClientId } = require('./auth/client-config');
 const { redact } = require('./utils/logger');
+const { clipText } = require('./utils/clip-text');
 const { isTestMode, stateFileName } = require('./utils/test-mode');
 
 // Ensure we have a home directory path — never fall back to /tmp (world-readable)
@@ -149,7 +150,7 @@ function parseReadOnly(raw) {
   if (['', 'false', '0', 'no', 'off'].includes(value)) return false;
   // Redacted and capped: the value is echoed only to spot a typo.
   console.warn(
-    `[outlook-assistant] OUTLOOK_READ_ONLY="${redact(String(raw).slice(0, 40))}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_READ_ONLY="${redact(clipText(String(raw), { units: 40 }))}" is not a recognised value. ` +
       'Expected true, 1, yes or on to switch it on, or false, 0, no or off (or unset) to switch it off. Treating it as on: read-only mode is on.'
   );
   return true;

@@ -6,6 +6,7 @@
  * `2026-02-30` over to 2 March. (#402, building on #400)
  */
 const { toolError } = require('./tool-error');
+const { clipText } = require('./clip-text');
 
 /** What a received-date filter accepts, for error messages. */
 const DATE_FILTER_FORMAT =
@@ -69,7 +70,7 @@ function readReceivedWindow(source = {}, prefix = '') {
     const value = typeof raw === 'string' ? raw.trim() : raw;
     if (Number.isNaN(parseDateFilter(value))) {
       const name = `${prefix}${key}`;
-      const shown = String(raw).slice(0, 40);
+      const shown = clipText(String(raw), { units: 40 });
       return {
         error: toolError(`\`${name}\` is not a valid date: "${shown}".`, {
           nextStep: `Give \`${name}\` as ${DATE_FILTER_FORMAT}, then retry.`,

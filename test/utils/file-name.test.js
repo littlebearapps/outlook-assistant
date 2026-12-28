@@ -1,10 +1,7 @@
 // Server-chosen file names fit the 255-byte limit most filesystems have
 // (#449): measured in UTF-8 bytes, whole characters only, extension kept.
-const {
-  MAX_NAME_BYTES,
-  clipText,
-  fitFileName,
-} = require('../../utils/file-name');
+const { clipText } = require('../../utils/clip-text');
+const { MAX_NAME_BYTES, fitFileName } = require('../../utils/file-name');
 
 const bytes = (text) => Buffer.byteLength(text, 'utf8');
 const hasLoneSurrogate = (text) => /\p{Surrogate}/u.test(text);

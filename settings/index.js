@@ -10,6 +10,7 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
 const { graphFailureError } = require('../utils/graph-failure');
+const { clipWithMark } = require('../utils/clip-text');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
@@ -85,13 +86,13 @@ function formatAutomaticReplies(settings) {
 
     if (settings.internalReplyMessage) {
       lines.push(
-        `\n**Internal Reply**:\n${settings.internalReplyMessage.substring(0, 500)}${settings.internalReplyMessage.length > 500 ? '...' : ''}`
+        `\n**Internal Reply**:\n${clipWithMark(settings.internalReplyMessage, 500)}`
       );
     }
 
     if (settings.externalReplyMessage) {
       lines.push(
-        `\n**External Reply**:\n${settings.externalReplyMessage.substring(0, 500)}${settings.externalReplyMessage.length > 500 ? '...' : ''}`
+        `\n**External Reply**:\n${clipWithMark(settings.externalReplyMessage, 500)}`
       );
     }
 
@@ -124,9 +125,7 @@ const REPLY_PREVIEW_CHARS = 100;
 
 /** The start of a reply message, quoted. */
 function quoteReply(message) {
-  return message.length > REPLY_PREVIEW_CHARS
-    ? `"${message.substring(0, REPLY_PREVIEW_CHARS)}…"`
-    : `"${message}"`;
+  return `"${clipWithMark(message, REPLY_PREVIEW_CHARS, '…')}"`;
 }
 
 /** "get a 25-character reply: "…"" (or no message) for a preview. */
@@ -480,11 +479,12 @@ async function handleSetAutomaticReplies(args) {
       !externalReplyMessage
     ) {
       if (updated.internalReplyMessage || updated.externalReplyMessage) {
-        const preview = (
-          updated.internalReplyMessage || updated.externalReplyMessage
-        ).substring(0, 100);
+        const preview = clipWithMark(
+          updated.internalReplyMessage || updated.externalReplyMessage,
+          100
+        );
         output.push(
-          `\n**Note**: Using previously configured message: "${preview}${preview.length >= 100 ? '...' : ''}"`
+          `\n**Note**: Using previously configured message: "${preview}"`
         );
       } else {
         output.push(

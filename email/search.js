@@ -41,6 +41,7 @@ const { MAX_COUNT } = require('./count');
 const { log } = require('../utils/logger');
 const { parseDateFilter, readReceivedWindow } = require('../utils/date-filter');
 const { readScanLimit, pageSizePastLimit } = require('../utils/scan-limit');
+const { clipText } = require('../utils/clip-text');
 const { AsyncLocalStorage } = require('async_hooks');
 
 /** A 404 on every search request: the folder (or an ID in it) is stale. */
@@ -2277,7 +2278,8 @@ function finishNarrowed(response, { kept, scanned, more }, maxCount, sort) {
 function graphErrorMessage(error) {
   const text = String(error?.message || '');
   const match = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
-  return (match ? match[1].replace(/\\(.)/g, '$1') : '').slice(0, 300);
+  const reason = match ? match[1].replace(/\\(.)/g, '$1') : '';
+  return clipText(reason, { units: 300 });
 }
 
 /** A failure the ladder must not absorb: the handler turns it into a tool error. */

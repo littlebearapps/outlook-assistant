@@ -195,10 +195,24 @@ function falsy(value) {
   return value === false || value === 'false' || value === 0 || value === '0';
 }
 
+/**
+ * The first or last `length` characters of a text, one fewer where that would
+ * split an emoji: half of one makes the answer JSON a strict parser refuses
+ * (#529). The hook runs alone, so it can't use the server's `clipText`.
+ */
+function startOf(text, length) {
+  const splits = text.codePointAt(length - 1) > 0xffff;
+  return text.slice(0, splits ? length - 1 : length);
+}
+function endOf(text, length) {
+  const splits = text.codePointAt(text.length - length - 1) > 0xffff;
+  return text.slice(splits ? 1 - length : -length);
+}
+
 /** One line of user-supplied text, trimmed and capped. */
 function clean(value) {
   const text = oneLine(value);
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 3)}...` : text;
+  return text.length > MAX_TEXT ? `${startOf(text, MAX_TEXT - 3)}...` : text;
 }
 
 /**
@@ -211,7 +225,7 @@ function clean(value) {
 function clip(value) {
   const text = oneLine(value);
   if (text.length <= MAX_TEXT) return text;
-  return `${text.slice(0, 50)}...${text.slice(-20)} (${text.length} characters)`;
+  return `${startOf(text, 50)}...${endOf(text, 20)} (${text.length} characters)`;
 }
 
 /**
@@ -270,7 +284,7 @@ function whole(value, max) {
   const text = oneLine(value);
   if (text.length <= max) return text;
   const half = Math.floor((max - 3) / 2);
-  return `${text.slice(0, half)}...${text.slice(-half)}`;
+  return `${startOf(text, half)}...${endOf(text, half)}`;
 }
 
 /** A value the server treats as set where it trims: not empty, 0 or blank. */
@@ -1256,6 +1270,15 @@ function handle(raw, eventArg, env = process.env, client = 'claude') {
   }
 }
 
+/** An answer as JSON, with U+FFFD for any lone surrogate left in its text. */
+function toJson(output) {
+  return JSON.stringify(output, (_key, value) =>
+    typeof value === 'string'
+      ? value.replace(/\p{Surrogate}/gu, '\ufffd')
+      : value
+  );
+}
+
 if (require.main === module) {
   const chunks = [];
   process.stdin.on('data', (chunk) => chunks.push(chunk));
@@ -1267,7 +1290,7 @@ if (require.main === module) {
       process.argv[3]
     );
     // Let stdout drain (pipes can be asynchronous) before the process ends.
-    if (output) process.stdout.write(JSON.stringify(output));
+    if (output) process.stdout.write(toJson(output));
     process.exitCode = 0;
   });
 }

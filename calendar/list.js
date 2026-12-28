@@ -20,6 +20,7 @@ const {
   retryNextStep,
 } = require('../utils/graph-failure');
 const { countOf } = require('../utils/response-formatter');
+const { clipText } = require('../utils/clip-text');
 
 const MAX_SUBJECT_LENGTH = 255;
 
@@ -74,7 +75,7 @@ function parseBound(value, paramName) {
   const parsed = parseIsoInstant(value);
   if (Number.isNaN(parsed)) {
     throw new ListEventsArgumentError(
-      `Invalid ${paramName}: expected an ISO 8601 datetime with "Z" or a ±hh:mm offset, e.g. "2026-01-01T00:00:00Z" (got ${JSON.stringify(String(value).slice(0, 40))}).`
+      `Invalid ${paramName}: expected an ISO 8601 datetime with "Z" or a ±hh:mm offset, e.g. "2026-01-01T00:00:00Z" (got ${JSON.stringify(clipText(String(value), { units: 40 }))}).`
     );
   }
   return parsed;

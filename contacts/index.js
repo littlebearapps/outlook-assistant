@@ -10,6 +10,7 @@ const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { clipWithMark } = require('../utils/clip-text');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
@@ -135,9 +136,7 @@ function formatContact(contact, verbosity = 'standard') {
     }
 
     if (contact.personalNotes) {
-      lines.push(
-        `**Notes**: ${contact.personalNotes.substring(0, 200)}${contact.personalNotes.length > 200 ? '...' : ''}`
-      );
+      lines.push(`**Notes**: ${clipWithMark(contact.personalNotes, 200)}`);
     }
   }
 

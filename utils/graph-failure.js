@@ -10,6 +10,7 @@ const {
   AUTH_NEXT_STEP,
 } = require('./tool-error');
 const { log, redact } = require('./logger');
+const { clipText } = require('./clip-text');
 const { STATUS_CODES } = require('http');
 
 /**
@@ -435,7 +436,7 @@ function failureReason(error) {
   if (isOwnError(error)) {
     const line = error.message.split('\n')[0];
     return line.length > MAX_REASON_CHARS
-      ? `${line.slice(0, MAX_REASON_CHARS - 1)}…`
+      ? `${clipText(line, { units: MAX_REASON_CHARS - 1 })}…`
       : line;
   }
   return localRefusal(error) || shortLabel(error) || 'failed';

@@ -6,6 +6,7 @@
  * zone through Intl, so results are the same on every machine.
  */
 const config = require('../config');
+const { clipText } = require('./clip-text');
 
 // An ISO 8601 instant with an explicit zone: `Z` or a ±hh:mm offset. A
 // zone-less value would be read in the server's local timezone by Date.parse,
@@ -162,7 +163,7 @@ function toGraphDateTimeTimeZone(
     return { dateTime: value.trim(), timeZone };
   }
   throw new InvalidDateTimeError(
-    `Invalid ${paramName}: expected an ISO 8601 date-time with a time, e.g. "2026-03-01T09:00:00Z" (UTC), "2026-03-01T09:00:00+10:00" (offset) or "2026-03-01T09:00:00" (read in ${timeZone}) (got ${JSON.stringify(String(value).slice(0, 40))}).`
+    `Invalid ${paramName}: expected an ISO 8601 date-time with a time, e.g. "2026-03-01T09:00:00Z" (UTC), "2026-03-01T09:00:00+10:00" (offset) or "2026-03-01T09:00:00" (read in ${timeZone}) (got ${JSON.stringify(clipText(String(value), { units: 40 }))}).`
   );
 }
 

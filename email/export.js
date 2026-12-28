@@ -41,7 +41,7 @@ const {
   pathEntryExists,
   OutputPathError,
 } = require('../utils/safe-write');
-const { clipText } = require('../utils/file-name');
+const { clipText } = require('../utils/clip-text');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,

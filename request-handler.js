@@ -33,6 +33,7 @@ const {
 } = require('./utils/graph-failure');
 const { log, withCallContext, formatNoteValue } = require('./utils/logger');
 const { runCancellable } = require('./utils/cancellation');
+const { wellFormed, wellFormedValue } = require('./utils/clip-text');
 
 /**
  * A visible tool-error result.
@@ -270,7 +271,7 @@ async function runToolCall(tool, name, args, signal) {
  * @returns {(request: object, extra?: {signal?: AbortSignal}) => Promise<object>}
  */
 function createRequestHandler(TOOLS) {
-  return async (request, extra) => {
+  const answer = async (request, extra) => {
     const { method, params, id } = request;
     log.debug(`REQUEST: ${method} [${id}]`);
 
@@ -290,6 +291,18 @@ function createRequestHandler(TOOLS) {
     }
 
     throw new McpError(ErrorCode.MethodNotFound, `Method not found: ${method}`);
+  };
+
+  // The last check on everything that leaves here, results and errors alike
+  // (#529): a lone surrogate, which Graph can send and a caller can pass, makes
+  // strict JSON parsers refuse the whole answer.
+  return async (request, extra) => {
+    try {
+      return wellFormedValue(await answer(request, extra));
+    } catch (error) {
+      error.message = wellFormed(error.message);
+      throw error;
+    }
   };
 }
 

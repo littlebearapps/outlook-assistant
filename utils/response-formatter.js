@@ -8,6 +8,7 @@
  * - Response metadata (_meta blocks)
  */
 const { WINDOWS_1252 } = require('./windows-1252');
+const { clipText } = require('./clip-text');
 
 /**
  * Verbosity levels for response formatting
@@ -46,7 +47,7 @@ function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
   }
 
   return {
-    content: text.substring(0, maxChars),
+    content: clipText(text, { units: maxChars }),
     _truncated: true,
     _fullLength: text.length,
   };
@@ -294,7 +295,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
     const date = formatDateShort(email.receivedDateTime);
     const status = email.isRead ? '📖' : '📬';
     const subject = truncateText(email.subject || '(no subject)', 40);
-    const shortId = `${email.id.substring(0, 20)}...`;
+    const shortId = `${clipText(email.id, { units: 20 })}...`;
 
     output += `| ${i + 1} | ${status} | ${date} | ${tableCell(truncateText(from, 20))} | ${tableCell(subject)} | \`${shortId}\` |\n`;
   });
@@ -385,10 +386,15 @@ function formatEmailContent(
   const truncated = maxChars ? truncateWithMeta(body, maxChars) : body;
   if (truncated && typeof truncated === 'object') {
     output += truncated.content;
-    output += bodyTruncationNote(email, maxChars, truncated._fullLength, {
-      atFull: verbosity === VERBOSITY.FULL,
-      sharedMailbox: options.sharedMailbox,
-    });
+    output += bodyTruncationNote(
+      email,
+      truncated.content.length,
+      truncated._fullLength,
+      {
+        atFull: verbosity === VERBOSITY.FULL,
+        sharedMailbox: options.sharedMailbox,
+      }
+    );
   } else {
     output += body;
   }
@@ -588,7 +594,7 @@ function formatRecipients(recipients) {
 function truncateText(text, maxLength) {
   if (!text) return '';
   if (text.length <= maxLength) return text;
-  return `${text.substring(0, maxLength - 3)}...`;
+  return `${clipText(text, { units: maxLength - 3 })}...`;
 }
 
 /**

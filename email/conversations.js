@@ -27,7 +27,7 @@ const {
   confineOutputDir,
   OutputPathError,
 } = require('../utils/safe-write');
-const { clipText } = require('../utils/file-name');
+const { clipText, clipWithMark } = require('../utils/clip-text');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
 const {
@@ -242,10 +242,9 @@ async function handleListConversations(args) {
       );
       output.push(`- **Conversation ID**: \`${conv.conversationId}\``);
 
-      if (verbosity === VERBOSITY.FULL && conv.messages.length > 0) {
-        output.push(
-          `\n**Latest Preview**: ${conv.messages[0].bodyPreview?.substring(0, 100) || ''}...`
-        );
+      const preview = conv.messages[0]?.bodyPreview;
+      if (verbosity === VERBOSITY.FULL && preview) {
+        output.push(`\n**Latest Preview**: ${clipWithMark(preview, 100)}`);
       }
       output.push('');
     });

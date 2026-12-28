@@ -7,6 +7,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
+const { clipText } = require('../utils/clip-text');
 const { addressNeededStep, splitAddresses } = require('../utils/recipients');
 const {
   graphFailureError,
@@ -63,7 +64,7 @@ function formatMailTips(mailTips) {
       flag('outOfOffice');
       const reply = tip.automaticReplies;
       tipLines.push(
-        `  **Out of Office**: ${reply.message.replace(/\n/g, ' ').substring(0, 200)}`
+        `  **Out of Office**: ${clipText(reply.message.replace(/\n/g, ' '), { units: 200 })}`
       );
       if (reply.scheduledStartTime || reply.scheduledEndTime) {
         const start = reply.scheduledStartTime?.dateTime || '';

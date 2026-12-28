@@ -25,6 +25,7 @@ const {
   zonedWallTimeToUtcMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
+const { clipText, clipWithMark } = require('../utils/clip-text');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -72,7 +73,7 @@ function flagBatchResult(output, results, errors, failures, meta, opts) {
   if (errors.length > 0) {
     output.push(`\n${errors.length} error(s):`);
     errors.forEach((e) => {
-      output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
+      output.push(`- ${clipText(e.id, { units: 20 })}...: ${e.error}`);
     });
     const step = nextStepText(
       batchNextSteps(
@@ -282,11 +283,9 @@ async function handleAccessSharedMailbox(args) {
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
-        const subject = msg.subject || '(no subject)';
-        const shortSubject =
-          subject.length > 40 ? `${subject.substring(0, 40)}...` : subject;
+        const subject = clipWithMark(msg.subject || '(no subject)', 40);
         output.push(
-          `| ${i + 1} | ${tableCell(shortSubject)}${attach} | ${tableCell(from.substring(0, 20))} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(subject)}${attach} | ${tableCell(clipText(from, { units: 20 }))} | ${date} | ${read} |`
         );
       });
     }
@@ -510,7 +509,7 @@ async function patchFlags(accessToken, prefix, ids, flag) {
       error: failureReason(error),
       ...(unconfirmed && { unconfirmed }),
     });
-    failures.push({ label: `${id.substring(0, 20)}...`, error });
+    failures.push({ label: `${clipText(id, { units: 20 })}...`, error });
   });
   return { results, errors, failures };
 }

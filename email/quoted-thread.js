@@ -6,6 +6,7 @@
  */
 const { asHtml } = require('../utils/body-format');
 const { stripHtml } = require('../utils/response-formatter');
+const { clipText } = require('../utils/clip-text');
 
 /** Graph fields `planBody` reads. */
 const BODY_FIELDS = ['body', 'conversationIndex'];
@@ -128,7 +129,10 @@ function fragmentProblem(html, { anyTag = false } = {}) {
       const end = start ? null : matchAt(END_TAG, html, at);
       const other = start || end || matchAt(COMMENT, html, at);
       if (!other) {
-        const shown = html.slice(at, at + 20).replace(/\s+/g, ' ');
+        const shown = clipText(html.slice(at, at + 40), { units: 20 }).replace(
+          /\s+/g,
+          ' '
+        );
         return `"${shown}" is not a complete tag`;
       }
       next = at + other[0].length;

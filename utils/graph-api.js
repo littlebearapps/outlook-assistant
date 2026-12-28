@@ -8,6 +8,7 @@ const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
 const { currentCall, throwIfCancelled } = require('./cancellation');
+const { clipText } = require('./clip-text');
 const {
   cancelledError,
   isCancelled,
@@ -655,7 +656,7 @@ function httpFailure(response, what) {
     status === 401
       ? 'UNAUTHORIZED'
       : // Truncated to avoid leaking sensitive data in error messages
-        `${what} with status ${status}: ${response.text.substring(0, 200)}`
+        `${what} with status ${status}: ${clipText(response.text, { units: 200 })}`
   );
   failure.status = status;
   if (response.afterServerError) failure.afterServerError = true;

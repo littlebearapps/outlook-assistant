@@ -53,10 +53,12 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 
 - `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name and applies any name; the result notes names missing from that mailbox's master list, which Outlook shows without a colour.
 - In a shared mailbox, the master list is the shared mailbox's own; `manage-category` can't add names to it.
+- `manage-category` action=`update` reads the category back. "Not applied" means the account kept the old name and colour: don't repeat it, tell the user. "Accepted, but it could not be confirmed" means the change went through and only the check failed: run action=`list` before repeating anything.
 - Deleting a category doesn't untag messages. If the user wants a clean-up, untag with `apply-category` action=`remove` first, then delete.
 - `apply-category` with no `action` uses `set`, which replaces all categories on the message. Use `add` to append.
 
 ## Focused Inbox overrides
 
 - `manage-focused-inbox` action=`set` routes future mail from one sender to `focused` or `other`.
-- On personal accounts the override may be stored without affecting where mail lands. Personal accounts without Focused Inbox return an empty list.
+- Spaces around `emailAddress` are ignored. One sender can have two overrides, one of them saved with spaces by an older version: `delete` removes one per call and says if another is left.
+- On personal accounts the override may be stored without affecting where mail lands, so tell the user it was saved, not that mail will go there. Personal accounts without Focused Inbox return an empty list.

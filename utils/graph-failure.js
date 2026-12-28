@@ -5,6 +5,7 @@
  */
 const {
   toolError,
+  nextStepText,
   authRequiredError,
   AUTH_NEXT_STEP,
 } = require('./tool-error');
@@ -486,6 +487,37 @@ function graphFailureError(error, what, options = {}) {
   return toolError(message, { nextStep });
 }
 
+/**
+ * The result of a write Graph accepted when reading it back then failed
+ * (#583): a success with a warning. Reported as an error, a change that was
+ * made would read as one that wasn't.
+ * @param {unknown} error - The failure of the read-back
+ * @param {string} what - The write, e.g. "Category update"
+ * @param {object} options
+ * @param {string} options.nextStep - How to check what is stored now
+ * @param {string} [options.details] - What was sent, or which item it was for
+ * @param {object} [options.meta] - `_meta` fields besides `confirmed`
+ * @returns {{content: Array<{type: 'text', text: string}>, _meta: object}}
+ */
+function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
+  const label = shortLabel(error);
+  log.debug(
+    `${what}: the read-back failed: ${redact(String(error?.message || error))}`
+  );
+  const text = [
+    `${what} was accepted, but it could not be confirmed.`,
+    details,
+    `**⚠ Warning**: Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`,
+    nextStepText(nextStep),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return {
+    content: [{ type: 'text', text }],
+    _meta: { ...meta, confirmed: false },
+  };
+}
+
 /** The message and next step `graphFailureError` gives for a failure. */
 function failureParts(
   error,
@@ -664,6 +696,7 @@ module.exports = {
   accessError,
   isUnknownMailbox,
   graphFailureError,
+  acceptedUnconfirmed,
   batchNextSteps,
   batchFailureError,
   ownError,

@@ -133,9 +133,9 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
-| `manage-category` | CRUD: `list` (default), `create`, `update`/`set` (deprecated alias; the result says so), `delete` | **destructive** (`delete`) | `action`, `displayName`, `color`, `id` (or deprecated alias `categoryId`), `outputVerbosity` (list) |
+| `manage-category` | CRUD: `list` (default), `create`, `update`/`set` (deprecated alias; the result says so), `delete`. An update Outlook accepts but stores nothing of is an error | **destructive** (`delete`) | `action`, `displayName`, `color`, `id` (or deprecated alias `categoryId`), `outputVerbosity` (list) |
 | `apply-category` | Apply/add/remove categories on messages (`messageIds`: up to 20 messages per Graph `$batch` request). Any name is applied; names missing from the mailbox's master list are noted (shown without a colour; `manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
-| `manage-focused-inbox` | Focused Inbox overrides: `list` (default), `set`, `delete` | **destructive** (`delete`) | `action`, `emailAddress`, `name`, `classifyAs`, `outputVerbosity` |
+| `manage-focused-inbox` | Focused Inbox overrides: `list` (default), `set`, `delete` | **destructive** (`delete`) | `action`, `emailAddress` (spaces around it are ignored), `name`, `classifyAs`, `outputVerbosity` |
 
 ### Category colours
 

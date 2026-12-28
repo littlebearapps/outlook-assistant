@@ -1366,6 +1366,11 @@ describe('0 and false for free text are left out, as on the server (#299)', () =
     expect(
       reason(pre('manage-focused-inbox', { action: 'delete', emailAddress: 0 }))
     ).toMatch(/override for a sender/);
+    expect(
+      reason(
+        pre('manage-focused-inbox', { action: 'delete', emailAddress: '  ' })
+      )
+    ).toMatch(/override for a sender/);
   });
 
   test('an action of 0 or false still asks', () => {

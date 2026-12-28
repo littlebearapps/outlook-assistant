@@ -69,6 +69,10 @@ const FOLDERS = [
   { id: 'f1', displayName: 'Temp', childFolderCount: 0 },
   { id: 'f2', displayName: 'Keep', childFolderCount: 0 },
 ];
+const OVERRIDES = [
+  { id: 'o1', senderEmailAddress: { address: 'news@example.com' } },
+  { id: 'o2', senderEmailAddress: { address: ' news@example.com' } },
+];
 const message = (id, mailbox) => ({
   id,
   isDraft: true,
@@ -89,13 +93,7 @@ function answer(method, requestPath) {
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
   if (id === 'messageRules') return { value: RULES };
-  if (id === 'overrides') {
-    return {
-      value: [
-        { id: 'o1', senderEmailAddress: { address: 'news@example.com' } },
-      ],
-    };
-  }
+  if (id === 'overrides') return { value: OVERRIDES };
   const system = wellKnownFolder(method, requestPath);
   if (system) return system;
   if (resource === 'mailFolders') return FOLDERS.find((f) => f.id === id);
@@ -303,6 +301,8 @@ const CASES = {
   'manage-focused-inbox delete': [
     { emailAddress: 'news@example.com' },
     { emailAddress: 'news@example.com', name: 'Ann', classifyAs: 'other' },
+    { emailAddress: ' news@example.com' },
+    { emailAddress: 'news@example.com  ' },
   ],
 };
 
@@ -378,6 +378,7 @@ const NAMES = {
   r3: ['r3', 'Two spaces'],
   f1: ['f1', 'Temp', '/Temp/'],
   o1: ['news@example.com'],
+  o2: ['news@example.com'],
 };
 const ID_FIELDS = [
   'id',
@@ -434,6 +435,14 @@ describe('the hook names what the server acts on', () => {
       }
     }
     if (args.ruleName === 'Two  spaces') expect(text).toMatch(/extra spaces/);
+    // Two overrides that look the same: the prompt says which goes first.
+    if (args.emailAddress) {
+      const padded = args.emailAddress !== args.emailAddress.trim();
+      expect(/saved with the same spaces is removed first/.test(text)).toBe(
+        padded
+      );
+      if (id === 'o2') expect(padded).toBe(true);
+    }
     expect(/no copy in Sent Items/.test(text)).toBe(
       write.body.saveToSentItems === false
     );

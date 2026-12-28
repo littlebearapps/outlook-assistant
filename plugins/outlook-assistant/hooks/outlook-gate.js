@@ -388,9 +388,29 @@ function named(noun, input, fields, { trims = false } = {}) {
   const value = fields.map((f) => input[f]).find(trims ? present : Boolean);
   if (!value) return `the ${noun}`;
   const text = trims ? String(value).trim() : String(value);
+  return `the ${noun} ${wrap(idText(text))}${extraSpaces(text)}`;
+}
+
+/** " (with extra spaces)" for text whose spaces the prompt can't show. */
+function extraSpaces(text) {
+  return text === text.replace(/\s+/g, ' ').trim()
+    ? ''
+    : ' (with extra spaces)';
+}
+
+/**
+ * The Focused Inbox override a delete names. The server ignores spaces around
+ * the address, except that an old override saved with the same ones goes
+ * first (categories/index.js, #583).
+ */
+function overrideTarget(address) {
+  if (!present(address)) return 'the Focused Inbox override for a sender';
+  const text = String(address);
   const spaces =
-    text === text.replace(/\s+/g, ' ').trim() ? '' : ' (with extra spaces)';
-  return `the ${noun} ${wrap(idText(text))}${spaces}`;
+    text === text.trim()
+      ? extraSpaces(text)
+      : ' (typed with extra spaces: an override saved with the same spaces is removed first, otherwise the one for the address itself)';
+  return `the Focused Inbox override for ${quoted(text)}${spaces}`;
 }
 
 /**
@@ -592,7 +612,7 @@ function describe(tool, action, input) {
     case 'export:':
       return describeExport(input);
     case 'manage-focused-inbox:delete':
-      return `Removes the Focused Inbox override for ${quoted(input.emailAddress, 'a sender')}.`;
+      return `Removes ${overrideTarget(input.emailAddress)}.`;
     default: {
       const call = action ? `${tool} action=${action}` : tool;
       return `Runs ${call}${mailbox(tool, input)}, which changes your mailbox.`;

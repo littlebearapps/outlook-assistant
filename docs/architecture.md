@@ -88,6 +88,7 @@ utils/
   ├── body-format.js      # bodyFormat (text/html): the guess when it's omitted, its label in previews and results, plain text as HTML for event bodies and draft comments
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
+  ├── older-mail.js       # The one advice for reaching older mail: an exact `receivedBefore`, ties included (#530)
   ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
   ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)

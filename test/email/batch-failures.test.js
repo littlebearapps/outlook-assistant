@@ -510,7 +510,10 @@ test.each(['json', 'csv'])(
   '%s: a search export where every message failed keeps the search-limit note (P7)',
   async (format) => {
     callGraphAPI.mockImplementation((_t, _m, endpoint, _b, params) => {
-      if (/\/messages$/.test(endpoint) && params?.$select === 'id') {
+      if (
+        /\/messages$/.test(endpoint) &&
+        params?.$select === 'id,receivedDateTime'
+      ) {
         return Promise.resolve({
           value: Array.from({ length: 25 }, (_, n) => ({ id: `AAMkS${n}` })),
         });

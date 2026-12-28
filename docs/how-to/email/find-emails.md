@@ -159,7 +159,7 @@ params:
 
 > **Personal accounts**: Free-text `query` searches use Microsoft's `$search` API, which takes no other filters. Use structured filters (`subject`, `receivedAfter`, `hasAttachments`) for the most reliable results in any folder. These use `$filter` which works consistently across both personal and work accounts.
 >
-> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set an earlier `receivedBefore` or name a `folder`, or raise the setting.
+> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set the `receivedBefore` it gives or name a `folder`, or raise the setting.
 
 ## Search Across All Folders
 
@@ -209,7 +209,7 @@ params:
 
 A higher `count` is cut to 50 and the result says so; 0 or a negative number is refused.
 
-There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
+There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or, for older mail, repeat the search with the `receivedBefore` it gives, for example `receivedBefore: "2026-03-01T10:00:31Z"`. Copy that value rather than a `Date:` from the list, which has no seconds or time zone; it is also in `_meta.nextReceivedBefore`. `receivedBefore` includes the whole second it names, so the last email may appear again. If a full page arrived in one second, the result says so, and how to go on. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: that date, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
 

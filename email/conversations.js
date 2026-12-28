@@ -33,7 +33,10 @@ const {
 } = require('../utils/safe-write');
 const { clipText, clipWithMark } = require('../utils/clip-text');
 const { escapeODataString } = require('../utils/odata-helpers');
-const { readReceivedWindow } = require('../utils/date-filter');
+const {
+  readReceivedWindow,
+  receivedBeforeBound,
+} = require('../utils/date-filter');
 const {
   prepareEmailContent,
   codeSpan,
@@ -149,8 +152,9 @@ async function handleListConversations(args) {
       serverFilterConditions.push(`receivedDateTime ge ${afterDate}`);
     }
     if (receivedBefore) {
-      const beforeDate = new Date(receivedBefore).toISOString();
-      serverFilterConditions.push(`receivedDateTime le ${beforeDate}`);
+      serverFilterConditions.push(
+        `receivedDateTime le ${receivedBeforeBound(receivedBefore)}`
+      );
     }
 
     if (serverFilterConditions.length > 0) {

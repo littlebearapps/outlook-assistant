@@ -26,6 +26,7 @@ const {
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
 const { clipText, clipWithMark } = require('../utils/clip-text');
+const { spanOf, olderMail } = require('../utils/older-mail');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -122,17 +123,17 @@ function formatEmail(email, verbosity = 'standard') {
  * nothing is left (#486), so this never says there are more. There is no page
  * cursor yet (#286): it names what reaches the rest today.
  * @param {number} pageSize - Emails asked for, at most 50
- * @param {object} [oldest] - The last email shown, the oldest on the page
+ * @param {object|null} [older] - From `olderMail`; none on an empty page
  * @returns {string}
  */
-function moreEmailsNote(pageSize, oldest) {
+function moreEmailsNote(pageSize, older) {
+  if (older?.raiseOnly) {
+    return `There may be more emails. To see any, ${older.advice}.`;
+  }
   const raise = pageSize < 50 ? 'raise `count` (up to 50), or ' : '';
   const search = `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\``;
-  if (!oldest) return `${search} and this folder's name or ID as \`folder\`.`;
-  const before = oldest.receivedDateTime
-    ? `\`receivedBefore: "${oldest.receivedDateTime}"\``
-    : '`receivedBefore`';
-  return `${search}, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
+  if (!older) return `${search} and this folder's name or ID as \`folder\`.`;
+  return `${search}, this folder's name or ID as \`folder\` and, for older ones, ${older.setting}.`;
 }
 
 /**
@@ -263,6 +264,10 @@ async function handleAccessSharedMailbox(args) {
       };
     }
 
+    const older = hasMore
+      ? olderMail(spanOf(messages), pageSize < 50 ? undefined : { raise: '' })
+      : null;
+
     const output = [];
     output.push(`# Shared Mailbox: ${sharedMailbox}`);
     output.push(`**Folder**: ${folderLabel} | **Count**: ${messages.length}\n`);
@@ -298,9 +303,7 @@ async function handleAccessSharedMailbox(args) {
     }
 
     if (hasMore) {
-      output.push(
-        `\n---\n_${moreEmailsNote(pageSize, messages[messages.length - 1])}_`
-      );
+      output.push(`\n---\n_${moreEmailsNote(pageSize, older)}_`);
     }
 
     return {
@@ -315,6 +318,7 @@ async function handleAccessSharedMailbox(args) {
         folder: folderLabel,
         count: messages.length,
         hasMore,
+        ...(older?.before && { nextReceivedBefore: older.before }),
         messages: messages.map((m) => formatEmail(m, verbosity)),
       },
     };

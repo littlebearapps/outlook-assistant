@@ -1,0 +1,400 @@
+/**
+ * #530: a result that suggests paging back by date gives the exact time to
+ * use, in the text and in `_meta.nextReceivedBefore`, and following it word
+ * for word reaches every message. Every call goes through the dispatcher.
+ */
+jest.mock('../../utils/graph-api');
+
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
+const { tokenStorage } = require('../../auth');
+const graph = require('../../utils/graph-api');
+const { makeGraph, msg, day } = require('../helpers/fake-graph');
+const { followOlder, dateIn } = require('../helpers/follow-older');
+const { enableSharedMailbox } = require('../helpers/shared-mailbox');
+
+enableSharedMailbox();
+
+const dispatch = createRequestHandler(TOOLS);
+const run = async (name, args) => {
+  const result = await dispatch({
+    method: 'tools/call',
+    params: { name, arguments: args },
+    id: 1,
+  });
+  expect(result.isError).toBeUndefined();
+  return { text: result.content[0].text, meta: result._meta };
+};
+
+const INCLUSIVE = /may appear again/;
+
+/** Serve `box` to every read, as Graph does. Returns the requests made. */
+function serve(box, opts = {}) {
+  const fake = makeGraph(box, { select: true, ...opts });
+  graph.callGraphAPIPaginated.mockImplementation(fake);
+  graph.callGraphAPI.mockImplementation(
+    (token, method, endpoint, _b, params) =>
+      /messages$/.test(endpoint)
+        ? fake(token, method, endpoint, params, Number(params.$top))
+        : Promise.resolve({ id: 'inbox-id', displayName: 'Inbox' })
+  );
+  return fake.calls;
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+});
+afterEach(() => jest.restoreAllMocks());
+
+const at = (date, id, more = {}) => ({ ...msg({ id, date }), ...more });
+const MINUTE = [
+  at('2026-03-01T10:00:31Z', 'a'),
+  at('2026-03-01T10:00:15Z', 'b'),
+  at('2026-03-01T04:00:00Z', 'c'),
+];
+
+describe('the exact time is in the advice', () => {
+  const LEVELS = ['minimal', 'standard', 'full'];
+  const CALLS = [
+    ['a listing', 'search-emails', {}],
+    ['a filtered search', 'search-emails', { from: 'alice@example.com' }],
+    ['a query', 'search-emails', { query: 'hello' }],
+    [
+      'the shared-mailbox list',
+      'access-shared-mailbox',
+      { sharedMailbox: 'team@example.com' },
+    ],
+  ];
+
+  test.each(CALLS.flatMap((c) => LEVELS.map((level) => [...c, level])))(
+    '%s',
+    async (_label, name, args, outputVerbosity) => {
+      serve(MINUTE);
+      const { text, meta } = await run(name, {
+        ...args,
+        count: 2,
+        outputVerbosity,
+      });
+
+      expect(dateIn(text)).toBe('2026-03-01T10:00:15Z');
+      expect(meta.nextReceivedBefore).toBe('2026-03-01T10:00:15Z');
+      expect(text).toMatch(INCLUSIVE);
+    }
+  );
+
+  test('`count` at its maximum', async () => {
+    serve(Array.from({ length: 60 }, (_, i) => at(day(i), `d${i}`)));
+    const { text, meta } = await run('search-emails', { count: 50 });
+
+    expect(dateIn(text)).toBe(meta.nextReceivedBefore);
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(10)));
+    expect(text).toMatch(INCLUSIVE);
+  });
+
+  test('a batch export stopped at `maxResults`', async () => {
+    serve(MINUTE);
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-530-'));
+    const list = graph.callGraphAPI.getMockImplementation();
+    graph.callGraphAPI.mockImplementation((token, method, endpoint, b, p) =>
+      /messages\/\w+$/.test(endpoint)
+        ? Promise.resolve(MINUTE.find((m) => endpoint.endsWith(`/${m.id}`)))
+        : list(token, method, endpoint, b, p)
+    );
+    try {
+      const { text, meta } = await run('export', {
+        target: 'messages',
+        searchQuery: { maxResults: 2 },
+        format: 'csv',
+        outputDir,
+      });
+      expect(dateIn(text, 'searchQuery.receivedBefore')).toBe(
+        '2026-03-01T10:00:15Z'
+      );
+      expect(meta.nextReceivedBefore).toBe('2026-03-01T10:00:15Z');
+      expect(text).toMatch(/may be exported again/);
+    } finally {
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('following the advice loses nothing', () => {
+  // Several a minute, two of them in one second, and an older one.
+  const BUSY = [
+    '2026-03-01T10:01:02Z',
+    '2026-03-01T10:00:58Z',
+    '2026-03-01T10:00:31Z',
+    '2026-03-01T10:00:31Z',
+    '2026-03-01T10:00:15Z',
+    '2026-03-01T10:00:02Z',
+    '2026-03-01T04:00:00Z',
+  ].map((date, i) => at(date, `m${i}`));
+  const ALL = BUSY.map((m) => m.id).sort();
+
+  test.each(['Australia/Melbourne', 'America/New_York'])(
+    'server in %s',
+    (TZ) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-530-'));
+      const out = execFileSync(
+        process.execPath,
+        [require.resolve('../helpers/follow-older'), JSON.stringify(BUSY)],
+        { env: { PATH: process.env.PATH, HOME: home, TZ }, encoding: 'utf8' }
+      );
+      fs.rmSync(home, { recursive: true, force: true });
+      const { zone, runs } = JSON.parse(out);
+
+      expect(zone).toBe(TZ);
+      expect(Object.keys(runs)).toEqual(['minimal', 'standard', 'full']);
+      for (const { seen, dates, stuck } of Object.values(runs)) {
+        expect(dates.length).toBeGreaterThan(0);
+        expect(stuck).toBe(false);
+        expect(seen.sort()).toEqual(ALL);
+      }
+    }
+  );
+
+  // Graph shows whole seconds but may compare the time it stored.
+  test.each([
+    ['a listing', {}],
+    ['a query', { query: 'hello' }],
+  ])('%s, with stored fractions of a second', async (_label, args) => {
+    const box = BUSY.map((m, i) => ({
+      ...m,
+      storedDateTime: m.receivedDateTime.replace('Z', `.${900 - i}Z`),
+    }));
+    serve(box);
+    const { seen, dates, stuck } = await followOlder(run, {
+      ...args,
+      count: 2,
+    });
+
+    expect(dates.length).toBeGreaterThan(0);
+    expect(stuck).toBe(false);
+    expect(seen.sort()).toEqual(ALL);
+  });
+
+  test('more in one second than `count`: raise it', async () => {
+    const same = ['s1', 's2', 's3'].map((id) => at('2026-03-01T09:00:00Z', id));
+    serve([BUSY[0], ...same, BUSY[6]]);
+    const { seen, dates, stuck } = await followOlder(run, { count: 2 });
+
+    expect(dates.length).toBeGreaterThan(0);
+    expect(stuck).toBe(false);
+    expect(seen.sort()).toEqual(['m0', 'm6', 's1', 's2', 's3']);
+  });
+
+  test('more in one second than any page holds: says so, and how to go on', async () => {
+    const same = Array.from({ length: 60 }, (_, i) =>
+      at('2026-03-01T09:00:00Z', `s${i}`)
+    );
+    serve([BUSY[0], ...same, BUSY[6]]);
+    const first = await run('search-emails', { count: 50 });
+    expect(first.meta.nextReceivedBefore).toBe('2026-03-01T09:00:00Z');
+
+    const { text, meta } = await run('search-emails', {
+      count: 50,
+      receivedBefore: first.meta.nextReceivedBefore,
+    });
+    // The same date again would return this page for ever.
+    expect(meta.nextReceivedBefore).toBeUndefined();
+    expect(dateIn(text)).toBe('2026-03-01T08:59:59Z');
+    expect(text).toContain('received in the same second');
+    expect(text).toMatch(/skips any others/);
+    expect(text).not.toMatch(INCLUSIVE);
+
+    const next = await run('search-emails', {
+      count: 50,
+      receivedBefore: dateIn(text),
+    });
+    expect(next.text).toContain('m6');
+  });
+});
+
+describe('a search that read more than it shows', () => {
+  // The only match is the newest message: going back from it would read the
+  // same messages again.
+  const BOX = Array.from({ length: 700 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: i === 699 || i === 20 ? 'receipt' : `Note ${i}`,
+      to: i === 699 || i === 20 ? 'bob@example.com' : 'me@live.com',
+    })
+  );
+
+  test.each([
+    [
+      'a filtered read stopped at 250',
+      { query: 'receipt', from: 'example.com' },
+      450,
+    ],
+    ['a local scan stopped at 500', { to: 'bob@example.com' }, 200],
+  ])('%s: from the oldest message read', async (_label, args, oldest) => {
+    serve(BOX);
+    const { text, meta } = await run('search-emails', { ...args, count: 5 });
+
+    expect(text).toContain('d699');
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(oldest)));
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(oldest)));
+
+    const { seen } = await followOlder(run, { ...args, count: 5 });
+    expect(seen.sort()).toEqual(['d20', 'd699']);
+  });
+
+  test('nothing found: from the oldest message scanned', async () => {
+    serve(BOX.map((m) => (m.id === 'd699' ? { ...m, toRecipients: [] } : m)));
+    const { text, meta } = await run('search-emails', {
+      to: 'bob@example.com',
+    });
+
+    expect(text).toContain('No emails found');
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(200)));
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(200)));
+  });
+
+  test('a scan with more matches than `count`: from the oldest one shown', async () => {
+    serve(BOX.map((m) => ({ ...m, toRecipients: BOX[20].toRecipients })));
+    const { text, meta } = await run('search-emails', {
+      to: 'bob@example.com',
+      count: 5,
+    });
+    const dates = new Set(
+      [...text.matchAll(/receivedBefore: "([^"]+)"/g)].map((m) => m[1])
+    );
+
+    expect([...dates]).toEqual([meta.nextReceivedBefore]);
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(695)));
+  });
+});
+
+describe('a search that read in more than one place', () => {
+  const BOX = Array.from({ length: 700 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      subject: i % 100 === 0 ? 'receipt' : `Note ${i}`,
+      to: i % 200 === 0 ? 'bob@example.com' : 'me@live.com',
+    })
+  );
+
+  test('a scan and a subject step together: from where the scan stopped', async () => {
+    serve(BOX);
+    const { text, meta } = await run('search-emails', {
+      to: 'bob@example.com',
+      subject: 'receipt',
+      count: 50,
+    });
+
+    expect(meta.searchMetadata.finalStrategy).toBe('single-term-subject');
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(200)));
+    expect(meta.nextReceivedBefore).toBe(dateIn(text));
+  });
+
+  test('a `query` whose other filter nothing read passed', async () => {
+    serve(BOX.map((m) => ({ ...m, subject: 'receipt' })));
+    const { text, meta } = await run('search-emails', {
+      query: 'receipt',
+      receivedBefore: day(600),
+      hasAttachments: true,
+    });
+
+    expect(text).toContain('No emails found');
+    // 250 read back from day 600; the local scan went further.
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(351)));
+    expect([
+      ...new Set(
+        [...text.matchAll(/receivedBefore: "([^"]+)"/g)].map((m) => m[1])
+      ),
+    ]).toEqual([meta.nextReceivedBefore]);
+  });
+
+  test('Graph refused the scan’s dates: none is offered', async () => {
+    serve(BOX, { noSort: true });
+    const { text, meta } = await run('search-emails', {
+      to: 'nobody@example.com',
+      receivedAfter: day(10),
+    });
+
+    expect(text).toContain('Graph refused the date window for this scan');
+    expect(dateIn(text)).toBeUndefined();
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+  });
+});
+
+test('nothing found after a scan of the whole mailbox: nothing older to read', async () => {
+  const BOX = Array.from({ length: 60 }, (_, i) =>
+    at(day(i), `d${i}`, { hasAttachments: false })
+  );
+  serve(BOX);
+  const { text, meta } = await run('search-emails', {
+    from: 'alice@example.com',
+    to: 'nobody@example.com',
+    count: 5,
+  });
+
+  expect(text).toContain('No emails found');
+  expect(dateIn(text)).toBeUndefined();
+  expect(meta).not.toHaveProperty('nextReceivedBefore');
+});
+
+describe('no date where paging back by it would skip mail', () => {
+  const BOX = Array.from({ length: 60 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      to: i === 59 || i === 1 ? 'bob@example.com' : 'me@live.com',
+    })
+  );
+
+  test.each([
+    ['a raw `searchExpression`', { searchExpression: 'hello OR hi' }, {}],
+    [
+      'mail between the newest and the oldest page is unread',
+      { from: 'alice@example.com', to: 'bob@example.com' },
+      {},
+    ],
+    ['Graph refused the sort', { subject: 'hello' }, { noSort: true }],
+    ['a recipient search', { to: 'live.com' }, { lambdaOk: true }],
+    ['a query sent without its dates', { query: '(hello' }, {}],
+  ])('%s', async (_label, args, opts) => {
+    serve(BOX, {
+      ...opts,
+      search:
+        args.query || args.searchExpression ? (_q, box) => box : undefined,
+    });
+    const { text, meta } = await run('search-emails', { ...args, count: 5 });
+
+    expect(meta.hasMore).toBe(true);
+    expect(dateIn(text)).toBeUndefined();
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+  });
+});
+
+describe('`receivedBefore` includes the whole second it names', () => {
+  test.each([
+    ['a listing', 'search-emails', {}],
+    ['grouped by conversation', 'search-emails', { groupByConversation: true }],
+  ])('%s', async (_label, name, args) => {
+    const calls = serve([
+      at('2026-03-01T10:00:31Z', 'a', {
+        storedDateTime: '2026-03-01T10:00:31.437Z',
+        conversationId: 'conv-a',
+      }),
+      at('2026-03-01T10:00:32Z', 'z', { conversationId: 'conv-z' }),
+    ]);
+    const { text } = await run(name, {
+      ...args,
+      receivedBefore: '2026-03-01T10:00:31Z',
+    });
+
+    expect(calls.length).toBeGreaterThan(0);
+    expect(text).toMatch(/`a`|conv-a/);
+    expect(text).not.toMatch(/`z`|conv-z/);
+  });
+});

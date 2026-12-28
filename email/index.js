@@ -119,11 +119,13 @@ const emailTools = [
         },
         receivedAfter: {
           type: 'string',
-          description: 'Filter emails received after date (ISO 8601)',
+          description:
+            'Only emails received at or after this date/time (ISO 8601). A time without a zone is read in the server’s local time; a date alone is midnight UTC.',
         },
         receivedBefore: {
           type: 'string',
-          description: 'Filter emails received before date (ISO 8601)',
+          description:
+            'Only emails received at or before this date/time (ISO 8601); the whole second is included. For older mail, pass the value a result gives (`_meta.nextReceivedBefore`) unchanged. Zones as for `receivedAfter`.',
         },
         searchAllFolders: {
           type: 'boolean',
@@ -136,7 +138,7 @@ const emailTools = [
         count: {
           type: 'number',
           description:
-            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
         },
         outputVerbosity: {
           type: 'string',
@@ -662,7 +664,7 @@ const emailTools = [
             receivedBefore: {
               type: 'string',
               description:
-                'Only messages received at or before this date/time (ISO 8601)',
+                'Only messages received at or before this date/time (ISO 8601); the whole second is included',
             },
             maxResults: {
               type: 'number',

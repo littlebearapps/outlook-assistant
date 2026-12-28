@@ -23,6 +23,7 @@ const {
 const { looksLikeFolderId } = require('../folder/resolve');
 const { isSentItemsEndpoint } = require('./search');
 const { MAX_COUNT } = require('./count');
+const { spanOf, olderMail } = require('../utils/older-mail');
 
 /**
  * Maps verbosity level to field preset
@@ -112,6 +113,15 @@ async function handleListEmails(args) {
       verbosity: verbosity,
     };
 
+    const countAtMax = requestedCount >= MAX_COUNT;
+    const older = meta.hasMore
+      ? olderMail(
+          spanOf(response.value),
+          countAtMax ? { raise: '' } : undefined
+        )
+      : null;
+    if (older?.before) meta.nextReceivedBefore = older.before;
+
     // Format results using response-formatter (returns Markdown)
     // No advice to raise `count` once it is at its maximum, nor to name a
     // folder: the listing is already of one. (#368) In Sent Items the
@@ -122,8 +132,9 @@ async function handleListEmails(args) {
       verbosity,
       meta,
       {
-        countAtMax: requestedCount >= MAX_COUNT,
+        countAtMax,
         moreSeen: Boolean(response.moreSeen),
+        older,
         sentItems: isSentItemsEndpoint(endpoint),
         inUse: { folder: true },
       }

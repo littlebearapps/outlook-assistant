@@ -172,19 +172,18 @@ ${rows.map((row) => `| ${row} |`).join('\n')}`;
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, mayHaveGap?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
  *   moreSeen: an email past those shown was read, so more certainly exist.
  *   Without it `hasMore` rests on a next-page link, which Graph also sends
  *   when nothing is left (#486), so the footer says only that there may be;
- *   mayHaveGap: the list joins two reads with unread mail between them, so
- *   paging back from the oldest date shown would skip it (#435);
+ *   older: how to reach older mail (`olderMail`, #530), left out where a date
+ *   would skip mail: the list joins two reads with unread mail between them
+ *   (#435), or is a `query` whose dates don't go to Graph (#339);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
- *   inUse: narrowing filters already applied, left out of the advice (#368);
- *   searchTakesDates: a `query` whose dates go to Graph inside the `$search`,
- *   so an earlier `receivedBefore` reaches older mail (#339)
+ *   inUse: narrowing filters already applied, left out of the advice (#368)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailList(
@@ -196,10 +195,9 @@ function formatEmailList(
     countAtMax = false,
     readCapped = false,
     moreSeen = false,
-    mayHaveGap = false,
+    older = null,
     sentItems = false,
     inUse = {},
-    searchTakesDates = false,
   } = {}
 ) {
   if (!emails || emails.length === 0) {
@@ -243,19 +241,19 @@ function formatEmailList(
     : 'There may be more emails.';
   const them = moreSeen ? 'them' : 'any';
   const rest = moreSeen ? 'the rest' : 'any others';
-  const older = mayHaveGap
-    ? ''
-    : 'for older mail, set `receivedBefore` to the oldest date shown';
+  const back = older ? `for older mail, ${older.advice}` : '';
   // There is no page cursor yet (#286): say what reaches the rest today.
   // A raw `searchExpression` takes no date window, so pointing at
   // `receivedAfter`/`receivedBefore` there would change nothing. (#329)
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
+  } else if (meta.hasMore && older?.raiseOnly) {
+    output += `\n\n---\n_${more} To see ${them}, ${older.advice}._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
     // A `query` answered by `$search`. When its dates don't go to Graph (a
     // quote or bracket in it), an earlier `receivedBefore` would re-read the
     // same messages, so it isn't suggested. (#261 follow-up, #339)
-    const dated = searchTakesDates && older ? `${older}, or ` : '';
+    const dated = back ? `${back}, or ` : '';
     output += `\n\n---\n_More emails may match. To see them, ${raise}${dated}add words to \`query\` to narrow it._`;
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
@@ -266,11 +264,11 @@ function formatEmailList(
     // so nothing was refused, but the page is still Graph's choice. (#435)
     output += `\n\n---\n_${more} A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && readCapped) {
-    output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
+    output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: ${back ? `${back}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {
-    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${older ? `${older}, or ` : ''}add ${narrowBy}._`;
+    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${back ? `${back}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore) {
-    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\`${older ? ` (${older})` : ''}._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}${back || 'narrow the date range with `receivedAfter`/`receivedBefore`'}._`;
   }
 
   return output;

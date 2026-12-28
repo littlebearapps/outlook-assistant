@@ -247,7 +247,8 @@ describe('handleBatchExportEmails with CSV format', () => {
 describe('handleBatchExportEmails searchQuery request (#263)', () => {
   function searchParams() {
     const call = callGraphAPI.mock.calls.find(
-      ([, , endpoint, , p]) => p && p.$select === 'id' && endpoint
+      ([, , endpoint, , p]) =>
+        p && p.$select === 'id,receivedDateTime' && endpoint
     );
     return call && call[4];
   }
@@ -286,7 +287,7 @@ describe('handleBatchExportEmails searchQuery request (#263)', () => {
     const params = searchParams();
     expect(params.$search).toBeUndefined();
     expect(params.$filter).toBe(
-      'receivedDateTime ge 2026-01-01T00:00:00.000Z and receivedDateTime le 2026-02-01T00:00:00.000Z' +
+      'receivedDateTime ge 2026-01-01T00:00:00.000Z and receivedDateTime le 2026-02-01T00:00:00.999Z' +
         " and (contains(from/emailAddress/name, 'alice') or contains(from/emailAddress/address, 'alice'))" +
         " and contains(subject, 'Invoice')"
     );
@@ -340,7 +341,7 @@ describe('handleBatchExportEmails searchQuery request (#263)', () => {
 
   it('exports exactly the messages the search returned', async () => {
     callGraphAPI.mockImplementation((_t, _m, endpoint, _d, params) => {
-      if (params && params.$select === 'id') {
+      if (params && params.$select === 'id,receivedDateTime') {
         return Promise.resolve({ value: [{ id: 'email-2' }] });
       }
       return Promise.resolve(

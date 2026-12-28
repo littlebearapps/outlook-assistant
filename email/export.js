@@ -55,6 +55,7 @@ const {
 const { looksLikeFolderId } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
 const { readReceivedWindow } = require('../utils/date-filter');
+const { spanOf, olderMail } = require('../utils/older-mail');
 
 // Export format constants
 const EXPORT_FORMATS = {
@@ -352,6 +353,7 @@ async function handleBatchExportEmails(args) {
   try {
     const accessToken = await ensureAuthenticated();
     let idsToExport = [...emailIds];
+    let older = null;
 
     // If searchQuery provided, fetch matching emails
     if (emailIds.length === 0) {
@@ -361,6 +363,7 @@ async function handleBatchExportEmails(args) {
         mailbox
       );
       idsToExport = searchResults.map((e) => e.id);
+      older = olderThanExported(searchResults, searchQuery);
       // An empty match is a result, not an error.
       if (idsToExport.length === 0) {
         return {
@@ -378,7 +381,7 @@ async function handleBatchExportEmails(args) {
     const maxBatch = 100;
     const found = idsToExport.length;
     const limitNote = (notTried) =>
-      batchLimitNote(found, emailIds, searchQuery, notTried.length > 0);
+      batchLimitNote(found, emailIds, searchQuery, notTried.length > 0, older);
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
@@ -453,6 +456,7 @@ async function handleBatchExportEmails(args) {
           ...failuresMeta(failed),
           ...(notTried.length > 0 && { notTried }),
           totalBytes,
+          ...(older?.before && { nextReceivedBefore: older.before }),
         },
       };
     }
@@ -565,6 +569,7 @@ async function handleBatchExportEmails(args) {
         ...failuresMeta(failed),
         ...(notTried.length > 0 && { notTried }),
         totalBytes: totalBytes,
+        ...(older?.before && { nextReceivedBefore: older.before }),
         ...(includeAttachments && { attachmentsSaved }),
         ...(attachmentErrors.length > 0 && { attachmentErrors }),
         manifest,
@@ -719,6 +724,26 @@ function exportFailedError(
   };
 }
 
+/** How many messages an export's search asks for, at most. */
+const exportSearchLimit = (searchQuery) =>
+  Math.min(searchQuery.maxResults || 25, 100);
+
+/**
+ * How to export what is older than a search that stopped at its limit (#530).
+ * @param {Array<object>} found - The messages it matched, newest first
+ * @param {object} searchQuery
+ * @returns {object|null} - From `olderMail`; null when it didn't stop there
+ */
+function olderThanExported(found, searchQuery) {
+  const limit = exportSearchLimit(searchQuery);
+  if (found.length < limit) return null;
+  return olderMail(spanOf(found), {
+    raise: limit < 100 ? 'raise `searchQuery.maxResults` (up to 100)' : '',
+    param: 'searchQuery.receivedBefore',
+    repeated: 'may be exported again',
+  });
+}
+
 /**
  * Says when a batch export was cut short, and how to get the rest (#279).
  * target=messages exports at most 100 messages per call, and a search stops
@@ -728,18 +753,24 @@ function exportFailedError(
  * @param {object} searchQuery - The search used when emailIds is empty
  * @param {boolean} stopped - Some of the messages within the limit weren't
  *   tried, so they aren't all said to be exported
+ * @param {object|null} older - From `olderThanExported`
  * @returns {string} - Markdown note, or '' when nothing was left out
  */
-function batchLimitNote(found, emailIds, searchQuery, stopped) {
+function batchLimitNote(found, emailIds, searchQuery, stopped, older) {
   if (emailIds.length > 0) {
     if (found <= 100) return '';
     return `\n> ${stopped ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
   }
-  const searchLimit = Math.min(searchQuery.maxResults || 25, 100);
+  const searchLimit = exportSearchLimit(searchQuery);
   if (found < searchLimit) return '';
   const raise =
-    searchLimit < 100 ? 'raise `searchQuery.maxResults` (up to 100) or ' : '';
-  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}export in date ranges with \`searchQuery.receivedAfter\`/\`receivedBefore\`.\n`;
+    searchLimit < 100 && !older?.raiseOnly
+      ? 'raise `searchQuery.maxResults` (up to 100) or '
+      : '';
+  const next = older
+    ? older.advice
+    : 'export in date ranges with `searchQuery.receivedAfter`/`receivedBefore`';
+  return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${raise}${next}.\n`;
 }
 
 /** Says that IDs given more than once were counted once, or ''. */
@@ -758,7 +789,7 @@ function repeatedNote(repeated) {
  */
 async function searchEmailsForExport(accessToken, query, mailbox = null) {
   const folder = query.folder || 'inbox';
-  const maxResults = Math.min(query.maxResults || 25, 100);
+  const maxResults = exportSearchLimit(query);
 
   // One `$filter`, built from the same predicates search-emails uses: `from`
   // via buildFromFilter, `subject` via contains(). The old `$search` wrapped
@@ -780,7 +811,7 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
   }
 
   const params = {
-    $select: 'id',
+    $select: 'id,receivedDateTime',
     $top: maxResults,
     $filter: filterParts.join(' and '),
     $orderby: 'receivedDateTime desc',

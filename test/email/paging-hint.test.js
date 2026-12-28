@@ -146,6 +146,6 @@ describe('raw searchExpression', () => {
     expect(text).toContain('There may be more emails. To see any,');
     expect(text).toContain('raise `count`');
     expect(text).not.toContain('narrow the date range');
-    expect(text).not.toMatch(/set `receivedBefore` to the oldest date/);
+    expect(text).not.toContain('`receivedBefore: "');
   });
 });

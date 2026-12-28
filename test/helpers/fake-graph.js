@@ -2,7 +2,8 @@
  * A fake Microsoft Graph for `callGraphAPIPaginated`, with the rules measured
  * on a personal mailbox, so ladder tests fail when a request breaks one:
  * - `$search` goes alone (400 SearchWithFilter / SearchWithOrderBy otherwise),
- *   returns newest first (by `sentDateTime`, if a message has one) and stops after `searchCap` rows (275 live);
+ *   returns newest first and stops after `searchCap` rows (275 live). Live, that is by received
+ *   date (December 2026); a message given a `sentDateTime` is ordered by it, in case a tenant does;
  * - `received<=`/`received>=` clauses ending a quoted `$search` choose the rows
  *   before that cap; a stray bracket beside them gives no rows and no error, a
  *   stray `"` swallows them (#339). With `noReceived` they are a 400, so a
@@ -34,7 +35,9 @@ function makeGraph(mailbox, opts = {}) {
   const calls = [];
   const bad = (code) =>
     new Error(`API call failed with status 400: {"error":{"code":"${code}"}}`);
-  const t = (m) => Date.parse(m.receivedDateTime);
+  // `storedDateTime`, if a message has one, is what Graph filters and sorts by:
+  // the time shown leaves its fraction of a second out.
+  const t = (m) => Date.parse(m.storedDateTime || m.receivedDateTime);
   const sent = (m) => Date.parse(m.sentDateTime || m.receivedDateTime);
   function evalClause(c, m) {
     c = c.trim();
@@ -91,9 +94,10 @@ function makeGraph(mailbox, opts = {}) {
       // stored time, whose sub-seconds `receivedDateTime` doesn't show.
       const day = /^\d{4}-\d\d-\d\d$/.test(x[2]);
       const at = Date.parse(x[2]);
+      const stored = (r) => (r.storedDateTime ? t(r) : t(r) + 500);
       return x[1] === '>'
-        ? (r) => t(r) + 500 >= at
-        : (r) => t(r) + 500 <= (day ? at + 86400000 : at);
+        ? (r) => stored(r) >= at
+        : (r) => stored(r) <= (day ? at + 86400000 : at);
     });
     return {
       words: m[1].replace(/^\((.*)\)$/, '$1'),

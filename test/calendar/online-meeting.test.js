@@ -15,6 +15,8 @@ const { callGraphAPI } = require('../../utils/graph-api');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
 const { tokenStorage } = require('../../auth');
+const config = require('../../config');
+const { startGraphStub, json } = require('../helpers/graph-stub');
 
 const handler = createRequestHandler(TOOLS);
 
@@ -434,11 +436,119 @@ describe('an event that changes after it was read', () => {
     expect(call.writes).toHaveLength(1);
   });
 
-  // The change may be this update's own, made before the server error.
-  test('a 412 after a server error does not say so', async () => {
-    const onWrite = refusedBy(412, { afterServerError: true });
-    const call = await update(READ, { body: 'New' }, { onWrite });
-    expect(call.result.isError).toBe(true);
-    expect(call.text).not.toMatch(/nothing was changed/i);
+  /**
+   * The same update through the real Graph client. `answers` are what Graph
+   * gives each PATCH in turn: [status, code], or null for no answer at all.
+   */
+  async function throughClient(event, args, answers) {
+    const graph = await startGraphStub((req, res) => {
+      if (req.method === 'GET') return json(res, event);
+      const answer = answers[graph.seen('PATCH').length - 1];
+      if (!answer) return undefined;
+      const [status, code] = answer;
+      const error = { code, message: 'SECRET' };
+      return json(res, { error }, status, { 'retry-after': '1' });
+    });
+    try {
+      callGraphAPI.mockImplementation(
+        jest.requireActual('../../utils/graph-api').callGraphAPI
+      );
+      const result = await handler({
+        method: 'tools/call',
+        params: {
+          name: 'manage-event',
+          arguments: { action: 'update', eventId: 'E', ...args },
+        },
+      });
+      return { result, text: result.content[0].text, graph };
+    } finally {
+      await graph.stop();
+    }
+  }
+  const LINKED = {
+    ...READ,
+    body: { contentType: 'html', content: `<a href="${ZOOM}">Join</a>` },
+  };
+  const UNCERTAIN = /Next step: The event may have been changed.*`list-events`/;
+
+  // The change may be this update's own: saved, then answered with an error.
+  test.each([
+    [
+      'a 412 after a 503',
+      [
+        [503, 'Busy'],
+        [412, 'Conflict'],
+      ],
+      '412 Conflict',
+    ],
+    [
+      'a 403 after a 504',
+      [
+        [504, 'Slow'],
+        [403, 'Denied'],
+      ],
+      '403 Denied',
+    ],
+    ['a 500', [[500, 'Boom']], '500 Boom'],
+    ['no answer', [null], 'ETIMEDOUT'],
+  ])('%s may be a change that was made', async (_name, answers, label) => {
+    const { REQUEST_TIMEOUT_MS } = config;
+    if (answers.includes(null)) config.REQUEST_TIMEOUT_MS = 100;
+    try {
+      const { result, text, graph } = await throughClient(
+        LINKED,
+        { body: 'New' },
+        answers
+      );
+      expect(graph.seen('PATCH')).toHaveLength(answers.length);
+      expect(graph.seen('PATCH')[0].headers['if-match']).toBe('W/"v1"');
+      expect(result.isError).toBe(true);
+      expect(text).toContain(`Error updating event (${label}).`);
+      expect(text).toMatch(UNCERTAIN);
+      expect(text).toMatch(/emailed/);
+      // The old body may be gone, so this is the last sight of its link.
+      expect(text).toContain(`\`${ZOOM}\``);
+      expect(text).not.toMatch(/nothing was changed|refused|SECRET/i);
+    } finally {
+      config.REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_MS;
+    }
+  });
+
+  test('without a dropped link there is no warning of one', async () => {
+    const { text } = await throughClient(READ, { body: 'New' }, [
+      [500, 'Boom'],
+    ]);
+    expect(text).toMatch(UNCERTAIN);
+    expect(text).not.toMatch(/join link/);
+  });
+
+  test.each([[412], [400], [403]])(
+    'a plain %d changed nothing, so no link is reported lost',
+    async (status) => {
+      const { result, text } = await throughClient(LINKED, { body: 'New' }, [
+        [status, 'No'],
+      ]);
+      expect(result.isError).toBe(true);
+      expect(text).not.toMatch(/may have been|join link/);
+    }
+  );
+
+  test('a read that failed changed nothing', async () => {
+    const graph = await startGraphStub((_req, res) =>
+      json(res, { error: { code: 'Boom' } }, 500)
+    );
+    callGraphAPI.mockImplementation(
+      jest.requireActual('../../utils/graph-api').callGraphAPI
+    );
+    const { content } = await handler({
+      method: 'tools/call',
+      params: {
+        name: 'manage-event',
+        arguments: { action: 'update', eventId: 'E', body: 'New' },
+      },
+    });
+    await graph.stop();
+    expect(graph.seen('PATCH')).toHaveLength(0);
+    expect(content[0].text).not.toMatch(/may have been/);
   });
 });

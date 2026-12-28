@@ -44,7 +44,11 @@ const {
   eventBody,
 } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError, isStaleWrite } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  isStaleWrite,
+  nothingWritten,
+} = require('../utils/graph-failure');
 const { dryRunResult } = require('../utils/safety');
 const { describeUpdateRecipients } = require('./preview');
 const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
@@ -69,6 +73,10 @@ const SHOW_AS_VALUES = new Set([
   'unknown',
 ]);
 const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
+
+/** For an update with no clear answer: Graph can save it, then fail (#527). */
+const MAYBE_UPDATED_NEXT_STEP =
+  'The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing.';
 
 /**
  * Update event handler
@@ -217,6 +225,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
     );
   }
 
+  let attempted = false;
+  let droppedLinks = [];
   try {
     const accessToken = await ensureAuthenticated();
     const { event, refusal } = await readGuardedEvent(accessToken, args, {
@@ -231,9 +241,11 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (refusal) return refusal;
     const online = format ? onlineMeetingRefusal(event) : null;
     if (online) return online;
-    const droppedLinks = format
-      ? droppedLinkLines(event.body?.content, body, { done: !dryRun })
-      : [];
+    if (format) {
+      droppedLinks = droppedLinkLines(event.body?.content, body, {
+        done: !dryRun,
+      });
+    }
 
     // Keep the type of attendees already on the event: an entry without an
     // explicit type takes its current type, so a room or optional attendee
@@ -282,6 +294,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     // an online meeting since. Graph doesn't document If-Match for events, but
     // honours it (live test, Dec 2026).
     const version = format && event['@odata.etag'];
+    attempted = true;
     const response = await callGraphAPI(
       accessToken,
       'PATCH',
@@ -348,10 +361,16 @@ async function handleUpdateEvent(args, { signal } = {}) {
         }
       );
     }
-    return graphFailureError(error, 'Error updating event', {
+    const result = graphFailureError(error, 'Error updating event', {
       refused: 'event update',
       byStatus: EVENT_ID_STEPS,
+      uncertainNextStep: attempted ? MAYBE_UPDATED_NEXT_STEP : undefined,
     });
+    // If the new body was saved, nothing else still shows the old link.
+    if (attempted && !nothingWritten(error) && droppedLinks.length > 0) {
+      result.content[0].text += `\n\n${droppedLinks.join('\n')}`;
+    }
+    return result;
   }
 }
 

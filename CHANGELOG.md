@@ -10,19 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [3.14.7] - 2026-12-28
 
 Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24
-issues). Reading a thread shows what each message really holds (#526), going
-back to older mail no longer skips messages (#530), and calls that quietly did
-something other than you asked now stop and say so: a new body on an online
-meeting (#527), fields that belong to another action (#536), a rule setting
-that can't be switched off that way (#540) and a folder name that means two
-folders (#539). Exports with no path given go into a private folder (#589).
-Five of the fixes started as pull requests: one from **@r00tkrnl** (#592) and
-four from **@SaltGardenia** (#593, #594, #595, #596). Thanks! Read the upgrade
-notes if you script calls: some that used to be accepted are now refused.
+issues), and a few more fixes. Reading a thread shows what each message really
+holds (#526), going back to older mail no longer skips messages (#530), and
+calls that quietly did something other than you asked now stop and say so: a
+new body on an online meeting (#527), fields that belong to another action
+(#536), a rule setting that can't be switched off that way (#540) and a folder
+name that means two folders (#539). Exports with no path given go into a
+private folder (#589). The settings that limit what an assistant can do cover
+more calls: read-only shared mailboxes, session limits and the recipient
+allowlist. And results mark which words are an email's own. Five of the fixes
+started as pull requests: one from **@r00tkrnl** (#592) and four from
+**@SaltGardenia** (#593, #594, #595, #596). Thanks! Read the upgrade notes if
+you script calls: some that used to be accepted are now refused.
 
-We test live on a personal Outlook.com account. Not tested: online meetings on
-a Microsoft 365 account (#527), a real shared mailbox (#541) and opening the
-CSV files in Excel (#590).
+We test live on a personal Outlook.com account. The shared-mailbox code was run
+there too, with our own address as the shared mailbox (#541). Not tested: a real
+Microsoft 365 shared mailbox, online meetings on a Microsoft 365 account (#527)
+and opening the CSV files in Excel (#590).
 
 ### Fixed
 
@@ -31,10 +35,11 @@ Reading and searching
 - **Reading a thread shows each message as it is** (#526). With
   `conversationId`, `search-emails` said "Attachments: No" and "Importance:
   normal" for every message, left out CC, and showed a short preview as if it
-  were the whole text. It now shows the real values and the body, up to 80,000
-  characters for the thread, with a note at the top saying what was cut and
-  how to get the rest. Delta sync no longer shows made-up values for details
-  Microsoft didn't send, and lists and searches at `full` show CC.
+  were the whole text. It now shows the real values, and the body in a
+  code fence, up to 80,000 characters for the thread, with a note at the top
+  saying what was cut and how to get the rest. Delta sync no longer shows
+  made-up values for details Microsoft didn't send, and lists and searches at
+  `full` show CC.
 - **Going back to older mail no longer skips messages** (#530). When there is
   more than a result shows, it now gives the exact UTC time to pass as
   `receivedBefore`, at every verbosity, for exports and shared mailboxes too
@@ -122,6 +127,8 @@ Rules, folders and settings
 - **The shared mailbox folder tree is in the right order** (#541). With
   `listFolders: true`, `access-shared-mailbox` showed every subfolder under
   the last top-level folder.
+- **A `sharedMailbox` of only spaces counts as left out**, so its other name,
+  `email`, is used if you passed that.
 - **A partly failed bulk change says which messages failed** (#542). Flag,
   category and move calls named them by the start of their IDs, which is the
   same for a whole mailbox. Each is now named by its place in your list, its
@@ -148,6 +155,11 @@ Contacts
 
 Exports and attachments
 
+- **Exporting to `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR` works
+  when that folder doesn't exist yet.** A `savePath` that names one of them, or
+  the temp folder, is always a folder, with or without a `/` at the end. It is
+  created if missing, and the email and its attachments are saved in it. The
+  name used to be taken as a file name.
 - **A CSV batch export saves attachments when you ask** (#532). With
   `includeAttachments: true` it ignored the option and reported success. The
   files now go into a folder beside the CSV, numbered by row, and any that
@@ -182,6 +194,34 @@ Sign-in
   the temp directory, where other users of the same computer could see
   subjects and attachment names in the file names. Paths you give work as
   before.
+- **Results mark which words are an email's own.** `read-email` and threads show
+  each body in a code fence, and so does `attachments` action=`view` with a text
+  file. In a Markdown export, every line of a body is quoted (`> `). Images,
+  links and HTML tags written in an email show as text there and in lists. A
+  plain web address in a Markdown export still works as a link.
+- **Names, subjects, event details and mail tips take one line** in results.
+  Where a subject or name holds Markdown or HTML, a result writes a few
+  characters differently, such as `&lt;` for `<`. You can usually still copy it
+  into `search-emails` or `export`: when the text as given finds nothing, they
+  search for the original characters.
+- **`OUTLOOK_SHARED_MAILBOX=read` refuses every change to a shared mailbox**
+  before anything is sent, whatever the token allows. That covers
+  `update-email`, `apply-category` and `folders` create, move and delete, dry
+  runs included, as well as `send-email` and `draft`. Reading, searching,
+  exporting and downloading attachments work as before, and
+  `auth action=about` shows that changes are off.
+- **Adding attendees to an existing event counts towards the `create-event`
+  session limit.** With the limit at `0` or used up, a `manage-event` update
+  that adds someone is refused and nothing is changed; a dry run still previews
+  it and says so. Each such update counts once, however many people it adds.
+  Cancellations, declines and updates to people already on an event aren't
+  limited.
+- **The recipient allowlist covers recipients an inbox rule already has.** With
+  `OUTLOOK_ALLOWED_RECIPIENTS` set, `manage-rules` won't turn on a rule that
+  forwards, redirects or forwards as attachment to a recipient that isn't
+  allowed, and won't change its conditions, exceptions or order while it is on.
+  The error names the recipients. Turning such a rule off, renaming it,
+  deleting it and replacing its actions still work.
 
 ### Upgrade notes
 
@@ -218,6 +258,26 @@ Calls that used to be accepted and are now refused:
   messages. `flag`, `unflag` and `complete` refuse an `id` that isn't in `ids`.
   Pass one or the other.
 - **An address of only spaces** on `manage-focused-inbox` set (#583).
+- **Changes to a shared mailbox with `OUTLOOK_SHARED_MAILBOX=read`.** If you
+  organise one, set it to `true`, restart and run
+  `auth action=authenticate force=true`. Your own address in `sharedMailbox`
+  counts as a shared mailbox, so leave it out for your own mail.
+- **`sharedMailbox` and `email` that name two different mailboxes.** `email` was
+  ignored. Pass one of them.
+- **`manage-event` updates that add attendees, once the `create-event` limit is
+  `0` or used up.** Creating an event and then adding people to it now takes two
+  of the allowance. While a limit is set, a new attendee list is also refused if
+  the event keeps changing while it is being saved, and a list that adds nobody
+  is refused if Microsoft gives no version of the event to check it against.
+- **Turning on, moving or changing what matches for a rule that sends mail to a
+  recipient that isn't on your allowlist.** Add the address to
+  `OUTLOOK_ALLOWED_RECIPIENTS`, or change the rule in Outlook. An internal
+  Exchange address (`/o=…`) counts as not allowed. A rule that is already on
+  keeps running.
+- **Exports and downloads to an allowed folder whose place a file has taken**,
+  such as a file called `Downloads` in your home folder. It may be an email an
+  earlier version saved under that name. Move or rename it, and the folder is
+  created. `overwrite: true` doesn't replace it.
 
 Results and defaults that changed:
 
@@ -226,6 +286,24 @@ Results and defaults that changed:
   should use the path in the result, or pass `outputDir`.
 - **Reading a thread returns much more text** (#526): each message's body, not
   a preview. Use `outputVerbosity: "minimal"` for previews.
+- **If a script reads a body from the text of a result**, take what is between
+  the two lines of backticks after the headers. There are three or more, always
+  more than in any run inside the body. Also in a fence now: previews at
+  `minimal`, text files in `attachments` view, the body in a `send-email` or
+  `draft` dry run, the message in a `manage-event` cancel or decline dry run,
+  and the replies in `mailbox-settings` get.
+- **If a script reads a Markdown export**, remove the `> ` (or `>` on an empty
+  line) at the start of each body line, and turn `&lt;`, `!\[`, `]\(` and `]\:`
+  back into `<`, `![`, `](` and `]:`. For the text as it was sent, export as
+  `json` or `eml`.
+- **Subjects and names in results** can hold `&lt;`, `!\[`, `]\(` and `&#96;`
+  (a backtick). Subjects in `list-events`, and in a shared mailbox at
+  `minimal`, are now in bold, and so are names in `attachments` list. Mail
+  tips, the replies in a `set-auto-replies` result, and the folder in a
+  conversation export's result are between backticks. The JSON from
+  `headersMode` with `raw` writes some characters as `\u003c`, `\u005b` or
+  `\u005d`, and parses to the same values. `_meta`, IDs and the CSV, JSON,
+  HTML, EML and MBOX exports haven't changed.
 - **`receivedBefore` includes the whole second it names** (#530), so paging by
   date can repeat a message. Skip IDs you already have.
 - **With `groupByConversation`, a full address in `from` matches only that
@@ -248,8 +326,9 @@ Results and defaults that changed:
 - **Some result text is different**, if you read it with a script: failed
   messages in a bulk change are `Message 2 (ID …)` or `Email 2 (ID …)` (#542),
   a thread, Message-ID or delta result can start with a note line beginning
-  `>`, Focused Inbox lists are headed "Focused" and "Other" (#583), and
-  `search-people` shows "Sign-in name" when there is no address (#582).
+  `>`, Focused Inbox lists are headed "Focused" and "Other" (#583),
+  `search-people` shows "Sign-in name" when there is no address (#582), and
+  the session limits in `auth action=about` say what each one counts.
 
 ## [3.14.6] - 2026-12-26
 

@@ -63,15 +63,17 @@ No milestone yet.
 
 ## Recently shipped
 
-- **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues).
-  Reading a thread shows each message's real text and details (#526); going
+- **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues)
+  and a few more fixes. Reading a thread shows each message's real text and details (#526); going
   back to older mail no longer skips messages (#530), and grouped listings apply every
   filter (#531). `manage-event` keeps an online meeting's join link (#527), and
   a field for another action (#536), a rule setting that can't be switched off
   that way (#540) or a folder name that means two folders (#539) is refused
   instead of ignored. Contact updates keep the names (#533), CSV batches save
   attachments (#532), exports go to a private folder by default (#589), and
-  browser sign-ins name a missing or expired client secret (#528). Five
+  browser sign-ins name a missing or expired client secret (#528). Read-only
+  shared mailboxes, session limits and the recipient allowlist cover more
+  calls, and results mark which words are an email's own. Five
   community PRs, from @r00tkrnl (#592) and @SaltGardenia (#593–#596).
   **Upgrade note:** some calls that used to be accepted are now refused; see
   the changelog.

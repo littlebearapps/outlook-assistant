@@ -94,6 +94,7 @@ function answer(method, requestPath) {
   if (resource === 'events') return eventWith(id);
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (id === 'messages') return { value: [message('m1', mailbox)] };
   if (id === 'messageRules') return { value: RULES };
   if (id === 'overrides') return { value: OVERRIDES };
   const system = wellKnownFolder(method, requestPath);
@@ -317,6 +318,21 @@ const CASES = {
 };
 
 const TEMP = 'your temp folder';
+/** Export cases for each format, with attachments wanted, not, or unsaid. */
+function withAttachments(what, formats) {
+  return formats.flatMap((format) =>
+    [true, false, undefined].map((includeAttachments) => [
+      {
+        ...what,
+        outputDir: at('given'),
+        ...(includeAttachments !== undefined && { includeAttachments }),
+        ...(format && { format }),
+      },
+      `«${at('given')}»`,
+    ])
+  );
+}
+
 /** Exports, each with the place the prompt must name (null: no file). */
 const EXPORTS = {
   message: [
@@ -338,7 +354,11 @@ const EXPORTS = {
       `«${at('given')}»`,
     ],
     [{ id: 'm1', outputDir: '', savePath: at('c.md') }, `«${at('c.md')}»`],
+    ...withAttachments({ id: 'm1' }, ['eml', 'csv', undefined]),
   ],
+  conversation: withAttachments({ conversationId: 'c1' }, [
+    ...['eml', 'mbox', 'markdown', 'json', 'html', 'csv', undefined],
+  ]),
   messages: [
     [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
     [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
@@ -355,17 +375,7 @@ const EXPORTS = {
       },
       `«${at('given')}»`,
     ],
-    ...['csv', 'json', undefined].flatMap((format) =>
-      [true, false].map((includeAttachments) => [
-        {
-          emailIds: ['m1', 'm2'],
-          outputDir: at('given'),
-          includeAttachments,
-          ...(format && { format }),
-        },
-        `«${at('given')}»`,
-      ])
-    ),
+    ...withAttachments({ emailIds: ['m1', 'm2'] }, ['csv', 'json', undefined]),
   ],
   mime: [
     [{ id: 'm1', savePath: at('e.eml'), overwrite: true }, null],
@@ -619,12 +629,17 @@ describe('export: the hook names what is written, and where', () => {
       expect(written).toEqual([]);
       fs.rmSync(result._meta.filePath);
     }
+    // Saved as files of their own, whether asked for or by default.
+    expect(
+      given.emailIds
+        ? / and their attachments/.test(text)
+        : / Any attachments are saved beside it\.$/.test(text)
+    ).toBe(
+      graph.callGraphAPI.mock.calls.some(([, , p]) =>
+        p.endsWith('/attachments')
+      )
+    );
     if (given.emailIds) {
-      expect(/ and their attachments/.test(text)).toBe(
-        graph.callGraphAPI.mock.calls.some(([, , p]) =>
-          p.endsWith('/attachments')
-        )
-      );
       const [, first, count] = /Writes (the first (?=\d+ of ))?(\d+)/.exec(
         text
       );
@@ -1005,7 +1020,7 @@ const NOT_SHOWN = {
   'manage-category': ['outputVerbosity', 'color'],
   'manage-focused-inbox': ['outputVerbosity'],
   export: [
-    ...['searchQuery', 'query', 'conversationId'],
+    ...['searchQuery', 'query'],
     ...['order', 'headersOnly', 'base64', 'maxSize'],
   ],
 };
@@ -1023,9 +1038,7 @@ describe('coverage', () => {
     expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(risky.sort());
     const { target } = TOOLS.find((t) => t.name === 'export').inputSchema
       .properties;
-    expect([...Object.keys(EXPORTS), 'conversation'].sort()).toEqual(
-      [...target.enum].sort()
-    );
+    expect(Object.keys(EXPORTS).sort()).toEqual([...target.enum].sort());
   });
 
   const tools = [...new Set(calls.map(([, tool]) => tool)), 'export'];

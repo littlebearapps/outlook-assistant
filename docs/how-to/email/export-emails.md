@@ -269,7 +269,7 @@ An output folder that doesn't exist is created when the first file is written, s
 
 With no path given, exports and attachment downloads go into a folder of their own in the temp directory, such as `/tmp/outlook-assistant-3f9c2a71b0de/`. Only you can open it (mode `0700`). File names carry subjects and attachment names, and on a computer with several users anyone can list `/tmp`, so files saved straight into it would show them. Before v3.14.7 they were saved there.
 
-- The result gives the full path of each file, or a conversation's output folder and the names in it. To save more files in the same place, pass the folder the file is in as `outputDir`, not the path of the file itself.
+- The result of a single export gives the full path of the message's file; the attachments it saved are listed by name, and are in the same folder. A conversation export gives its output folder and the names in it, and an attachment download the full path of the file. To save more files in the same place, pass the folder the file is in as `outputDir`, not the path of the file itself.
 - All such files go into one folder until the server restarts; then a new one is made. If the folder has been removed, replaced or opened to others in the meantime, the next export makes a new one too.
 - Nothing is deleted for you: the files stay until your system clears its temp directory, which can be at the next restart. Pass `outputDir` for anything you want to keep.
 - A path you give is used as it is. `outputDir: "/tmp"` still writes straight into `/tmp`, where others can see the names.

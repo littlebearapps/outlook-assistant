@@ -747,7 +747,7 @@ describe('reasons', () => {
         })
       )
     ).toBe(
-      'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there.'
+      'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there. Any attachments are saved beside it.'
     );
     expect(
       reason(

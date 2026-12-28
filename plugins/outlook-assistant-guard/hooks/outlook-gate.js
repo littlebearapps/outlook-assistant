@@ -740,7 +740,23 @@ function describeExport(input) {
     savePath && !/[\\/]$/.test(savePath) && truthy(input.overwrite)
       ? ', replacing any file already there'
       : '';
-  return `Writes ${what}${from} to ${place} on this computer${replace}.`;
+  const beside = attachmentsBeside(target, input)
+    ? ' Any attachments are saved beside it.'
+    : '';
+  return `Writes ${what}${from} to ${place} on this computer${replace}.${beside}`;
+}
+
+/**
+ * Whether one message or a conversation is exported with its attachments as
+ * files of their own: by default, except in the conversation formats that hold
+ * them already (email/conversations.js).
+ */
+function attachmentsBeside(target, { includeAttachments, format }) {
+  if (target === 'messages') return false; // Said with the emails
+  const inside =
+    target === 'conversation' &&
+    ['eml', 'mbox'].includes(String(format).toLowerCase());
+  return inside ? truthy(includeAttachments) : !falsy(includeAttachments);
 }
 
 /**

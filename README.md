@@ -654,7 +654,7 @@ Every request is answered from mock data, and nothing is sent over the network, 
 | [Supported Clients](docs/how-to/getting-started/supported-clients.md) | Install per client, what the skill and safety hook do in each, and known limits |
 | [Azure Setup Guide](docs/guides/azure-setup.md) | Azure account creation, app registration, permissions, and secrets |
 | [How-To Guides](docs/how-to/index.md) | 30 practical guides for email, calendar, contacts, and settings |
-| [Roadmap](ROADMAP.md) | Active milestones (v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
+| [Roadmap](ROADMAP.md) | Active milestones (v3.14.8, v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
 | [Troubleshooting](docs/troubleshooting.md) | Known errors and fixes, including auth, search, export and shared mailboxes |
 | [FAQ](docs/faq/faq.md) | Install, accounts, permissions, tokens, updates, uninstall |
 | [Tools Reference](docs/quickrefs/tools-reference.md) | All 22 tools with parameters |
@@ -671,6 +671,7 @@ Full documentation: [docs/](docs/README.md)
 - **Meeting room search**: Work/school accounts only. The full room list (building, floor, capacity) needs `Place.Read.All` with admin consent, which the server doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)); without it, `find-meeting-rooms` falls back to the beta `findRooms` call (names and addresses, first 100 rooms) and says so.
 - **Export default path**: Exports and attachment downloads save to a private folder in the system temp directory by default, so other users of the computer can't see the file names (a batch `export` with `target=messages` needs an `outputDir`). Use `outputDir` (or `savePath`) with an absolute path (or one starting with `~/`) inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`; relative paths and other folders are refused. An existing `savePath` file is replaced only with `overwrite: true`.
 - **Recurring events**: `manage-event` acts on one occurrence when given its ID. A series ID is refused unless you pass `scope: "series"`.
+- **Online meetings**: `manage-event` can't change the text of an online meeting such as Teams, because a new `body` could remove the details people join with. Edit it in Outlook. The other fields can be changed.
 - **`list-events` covers a window of dates**: the next year unless you pass `startAfter`/`startBefore`, at most five years at a time, and five years when you pass only one of them. `subject` alone covers five years either side of today. The result names the window.
 - **`list-events` date filters**: `startAfter`/`startBefore` must include `Z` or a ±hh:mm offset; zone-less and date-only values are rejected rather than guessed.
 

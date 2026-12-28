@@ -7,6 +7,242 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24
+issues). Reading a thread shows what each message really holds (#526), going
+back to older mail no longer skips messages (#530), and calls that quietly did
+something other than you asked now stop and say so: a new body on an online
+meeting (#527), fields that belong to another action (#536), a rule setting
+that can't be switched off that way (#540) and a folder name that means two
+folders (#539). Exports with no path given go into a private folder (#589).
+Five of the fixes started as pull requests: one from **@r00tkrnl** (#592) and
+four from **@SaltGardenia** (#593, #594, #595, #596). Thanks! Read the upgrade
+notes if you script calls: some that used to be accepted are now refused.
+
+We test live on a personal Outlook.com account. Not tested: online meetings on
+a Microsoft 365 account (#527), a real shared mailbox (#541) and opening the
+CSV files in Excel (#590).
+
+### Fixed
+
+Reading and searching
+
+- **Reading a thread shows each message as it is** (#526). With
+  `conversationId`, `search-emails` said "Attachments: No" and "Importance:
+  normal" for every message, left out CC, and showed a short preview as if it
+  were the whole text. It now shows the real values and the body, up to 80,000
+  characters for the thread, with a note at the top saying what was cut and
+  how to get the rest. Delta sync no longer shows made-up values for details
+  Microsoft didn't send, and lists and searches at `full` show CC.
+- **Going back to older mail no longer skips messages** (#530). When there is
+  more than a result shows, it now gives the exact UTC time to pass as
+  `receivedBefore`, at every verbosity, for exports and shared mailboxes too
+  (also in `_meta.nextReceivedBefore`). The old advice was to use a date from
+  the list, which has no seconds or time zone. If a date can't reach
+  everything, the result says so and what to do.
+- **`groupByConversation` applies your filters** (#531). `unreadOnly` and
+  `searchAllFolders` were ignored, and `hasAttachments` failed on personal
+  accounts. Every filter now works as in an ordinary search, except `query`,
+  `searchExpression` and `kqlQuery`, which are refused instead of ignored. The
+  list says when more threads or older mail were left out, and shows who each
+  thread is with, not only who wrote.
+- **`search-emails` names the filters it didn't apply.** `conversationId`,
+  `internetMessageId` and `deltaMode` ignore search filters such as `from` and
+  `unreadOnly`, and never said so. The results are the same, with a note at the
+  top.
+- **Long text is never cut in the middle of an emoji** (#529). Half an emoji
+  could make a strict client, such as the Python MCP SDK, drop the whole
+  answer. "..." now appears only where text was cut.
+
+Sending and drafts
+
+- **A stray comma in `to`, `cc` or `bcc` no longer adds an empty recipient**
+  (#577, PR #592 by @r00tkrnl). `send-email` and `draft` passed it on to
+  Microsoft and counted it. A list with only commas in it is refused.
+- **`draft` results say what is true** (#574, PR #593 by @SaltGardenia). A
+  preview without a subject says `(no subject)`, not `undefined`. With
+  `OUTLOOK_IMMUTABLE_IDS=true`, the note after a send no longer calls an ID
+  invalid that still finds the sent message.
+
+Calendar
+
+- **A new `body` can't remove an online meeting's join details** (#527). The
+  text of a Teams meeting also holds its join link, and `manage-event` update
+  replaced it all. A new `body` is now refused on an online meeting, dry runs
+  included; the time, subject, attendees and location can still be changed. If
+  an ordinary event's new text leaves out a Teams, Zoom, Google Meet or Webex
+  link, the preview and the result show that link. A new body isn't saved if
+  someone else changed the text in the meantime. And when any update ends in a
+  server error or timeout, the error says the change may have been made, so
+  check before repeating it.
+- **`manage-event` and `mailbox-settings` refuse a field meant for another
+  action** (#536) instead of ignoring it. A cancellation with
+  `sendResponse: false` still emailed everyone, and automatic replies given
+  `startTime` and `endTime` started at once with no end. The error names the
+  field and where it belongs, and nothing is sent.
+- **`manage-event` previews give the right date for all-day events** (#537).
+  They showed a clock time, and west of UTC the day before.
+
+Rules, folders and settings
+
+- **`manage-rules` shows everything a rule does** (#534). Previews left out
+  settings made in Outlook, such as forwarding as an attachment or permanent
+  delete, and the detailed list missed some conditions and exceptions. Both
+  now show or name every setting. A preview warns first about mail being sent
+  on or permanently deleted, and an update says what it removes. Rule names and
+  keywords are shown exactly as stored.
+- **`manage-rules` update no longer ignores a request to switch something off**
+  (#540). `deleteMessage: false` on a rule that deletes was skipped and the
+  update reported as a success. It is now refused, with how to remove the
+  setting.
+- **A folder name that means two folders is refused for changes** (#539).
+  `sent`, `spam`, `archive` and similar names are shortcuts for Outlook's own
+  folders. If you also had a top-level folder with that name, creating, moving,
+  deleting and rules used Outlook's folder without a word. They now stop and
+  list what the name could mean, with IDs. Reads still use Outlook's folder and
+  name it, and the folder list marks paths that lead somewhere else.
+- **A failed check no longer looks like a failed change** (#535).
+  `mailbox-settings` could say automatic replies weren't set when only reading
+  them back had failed. It now says the change was accepted, that replies may
+  already be going out, and how to check. A setting Microsoft leaves out of its
+  answer is shown as missing, not as "none" or "Not set".
+- **Category and Focused Inbox replies claim only what happened** (#583, PR
+  #596 by @SaltGardenia). `manage-category` update no longer says "updated"
+  when Outlook kept the old name and colour, or "error" when only the check
+  afterwards failed. `manage-focused-inbox` ignores spaces around an address,
+  can remove old overrides saved with them, and says what was saved, not where
+  mail will always go.
+- **`update-email` refuses an `id` and `ids` that disagree.** `mark-read` and
+  `mark-unread` changed only `id`, the flag actions changed only `ids`, and
+  both reported success. Nothing is changed now, and the error says what to
+  pass.
+- **The shared mailbox folder tree is in the right order** (#541). With
+  `listFolders: true`, `access-shared-mailbox` showed every subfolder under
+  the last top-level folder.
+- **A partly failed bulk change says which messages failed** (#542). Flag,
+  category and move calls named them by the start of their IDs, which is the
+  same for a whole mailbox. Each is now named by its place in your list, its
+  full ID and the reason. After ten, the rest are listed by place.
+
+Contacts
+
+- **Changing a contact's display name leaves the first and last name alone**
+  (#533). `displayName` was split at its first space and overwrote both.
+  Changing only `companyName` no longer makes Outlook replace or blank the
+  display name, and when a new first or last name makes Outlook rebuild it, the
+  result says what it is now. If an update ends in a timeout or server error,
+  the error says the contact may have been changed, so check before repeating.
+- **Contact details are complete** (#538). `manage-contact` get shows every
+  field that is filled in and the notes as stored, up to 40,000 characters; it
+  used to cut them at 200 without saying how to see the rest, so adding a line
+  could lose the others. Lists and searches show job title, company and every
+  phone number, `minimal` adds the contact ID, and shortened notes say so.
+- **Contact searches put the exact address first** (#582, PR #595 by
+  @SaltGardenia), and say when others only contain it. `count` and `skip` must
+  be whole numbers in range, and a `count` over the maximum is cut and the
+  result says so. `search-people` no longer shows a sign-in name as an email
+  address.
+
+Exports and attachments
+
+- **A CSV batch export saves attachments when you ask** (#532). With
+  `includeAttachments: true` it ignored the option and reported success. The
+  files now go into a folder beside the CSV, numbered by row, and any that
+  couldn't be saved are listed. If the export stops before trying them all, it
+  gives no date to go on from and says which messages to export again first.
+  CSV exports no longer download message bodies.
+- **The plugin's confirmation prompt says when an export also saves
+  attachments.** One message or a whole conversation does so by default, and a
+  batch when you ask.
+- **CSV exports also protect against formulas after a semicolon, tab or line
+  break** inside a value (#590), for spreadsheets that split the file there,
+  as Excel does on semicolons in many European countries.
+- **A line break in an attachment's name or type can't add a false line** to an
+  `attachments` result (#591, PR #594 by @SaltGardenia). `download` also gives
+  the exact saved path in `_meta.savedPath`.
+
+Sign-in
+
+- **Browser sign-ins say when the client secret is the problem** (#528). The
+  MCP server renews a browser sign-in about once an hour and needs
+  `OUTLOOK_CLIENT_SECRET` itself. When that was missing, wrong or expired,
+  tools only said "Authentication required", and signing in again helped for
+  just another hour. They now name the setting. Once you correct it and restart
+  the server, the session works again without a new sign-in. The auth server's
+  page explains a wrong or expired secret too, and the guides say both need it.
+  Device code sign-in, the default, isn't affected.
+
+### Changed
+
+- **Exports and downloads with no path given go into a private folder** (#589),
+  such as `/tmp/outlook-assistant-3f9c2a71b0de/`. They used to go straight into
+  the temp directory, where other users of the same computer could see
+  subjects and attachment names in the file names. Paths you give work as
+  before.
+
+### Upgrade notes
+
+Calls that used to be accepted and are now refused:
+
+- **`manage-event` update with `body` on an online meeting** (#527), a blank
+  `body` included. Edit the text in Outlook, or leave `body` out.
+- **`manage-event` and `mailbox-settings` with a field of another action**
+  (#536). `sendResponse` works only with `decline`: other actions refuse
+  `false` and `0`, because they can email people whatever it says. If your
+  client fills unused fields, `null`, blank text, `0`, `false` and
+  `sendResponse: true` still count as left out in the others, but a real value
+  such as `importance: "normal"` on `cancel` or `timeZone` on `get` doesn't.
+- **`manage-rules` update that sends `false` or `""` for a setting the rule
+  has** (#540), even just to rename it. Leave the field out or send `null`.
+- **A folder shortcut that is also the name of your own top-level folder**
+  (#539), for creating, moving, deleting and rules. Pass the folder's ID. In a
+  shared mailbox whose folder list can't be read, a change by a shortcut such
+  as `sent` is refused too, and the error gives the ID to use. So is a path
+  with an empty part, such as `Projects//`.
+- **`groupByConversation` with `query`, `searchExpression` or `kqlQuery`**
+  (#531). It used to list every recent thread.
+- **`to`, `cc` or `bcc` with only commas in it** on `send-email` and `draft`
+  (#577). A blank `cc` or `bcc` still counts as left out, or clears the list on
+  `draft` update.
+- **`count` of 0 or a fraction, and a negative `skip`,** in contact lists and
+  searches and `search-people` (#582). Leave `count` out for the default.
+- **`update-email` with an `id` and `ids` that disagree.** `mark-read` and
+  `mark-unread` take one `id` per call and refuse an `ids` that names other
+  messages. `flag`, `unflag` and `complete` refuse an `id` that isn't in `ids`.
+  Pass one or the other.
+- **An address of only spaces** on `manage-focused-inbox` set (#583).
+
+Results and defaults that changed:
+
+- **The default folder for exports and downloads** (#589) is new each time the
+  server restarts. A script that looks for files directly in the temp directory
+  should use the path in the result, or pass `outputDir`.
+- **Reading a thread returns much more text** (#526): each message's body, not
+  a preview. Use `outputVerbosity: "minimal"` for previews.
+- **`receivedBefore` includes the whole second it names** (#530), so paging by
+  date can repeat a message. Skip IDs you already have.
+- **With `groupByConversation`, a full address in `from` or `to` matches only
+  that address** (#531), not longer ones that contain it, and `maxResults` now
+  sets how many threads are listed (a negative one is refused). On Microsoft
+  365, a `to` with over 200 matches lists threads from the 200 Microsoft
+  returns, in no set order, and says the list is partial.
+- **To rename a contact fully, pass `displayName`, `firstName` and `lastName`**
+  (#533). `displayName` alone used to set all three. Leave out names you aren't
+  changing: a blank `firstName` and `lastName` clear both, and Outlook then
+  blanks the display name.
+- **`includeAttachments: true` on a CSV batch writes files** (#532), and makes
+  one more request for each email that has attachments.
+- **In a CSV, a `=`, `+`, `-` or `@` straight after a semicolon, tab or line
+  break gets an apostrophe in front** (#590): `Thanks ;-)` becomes
+  `Thanks ;'-)`.
+- **Two results are now errors (`isError: true`)**: a `manage-category` update
+  that stored nothing you asked for (#583), and `auth` status when the client
+  secret stops a session being renewed (#528).
+- **Some result text is different**, if you read it with a script: failed
+  messages in a bulk change are `Message 2 (ID …)` or `Email 2 (ID …)` (#542),
+  a thread, Message-ID or delta result can start with a note line beginning
+  `>`, Focused Inbox lists are headed "Focused" and "Other" (#583), and
+  `search-people` shows "Sign-in name" when there is no address (#582).
+
 ## [3.14.6] - 2026-12-26
 
 Patch release: every open bug fix, plus faster searches, exports and bulk

@@ -18,7 +18,7 @@ auth/                 # 1 tool: auth (action: status|authenticate|device-code-co
   ├── token-storage.js    # Token storage with auto-refresh (granted scopes + offline_access)
   ├── device-code.js      # Device code flow (headless/remote auth), .Shared scope fallback detection
   ├── pending-code.js     # The pending device code: a process finishes its own, else the one in the shared file, and clears only that one
-  ├── auth-errors.js      # AADSTS error → remediation hint table
+  ├── auth-errors.js      # AADSTS error → remediation hint table, and whether a refused reply is about the client secret
   ├── sign-in-response.js # Token endpoint replies: read, parse, mask echoed secrets, require an access token
   ├── client-config.js    # Runtime client ID saved to ~/.outlook-assistant-config.json; env → saved resolution
   └── tools.js            # Tool definitions
@@ -40,7 +40,8 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
-  ├── count.js            # search-emails `count`: 1 to 50; a higher number is cut and the result says so
+  ├── count.js            # `count` for search-emails, contact list/search and search-people: refused below 1, cut to the maximum and the result says so
+  ├── unapplied-filters.js # The note naming the filters a conversationId, internetMessageId or deltaMode call didn't apply
   ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then shortens recipient lists, then leaves out the oldest messages (#526)
   └── conversations.js    # Thread listing, retrieval, export
 
@@ -48,21 +49,26 @@ calendar/             # 3 tools: list-events, create-event, manage-event
   ├── create.js, update.js, cancel.js, decline.js, delete.js  # create-event and the manage-event actions
   ├── pending-creates.js  # Creates whose outcome is unknown: an identical one within 5 minutes reuses the transactionId
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check
+  ├── online-meeting.js   # Refuses a new body on an online meeting, and names the join links a new body drops from any other event
   ├── event-fields.js     # Which fields each manage-event action takes; any other is refused by name
   ├── series.js           # manage-event: reads the event first and refuses a series ID without scope "series"
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
   └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
 folder/               # 1 tool: folders (action: list|create|move|stats|delete)
   ├── list.js, create.js, move.js, stats.js, delete.js  # One file per action
-  └── resolve.js          # Path-aware, mailbox-aware folder resolver (ID, alias, Parent/Child path, name)
+  └── resolve.js          # Path-aware, mailbox-aware folder resolver (ID, alias, Parent/Child path, name); refuses a change when the name means two folders
 rules/                # 1 tool: manage-rules (action: list|create|update|reorder|delete)
   ├── rule-builder.js     # Shared condition/action/exception builders
+  ├── format.js           # What a rule holds, in words: the list, both previews and the replies after a write
+  ├── removals.js         # Refuses an update that sets something the rule has to false or a blank, and says how to remove it
   ├── create.js           # Rule creation with all Graph API conditions/actions
   ├── update.js           # Rule modification (rename, conditions, actions, exceptions)
   ├── lookup.js           # Finds a rule by ruleId or ruleName; refuses a name several rules share
   ├── sequence.js         # Checks a requested sequence; reads the stored one back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
 contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  ├── format.js           # One table of contact fields for both $select and display; how much of the notes is shown
+  ├── names.js            # What an update reads and sends back to keep the display name, and what the result says about the names
   ├── email-addresses.js  # Address list an update sends: `email` replaces the first, `emails` all of them
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
@@ -99,8 +105,9 @@ utils/
   ├── windows-1252.js    # The windows-1252 characters for 0x80 to 0x9F, and a decoder that doesn't rely on Node's (wrong on Node 20)
   ├── clip-text.js        # clipText()/clipWithMark(): the one way to cut text, never inside a character; wellFormedValue(): the dispatcher's last check for lone surrogates
   ├── file-name.js        # Length of server-chosen names: at most 240 UTF-8 bytes with prefix, suffix and extension, cut between whole characters
-  ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700
+  ├── safe-write.js       # Output-path confinement (absolute or ~ paths inside temp, ~/Downloads, ~/Documents, OUTLOOK_EXPORT_DIR) and exclusive file writes with -1, -2, … suffixes; savePath replaced only with overwrite; files 0600, new folders 0700; the private temp folder used when no path is given
   ├── field-presets.js    # Field selections for token efficiency
+  ├── recipients.js       # Comma-separated to/cc/bcc for send-email, draft and the mail-tips check
   ├── response-formatter.js # Verbosity levels (minimal/standard/full)
   ├── test-mode.js        # Test-mode switch: separate sign-in files, network refusal, mock session
   └── mock-data.js        # Test-mode data (includes three prompt-injection emails for the evals)
@@ -191,6 +198,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 ## History
 
+- **v3.14.7**: `utils/clip-text.js` is the one way to cut text, and `request-handler.js` repairs lone surrogates in every answer; `utils/action-fields.js` refuses another action's fields for `draft`, `manage-event` and `mailbox-settings`, and `scripts/sync-risk-map.js` copies its tables to the hook; `utils/older-mail.js` words all advice on reaching older mail; `email/thread-fit.js` limits a thread read; grouped listings go through `email/search.js` (`readForGrouping`); `folder/resolve.js` takes `forChange`; `rules/format.js`, `rules/removals.js`, `contacts/format.js`, `contacts/names.js`, `calendar/online-meeting.js` and `utils/recipients.js` are new; `utils/safe-write.js` makes a private default folder; `acceptedUnconfirmed` (`utils/graph-failure.js`) reports a change that was accepted but couldn't be read back; `clientSecretProblem` (`auth/auth-errors.js`) tells a refused client secret from a sign-out.
 - **v3.14.6**: `utils/cancellation.js` carries the client's cancel to Graph requests and file writes that haven't started (not to sign-in polling, a token refresh, or deleting a new reply draft the allowlist refused); `callGraphAPIBatch` (`utils/graph-api.js`) sends many requests through `$batch`, sharing its retry rules (`Retries`) with single requests, for `update-email`, `apply-category` and `folders` move; `email/export-in-order.js` reads the messages of an export four at a time, in order; `email/draft-fields.js` and `email/quoted-thread.js` for `draft`; `contacts/email-addresses.js`; `email/search.js` puts a `query`'s dates inside `$search`; the Docker image runs as `node`; the release gets an SBOM and the repo a weekly Scorecard run.
 - **v3.14.5**: `request-handler.js` checks arguments before anything runs (`utils/without-nulls.js`, `utils/validate-args.js`, `utils/arg-checks.js`); `calendar/list.js` reads `calendarView`, so recurring events are listed; `calendar/series.js` tells one occurrence from the series; `calendar/pending-creates.js` stops a repeated create booking twice; `rules/lookup.js` finds a rule by name or ID; `email/sender.js` checks who a draft would go out as; `email/count.js` caps `search-emails` results; `utils/body-format.js` (text or HTML bodies); `utils/file-name.js`; `auth/pending-code.js` keeps one sign-in code per session; `OUTLOOK_SHARED_MAILBOX=send`; the Hermes guard plugin (`plugins/outlook-assistant-guard/`).
 - **v3.14.4**: `auth/token-file.js` and `utils/private-file.js` (shared token file, save lock, owner-only writes); `utils/test-mode.js`; `writeWithSlot` (`utils/safety.js`) gives a session slot back when nothing was written; `settings/schedule.js`; `email/export-formats.js` and `email/conversation-html.js`; `utils/lifecycle.js` (signals, crash line); `utils/graph-api.js` checks the finished URL; the release workflows finish only the missing steps on a re-run.

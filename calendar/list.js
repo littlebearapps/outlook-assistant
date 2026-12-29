@@ -574,6 +574,7 @@ async function handleListEvents(args) {
 // and tests). Helpers are attached for unit testing without changing callers.
 handleListEvents.toUtcIso = toUtcIso;
 handleListEvents.formatLocal = formatLocal;
+handleListEvents.allDayDates = allDayDates;
 
 module.exports = handleListEvents;
 module.exports.planReads = planReads;

@@ -17,7 +17,7 @@ const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
 
-const { toUtcIso, formatLocal } = handleListEvents;
+const { toUtcIso, formatLocal, allDayDates } = handleListEvents;
 
 /** Most attendees listed by address; the rest are summarised. */
 const MAX_LISTED = 25;
@@ -171,8 +171,13 @@ function messageLine(comment) {
     : 'No message (no `comment` given).';
 }
 
-/** "on 3 Apr 2026, 9:00 am GMT+11:00" for an event read in UTC. */
+/** Show all-day dates as listed, or the local start time for a timed event. */
 function eventWhen(event) {
+  if (event.isAllDay) {
+    const dates = allDayDates(event);
+    return dates ? `on ${dates} (all day)` : 'all day (dates unknown)';
+  }
+
   try {
     const local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
     if (local) return `on ${local}`;

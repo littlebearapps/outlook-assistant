@@ -3,6 +3,7 @@
  * occurrence, so each action refuses it unless `scope: "series"` says that is
  * what is meant, and refuses when it can't tell what the ID stands for.
  */
+const config = require('../../config');
 const { calendarTools } = require('../../calendar');
 const { coerceArgsAgainstSchema } = require('../../utils/schema-coerce');
 const { callGraphAPI } = require('../../utils/graph-api');
@@ -249,6 +250,60 @@ describe.each(ACTIONS)('%s', (action, extra, method, path, verb) => {
     );
     expect(text(result)).not.toMatch(/secret|nothing was changed/);
   });
+
+  test.each([
+    [
+      'America/Los_Angeles',
+      'singleInstance',
+      '2027-01-02T00:00:00',
+      'on 2027-01-01 (all day)',
+    ],
+    [
+      'Australia/Melbourne',
+      'singleInstance',
+      '2027-01-02T00:00:00',
+      'on 2027-01-01 (all day)',
+    ],
+    [
+      'America/Los_Angeles',
+      'seriesMaster',
+      '2027-01-04T00:00:00',
+      'on 2027-01-01 to 2027-01-03 (all day)',
+    ],
+    [
+      'Australia/Melbourne',
+      'singleInstance',
+      '2027-01-02T01:00:00',
+      'all day (dates unknown)',
+    ],
+  ])(
+    'all-day preview in %s for %s ending %s',
+    async (zone, type, end, when) => {
+      jest.replaceProperty(config, 'DEFAULT_TIMEZONE', zone);
+      serve(
+        eventFor(action, {
+          type,
+          isAllDay: true,
+          start: { dateTime: '2027-01-01T00:00:00', timeZone: 'UTC' },
+          end: { dateTime: end, timeZone: 'UTC' },
+        })
+      );
+
+      const series = type === 'seriesMaster';
+      const result = await call(action, {
+        ...extra,
+        ...(series && { scope: 'series' }),
+        dryRun: true,
+      });
+
+      const title = series
+        ? `the whole series 'Weekly sync' (every occurrence, first ${when})`
+        : `'Weekly sync' ${when}`;
+      expect(text(result)).toContain(`${verb} ${title}`);
+      expect(eventReads()[0][4].$select.split(',')).toContain('isAllDay');
+      expect(writes()).toEqual([]);
+    }
+  );
 
   test('a preview says the whole series would change', async () => {
     serve(eventFor(action, { type: 'seriesMaster' }));

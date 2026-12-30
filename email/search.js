@@ -532,8 +532,9 @@ const leftUnchecked = ({ _searchInfo: info = {}, _partialNarrowing }) =>
 
 /**
  * For a search made two ways (`searchCopied`): every step tried goes on the
- * result returned, which is marked incomplete when either search was. When
- * neither found anything, that is the one that left mail unchecked.
+ * result returned, with the filters as the caller gave them, and it says what
+ * either search left unchecked. When neither found anything, the one that
+ * left mail unchecked is returned.
  */
 function noteBothSearches(found, both) {
   const none = !(found.value?.length > 0);
@@ -542,13 +543,21 @@ function noteBothSearches(found, both) {
   if (!infos.every(Boolean)) return result;
   const strategies = infos.flatMap((info) => info.strategies);
   const cutShort = infos.find((info) => info.incomplete);
-  Object.assign(result._searchInfo, {
+  const info = result._searchInfo;
+  Object.assign(info, {
     strategies,
     attemptsCount: strategies.length,
-    // The filters as the caller gave them.
-    ...(none && { originalTerms: infos[0].originalTerms }),
+    originalTerms: infos[0].originalTerms,
     ...(cutShort && { incomplete: true, failure: cutShort.failure }),
   });
+  const other = both.find((response) => response !== result);
+  if (leftUnchecked(other)) {
+    const span = other._searchInfo.unreadSpan || other._readSpan;
+    info.partlyReadSpan = nearerSpan(info.partlyReadSpan, span);
+    // No date reaches what it left, so none is given for the two together.
+    if (!span) info.undated = true;
+    if (!leftUnchecked(result)) info.otherUnchecked = true;
+  }
   return result;
 }
 
@@ -3559,6 +3568,7 @@ function endOfRead(response) {
  */
 function olderThanRead(response, hasMore, countAtMax) {
   const info = response._searchInfo || {};
+  if (info.undated) return null;
   let span;
   if (info.noResults) {
     span = info.unreadSpan;
@@ -3968,6 +3978,8 @@ function formatSearchResults(
         incomplete: true,
         partialCoverage: true,
       }),
+      // The other of two searches (`searchCopied`) wasn't finished.
+      ...(response._searchInfo.otherUnchecked && { partialCoverage: true }),
       // Only subjects were matched against `query` (#492).
       ...(response._searchInfo.bodiesUnread && { partialCoverage: true }),
       // The page is one Graph did not sort, put in date order locally: not
@@ -4105,6 +4117,9 @@ function formatSearchResults(
       response._searchInfo.searchWindowPartlyRead
     ) {
       searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo, older)}`;
+    }
+    if (response._searchInfo.otherUnchecked) {
+      searchNote += `\n\n> **Partial coverage**: these match the text as an email holds it. A search for it exactly as given didn't reach all mail, so other matches may exist; to look for them, ${older ? olderAdvice(older) : 'set `receivedAfter` and `receivedBefore` around the dates you expect'}.`;
     }
     if (response._searchInfo.bodiesUnread) {
       searchNote += `\n\n> **Partial coverage**: ${bodiesUnreadNote(response._searchInfo)}. A match only in a body is not listed.`;

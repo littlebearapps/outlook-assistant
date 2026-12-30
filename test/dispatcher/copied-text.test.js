@@ -12,7 +12,7 @@ const path = require('path');
 
 const { tokenStorage } = require('../../auth');
 const graph = require('../../utils/graph-api');
-const { makeGraph, msg } = require('../helpers/fake-graph');
+const { makeGraph, msg, day } = require('../helpers/fake-graph');
 const { run } = require('../helpers/received-text');
 const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 
@@ -301,6 +301,51 @@ describe('requests', () => {
     expect(meta.searchMetadata.partialCoverage).toBe(true);
     expect(meta.searchMetadata.originalFilters.query).toBe('&lt;EXTERNAL> Q3');
     expect(text).toMatch(/\b250\b/);
+  });
+
+  /** 600 read messages with `body`, a day apart from day `from` on. */
+  const many = (body, from) =>
+    Array.from({ length: 600 }, (_, i) =>
+      msg({ id: `${from}-${i}`, body, date: day(from + i) })
+    );
+  const SHOWN = '&lt;EXTERNAL> Q3';
+  const STORED = '<EXTERNAL> Q3';
+  /** The two searches read different mail, at most 250 messages each. */
+  const unread = () =>
+    run('search-emails', { query: SHOWN, unreadOnly: true, count: 50 });
+  const endOf = (from) => day(from + 350).replace('.000Z', 'Z');
+
+  test.each([
+    [3000, 1000],
+    [1000, 3000],
+  ])(
+    'both stopped early: the date to go on from skips nothing (%i, %i)',
+    async (given, stored) => {
+      serve([...many(SHOWN, given), ...many(STORED, stored)]);
+      const { text, meta } = await unread();
+
+      expect(meta.returned).toBe(0);
+      expect(meta.searchMetadata.partialCoverage).toBe(true);
+      expect(text).toContain(endOf(3000));
+      expect(text).not.toContain(endOf(1000));
+    }
+  );
+
+  test('the first stopped early, the second found something: both are said', async () => {
+    const it = msg({
+      id: 'it',
+      body: STORED,
+      date: day(4000),
+      isRead: false,
+    });
+    serve([...many(SHOWN, 1000), it]);
+    const { text, meta } = await unread();
+
+    expect(idsIn(text)).toEqual(['it']);
+    expect(text).toMatch(/exactly as given didn't reach all mail/);
+    expect(text).toContain(endOf(1000));
+    expect(meta.searchMetadata.partialCoverage).toBe(true);
+    expect(meta.searchMetadata.originalFilters.query).toBe(SHOWN);
   });
 
   test('a `searchExpression` is sent as written', async () => {

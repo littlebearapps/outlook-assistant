@@ -185,17 +185,19 @@ function messageLine(comment) {
  * hour and, west of UTC, the day before.
  */
 function eventWhen(event) {
-  if (event.isAllDay) {
-    const dates = allDayDates(event);
-    return dates ? `on ${dates} (all day)` : 'all day (dates unknown)';
-  }
+  const dates = event.isAllDay ? allDayDates(event) : null;
+  if (dates) return `on ${dates} (all day)`;
 
+  let local = null;
   try {
-    const local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
-    if (local) return `on ${local}`;
+    local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
   } catch (_error) {
     // Fall through to the raw value.
   }
+  if (event.isAllDay) {
+    return `all day (dates unknown${local ? `, starts ${local}` : ''})`;
+  }
+  if (local) return `on ${local}`;
   const start = event.start || {};
   return start.dateTime
     ? `on ${start.dateTime} (${start.timeZone || 'UTC'})`

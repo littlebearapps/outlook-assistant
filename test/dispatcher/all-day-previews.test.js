@@ -176,16 +176,24 @@ describe('what stays as it was', () => {
     expect(line).not.toContain('all day');
   });
 
-  test('all-day with other times: says the dates are unknown', async () => {
+  test('all-day with other times: says the dates are unknown, and when it starts', async () => {
     serve(allDay('2026-12-24T13:00:00', '2026-12-25T13:00:00'));
 
     expect(lead(await preview('delete'))).toContain(
-      "'Offsite' all day (dates unknown)"
+      "'Offsite' all day (dates unknown, starts 25 Dec 2026, 12:00 am GMT+11:00)"
     );
   });
 
-  test('all-day with no end: says the dates are unknown', async () => {
+  test('all-day with no end: the same', async () => {
     serve(allDay(...ONE_DAY, { end: undefined }));
+
+    expect(lead(await preview('delete'))).toContain(
+      "'Offsite' all day (dates unknown, starts 1 Jan 2027, 11:00 am GMT+11:00)"
+    );
+  });
+
+  test('all-day with no times at all: only that the dates are unknown', async () => {
+    serve(allDay(...ONE_DAY, { start: undefined, end: undefined }));
 
     expect(lead(await preview('delete'))).toContain(
       "'Offsite' all day (dates unknown)"

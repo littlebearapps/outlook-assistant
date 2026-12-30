@@ -274,7 +274,7 @@ describe.each(ACTIONS)('%s', (action, extra, method, path, verb) => {
       'Australia/Melbourne',
       'singleInstance',
       '2027-01-02T01:00:00',
-      'all day (dates unknown)',
+      'all day (dates unknown, starts 1 Jan 2027, 11:00 am GMT+11:00)',
     ],
   ])(
     'all-day preview in %s for %s ending %s',

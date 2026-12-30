@@ -135,7 +135,7 @@ describe.each(ZONES)('all-day events shown in %s', (zone) => {
       const line = lead(await preview(action, { ...args, scope: 'series' }));
 
       expect(line).toContain(
-        "the whole series 'Offsite' (every occurrence, all day, first on 2027-01-01)"
+        "the whole series 'Offsite' (every occurrence, first on 2027-01-01 (all day))"
       );
       expect(line).not.toMatch(CLOCK);
     });
@@ -176,21 +176,19 @@ describe('what stays as it was', () => {
     expect(line).not.toContain('all day');
   });
 
-  test('all-day with other times: the local start list-events shows, marked all day', async () => {
+  test('all-day with other times: says the dates are unknown', async () => {
     serve(allDay('2026-12-24T13:00:00', '2026-12-25T13:00:00'));
-    const start = '25 Dec 2026, 12:00 am GMT+11:00';
 
     expect(lead(await preview('delete'))).toContain(
-      `'Offsite' on ${start} (all day)`
+      "'Offsite' all day (dates unknown)"
     );
-    expect(await list()).toContain(`(${start})`);
   });
 
-  test('all-day with no end still gives the start', async () => {
+  test('all-day with no end: says the dates are unknown', async () => {
     serve(allDay(...ONE_DAY, { end: undefined }));
 
     expect(lead(await preview('delete'))).toContain(
-      "'Offsite' on 1 Jan 2027, 11:00 am GMT+11:00 (all day)"
+      "'Offsite' all day (dates unknown)"
     );
   });
 

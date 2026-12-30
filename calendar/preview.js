@@ -180,13 +180,16 @@ function messageLine(comment) {
 
 /**
  * "on 3 Apr 2026, 9:00 am GMT+11:00" for an event read in UTC, or the dates
- * `list-events` gives an all-day one: "on 2026-12-26 to 2026-12-28" (#537).
- * All-day times are midnight UTC, so as local time they name a false hour and,
- * west of UTC, the day before.
+ * `list-events` gives an all-day one: "on 2026-12-26 to 2026-12-28 (all day)"
+ * (#537). All-day times are midnight UTC, so as local time they name a false
+ * hour and, west of UTC, the day before.
  */
 function eventWhen(event) {
-  const dates = event.isAllDay ? allDayDates(event) : null;
-  if (dates) return `on ${dates}`;
+  if (event.isAllDay) {
+    const dates = allDayDates(event);
+    return dates ? `on ${dates} (all day)` : 'all day (dates unknown)';
+  }
+
   try {
     const local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
     if (local) return `on ${local}`;
@@ -224,14 +227,13 @@ function eventTitle(event) {
     ? `'${inlineText(event.subject)}'`
     : '(no subject)';
   const when = eventWhen(event);
-  const allDay = event.isAllDay ? ' (all day)' : '';
   switch (appliesTo(event)) {
     case 'series':
-      return `the whole series ${subject} (every occurrence, ${event.isAllDay ? 'all day, ' : ''}first ${when})`;
+      return `the whole series ${subject} (every occurrence, first ${when})`;
     case 'occurrence':
-      return `one occurrence of ${subject} ${when}${allDay}`;
+      return `one occurrence of ${subject} ${when}`;
     default:
-      return `${subject} ${when}${allDay}`;
+      return `${subject} ${when}`;
   }
 }
 

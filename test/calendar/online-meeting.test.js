@@ -291,6 +291,16 @@ describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
       expect(call.text).not.toMatch(/join link/);
     });
 
+    test.each(['&#38;', '&#x26;', '&#038;', '&#X26;'])(
+      'nor when it writes the `&` as %s',
+      async (amp) => {
+        const link = 'https://zoom.us/j/123?pwd=abc&amp;tk=token';
+        const body = `<a href="${link.replace('&amp;', amp)}">Join</a>`;
+        const call = await update(holding(link), { body, dryRun });
+        expect(call.text).not.toMatch(/join link/);
+      }
+    );
+
     // Another meeting, or a link that no longer lets people in.
     const WEBEX = 'https://acme.webex.com/acme/j.php?MTID=m111';
     const TEAMS = 'https://teams.microsoft.com/meet/123?p=xyz';

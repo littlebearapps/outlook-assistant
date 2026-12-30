@@ -104,7 +104,7 @@ function trimAddress(text) {
 /** An address found in a body as a URL, or null if it isn't one. */
 function readAddress(address) {
   try {
-    const url = new URL(address.replace(/&amp;/gi, '&'));
+    const url = new URL(address.replace(/&(?:amp|#0*38|#x0*26);/gi, '&'));
     // Microsoft wraps links in received mail; the real one is in `url`.
     return isUnder(url.hostname, 'safelinks.protection.outlook.com')
       ? new URL(url.searchParams.get('url'))

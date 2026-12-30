@@ -248,3 +248,14 @@ describe('the values a next step gives', () => {
     expect(sent).toEqual({ [section]: { ...keep, ...folder } });
   });
 });
+
+test('a keyword the tool would refuse is never suggested', async () => {
+  const conditions = { hasAttachments: true, subjectContains: ['["x"]'] };
+  const { text, isError } = await update(
+    { ...RULE, conditions },
+    { hasAttachments: false }
+  );
+  expect(isError).toBe(true);
+  expect(text).not.toContain('pass the conditions');
+  expect(text).toContain("this tool can't write these again");
+});

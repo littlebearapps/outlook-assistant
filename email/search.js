@@ -527,8 +527,14 @@ const leftUnchecked = ({ _searchInfo: info = {}, _partialNarrowing }) =>
     info.truncated ||
     info.narrowedCandidates ||
     info.scanCutShort ||
-    info.leftOutUnread
+    info.leftOutUnread ||
+    info.searchWindowPartlyRead ||
+    info.searchWindowUnreached
   );
+
+/** Where what a search left unchecked starts, or null when no date says. */
+const uncheckedFrom = ({ _searchInfo: info, _readSpan }) =>
+  [info.unreadSpan, info.partlyReadSpan, _readSpan].reduce(nearerSpan, null);
 
 /**
  * For a search made two ways (`searchCopied`): every step tried goes on the
@@ -552,11 +558,11 @@ function noteBothSearches(found, both) {
   });
   const other = both.find((response) => response !== result);
   if (leftUnchecked(other)) {
-    const span = other._searchInfo.unreadSpan || other._readSpan;
-    info.partlyReadSpan = nearerSpan(info.partlyReadSpan, span);
-    // No date reaches what it left, so none is given for the two together.
-    if (!span) info.undated = true;
+    const spans = both.filter(leftUnchecked).map(uncheckedFrom);
+    // Where no date reaches what one of them left, none is given for the two.
+    if (spans.includes(null)) info.undated = true;
     if (!leftUnchecked(result)) info.otherUnchecked = true;
+    info.partlyReadSpan = spans.reduce(nearerSpan, null);
   }
   return result;
 }
@@ -4293,4 +4299,6 @@ module.exports = {
   readForGrouping,
   activeWindowFilters,
   listParams,
+  noteBothSearches,
+  olderThanRead,
 };

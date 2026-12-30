@@ -16,9 +16,10 @@ calls that quietly did something other than you asked now stop and say so: a
 new body on an online meeting (#527), fields that belong to another action
 (#536), a rule setting that can't be switched off that way (#540) and a folder
 name that means two folders (#539). Exports with no path given go into a
-private folder (#589). The settings that limit what an assistant can do cover
-more calls: read-only shared mailboxes, session limits and the recipient
-allowlist. And results mark which words are an email's own. Read the upgrade
+private folder (#589). Five security fixes: the settings that limit what an
+assistant can do cover more calls (read-only shared mailboxes, session limits
+and the recipient allowlist), exports stay in the allowed folders, and results
+mark which words are an email's own. Read the upgrade
 notes if you script calls: some that used to be accepted are now refused.
 
 Six pull requests in this release came from the community: one from
@@ -227,6 +228,46 @@ Sign-in
   allowed, and won't change its conditions, exceptions or order while it is on.
   The error names the recipients. Turning such a rule off, renaming it,
   deleting it and replacing its actions still work.
+
+### Security
+
+- **`OUTLOOK_SHARED_MAILBOX=read` can no longer change a shared mailbox.** The
+  setting promises read-only access, but only `send-email` and `draft` checked
+  it. `update-email`, `apply-category` and `folders` create, move and delete
+  left it to the token, which can still hold a wider permission after you
+  switch from `true` or `send`. The server now refuses every such change before
+  any request, dry runs included
+  ([GHSA-62fr-v869-vvg2](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-62fr-v869-vvg2)).
+- **The recipient allowlist covers forwarding a rule already has.** With
+  `OUTLOOK_ALLOWED_RECIPIENTS` set, `manage-rules` checked only the addresses
+  in the call, so it could turn on or widen a rule that already sent mail to an
+  address that isn't allowed. It now refuses to turn such a rule on, or to
+  change its conditions, exceptions or order while it is on
+  ([GHSA-9w37-7m9p-3c8c](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-9w37-7m9p-3c8c)).
+- **Adding people to an event counts towards the session limit.** Only
+  `create-event` counted, so a `manage-event` update could still invite new
+  people when the `create-event` limit was `0` or used up. An update that adds
+  attendees now counts as one `create-event` call. The limit is
+  `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION` if you set it, else
+  `OUTLOOK_MAX_EMAILS_PER_SESSION`
+  ([GHSA-w6r2-34v8-9472](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-w6r2-34v8-9472)).
+- **Attachments stay inside the allowed folders when the folder is new.** An
+  `export` with a `savePath` such as `~/Downloads`, with no `/` at the end and
+  no such folder yet, saved the email as a file with that name and its
+  attachments in the folder above, outside the allowed folders. It now creates
+  the folder and saves everything in it. If you have a file called `Downloads`
+  or `Documents` in your home folder, or one where `OUTLOOK_EXPORT_DIR` should
+  be, it is probably such an email: move or rename it, because exports to that
+  folder are refused until then. Its attachments may be beside it, named with 8
+  letters and digits, `_` and the attachment's name
+  ([GHSA-23j5-648g-p4xx](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-23j5-648g-p4xx)).
+- **An email can't pass its text off as another message or as part of a
+  result.** A body could hold a heading and separator that looked like the next
+  message in a thread, and an image or HTML tag in it stayed live in a Markdown
+  export, where a viewer could load it and tell the sender. Bodies are now in a
+  code fence in results and quoted in Markdown exports, images and tags show as
+  text, and names, subjects and mail tips take one line
+  ([GHSA-jq29-5cgf-2h7q](https://github.com/littlebearapps/outlook-assistant/security/advisories/GHSA-jq29-5cgf-2h7q)).
 
 ### Upgrade notes
 

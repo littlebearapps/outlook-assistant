@@ -484,7 +484,8 @@ function openOutputDir(dir) {
   }
   const base = confineOutputDir(os.tmpdir());
   if (
-    privateDir &&
+    // No identity: it was gone again as soon as it was made.
+    privateDir?.identity &&
     path.dirname(privateDir.path) === base &&
     identityOf(privateDir.path) === privateDir.identity
   ) {

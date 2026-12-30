@@ -19,7 +19,7 @@ params:
 
 The result has every field that is filled in: all the names, addresses, phone numbers of each kind, categories, dates and notes. Empty fields are left out. Notes are shown exactly as stored, up to 40,000 characters. Longer ones are cut and the result says how many characters are missing; open the contact in Outlook to see the rest.
 
-`list`, `search`, and the results of `create` and `update` show only the first 200 characters of the notes, on one line, and say so when that isn't all of them.
+`list` and `search` show notes only with `outputVerbosity: "full"`. There, and in the results of `create` and `update`, you see the first 200 characters, on one line, and a note when that isn't all of them.
 
 To add to someone's notes, read them with `get` first: `update` replaces the notes whole, so the new `notes` must include the old ones.
 

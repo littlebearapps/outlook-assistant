@@ -242,6 +242,23 @@ describe('leaves no folder behind', () => {
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
 
+  test('one removed as soon as it was made is not used again', async () => {
+    const lstat = fs.lstatSync;
+    let gone = false;
+    jest.spyOn(fs, 'lstatSync').mockImplementation((file, options) => {
+      // The read of what the new folder is, just after mkdir.
+      if (!gone && options?.bigint && PRIVATE.test(path.basename(file))) {
+        gone = true;
+        fs.rmdirSync(file);
+      }
+      return lstat(file, options);
+    });
+    await run(...DOWNLOAD);
+    expect(gone).toBe(true);
+
+    expect(fs.existsSync(await write(...DOWNLOAD))).toBe(true);
+  });
+
   test('a later failure keeps the folder and what is in it', async () => {
     const file = await write(...DOWNLOAD);
     const full = diskFull();

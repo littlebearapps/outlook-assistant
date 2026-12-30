@@ -158,5 +158,6 @@ module.exports = {
   REPLACES,
   blankedParams,
   refuseRemovals,
+  removalStep,
   toKeep,
 };

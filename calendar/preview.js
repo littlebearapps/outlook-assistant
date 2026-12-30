@@ -188,19 +188,24 @@ function eventWhen(event) {
   const dates = event.isAllDay ? allDayDates(event) : null;
   if (dates) return `on ${dates} (all day)`;
 
+  let start = null;
   let local = null;
   try {
-    local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
+    start = toUtcIso(event.start);
+    local = formatLocal(start, config.DEFAULT_TIMEZONE);
   } catch (_error) {
     // Fall through to the raw value.
   }
   if (event.isAllDay) {
-    return `all day (dates unknown${local ? `, starts ${local}` : ''})`;
+    const starts = start?.endsWith('T00:00:00.000Z')
+      ? start.slice(0, 10)
+      : local;
+    return `all day (dates unknown${starts ? `, starts ${starts}` : ''})`;
   }
   if (local) return `on ${local}`;
-  const start = event.start || {};
-  return start.dateTime
-    ? `on ${start.dateTime} (${start.timeZone || 'UTC'})`
+  const raw = event.start || {};
+  return raw.dateTime
+    ? `on ${raw.dateTime} (${raw.timeZone || 'UTC'})`
     : 'at an unknown time';
 }
 

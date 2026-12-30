@@ -268,6 +268,24 @@ describe('requests', () => {
     expect(found.meta.searchMetadata.incomplete).toBe(true);
   });
 
+  test.each([false, true])(
+    'mail the second search left unread is not lost (grouped: %s)',
+    async (groupByConversation) => {
+      const many = Array.from({ length: 600 }, (_, i) =>
+        msg({ id: `m${i}`, i, subject: '<EXTERNAL> Q3', to: 'ann@example.com' })
+      );
+      serve(many);
+      const { text } = await run('search-emails', {
+        subject: '&lt;EXTERNAL> Q3',
+        to: 'bob@example.com',
+        groupByConversation,
+      });
+
+      expect(text).toMatch(/older mail was not checked/);
+      expect(text).not.toContain('Every message there was checked');
+    }
+  );
+
   test('a `searchExpression` is sent as written', async () => {
     const calls = serve([other()]);
     await run('search-emails', { searchExpression: 'invoice &lt;b>' });

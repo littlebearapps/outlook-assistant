@@ -28,6 +28,7 @@ const {
   OFF_OR_DELETE,
   REPLACES,
   blankedParams,
+  removalStep,
   toKeep,
 } = require('./removals');
 
@@ -122,10 +123,14 @@ function withoutStep(allowed, switchedOff) {
 }
 
 /** What to do about other settings the call blanks, refused next (#540). */
-function blankedStep(params) {
+function blankedStep(rule, sections) {
+  const params = sections.flatMap((section) => section.params);
   if (params.length === 0) return null;
   const it = params.length === 1 ? 'it' : 'them';
-  return `The rule has ${joinNames(params.map((p) => `\`${p}\``))}, which this call sets to false or blank. An update can't switch ${it} off that way: leave ${it} out to keep ${it}, or send the rest of that section to remove ${it}.`;
+  const removals = sections.map(({ section, params: going }) =>
+    removalStep(rule, section, going)
+  );
+  return `The rule has ${joinNames(params.map((p) => `\`${p}\``))}, which this call sets to false or blank. An update can't switch ${it} off that way: leave ${it} out to keep ${it}. ${removals.join(' ')}`;
 }
 
 /** The stored recipients that aren't allowed and that a call would keep. */
@@ -187,10 +192,8 @@ function refuseStoredForwarding(args, rule) {
   if (!kept) return null;
   const { named, plain, allowed } = kept;
   const blanked = blankedParams(args, { ...rule, actions: allowed });
-  const inSection = (wanted) =>
-    blanked
-      .filter(({ section }) => (section === 'actions') === wanted)
-      .flatMap(({ params }) => params);
+  const inActions = ({ section }) => section === 'actions';
+  const switchedOff = blanked.filter(inActions).flatMap((s) => s.params);
 
   const lead = args.dryRun
     ? 'DRY RUN — rule update would be refused'
@@ -201,13 +204,16 @@ function refuseStoredForwarding(args, rule) {
     {
       nextStep: [
         'Tell the user which rule and recipients these are, and let them decide. Turning the rule off, renaming it and deleting it still work here.',
-        withoutStep(allowed, inSection(true)),
+        withoutStep(allowed, switchedOff),
         onlyMoves &&
           `The user can change its order ${IN_OUTLOOK}, or it can be changed here while the rule is off, but then only Outlook can turn it on again.`,
         plain
           ? 'To allow the recipients, the user can add them to OUTLOOK_ALLOWED_RECIPIENTS in the server configuration and restart the server.'
           : `OUTLOOK_ALLOWED_RECIPIENTS takes only plain email addresses, and at least one of these isn't stored as one, so to keep them the user has to change the rule ${IN_OUTLOOK}.`,
-        blankedStep(inSection(false)),
+        blankedStep(
+          rule,
+          blanked.filter((section) => !inActions(section))
+        ),
       ],
     }
   );

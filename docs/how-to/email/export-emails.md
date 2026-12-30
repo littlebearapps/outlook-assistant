@@ -40,7 +40,7 @@ params:
 
 An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
 
-To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name. `~/Downloads`, `~/Documents`, your `OUTLOOK_EXPORT_DIR` folder and the temp directory are always folders, and so is any folder one of them is in: `savePath: "~/Downloads"` works with or without the `/`, and the folder is created if it doesn't exist yet. Any other path that doesn't exist yet and has no `/` at the end is the name of the file.
+To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name. `~/Downloads`, `~/Documents`, your `OUTLOOK_EXPORT_DIR` folder and the temp directory are always folders, and so is any folder one of them is in: `savePath: "~/Downloads"` works with or without the `/`, and the folder is created if it doesn't exist yet. Any other path that doesn't exist yet is the name of the file, unless it ends in `/`, `/.` or `/..`.
 
 ## Export a Full Conversation Thread
 

@@ -30,7 +30,7 @@ const {
 const { clipText, clipWithMark } = require('../utils/clip-text');
 const { escapeODataString } = require('../utils/odata-helpers');
 const { readReceivedWindow } = require('../utils/date-filter');
-const { spanOf, olderMail } = require('../utils/older-mail');
+const { nearerSpan, spanOf, olderMail } = require('../utils/older-mail');
 const {
   prepareEmailContent,
   codeSpan,
@@ -144,6 +144,27 @@ function participantsOf(messages) {
 }
 
 /**
+ * For a listing made two ways (`searchCopied`): what either read left out was
+ * not checked, whichever one is shown.
+ */
+function noteBothReads(result, both) {
+  const partial = both.filter((read) => read.more);
+  if (partial.length === 0 && !both.some((read) => read.failure)) return result;
+  return {
+    ...result,
+    read: Math.max(...both.map(({ read }) => read)),
+    more: partial.length > 0,
+    unsorted: result.unsorted || partial.some((read) => read.unsorted),
+    // A date has to reach all of it: none does if one read gives none.
+    span: partial.every(({ span }) => span)
+      ? partial.reduce((span, read) => nearerSpan(span, read.span), null)
+      : null,
+    atScanLimit: partial.some((read) => read.atScanLimit),
+    failure: both.find((read) => read.failure)?.failure || null,
+  };
+}
+
+/**
  * List conversations handler - groups emails by conversationId
  * @param {object} args - Tool arguments: the filters of an ordinary search,
  *   but for free text, which is refused
@@ -209,7 +230,8 @@ async function handleListConversations(args) {
             filterTerms,
             GROUPED_FIELDS
           ),
-        (result) => result.messages.length > 0
+        (result) => result.messages.length > 0,
+        noteBothReads
       );
     const threads = groupIntoThreads(messages);
     const listed = threads.slice(0, count);

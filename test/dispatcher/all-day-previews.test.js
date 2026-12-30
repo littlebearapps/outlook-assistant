@@ -184,11 +184,11 @@ describe('what stays as it was', () => {
     );
   });
 
-  test('all-day with no end: the same', async () => {
+  test('all-day with no end: the date it starts, and no clock time', async () => {
     serve(allDay(...ONE_DAY, { end: undefined }));
 
     expect(lead(await preview('delete'))).toContain(
-      "'Offsite' all day (dates unknown, starts 1 Jan 2027, 11:00 am GMT+11:00)"
+      "'Offsite' all day (dates unknown, starts 2027-01-01)"
     );
   });
 

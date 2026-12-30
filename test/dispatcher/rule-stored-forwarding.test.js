@@ -422,6 +422,18 @@ describe('one message, with a next step that works', () => {
     expect(step).not.toMatch(/add it to those/);
   });
 
+  test('the only exception, blanked: the user has to remove it in Outlook', async () => {
+    const stored = rule(false, undefined, {
+      exceptions: { hasAttachments: true },
+    });
+    const { text } = await update(stored, {
+      isEnabled: true,
+      exceptHasAttachments: false,
+    });
+    expect(text).toContain("is the rule's only exception");
+    expect(text).not.toContain('send the rest');
+  });
+
   test('a delete can be added back here', async () => {
     const actions = { forwardTo: to(OUTSIDE), markAsRead: true, delete: true };
     const args = { isEnabled: true, deleteMessage: false };

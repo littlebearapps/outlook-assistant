@@ -618,7 +618,7 @@ describe('Junk Email and Deleted Items, which an all-folders `$search` leaves ou
 });
 
 describe('the footer of a `query` with more to show (#339)', () => {
-  const OLDER = 'set `receivedBefore` to the oldest date shown';
+  const OLDER = 'set `receivedBefore: "';
 
   test('a plain query: an earlier `receivedBefore` works', async () => {
     const { text, ids } = await run({ query: 'ledger', count: 5 });

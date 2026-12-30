@@ -5,7 +5,8 @@
  *   - plugins/outlook-assistant/hooks/risk-map.json, read by the hook
  *     (hooks/outlook-gate.js) to classify each call. `text` lists each tool's
  *     free-text parameters, from its schema: there the server takes 0 and
- *     false as left out, so the hook does too
+ *     false as left out, so the hook does too. `fields` lists what each action
+ *     takes, for the tools that refuse a field of another action
  *   - the risk table in the skill's SKILL.md, between the
  *   `<!-- risk-table:start -->` and `<!-- risk-table:end -->` markers
  *   - the Hermes Agent guard plugin (plugins/outlook-assistant-guard), which
@@ -14,8 +15,8 @@
  *     built from the server's hard rules (utils/server-instructions.js)
  *
  * Run it after any change to utils/risk-classes.js, a tool's parameters, the
- * hook or the hard rules; test/plugin-hooks.test.js fails while any copy is
- * stale.
+ * fields an action takes, the hook or the hard rules;
+ * test/plugin-hooks.test.js fails while any copy is stale.
  *
  * Usage: node scripts/sync-risk-map.js [--check]
  *   --check  exit 1 if any file is out of sync, without writing
@@ -29,6 +30,9 @@ const {
 } = require('../utils/risk-classes');
 const { HARD_RULES } = require('../utils/server-instructions');
 const { TOOLS } = require('../tools');
+const { DRAFT_ACTION_FIELDS } = require('../email/draft-fields');
+const { EVENT_ACTION_FIELDS } = require('../calendar/event-fields');
+const { SETTINGS_ACTION_FIELDS } = require('../settings/action-fields');
 const { takesFreeText } = require('../utils/schema-coerce');
 
 const root = path.join(__dirname, '..');
@@ -48,6 +52,16 @@ const GUARD_PROMPT = path.join(GUARD, 'system-prompt.md');
 const START = '<!-- risk-table:start -->';
 const END = '<!-- risk-table:end -->';
 
+/** Which fields each action takes, for the tools whose stray ones the hook names. */
+const ACTION_FIELDS = Object.fromEntries(
+  [DRAFT_ACTION_FIELDS, EVENT_ACTION_FIELDS, SETTINGS_ACTION_FIELDS].map(
+    ({ tool, common, actions, defaults }) => [
+      tool,
+      { common, actions, ...(defaults && { defaults }) },
+    ]
+  )
+);
+
 /** The hook's copy of the map: only the fields the hook reads. */
 function riskMap() {
   const tools = {};
@@ -60,6 +74,17 @@ function riskMap() {
       ...(entry.defaultAction && { defaultAction: entry.defaultAction }),
       ...(entry.untrustedContent && { untrustedContent: true }),
       ...(DRY_RUN_ACTIONS[name] && { dryRun: DRY_RUN_ACTIONS[name] }),
+      ...(ACTION_FIELDS[name] && {
+        fields: {
+          ...ACTION_FIELDS[name],
+          // An object here may come as JSON text
+          objects: Object.keys(properties).filter((p) =>
+            (properties[p].items || properties[p]).oneOf?.some(
+              ({ type }) => type === 'object'
+            )
+          ),
+        },
+      }),
       text: Object.keys(properties).filter((p) => takesFreeText(properties[p])),
     };
   }

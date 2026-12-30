@@ -106,11 +106,13 @@ Detect emails from specific senders or matching patterns:
 ## Tips
 
 - Delta sync works per-folder (defaults to inbox). Specify `folder` to monitor other folders.
+- Search filters such as `from` and `unreadOnly` don't apply with `deltaMode`. Since v3.14.7 a note at the top of the result names any you passed. Filter the results yourself.
 - To monitor a shared mailbox, add `sharedMailbox` (needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting) and keep passing it with the same `deltaToken` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
 - Pass `deltaToken` back exactly as you received it. Only a messages delta link on `https://graph.microsoft.com/v1.0/` is accepted: a link to another site or to anything else in Microsoft Graph is refused before sign-in, and so is a link to a shared mailbox while `OUTLOOK_SHARED_MAILBOX` is off.
 - Store tokens persistently between agent sessions — they remain valid for extended periods.
 - Use `outputVerbosity: "minimal"` for efficient polling: one line per changed message (`ID | subject | sender`) plus the IDs of removed ones.
 - A message that was updated (read, flagged) comes back with only the properties that changed, so it shows as `ID | changed: isRead` with no subject or sender. Read it by ID if you need them.
+- `outputVerbosity: "full"` also shows recipients and importance. A token issued before v3.14.7 doesn't bring them, so those lines are left out; start a new sync to get them.
 - Combine with `read-email` to get full content of specific changed messages after detecting them.
 - Use `maxResults` (1–200, default 100) to set the page size. It is sent to Graph as the `Prefer: odata.maxpagesize` header and sizes each page, never the whole sync — pass the same value on every page (an omitted value means 100).
 

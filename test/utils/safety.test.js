@@ -110,6 +110,13 @@ describe('session limits (#302)', () => {
       /send-email: BLOCKED \(OUTLOOK_MAX_EMAILS_PER_SESSION=0/
     );
     expect(lines).toMatch(/draft: 3 per session/);
+    expect(lines).toMatch(
+      /create-event: BLOCKED .*manage-event updates that add attendees/
+    );
+    process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = '3';
+    expect(describeSessionLimits().join('\n')).toMatch(
+      /create-event: 3 per session, .*manage-event updates that add attendees/
+    );
     delete process.env.OUTLOOK_MAX_EMAILS_PER_SESSION;
     delete process.env.OUTLOOK_MAX_DRAFT_PER_SESSION;
     expect(blockedTools()).toEqual([]);

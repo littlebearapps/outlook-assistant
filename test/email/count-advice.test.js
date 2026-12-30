@@ -99,7 +99,8 @@ describe('nothing found within the read cap', () => {
     expect(text).toContain('No emails found');
     expect(text).toContain('applied locally to the 250 messages');
     expect(text).not.toMatch(RAISE);
-    expect(text).toContain('set an earlier `receivedBefore`');
+    // From the end of the local scan: 500 messages into the window (#530)
+    expect(text).toContain('set `receivedBefore: "2018-01-05T00:00:00Z"`');
   });
 });
 

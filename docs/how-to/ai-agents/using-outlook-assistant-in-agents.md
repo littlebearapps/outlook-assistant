@@ -16,7 +16,7 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Read email content | `read-email` | `id`, `outputVerbosity` |
 | Send an email | `send-email` | `to`, `subject`, `body`, `dryRun` |
 | Draft an email | `draft` | `action`, `to`, `subject`, `body`, `dryRun` |
-| Mark read/unread, flag | `update-email` | `action`, `id` or `ids` |
+| Mark read/unread, flag | `update-email` | `action`, `id` (or `ids` for flags) |
 | List/download attachments | `attachments` | `messageId`, `action` |
 | Export emails to files | `export` | `target`, `format`, `outputDir` |
 | List the next calendar events | `list-events` | `count` |
@@ -101,7 +101,7 @@ This returns only the ID, subject and sender — significantly reducing token us
 | `standard` | ~200 | Reading previews, making decisions |
 | `full` | ~500+ | Reading full content, analysis |
 
-`standard` cuts a body at 2,000 characters and `full` at 40,000. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or narrow `receivedAfter`/`receivedBefore`; there is no page cursor. `access-shared-mailbox` also sets `_meta.hasMore: true` when there may be more.
+`standard` cuts a body at 2,000 characters and `full` at 40,000; a thread read stops at 80,000 in all and says at the top what was cut. A cut body ends with a note naming the call that gets more: `read-email` with `outputVerbosity: full`, or `export` with `target: "message"` to write the whole message to a file. When a list says more emails are available, raise `count` or, for older mail, repeat the search with `receivedBefore` set to the exact time in `_meta.nextReceivedBefore` (also in the text). Skip IDs you already have: that second is included. When it gives no such time, do what the text says, because going back by a date from the list would skip mail. There is no page cursor. `access-shared-mailbox` sets the same two `_meta` fields but takes no dates: go on with `search-emails` and the same `sharedMailbox`.
 
 ## Error Handling
 
@@ -120,16 +120,21 @@ Common error patterns:
 | `… (404 …)`, for example `(404 ErrorItemNotFound)` | The ID is wrong, or the item was moved or deleted | Search for the item again |
 | `… (429 …)` | Graph throttling, still failing after the automatic retries | Wait as long as the "Next step" says, then retry with a smaller batch |
 | `Microsoft's sign-in service …, so the access token could not be renewed.` | The sign-in service was unreachable, slow or having problems | The user is still signed in, so don't re-authenticate. Wait a minute, then retry |
+| `The access token could not be renewed: …`, naming `OUTLOOK_CLIENT_SECRET` | After a browser sign-in, the MCP server's own client secret is missing, wrong or expired | Ask the user to correct it in the MCP server's settings and restart the server (never in the chat), or sign in with `auth` `action: authenticate`, `method: device-code`. The session is kept |
 | `The Azure Application (client) ID has changed since the last sign-in …` | The configured client ID isn't the one the user signed in with | Ask the user: sign in again with `auth` `action: authenticate`, or go back to the earlier ID if the change was a mistake |
 | ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
 | `… the change may or may not have been made`, or `unconfirmed: true` on an item in `_meta` (`update-email`, `apply-category`, `folders` move) | Graph gave no clear answer for that message | Check that message before repeating the call. A moved email may be in the target folder under a new ID |
+| `… change was accepted, but it could not be confirmed.` (`mailbox-settings`; `_meta.confirmed` is `false`) | Microsoft accepted the change, but reading it back failed. Automatic replies may be on | Run `mailbox-settings` `action: get` and tell the user what it shows before repeating the change |
 | `… changed somewhere else at the same moment …` (`draft` update, `manage-contact` update, `apply-category`) | Someone or something else changed the item between the read and the write; nothing was changed here | Read the item again, then repeat the change if it's still wanted |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
-| `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off | Inform the user; never reach the same people another way (draft send, rule, invitation) |
+| `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off. For `create-event` that includes adding attendees with `manage-event` update | Inform the user; never reach the same people another way (draft send, rule, invitation) |
+| `Event not updated: it would add …, and adding attendees counts towards the create-event session limit` | The update would invite someone new while the `create-event` limit is `0` or used up; nothing was changed | Inform the user; make the other changes without the new attendees only if they agree |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
 | `Rule refused` or `Rule update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules`) | A `forwardTo`/`redirectTo` address isn't on the allowlist, so the whole rule was refused | Inform the user; remove the blocked address only if they ask |
+| `Rule update refused: rule "…" is set to send matching mail on to recipients that OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules` update, reorder) | The recipients are already in the rule, and the call would turn it on, or change its conditions, exceptions or order while it is on | Name the rule and recipients to the user; replace the rule's actions only if they ask |
 | `Event refused` / `Event update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee …` | An attendee isn't on the allowlist, so nothing was created or changed | Inform the user; remove the attendee only if they ask |
 | `draft action=… does not take …` | That action can't use a field you passed, so nothing was changed | Drop the field; to change a draft, use `update` before `send` |
+| `manage-event action=… does not take …`, `mailbox-settings action=… does not take …` | The field belongs to another action, so nothing was sent or changed | Follow the next step. If the field was `sendResponse: false`, tell the user who would be emailed before calling again without it |
 | `Draft not updated: … quoted thread …` | The new `body` could have removed or run into the quoted thread; nothing was changed | Retry with `bodyFormat: "text"`; pass `replaceThread: true` only if the user agrees to lose the thread |
 | `Draft not sent: it is addressed to …` or `The reply draft would be addressed to …` (`draft`) | The draft's current recipients, or the recipients a reply copies from the original, aren't all on the allowlist; a refused reply draft is deleted | Inform the user; don't strip or swap recipients unless they ask |
 | `Draft not sent: its From is …` (or `its Sender is …`, or `it is from …, not …`) (`draft`) | The draft would go out as someone other than the signed-in account, or than the `sharedMailbox` named | Show it to the user and let them decide; the "Next step" says how to correct it |
@@ -142,6 +147,7 @@ Common error patterns:
 | `startAfter: expected an ISO 8601 date-time …` (`list-events`, also `startBefore`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
 | `` `receivedAfter` is not a valid date `` (`search-emails`, `export` `searchQuery`) | Not an ISO 8601 date or date-time, or a day that doesn't exist (`2026-02-30`) | Resend as `2026-02-28`, `2026-02-28T09:30:00Z` or `2026-02-28T09:30:00+10:00`; nothing reached Graph |
 | "Shared-mailbox support is turned off" | `sharedMailbox` passed while `OUTLOOK_SHARED_MAILBOX` is unset | Tell the user how to enable it; don't retry without it on the same ID |
+| `Changing a shared mailbox is turned off …` | `OUTLOOK_SHARED_MAILBOX=read` allows reading shared mailboxes only | Inform the user; nothing was changed. Don't make the change in another mailbox or leave `sharedMailbox` out |
 | `Sending and drafting as a shared mailbox is turned off …` or `Sending or drafting as … is not allowed: …` | `OUTLOOK_SHARED_MAILBOX` isn't `send`, or the mailbox isn't in `OUTLOOK_SEND_AS_MAILBOXES` | Inform the user; don't send from their own account or another mailbox instead unless they ask |
 | `Microsoft Graph doesn't recognise "…" as a mailbox` (404 `ErrorInvalidUser`) | The `sharedMailbox` address is mistyped, or outside the organisation | Check the address with the user; don't guess another one, change the recipients or look up new IDs |
 | 404 `ErrorInvalidMailboxItemId` | ID from a shared mailbox used without `sharedMailbox` | Repeat the call with the same `sharedMailbox` |

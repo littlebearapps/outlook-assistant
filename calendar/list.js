@@ -19,7 +19,8 @@ const {
   isLongThrottle,
   retryNextStep,
 } = require('../utils/graph-failure');
-const { countOf } = require('../utils/response-formatter');
+const { countOf, inlineText } = require('../utils/response-formatter');
+const { clipText } = require('../utils/clip-text');
 
 const MAX_SUBJECT_LENGTH = 255;
 
@@ -74,7 +75,7 @@ function parseBound(value, paramName) {
   const parsed = parseIsoInstant(value);
   if (Number.isNaN(parsed)) {
     throw new ListEventsArgumentError(
-      `Invalid ${paramName}: expected an ISO 8601 datetime with "Z" or a ±hh:mm offset, e.g. "2026-01-01T00:00:00Z" (got ${JSON.stringify(String(value).slice(0, 40))}).`
+      `Invalid ${paramName}: expected an ISO 8601 datetime with "Z" or a ±hh:mm offset, e.g. "2026-01-01T00:00:00Z" (got ${JSON.stringify(clipText(String(value), { units: 40 }))}).`
     );
   }
   return parsed;
@@ -439,12 +440,13 @@ function allDayDates(event) {
  * read as a morning meeting, so it gets its dates instead.
  */
 function formatEvent(event, index) {
-  const subject = event.subject || '(no subject)';
-  const location = event.location?.displayName || 'No location';
+  const title = inlineText(event.subject);
+  const subject = title ? `**${title}**` : '(no subject)';
+  const location = inlineText(event.location?.displayName) || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
   const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
   const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
-  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${event.bodyPreview}\n${seriesLine(event)}ID: ${event.id}\n`;
+  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
 }
 
 /** What to add about the window: why it is that one, and what is missing. */
@@ -574,6 +576,7 @@ async function handleListEvents(args) {
 // and tests). Helpers are attached for unit testing without changing callers.
 handleListEvents.toUtcIso = toUtcIso;
 handleListEvents.formatLocal = formatLocal;
+handleListEvents.allDayDates = allDayDates;
 
 module.exports = handleListEvents;
 module.exports.planReads = planReads;

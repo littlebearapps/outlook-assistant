@@ -19,13 +19,14 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 ## Inbox rules
 
 - Rules apply to the signed-in user's own inbox.
-- Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview.
+- Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview, and every `WARNING` and `Removed from the rule's …` line above it. A rule made in Outlook can already forward or permanently delete mail, so preview before turning one on. After the write, the result shows the rule as stored; tell the user if it differs from what they agreed to.
 - `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did. If it says it couldn't list the rules afterwards, run action=`list` and tell the user the order.
 - Several rules can share a name. `update`, `reorder` and `delete` refuse a `ruleName` that fits more than one and list each match's ID, sequence and state. Work out which one the user means (`list` with `includeDetails: true` shows what each ID does), ask if it's unclear, then pass its `ruleId`. Never pick one at random.
 - If a `create` or rename warns that the name is already taken, tell the user: it may be a duplicate of a rule they already have.
-- On `update`, passing any condition replaces all conditions, passing any action replaces all actions, and passing any `except*` value replaces all exceptions. They are not merged. Run `list` with `includeDetails: true` first, then pass the complete set you want.
+- On `update`, a section you don't touch (conditions, actions or `except*` exceptions) is kept. A section you send, even with one value, replaces the old one: nothing is merged, and whatever you leave out is removed. So run `list` with `includeDetails: true` first, then send everything in that section the user wants to keep, not only what they asked to change.
+- `false` or a blank doesn't send a section. In a text field such as `forwardTo`, `false` counts as left out, so the rule keeps that setting. Otherwise, for a setting the rule has, it is refused (dry runs included) when nothing else in that section is sent, and the refusal says how to remove the setting. With another value in the section, the setting is simply removed: `deleteMessage: false` with `markAsRead: true` drops the delete. A blank `importance`, `sensitivity` or `markImportance` is always refused as invalid. For a section the user didn't ask to change, leave every field out or send null. If the refusal says to use Outlook, tell the user; don't drop other parts of the rule to get it through.
 - A condition, exception or action given with no usable value (an empty list such as `","`) refuses the whole `create` or `update`, dry runs included. Fix the value or leave the parameter out; a rule is never saved without it.
-- A `moveToFolder` or `copyToFolder` that can't be found, or matches several folders, also refuses the whole `create` or `update`, dry runs included, and nothing is saved. Look the folder up with `folders` action=`list` and use its path or ID. Don't drop the folder and retry unless the user agrees.
+- A `moveToFolder` or `copyToFolder` that can't be found, or matches several folders, also refuses the whole `create` or `update`, dry runs included, and nothing is saved. Look the folder up with `folders` action=`list` and use its path or ID (only its ID if the refusal says so: the name means two folders). Don't drop the folder and retry unless the user agrees.
 - `deleteMessage: true` moves matches to Deleted Items. There is no permanent-delete action.
 - `sequence` is a whole number from 1, and lower runs first. `stopProcessingRules: true` stops later rules from running on that message.
 - Exchange decides the stored `sequence` and may renumber rules, so the number in a preview is only the one requested. After `create`, `update` or `reorder`, tell the user the sequence the result reports as stored. If it says it couldn't confirm the number, don't quote the requested one as fact.
@@ -39,6 +40,7 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 - Confirm the address character by character with the user, and say what will be forwarded (the rule's conditions) and for how long (until the rule is removed).
 - A forward to an external address or a personal webmail account deserves an explicit "are you sure".
 - If the recipient allowlist blocks any `forwardTo` or `redirectTo` address, the whole rule is refused and nothing is saved. Tell the user. Don't drop the address and retry unless they ask, and never move it into a different action to get it through.
+- With an allowlist set, recipients a rule already has count too, forward as attachment included. If any isn't allowed, `update` and `reorder` won't turn the rule on, or change its conditions, exceptions or sequence while it is on; the dry run says the same. Tell the user the rule and the recipients named. Turning it off, renaming it and deleting it still work, and so does replacing its actions, but only do that if they ask.
 
 ### Review on suspicion
 
@@ -58,9 +60,11 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 - Leaving `externalAudience` out keeps the current setting, which may already be `all`. Check it with `mailbox-settings` action=`get`, `section: "automaticRepliesSetting"`, and state it in your confirmation.
 - Prefer a schedule (`startDateTime` and `endDateTime`) over `enabled: true` with no end, so replies stop on their own. A schedule needs both times: one alone, a window that ends before it starts, or a schedule with `enabled: false` is refused. Ask the user for the missing time; don't guess it.
 - Pass local clock time without `Z`, for example `2026-03-10T09:00:00`: it is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`), which the result and preview name. If the user is in another zone, add its offset (`+01:00`). A date without a time is refused.
+- `startTime`, `endTime`, `daysOfWeek` and `timeZone` are for working hours. `set-auto-replies` refuses them and changes nothing: it can't repeat at set hours each day, so tell the user that and ask for a start and an end.
 - Keep external messages short: no itinerary, phone numbers, colleague names or reasons for absence unless the user wrote them.
 - On a personal Outlook.com account, Graph saves automatic replies but Outlook.com may not send them (live-tested: neither a schedule nor always-on produced a reply). Tell the user so, and suggest checking them in Outlook on the web (Settings > Mail > Automatic replies) or the Outlook app. Some personal accounts also turn `enabled: true` alone off; the result warns when the applied status differs.
-- Turn them off with `enabled: false`.
+- "Accepted, but it could not be confirmed" means Microsoft took the change but what is stored is unknown: replies may already be going to other people. Run action=`get` with `section: "automaticRepliesSetting"` and tell the user what it shows before repeating anything. Working hours can say the same.
+- Turn them off with action=`set-auto-replies` and `enabled: false`. Without the action the call only reads the settings, and replies stay as they are.
 
 ## Working hours
 

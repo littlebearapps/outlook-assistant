@@ -5,11 +5,13 @@
  */
 const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
+const { withCount } = require('../email/count');
 const { ensureAuthenticated } = require('../auth');
 const { quoteSearchPhrase } = require('../utils/odata-helpers');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
+const { inlineText } = require('../utils/response-formatter');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { log, redact } = require('../utils/logger');
 const {
@@ -26,6 +28,9 @@ const CONTACT_ID_STEPS = {
   400: CONTACT_ID_NEXT_STEP,
   404: CONTACT_ID_NEXT_STEP,
 };
+/** For an update with no clear answer: Graph can save it, then fail (#533). */
+const MAYBE_UPDATED_NEXT_STEP =
+  'The contact may have been changed: a timeout or server error can come after Microsoft Graph saved the change. Look at the contact with manage-contact action=get first, and repeat the update only if the change is missing.';
 const {
   LIST_FOLDERS_HINT,
   folderIdProblem,
@@ -33,120 +38,12 @@ const {
   resolveContactFolderName,
   listContactFolders,
 } = require('./folders');
+const { displayNameToKeep, namesNote, namesToRead } = require('./names');
+const { contactFields, formatContact, notesCut } = require('./format');
 const {
   replaceFirstAddress,
   replaceAllAddresses,
 } = require('./email-addresses');
-
-/**
- * Contact field presets for different use cases
- */
-const CONTACT_FIELDS = {
-  minimal: ['id', 'displayName', 'emailAddresses'],
-  list: [
-    'id',
-    'displayName',
-    'emailAddresses',
-    'mobilePhone',
-    'businessPhones',
-  ],
-  full: [
-    'id',
-    'displayName',
-    'givenName',
-    'surname',
-    'emailAddresses',
-    'mobilePhone',
-    'businessPhones',
-    'homePhones',
-    'companyName',
-    'jobTitle',
-    'department',
-    'officeLocation',
-    'businessAddress',
-    'homeAddress',
-    'birthday',
-    'personalNotes',
-    'categories',
-    'createdDateTime',
-    'lastModifiedDateTime',
-  ],
-};
-
-/**
- * Format contact for display
- * @param {object} contact - Contact object from Graph API
- * @param {string} verbosity - Output verbosity level
- * @returns {string} - Formatted contact string
- */
-function formatContact(contact, verbosity = 'standard') {
-  const lines = [];
-
-  lines.push(`### ${contact.displayName || '(No name)'}`);
-
-  // Email addresses
-  const emails = (contact.emailAddresses || [])
-    .map((e) => e.address)
-    .filter(Boolean); // an entry can be only a name
-  if (emails.length > 0) lines.push(`**Email**: ${emails.join(', ')}`);
-
-  // Skip phone/company/ID at minimal verbosity
-  if (verbosity !== 'minimal') {
-    // Phone numbers
-    const phones = [];
-    if (contact.mobilePhone) phones.push(`Mobile: ${contact.mobilePhone}`);
-    if (contact.businessPhones?.length > 0) {
-      phones.push(`Work: ${contact.businessPhones[0]}`);
-    }
-    if (contact.homePhones?.length > 0) {
-      phones.push(`Home: ${contact.homePhones[0]}`);
-    }
-    if (phones.length > 0) {
-      lines.push(`**Phone**: ${phones.join(' | ')}`);
-    }
-
-    // Job title and company info — F-40: previously squashed into a
-    // single 'Company' label which mislabeled jobTitle-only contacts.
-    if (contact.jobTitle) lines.push(`**Job Title**: ${contact.jobTitle}`);
-    if (contact.companyName) lines.push(`**Company**: ${contact.companyName}`);
-  }
-
-  // Full verbosity extras
-  if (verbosity === 'full') {
-    if (contact.department) lines.push(`**Department**: ${contact.department}`);
-    if (contact.officeLocation) {
-      lines.push(`**Office**: ${contact.officeLocation}`);
-    }
-    if (contact.birthday) lines.push(`**Birthday**: ${contact.birthday}`);
-
-    // Addresses
-    if (contact.businessAddress?.city) {
-      const addr = contact.businessAddress;
-      lines.push(
-        `**Business Address**: ${[addr.street, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', ')}`
-      );
-    }
-    if (contact.homeAddress?.city) {
-      const addr = contact.homeAddress;
-      lines.push(
-        `**Home Address**: ${[addr.street, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', ')}`
-      );
-    }
-
-    if (contact.personalNotes) {
-      lines.push(
-        `**Notes**: ${contact.personalNotes.substring(0, 200)}${contact.personalNotes.length > 200 ? '...' : ''}`
-      );
-    }
-  }
-
-  if (verbosity !== 'minimal') {
-    lines.push(`*ID: \`${contact.id}\`*`);
-  }
-  lines.push('');
-
-  return lines.join('\n');
-}
 
 /** The highest `count` (page size) of a listing. */
 const MAX_LIST_COUNT = 100;
@@ -154,15 +51,32 @@ const MAX_LIST_COUNT = 100;
 /**
  * List contacts handler
  */
-async function handleListContacts(args) {
-  const count = Math.min(args.count || 50, MAX_LIST_COUNT);
+function handleListContacts(args) {
+  return withCount(listContacts, args, ['count'], {
+    max: MAX_LIST_COUNT,
+    whole: true,
+  });
+}
+
+/** List contacts, with a `count` already checked. */
+async function listContacts(args) {
+  const count = args.count ?? 50;
   const verbosity = args.outputVerbosity || 'standard';
   // null = default contacts folder; an empty string means not given. An
   // empty or blank folderName is refused (resolveContactFolderName).
   let folder = args.folder || null;
   const folderName = args.folderName ?? undefined;
 
-  const skip = args.skip || 0;
+  const skip = args.skip ?? 0;
+  if (!Number.isSafeInteger(skip) || skip < 0) {
+    return toolError(
+      `\`skip\` must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER} (got ${args.skip}).`,
+      {
+        nextStep:
+          'Pass 0 or a whole number from the previous page response, or leave `skip` out.',
+      }
+    );
+  }
 
   // One way to pick the folder (#250)
   if (folder !== null && folderName !== undefined) {
@@ -195,13 +109,13 @@ async function handleListContacts(args) {
       folderNote = resolved.note;
     }
 
-    const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
+    const fields = contactFields(verbosity);
     const endpoint = folder
       ? `me/contactFolders/${idSegment(folder)}/contacts`
       : 'me/contacts';
 
     const queryParams = {
-      $select: fields.join(','),
+      $select: fields,
       $top: count,
       $orderby: 'displayName',
       $count: 'true', // Surface true total so callers know if more pages exist
@@ -380,10 +294,11 @@ function searchText(query) {
   return FULL_ADDRESS.test(address) ? address : text;
 }
 
-/** Whether one of the contact's addresses passes `test` (lower case). */
+/** Whether one of the contact's addresses passes `test` (trimmed, lower case). */
 function someAddress(contact, test) {
   return (contact.emailAddresses || []).some(
-    (e) => typeof e?.address === 'string' && test(e.address.toLowerCase())
+    (e) =>
+      typeof e?.address === 'string' && test(e.address.trim().toLowerCase())
   );
 }
 
@@ -427,7 +342,7 @@ async function filterContacts(accessToken, query, fields, count) {
   let response;
   try {
     response = await callGraphAPI(accessToken, 'GET', 'me/contacts', null, {
-      $select: fields.join(','),
+      $select: fields,
       $filter: filter,
       $top: count + 1, // one extra shows whether there are more
     });
@@ -457,8 +372,10 @@ async function filterContacts(accessToken, query, fields, count) {
  * page up to CONTACT_SCAN_LIMIT (#445). A page that fails throws: what was
  * read before it can't say whether the contact exists. One contact more than
  * the limit is asked for, and dropped: it is what proves some went unchecked
- * (#486).
- * @returns {Promise<{matches: object[], scanned: number, truncated: boolean}>}
+ * (#486). For a whole address, contacts that have exactly it come first (#582).
+ * @returns {Promise<{matches: object[], scanned: number, truncated: boolean, partial: number}>}
+ *   partial: matches that only contain the address searched for, in a longer
+ *   address or in the name; 0 when the query isn't a whole address
  */
 async function scanContacts(accessToken, query, fields) {
   const response = await callGraphAPIPaginated(
@@ -466,7 +383,7 @@ async function scanContacts(accessToken, query, fields) {
     'GET',
     'me/contacts',
     {
-      $select: fields.join(','),
+      $select: fields,
       $top: pageSizePastLimit(CONTACT_SCAN_LIMIT, 100),
       $orderby: 'displayName',
     },
@@ -481,7 +398,15 @@ async function scanContacts(accessToken, query, fields) {
       c.displayName?.toLowerCase().includes(q) ||
       someAddress(c, (address) => address.includes(q))
   );
-  return { matches, scanned: value.length, truncated };
+  const found = { matches, scanned: value.length, truncated, partial: 0 };
+  if (!FULL_ADDRESS.test(query)) return found;
+  const isExact = (c) => someAddress(c, (address) => address === q);
+  const partial = matches.filter((c) => !isExact(c));
+  return {
+    ...found,
+    matches: [...matches.filter(isExact), ...partial],
+    partial: partial.length,
+  };
 }
 
 /** The "Found" lines of a filtered search, which found something. */
@@ -507,34 +432,55 @@ function describeFiltered({ matches, hasMore, moreSeen }, query, count) {
 }
 
 /** The "Found" lines of a local scan: never "0" flat when it stopped early. */
-function describeScan({ matches, scanned, truncated }, shown) {
+function describeScan({ matches, scanned, truncated, partial = 0 }, shown) {
   const showing = matches.length > shown ? ` (showing the first ${shown})` : '';
+  const lines = [];
   if (truncated) {
     const consequence =
       matches.length === 0
         ? 'the contact may still be in the address book'
         : 'there may be more matches';
-    return [
-      `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
-      `**Note**: Contacts were matched here one page at a time, because Microsoft Graph's own search didn't answer this query, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`,
-    ];
-  }
-  const lines = [`**Found**: ${matches.length}${showing}`];
-  if (matches.length === 0) {
     lines.push(
-      '**Note**: only the default Contacts folder is searched. action=`list-folders` shows any others, and action=`list` with `folder` lists one.'
+      `**Found**: ${matches.length} in the first ${scanned} contacts by name (not all were checked)${showing}`,
+      `**Note**: Contacts were matched here one page at a time, because Microsoft Graph's own search didn't answer this query, and the check stopped after ${scanned}: ${consequence}. To see the rest, use action=\`list\` with \`skip: ${scanned}\`.`
+    );
+  } else {
+    lines.push(`**Found**: ${matches.length}${showing}`);
+    if (matches.length === 0) {
+      lines.push(
+        '**Note**: only the default Contacts folder is searched. action=`list-folders` shows any others, and action=`list` with `folder` lists one.'
+      );
+    }
+  }
+  // About all that was found, so it holds however few are shown.
+  const exact = matches.length - partial;
+  if (partial > 0) {
+    lines.push(
+      exact === 0
+        ? '**Note**: none of the contacts checked has exactly this address. What was found only contains it, in a longer address or in the name.'
+        : `**Note**: ${exact} of the ${matches.length} found ${exact === 1 ? 'has' : 'have'} exactly this address, listed first. The rest only contain it, in a longer address or in the name.`
     );
   }
   return lines;
 }
 
 /**
- * Search contacts handler: Graph's filter first, then every contact locally
- * when that can't answer.
+ * Search contacts handler
  */
-async function handleSearchContacts(args) {
+function handleSearchContacts(args) {
+  return withCount(searchContacts, args, ['count'], {
+    max: MAX_SEARCH_COUNT,
+    whole: true,
+  });
+}
+
+/**
+ * Search contacts, with a `count` already checked: Graph's filter first, then
+ * every contact locally when that can't answer.
+ */
+async function searchContacts(args) {
   const query = searchText(args.query);
-  const count = Math.min(args.count || 25, MAX_SEARCH_COUNT);
+  const count = args.count ?? 25;
   const verbosity = args.outputVerbosity || 'standard';
 
   if (!query) {
@@ -544,7 +490,7 @@ async function handleSearchContacts(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const fields = CONTACT_FIELDS[verbosity] || CONTACT_FIELDS.list;
+    const fields = contactFields(verbosity);
     const filtered = await filterContacts(accessToken, query, fields, count);
     const scan = filtered
       ? null
@@ -573,7 +519,11 @@ async function handleSearchContacts(args) {
         hasMore: scan
           ? scan.truncated || scan.matches.length > contacts.length
           : filtered.hasMore,
-        ...(scan && { scanned: scan.scanned, truncated: scan.truncated }),
+        ...(scan && {
+          scanned: scan.scanned,
+          truncated: scan.truncated,
+          partialAddressMatches: scan.partial,
+        }),
       },
     };
   } catch (error) {
@@ -598,7 +548,7 @@ async function handleGetContact(args) {
 
     const endpoint = `me/contacts/${idSegment(contactId)}`;
     const queryParams = {
-      $select: CONTACT_FIELDS.full.join(','),
+      $select: contactFields('full'),
     };
 
     const contact = await callGraphAPI(
@@ -609,11 +559,14 @@ async function handleGetContact(args) {
       queryParams
     );
 
-    const output = formatContact(contact, 'full');
+    const output = formatContact(contact, 'full', { allNotes: true });
 
     return {
       content: [{ type: 'text', text: `# Contact Details\n\n${output}` }],
-      _meta: { contactId: contact.id },
+      _meta: {
+        contactId: contact.id,
+        ...(notesCut(contact) && { notesCut: true }),
+      },
     };
   } catch (error) {
     return graphFailureError(error, 'Error getting contact', {
@@ -714,23 +667,34 @@ async function handleCreateContact(args) {
 }
 
 /**
- * The PATCH list and result note for `email` alone (#508): the contact's
- * addresses are read first, because Graph replaces the whole list. Without
- * them nothing may be written, or the others would be lost.
- * @returns {Promise<{emailAddresses: object[], note: string, etag: string}|{error: object}>}
- *   etag: the version read, so the write can't undo a newer edit
+ * Read what an update must send back to keep it: the other addresses for
+ * `email` alone (#508), because Graph replaces the whole list, and a display
+ * name Outlook would replace (#533). One read for both. When it can't be read,
+ * nothing may be written.
+ * @param {string} accessToken
+ * @param {string} endpoint
+ * @param {object} args - The update's fields; `email` trimmed
+ * @returns {Promise<{contact: object, keptName?: string, etag?: string}|{error: object}>}
+ *   keptName: the display name to send back, if any; etag: the version read,
+ *   when something is sent back, so the write can't undo a newer edit
  */
-async function readAndReplaceFirst(accessToken, endpoint, email) {
-  const failed =
-    "Nothing was changed: the contact's current email addresses couldn't be read";
-  let current;
-  let etag;
+async function readBeforeUpdate(accessToken, endpoint, args) {
+  const forEmail = args.email !== undefined && args.emails === undefined;
+  const names = namesToRead(args);
+  if (!forEmail && names.length === 0) return { contact: {} };
+
+  const what = [
+    forEmail && 'email addresses',
+    names.length > 0 && 'display name',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const failed = `Nothing was changed: the contact's current ${what} couldn't be read`;
+  let contact;
   try {
-    const contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
-      $select: 'emailAddresses',
+    contact = await callGraphAPI(accessToken, 'GET', endpoint, null, {
+      $select: [...(forEmail ? ['emailAddresses'] : []), ...names].join(','),
     });
-    current = contact?.emailAddresses;
-    etag = contact?.['@odata.etag'];
   } catch (error) {
     return {
       error: graphFailureError(error, failed, {
@@ -739,26 +703,40 @@ async function readAndReplaceFirst(accessToken, endpoint, email) {
       }),
     };
   }
-  if (!Array.isArray(current)) {
+  const addressesMissing = forEmail && !Array.isArray(contact?.emailAddresses);
+  // null is a contact without one; undefined says nothing about it
+  const nameMissing = names.length > 0 && contact?.displayName === undefined;
+  if (addressesMissing || nameMissing) {
+    const lost = addressesMissing ? 'the others' : 'it';
     return {
-      error: toolError(`${failed}, so the others couldn't be kept.`, {
+      error: toolError(`${failed}, so ${lost} couldn't be kept.`, {
         nextStep:
           'Check the contact with manage-contact action=get, then retry.',
       }),
     };
   }
+
+  const keptName =
+    names.length > 0 ? displayNameToKeep(contact, args) : undefined;
+  if (!forEmail && keptName === undefined) return { contact };
+  const etag = contact['@odata.etag'];
   if (!etag) {
+    const kept = [
+      forEmail && 'other addresses',
+      keptName !== undefined && 'display name',
+    ].filter(Boolean);
+    const instead = [
+      forEmail && 'the whole list as `emails`, which replaces every address',
+      keptName !== undefined && 'the name to keep as `displayName`',
+    ].filter(Boolean);
     return {
       error: toolError(
-        "Nothing was changed: Microsoft Graph gave no version for the contact, so a newer edit to its other addresses couldn't be ruled out.",
-        {
-          nextStep:
-            'Try again, or pass the whole list as `emails`, which replaces every address.',
-        }
+        `Nothing was changed: Microsoft Graph gave no version for the contact, so a newer edit to its ${kept.join(' or ')} couldn't be ruled out.`,
+        { nextStep: `Try again, or pass ${instead.join(', and ')}.` }
       ),
     };
   }
-  return { ...replaceFirstAddress(current, email), etag };
+  return { contact, keptName, etag };
 }
 
 /**
@@ -796,14 +774,8 @@ async function handleUpdateContact(args) {
 
   if (displayName !== undefined) {
     contactData.displayName = displayName;
-    if (displayName && displayName.includes(' ')) {
-      const parts = displayName.split(' ');
-      contactData.givenName = parts[0];
-      contactData.surname = parts.slice(1).join(' ');
-    }
     updatedFields.push('displayName');
   }
-  // Explicit names win over the split of displayName.
   if (firstName !== undefined) {
     contactData.givenName = firstName;
     updatedFields.push('firstName');
@@ -832,43 +804,58 @@ async function handleUpdateContact(args) {
     });
   }
 
+  let attempted = false;
   try {
     const accessToken = await ensureAuthenticated();
 
     const endpoint = `me/contacts/${idSegment(id)}`;
 
+    const before = await readBeforeUpdate(accessToken, endpoint, {
+      ...args,
+      email,
+    });
+    if (before.error) return before.error;
+    const { keptName, etag } = before;
+    if (keptName !== undefined) contactData.displayName = keptName;
+
     // `emails` replaces the contact's addresses, after `email` if both are
     // given, and an empty list clears them; `email` alone replaces only the
     // first (#508).
     let addressNote = '';
-    let ifUnchanged = [];
     if (updatedFields.includes('emails')) {
       const change =
         emails === undefined
-          ? await readAndReplaceFirst(accessToken, endpoint, email)
+          ? replaceFirstAddress(before.contact.emailAddresses, email)
           : replaceAllAddresses(email ? [email, ...emails] : emails);
-      if (change.error) return change.error;
       contactData.emailAddresses = change.emailAddresses;
-      if (emails === undefined) ifUnchanged = [{}, { 'If-Match': change.etag }];
-      addressNote = `**Email addresses**: ${change.note}\n\n`;
+      addressNote = `**Email addresses**: ${inlineText(change.note)}\n\n`;
     }
 
+    attempted = true;
     const contact = await callGraphAPI(
       accessToken,
       'PATCH',
       endpoint,
       contactData,
-      ...ifUnchanged
+      ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
 
+    // A display name that was sent back counts as sent
+    const kept = keptName !== undefined;
+    const nameNote = kept
+      ? '**Display name**: kept as it was.\n\n'
+      : namesNote(contact, updatedFields);
     return {
       content: [
         {
           type: 'text',
-          text: `# Contact Updated\n\n${addressNote}${formatContact(contact, 'full')}`,
+          text: `# Contact Updated\n\n${addressNote}${nameNote}${formatContact(contact, 'full')}`,
         },
       ],
-      _meta: { contactId: contact.id, updatedFields },
+      _meta: {
+        contactId: contact.id,
+        updatedFields: [...(kept ? ['displayName'] : []), ...updatedFields],
+      },
     };
   } catch (error) {
     if (isStaleWrite(error)) {
@@ -883,6 +870,7 @@ async function handleUpdateContact(args) {
     return graphFailureError(error, 'Error updating contact', {
       refused: 'contact update',
       byStatus: CONTACT_ID_STEPS,
+      uncertainNextStep: attempted ? MAYBE_UPDATED_NEXT_STEP : undefined,
     });
   }
 }
@@ -902,10 +890,10 @@ async function previewDeleteContact(accessToken, contactId) {
     ...(contact.emailAddresses || []).map((e) => e.address).filter(Boolean),
     contact.companyName,
   ].filter(Boolean);
-  const name = contact.displayName || '(no name)';
+  const name = inlineText(contact.displayName) || '(no name)';
   return dryRunResult(
     [
-      `Deletes contact '${name}'${details.length > 0 ? ` (${details.join('; ')})` : ''}.`,
+      `Deletes contact '${name}'${details.length > 0 ? ` (${inlineText(details.join('; '))})` : ''}.`,
       "It doesn't go to Deleted Items, and Graph doesn't document a way to restore it (Outlook's \"Recover deleted items\" may work for a limited time, but don't rely on it), so treat it as permanent.",
     ],
     { action: 'delete', contactId, displayName: contact.displayName }
@@ -950,12 +938,40 @@ async function handleDeleteContact(args) {
   }
 }
 
+/** A guest account's sign-in name, which can't receive mail. */
+const GUEST_SIGN_IN = /#EXT#@/i;
+
+/**
+ * A person's first usable email address, and the sign-in name to show when
+ * there is none (#582).
+ */
+function personAddress({ scoredEmailAddresses, userPrincipalName }) {
+  const addresses = (scoredEmailAddresses || [])
+    .map((e) => (typeof e?.address === 'string' ? e.address.trim() : ''))
+    .filter(Boolean);
+  return {
+    email: addresses.find((address) => !GUEST_SIGN_IN.test(address)),
+    signInName: userPrincipalName || addresses[0],
+  };
+}
+
+/** The highest `count` of a people search. */
+const MAX_PEOPLE_COUNT = 50;
+
 /**
  * Search people handler (relevance-based search via People API)
  */
-async function handleSearchPeople(args) {
+function handleSearchPeople(args) {
+  return withCount(searchPeople, args, ['count'], {
+    max: MAX_PEOPLE_COUNT,
+    whole: true,
+  });
+}
+
+/** Search people, with a `count` already checked. */
+async function searchPeople(args) {
   const query = args.query;
-  const count = Math.min(args.count || 25, 50);
+  const count = args.count ?? 25;
 
   if (!query) {
     return toolError('Search query is required.');
@@ -988,17 +1004,22 @@ async function handleSearchPeople(args) {
     output.push('');
 
     people.forEach((person, index) => {
-      output.push(`### ${index + 1}. ${person.displayName || '(No name)'}`);
+      output.push(
+        `### ${index + 1}. ${inlineText(person.displayName) || '(No name)'}`
+      );
 
       // Person type
       const personType = person.personType?.class || 'Unknown';
       output.push(`**Type**: ${personType}`);
 
       // Email
-      if (person.scoredEmailAddresses?.length > 0) {
-        output.push(`**Email**: ${person.scoredEmailAddresses[0].address}`);
-      } else if (person.userPrincipalName) {
-        output.push(`**Email**: ${person.userPrincipalName}`);
+      const { email, signInName } = personAddress(person);
+      if (email) {
+        output.push(`**Email**: ${inlineText(email)}`);
+      } else if (signInName) {
+        output.push(
+          `**Sign-in name**: ${inlineText(signInName)} (no email address was given)`
+        );
       }
 
       // Company info
@@ -1006,15 +1027,15 @@ async function handleSearchPeople(args) {
         const company = [person.jobTitle, person.companyName]
           .filter(Boolean)
           .join(' at ');
-        output.push(`**Position**: ${company}`);
+        output.push(`**Position**: ${inlineText(company)}`);
       }
       if (person.department) {
-        output.push(`**Department**: ${person.department}`);
+        output.push(`**Department**: ${inlineText(person.department)}`);
       }
 
       // Phone
       if (person.phones?.length > 0) {
-        output.push(`**Phone**: ${person.phones[0].number}`);
+        output.push(`**Phone**: ${inlineText(person.phones[0].number)}`);
       }
 
       output.push('');
@@ -1055,16 +1076,18 @@ const contactsTools = [
           description: 'Action to perform (default: list)',
         },
         // list params
+        // No `minimum`, and `count` isn't an integer: most actions ignore
+        // these, and a client's filler 0 would be refused on them. list and
+        // search check what they use. (#582)
         count: {
           type: 'number',
-          minimum: 0,
           description:
-            'Number of results (action=list default: 50, max: 100; action=search default: 25, max: 50)',
+            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions ignore it.',
         },
         skip: {
           type: 'integer',
           description:
-            'Pagination offset for action=list (default: 0). Use the value suggested by the previous page response.',
+            'Pagination offset for action=list, a whole number from 0 (default: 0). Use the value suggested by the previous page response.',
         },
         folder: {
           type: 'string',
@@ -1080,7 +1103,7 @@ const contactsTools = [
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
           description:
-            'Output detail level (action=list/search, default: standard)',
+            'Output detail level (action=list/search, default: standard). minimal: name, email addresses and ID; standard: adds phone numbers, job title and company; full: adds every other field, with notes up to 200 characters (action=get shows up to 40,000).',
         },
         // search params
         query: {
@@ -1096,17 +1119,18 @@ const contactsTools = [
         // create/update params
         displayName: {
           type: 'string',
-          description: 'Full name (action=create/update)',
+          description:
+            'Full name (action=create/update). On create, one with a space is split into first and last name when neither is given. On update, `firstName` and `lastName` stay as they are.',
         },
         firstName: {
           type: 'string',
           description:
-            'Given name (action=create/update). Maps to Graph `givenName`. If displayName not provided, will be combined with lastName. On update, "" clears it.',
+            'Given name (action=create/update). Maps to Graph `givenName`. On create without `displayName`, combined with `lastName` to make it. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name, unless it clears the only one.',
         },
         lastName: {
           type: 'string',
           description:
-            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it.',
+            'Surname (action=create/update). Maps to Graph `surname`. On update, "" clears it. A change without `displayName` makes Outlook rebuild the display name from the first and last name, unless it clears the only one.',
         },
         email: {
           type: 'string',
@@ -1137,7 +1161,7 @@ const contactsTools = [
         notes: {
           type: 'string',
           description:
-            'Personal notes (action=create/update). On update, "" clears it.',
+            'Personal notes (action=create/update). On update, replaces all the notes stored (action=get shows them). On update, "" clears it.',
         },
         dryRun: {
           type: 'boolean',
@@ -1178,7 +1202,7 @@ const contactsTools = [
   {
     name: 'search-people',
     description:
-      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns the name, type, email address, position, department and phone of each person, most relevant first, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
+      'Relevance-ranked search across personal contacts, organisation directory, and recent communications via the Microsoft Graph People API (read-only). Returns the name, type, email address (or the sign-in name when none is given), position, department and phone of each person, most relevant first, for "who is X?" or "who do I email about Y?" lookups. For entries from your personal contact store only, use `manage-contact` action=`search`.',
     ...toolMetadata('search-people', 'People Search'),
     inputSchema: {
       type: 'object',
@@ -1188,9 +1212,10 @@ const contactsTools = [
           description: 'Search query (name, email, company)',
         },
         count: {
-          type: 'number',
-          minimum: 0,
-          description: 'Maximum results to return (default: 25, max: 50)',
+          type: 'integer',
+          minimum: 1,
+          description:
+            'Maximum results to return (default: 25, max: 50). A higher number is cut to 50 and the result says so.',
         },
       },
       additionalProperties: false,

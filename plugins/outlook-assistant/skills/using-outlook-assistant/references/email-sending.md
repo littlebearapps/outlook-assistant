@@ -10,7 +10,7 @@ Read this when you are about to send, draft, reply, reply-all or forward an emai
 | Reply to the sender                                       | `draft` action=`reply` (`id`)         | Reply draft. Nothing is sent                                |
 | Reply to everyone on the thread                           | `draft` action=`reply-all` (`id`)     | Reply draft to the original To and Cc. Nothing is sent      |
 | Pass a message on                                         | `draft` action=`forward` (`id`, `to`) | Forward draft with the quoted thread. Nothing is sent       |
-| Send a draft the user has reviewed                        | `draft` action=`send` (`id`)          | Sent now. The draft ID stops working (new ID in Sent Items) |
+| Send a draft the user has reviewed                        | `draft` action=`send` (`id`)          | Sent now. The result says whether the draft ID still works  |
 | One-off send of exact content the user approved this turn | `send-email`                          | Sent now, with no draft to review in Outlook first          |
 
 Default to `draft`. Use `send-email` only when the user has seen the exact recipients, subject and body and said "send" in this turn.
@@ -116,7 +116,7 @@ Never switch tools, actions or recipients to get around a refusal.
 
 ### Session limits
 
-`OUTLOOK_MAX_EMAILS_PER_SESSION` sets the default cap; `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) overrides it for one tool. Unset means no limit. **0 means blocked**: every real call to that tool is refused, and so is any value that isn't a whole number. `draft` action=`send` counts against `send-email`, so a `send-email` limit of 0 blocks every send while drafting can stay on (`OUTLOOK_MAX_DRAFT_PER_SESSION`). Dry runs still preview. `auth action=about` lists each tool's limit.
+`OUTLOOK_MAX_EMAILS_PER_SESSION` sets the default cap; `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) overrides it for one tool. Unset means no limit. **0 means blocked**: every real call to that tool is refused, and so is any value that isn't a whole number. `draft` action=`send` counts against `send-email`, so a `send-email` limit of 0 blocks every send while drafting can stay on (`OUTLOOK_MAX_DRAFT_PER_SESSION`). A `manage-event` update that adds attendees counts against `create-event`. Dry runs still preview. `auth action=about` lists each tool's limit.
 
 ## Allowlist and caps
 
@@ -127,7 +127,7 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 - `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If any is blocked, the new draft is deleted and the call refused.
 - `draft` send: the draft's to, cc and bcc as they are now, including changes made in Outlook.
 
-Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set.
+Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 
 A per-session cap, when configured, counts `send-email` and `draft` send together, and `draft` create, update, reply, reply-all and forward separately. Dry runs don't count. A refusal from either is final (rule 5).
 
@@ -135,7 +135,7 @@ A per-session cap, when configured, counts `send-email` and `draft` send togethe
 
 - `send-email` and `draft` action=`send` are not safe to repeat. After a timeout, a cancelled call or an ambiguous error, check before retrying: `search-emails` with `folder: "sent"`, `subject`, `receivedAfter` just before the attempt and `outputVerbosity: "minimal"`, plus the same `sharedMailbox` if it was sent as one (its copy is in that mailbox). `subject` also matches similar subjects, so read each candidate and compare its recipients, time and text with what you tried to send. If one is clearly it, it was sent. If you can't tell, say so. If nothing matches, that proves nothing: the first request may still be on its way. Tell the user that sending again could deliver it twice, and retry only if they agree.
 - Leave `saveToSentItems` at its default (`true`) unless the user asks; without a Sent Items copy you can't check what went out.
-- After `draft` action=`send`, the draft ID is gone. Find the sent copy in Sent Items if you need it.
+- After `draft` action=`send`, the draft ID stops working and the sent copy has a new one, unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`: then follow the note in the result, which normally gives an ID that should find the sent copy, though it can take a moment. If you need the copy and have no working ID, find it in Sent Items.
 
 ## Deleting a draft
 

@@ -1,8 +1,12 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-26, for v3.14.6). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-30, for v3.14.7). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
+
+## v3.14.8 — Small fixes from the code review
+
+Milestone #16: the 42 low-severity issues left from the full code review of v3.14.6 (#543–#588, apart from the four fixed in v3.14.7). They cover clearer sign-in messages (#547–#551), search notes and edge cases (#565–#569), what export results say (#559–#563), event times and previews (#571, #578–#580), and safer retries after a timeout (#570).
 
 ## v3.15.0 — Structured outputs & paging
 
@@ -15,7 +19,7 @@ Machine-readable results and real paging, ahead of the new tools in v3.16.0 so t
 
 **Checks that need a person or an outside account** (these don't hold up the release)
 
-- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
+- **#334** test: Microsoft 365 live verification of the v3.14.2 changes — covers later releases too: our own live tests use a personal account only (needs a Microsoft 365 Business Basic trial). It includes the refusal of a new body on a Teams meeting (#527). The author of #422 tested shared-mailbox sending on their own Microsoft 365 tenant.
 - **#299** v3.14.0 follow-ups: hook prompt review and manual client checks — the prompt review is done. Still to check by hand: VS Code with Copilot (Local agent), the Cursor desktop app and Claude Desktop, plus Cursor CLI, Gemini CLI and a local model.
 
 ## v3.16.0 — Calendar, tasks & contacts
@@ -59,6 +63,21 @@ No milestone yet.
 
 ## Recently shipped
 
+- **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues)
+  and a few more fixes. Reading a thread shows each message's real text and details (#526); going
+  back to older mail no longer skips messages (#530), and grouped listings apply every
+  filter (#531). `manage-event` keeps an online meeting's join link (#527), and
+  a field for another action (#536), a rule setting that can't be switched off
+  that way (#540) or a folder name that means two folders (#539) is refused
+  instead of ignored. Contact updates keep the names (#533), CSV batches save
+  attachments (#532), exports go to a private folder by default (#589), and
+  browser sign-ins name a missing or expired client secret (#528). Read-only
+  shared mailboxes, session limits and the recipient allowlist cover more
+  calls, and results mark which words are an email's own. Six
+  community PRs, from @r00tkrnl (#592), @SaltGardenia (#593–#596) and @gitchw
+  (#597).
+  **Upgrade note:** some calls that used to be accepted are now refused; see
+  the changelog.
 - **v3.14.6** (Dec 2026) — **Fixes & enhancements** (milestone #7, 18 issues).
   `draft` replies and forwards apply every field (#505) and a new body keeps
   the quoted thread (#507); a queued email is

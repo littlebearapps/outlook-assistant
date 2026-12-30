@@ -28,7 +28,7 @@ The response shows any issues found:
 
 ### ⚠ sarah@company.com
 **Warnings**: Out of Office
-  **Out of Office**: I am on leave until March 8th. For urgent matters, contact james@company.com.
+  **Out of Office**: `I am on leave until March 8th. For urgent matters, contact james@company.com.`
   *Schedule*: 2026-03-01T00:00:00 → 2026-03-08T00:00:00
 ```
 

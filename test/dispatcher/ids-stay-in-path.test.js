@@ -9,7 +9,6 @@
  */
 const fs = require('fs');
 const https = require('https');
-const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 
@@ -18,7 +17,8 @@ jest.mock('https');
 const config = require('../../config');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
-const { takesArg } = require('../helpers/draft-args');
+const { takenArgs } = require('../helpers/action-args');
+const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 const { tokenStorage } = require('../../auth');
 
 const call = createRequestHandler(TOOLS);
@@ -190,13 +190,12 @@ function baseArgs(tool, action, only) {
     if (['email', 'sharedMailbox', 'dryRun'].includes(name)) continue;
     if (/dir|path/i.test(name)) continue; // no file writes in this test
     if ((DROP[tool.name] || []).includes(name)) continue;
-    if (!takesArg(tool.name, action, name)) continue;
     if (only && !only.includes(name) && !required.includes(name)) continue;
     args[name] = sampleValue(name, schema);
   }
   if (!only) Object.assign(args, OVERRIDES[tool.name]);
   if (action) args.action = action;
-  return args;
+  return takenArgs(tool.name, action, args);
 }
 
 /** Free-text arguments, as a function that puts a value in the right shape. */
@@ -249,20 +248,8 @@ for (const tool of TOOLS) {
   }
 }
 
-const originalTmpdir = process.env.TMPDIR;
-let tmpdir;
-
-beforeAll(() => {
-  // Exports write to the system's temporary folder unless told otherwise.
-  tmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'ids-stay-in-path-'));
-  process.env.TMPDIR = tmpdir;
-});
-
-afterAll(() => {
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
-  fs.rmSync(tmpdir, { recursive: true, force: true });
-});
+// Exports write to the system's temporary folder unless told otherwise.
+useScratchTmpdir();
 
 const originalSharedMode = config.SHARED_MAILBOX_MODE;
 const originalTestMode = config.USE_TEST_MODE;

@@ -256,7 +256,7 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
         value: [
           { id: 'inbox', displayName: 'Inbox' },
           { id: 'drafts', displayName: 'Drafts' },
-          { id: 'sentItems', displayName: 'Sent Items' },
+          { id: 'sentitems', displayName: 'Sent Items' },
           { id: 'deleteditems', displayName: 'Deleted Items' },
         ],
       };

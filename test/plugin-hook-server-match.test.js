@@ -55,6 +55,7 @@ const eventWith = (id) => ({
   type: id.startsWith('series') ? 'seriesMaster' : 'singleInstance',
   subject: 'Planning',
   isOrganizer: true,
+  isOnlineMeeting: false,
   organizer: { emailAddress: { address: 'me@example.com' } },
   attendees: [person('old@example.com'), person('kept@example.com')],
   start: { dateTime: '2026-01-01T09:00:00', timeZone: 'UTC' },
@@ -69,6 +70,10 @@ const FOLDERS = [
   { id: 'f1', displayName: 'Temp', childFolderCount: 0 },
   { id: 'f2', displayName: 'Keep', childFolderCount: 0 },
 ];
+const OVERRIDES = [
+  { id: 'o1', senderEmailAddress: { address: 'news@example.com' } },
+  { id: 'o2', senderEmailAddress: { address: ' news@example.com' } },
+];
 const message = (id, mailbox) => ({
   id,
   isDraft: true,
@@ -77,8 +82,25 @@ const message = (id, mailbox) => ({
   from: person(mailbox),
   sender: person(mailbox),
   receivedDateTime: '2026-01-01T09:00:00Z',
+  hasAttachments: true,
   body: { contentType: 'text', content: 'Hello' },
 });
+
+/** The one attachment of every message. */
+const INVOICE = {
+  '@odata.type': '#microsoft.graph.fileAttachment',
+  id: 'att1',
+  name: 'invoice.pdf',
+  contentBytes: Buffer.from('invoice').toString('base64'),
+};
+/** Take away the copies of it an export saved, and count them. */
+function takeInvoices() {
+  const saved = fs
+    .readdirSync(tmp, { recursive: true })
+    .filter((name) => name.endsWith('invoice.pdf'));
+  for (const name of saved) fs.rmSync(path.join(tmp, name));
+  return saved.length;
+}
 
 /** What Graph answers to a read. */
 function answer(method, requestPath) {
@@ -88,14 +110,10 @@ function answer(method, requestPath) {
   if (resource === 'events') return eventWith(id);
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (id === 'attachments') return { value: [INVOICE] };
+  if (id === 'messages') return { value: [message('m1', mailbox)] };
   if (id === 'messageRules') return { value: RULES };
-  if (id === 'overrides') {
-    return {
-      value: [
-        { id: 'o1', senderEmailAddress: { address: 'news@example.com' } },
-      ],
-    };
-  }
+  if (id === 'overrides') return { value: OVERRIDES };
   const system = wellKnownFolder(method, requestPath);
   if (system) return system;
   if (resource === 'mailFolders') return FOLDERS.find((f) => f.id === id);
@@ -105,12 +123,18 @@ function answer(method, requestPath) {
 
 const handler = createRequestHandler(TOOLS);
 let writes;
+/** This suite's own temp folder, and in it the one exports are sent to. */
+const tmp = fs.realpathSync.native(
+  fs.mkdtempSync(path.join(os.tmpdir(), 'hook-match-'))
+);
 /** Exports write here for real; each test empties it. */
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-match-'));
+const dir = path.join(tmp, 'given');
+fs.mkdirSync(dir);
 
 /** Run a call for real: its result, and every write it made. */
 async function serve(name, args) {
   writes = [];
+  graph.callGraphAPI.mockClear();
   const result = await handler({
     method: 'tools/call',
     params: { name, arguments: args },
@@ -118,9 +142,10 @@ async function serve(name, args) {
   return { result, writes, text: result.content[0].text };
 }
 
-afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 beforeEach(() => {
+  jest.spyOn(os, 'tmpdir').mockReturnValue(tmp);
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   const request = (_token, method, requestPath, body) => {
@@ -206,7 +231,7 @@ const CASES = {
     { id: 'e1', categories: [], showAs: 'busy', reminderMinutesBeforeStart: 0 },
     { id: 'e1', showAs: 'busy', importance: 'high' },
     { id: 'e1', isOnlineMeeting: false, sensitivity: 'private' },
-    { id: 'e1', subject: 'New', comment: 'ignored', sendResponse: false },
+    { id: 'e1', subject: 'New', comment: '' },
   ],
   'manage-event decline': [
     ...IDS('eventId', 'id'),
@@ -286,14 +311,16 @@ const CASES = {
   'folders delete': [
     { folderId: 'f1' },
     { folderName: 'Temp' },
-    { folderName: ' /Temp/ ' },
+    { folderName: '/Temp/' },
+    { folderName: ' Temp ' },
     { folderId: 'f1', folderName: 'Keep' },
     { folderId: '  ', folderName: 'Temp' },
     { folderId: 'f1', sharedMailbox: TEAM },
     { folderId: 'f1', email: TEAM },
     { folderId: 'f1', sharedMailbox: '', email: TEAM },
     { folderId: 'f1', sharedMailbox: ' ', email: TEAM },
-    { folderId: 'f1', sharedMailbox: 'me', email: TEAM },
+    { folderId: 'f1', sharedMailbox: TEAM, email: ' ' },
+    { folderId: 'f1', sharedMailbox: TEAM, email: TEAM.toUpperCase() },
   ],
   'manage-contact delete': [{ id: 'c1' }, { id: 'c1', email: 'c@example.com' }],
   'manage-category delete': [
@@ -303,10 +330,27 @@ const CASES = {
   'manage-focused-inbox delete': [
     { emailAddress: 'news@example.com' },
     { emailAddress: 'news@example.com', name: 'Ann', classifyAs: 'other' },
+    { emailAddress: ' news@example.com' },
+    { emailAddress: 'news@example.com  ' },
   ],
 };
 
 const TEMP = 'your temp folder';
+/** Export cases for each format, with attachments wanted, not, or unsaid. */
+function withAttachments(what, formats) {
+  return formats.flatMap((format) =>
+    [true, false, undefined].map((includeAttachments) => [
+      {
+        ...what,
+        outputDir: at('given'),
+        ...(includeAttachments !== undefined && { includeAttachments }),
+        ...(format && { format }),
+      },
+      `«${at('given')}»`,
+    ])
+  );
+}
+
 /** Exports, each with the place the prompt must name (null: no file). */
 const EXPORTS = {
   message: [
@@ -318,6 +362,14 @@ const EXPORTS = {
       { id: 'm1', savePath: `${at('new')}/`, overwrite: true },
       `«${at('new')}/»`,
     ],
+    [
+      { id: 'm1', savePath: `${at('new')}/.`, overwrite: true },
+      `«${at('new')}/.»`,
+    ],
+    [
+      { id: 'm1', savePath: at('folder'), overwrite: true },
+      `«${at('folder')}»`,
+    ],
     [{ id: 'm1', outputDir: at('given') }, `«${at('given')}»`],
     [
       { id: 'm1', outputDir: at('given'), savePath: at('b.md') },
@@ -328,7 +380,11 @@ const EXPORTS = {
       `«${at('given')}»`,
     ],
     [{ id: 'm1', outputDir: '', savePath: at('c.md') }, `«${at('c.md')}»`],
+    ...withAttachments({ id: 'm1' }, ['eml', 'csv', undefined]),
   ],
+  conversation: withAttachments({ conversationId: 'c1' }, [
+    ...['eml', 'mbox', 'markdown', 'json', 'html', 'csv', undefined],
+  ]),
   messages: [
     [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
     [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
@@ -345,6 +401,7 @@ const EXPORTS = {
       },
       `«${at('given')}»`,
     ],
+    ...withAttachments({ emailIds: ['m1', 'm2'] }, ['csv', 'json', undefined]),
   ],
   mime: [
     [{ id: 'm1', savePath: at('e.eml'), overwrite: true }, null],
@@ -375,9 +432,10 @@ const calls = Object.entries(CASES).flatMap(([key, list]) => {
 /** The names a call may use for the thing at the end of a written path. */
 const NAMES = {
   r1: ['r1', 'Tidy'],
-  r3: ['r3', 'Two spaces'],
+  r3: ['r3', '"Two  spaces"'],
   f1: ['f1', 'Temp', '/Temp/'],
-  o1: ['news@example.com'],
+  o1: ['news@example.com', '"news@example.com  "'],
+  o2: ['" news@example.com"'],
 };
 const ID_FIELDS = [
   'id',
@@ -433,7 +491,14 @@ describe('the hook names what the server acts on', () => {
         expect(text).not.toContain(`«${shown}»`);
       }
     }
-    if (args.ruleName === 'Two  spaces') expect(text).toMatch(/extra spaces/);
+    // Two overrides that look the same: the prompt says which goes first.
+    if (args.emailAddress) {
+      const padded = args.emailAddress !== args.emailAddress.trim();
+      expect(/saved with the same spaces is removed first/.test(text)).toBe(
+        padded
+      );
+      if (id === 'o2') expect(padded).toBe(true);
+    }
     expect(/no copy in Sent Items/.test(text)).toBe(
       write.body.saveToSentItems === false
     );
@@ -564,14 +629,16 @@ describe('export: the hook names what is written, and where', () => {
 
   test.each(exportCases)('%j to %s', async (args, place, given) => {
     fs.writeFileSync(at('a.md'), 'old');
+    if (args.savePath === at('folder')) fs.mkdirSync(at('folder'));
+    const text = hookText('export', args); // asked before the call runs
     const { result, text: said } = await serve('export', args);
+    const invoices = takeInvoices();
     const written = fs.readdirSync(dir).filter((name) => name !== 'a.md');
     const old = fs.readFileSync(at('a.md'), 'utf8');
     for (const name of fs.readdirSync(dir)) {
       fs.rmSync(at(name), { recursive: true });
     }
     expect({ said, isError: result.isError }).toEqual({ said });
-    const text = hookText('export', args);
     expect(text.includes(TEAM)).toBe(
       TEAM === (given.email || given.sharedMailbox)
     );
@@ -590,6 +657,12 @@ describe('export: the hook names what is written, and where', () => {
       expect(written).toEqual([]);
       fs.rmSync(result._meta.filePath);
     }
+    // Saved as files of their own, whether asked for or by default.
+    expect(
+      given.emailIds
+        ? / and their attachments/.test(text)
+        : / Any attachments are saved beside it\.$/.test(text)
+    ).toBe(invoices > 0);
     if (given.emailIds) {
       const [, first, count] = /Writes (the first (?=\d+ of ))?(\d+)/.exec(
         text
@@ -668,6 +741,125 @@ describe('dryRun: silent for a preview, and only for one', () => {
         }
       }
     }
+  });
+});
+
+/**
+ * A field that belongs to another action is refused by the server (#505, #536), and
+ * the hook must say so for exactly those calls: "nothing changes" said of a
+ * call that runs would hide it. Each field is sent with a value, and with what
+ * clients send for a field they don't use.
+ */
+describe('a field the action does not take: the hook says it is refused', () => {
+  const VALUES = {
+    string: ['x', '', ' ', 'false', '0', 0, false, '{}', '{"a":""}', '[]'],
+    boolean: [true, 'true', 1, '1', false, 'false', 0, '0'],
+    number: [15, '15', 0, '0', '00', ' 0 '],
+    array: [['monday'], '["monday"]', [], '[]', [''], '[""]'],
+  };
+  const TIME = '2027-03-01T09:00:00';
+  const FIELD_VALUES = {
+    start: [
+      ...[TIME, '', ' ', 0, { dateTime: TIME }, `{"dateTime":"${TIME}"}`],
+      ...[{ dateTime: '' }, { dateTime: ' ', timeZone: '' }],
+      ...['{"dateTime":""}', '{"dateTime":null}', { dateTime: null }, '[]'],
+      ...[
+        { dateTime: '', timeZone: 'UTC' },
+        { dateTime: TIME, timeZone: '' },
+      ],
+      '{"dateTime":" ","timeZone":"UTC"}',
+    ],
+    attendees: [
+      ...[['a@example.com'], '[{"email":"a@example.com"}]', [], ''],
+      ...[[{ email: '' }], '[{"email":""}]', ['{"email":""}']],
+      ...[[{ email: '', type: 'required' }], [' ', { email: 'a@example.com' }]],
+      '[{"email":"","type":"optional"}]',
+    ],
+    startTime: ['09:00', '', 0],
+    endTime: ['09:00', '', 0],
+  };
+  FIELD_VALUES.end = FIELD_VALUES.start;
+  const valuesFor = (name, { type, enum: choices }) =>
+    FIELD_VALUES[name] ||
+    (choices ? [choices[0], choices.at(-1), ''] : VALUES[type]);
+
+  test.each([
+    ['draft', 'create', { subject: 'Hi' }],
+    ['draft', 'update', { id: 'm1', subject: 'Hi' }],
+    ['draft', 'send', { id: 'm1' }],
+    ['draft', 'delete', { id: 'm1' }],
+    ['draft', 'reply', { id: 'm1' }],
+    ['draft', 'forward', { id: 'm1', to: 'a@example.com' }],
+    ['manage-event', 'update', { id: 'e1', location: 'Room 1' }],
+    ['manage-event', 'decline', { id: 'e1' }],
+    ['manage-event', 'cancel', { id: 'e1' }],
+    ['manage-event', 'delete', { id: 'e1' }],
+    ['mailbox-settings', 'set-auto-replies', { enabled: true }],
+    ['mailbox-settings', 'set-working-hours', { startTime: '08:00' }],
+  ])('%s %s', async (tool, action, plain) => {
+    const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    const refusedFields = new Set();
+    const wrong = [];
+    const effect = hookText(tool, { action, ...plain }, env).replace(
+      'Outlook Assistant: ',
+      ''
+    );
+    for (const [name, schema] of Object.entries(properties)) {
+      if (name in plain || ['action', 'dryRun', 'scope'].includes(name)) {
+        continue;
+      }
+      for (const value of valuesFor(name, schema)) {
+        const args = { action, ...plain, [name]: value };
+        const { text: said, result, writes: made } = await serve(tool, args);
+        const text = hookText(tool, args, env);
+        const refused = /does not take/.test(said);
+        // An older server would run it, so what it does is still said.
+        const says =
+          text ===
+          `Outlook Assistant: The server should refuse this, because action=${action} doesn't take ${name}. If it runs anyway (an older server): ${effect}`;
+        if (refused) refusedFields.add(name);
+        // Refused as unusable text: the hook needn't know.
+        const invalid = result.isError && !refused;
+        if (made.length === 0 && !result.isError) {
+          wrong.push({ name, value, said });
+        }
+        if (says !== refused && !invalid) {
+          wrong.push({ name, value, refused, text });
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(refusedFields.size).toBeGreaterThan(1);
+  });
+
+  test('several fields are named together', () => {
+    expect(
+      hookText('manage-event', {
+        action: 'cancel',
+        id: 'e1',
+        subject: 'New',
+        sendResponse: false,
+      })
+    ).toMatch(/action=cancel doesn't take subject and sendResponse\./);
+  });
+
+  test('a call that every version refuses is only called refused', async () => {
+    const args = {
+      action: 'set-auto-replies',
+      startDateTime: '2027-03-01T09:00:00',
+      timeZone: 'UTC',
+    };
+    expect((await serve('mailbox-settings', args)).result.isError).toBe(true);
+    const text = hookText('mailbox-settings', args);
+    expect(text).toMatch(/will refuse this and change nothing: a start time/);
+    expect(text).not.toMatch(/older server/);
+  });
+
+  test('a dry run of such a call stays silent: nothing runs either way', async () => {
+    const args = { action: 'cancel', id: 'e1', subject: 'New', dryRun: true };
+    expect((await serve('manage-event', args)).result.isError).toBe(true);
+    expect(hookText('manage-event', args)).toBeNull();
   });
 });
 
@@ -821,6 +1013,29 @@ describe('null, blank and zero', () => {
     }
   );
 
+  test.each([
+    ['me', TEAM],
+    [TEAM, 'other@example.com'],
+  ])('sharedMailbox %j with email %j is refused', async (...both) => {
+    const [sharedMailbox, email] = both;
+    for (const [tool, args] of [
+      ['folders', { action: 'delete', folderId: 'f1' }],
+      ['export', { id: 'm1' }],
+    ]) {
+      const input = { ...args, sharedMailbox, email };
+      // An older server would run it, so what it does is still said.
+      expect(hookText(tool, input)).toBe(
+        hookText(tool, { ...args, sharedMailbox }).replace(
+          'Outlook Assistant: ',
+          'Outlook Assistant: The server should refuse this, because sharedMailbox and email differ. If it runs anyway (an older server): '
+        )
+      );
+      const { result, writes: made } = await serve(tool, input);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+    }
+  });
+
   test('a blank ID the server would send is not replaced by the alias', async () => {
     const args = { action: 'delete', eventId: ' ', id: 'e1' };
     const { writes: made } = await serve('manage-event', args);
@@ -852,7 +1067,7 @@ const NOT_SHOWN = {
   'manage-category': ['outputVerbosity', 'color'],
   'manage-focused-inbox': ['outputVerbosity'],
   export: [
-    ...['includeAttachments', 'searchQuery', 'query', 'conversationId'],
+    ...['searchQuery', 'query'],
     ...['order', 'headersOnly', 'base64', 'maxSize'],
   ],
 };
@@ -870,9 +1085,7 @@ describe('coverage', () => {
     expect([...Object.keys(CASES), ...elsewhere].sort()).toEqual(risky.sort());
     const { target } = TOOLS.find((t) => t.name === 'export').inputSchema
       .properties;
-    expect([...Object.keys(EXPORTS), 'conversation'].sort()).toEqual(
-      [...target.enum].sort()
-    );
+    expect(Object.keys(EXPORTS).sort()).toEqual([...target.enum].sort());
   });
 
   const tools = [...new Set(calls.map(([, tool]) => tool)), 'export'];

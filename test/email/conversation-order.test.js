@@ -16,7 +16,10 @@ const {
   handleExportConversation,
   handleListConversations,
 } = require('../../email/conversations');
-const { callGraphAPI } = require('../../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIPaginated,
+} = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
 
 function msg(id, receivedDateTime) {
@@ -353,7 +356,7 @@ describe('conversation list (groupByConversation)', () => {
   });
 
   beforeEach(() => {
-    callGraphAPI.mockResolvedValue({
+    callGraphAPIPaginated.mockResolvedValue({
       value: [
         inThread('active', 'a2', '2026-12-20T12:00:00Z'),
         inThread('quiet', 'q1', '2026-12-10T12:00:00Z'),

@@ -74,6 +74,15 @@ describe('blocked-tools note (#302)', () => {
     );
     expect(text).toMatch(/never use another tool or action to get around it/);
     expect(text.length).toBeLessThan(MAX_LENGTH);
+    expect(
+      serverInstructions({ blockedTools: all, readOnly: true }).length
+    ).toBeLessThan(MAX_LENGTH);
+  });
+
+  test('says that updates adding attendees count as create-event', () => {
+    const adding = /manage-event update that adds attendees counts/;
+    expect(serverInstructions({ blockedTools: all })).toMatch(adding);
+    expect(serverInstructions({ blockedTools: ['draft'] })).not.toMatch(adding);
   });
 
   test('does not say all blocked tools necessarily have a zero limit (#373)', () => {

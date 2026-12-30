@@ -1,10 +1,7 @@
 // Server-chosen file names fit the 255-byte limit most filesystems have
 // (#449): measured in UTF-8 bytes, whole characters only, extension kept.
-const {
-  MAX_NAME_BYTES,
-  clipText,
-  fitFileName,
-} = require('../../utils/file-name');
+const { clipText } = require('../../utils/clip-text');
+const { MAX_NAME_BYTES, fitFileName } = require('../../utils/file-name');
 
 const bytes = (text) => Buffer.byteLength(text, 'utf8');
 const hasLoneSurrogate = (text) => /\p{Surrogate}/u.test(text);
@@ -75,4 +72,18 @@ describe('fitFileName', () => {
     expect(bytes(name)).toBeLessThanOrEqual(MAX_NAME_BYTES);
     expect(name).toMatch(/^v1\.報+-2$/);
   });
+});
+
+test.each([
+  ['a name that fits', 'report', '.p\ud83d'],
+  ['a cut name', 'r'.repeat(300), '.p\ud83d'],
+  [
+    'a cut name with a long extension',
+    'r'.repeat(300),
+    `.\ude00${'p'.repeat(40)}`,
+  ],
+])('no half of an emoji from the extension: %s', (_name, base, extension) => {
+  const name = fitFileName(base, extension, '-1');
+  expect(name).not.toMatch(/\p{Surrogate}/u);
+  expect(Buffer.byteLength(name, 'utf8')).toBeLessThanOrEqual(MAX_NAME_BYTES);
 });

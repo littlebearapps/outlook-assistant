@@ -240,6 +240,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Triage/Delete',
+      forChange: true,
       params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('nested-id');
@@ -262,6 +263,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'archive',
+      forChange: true,
       params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('archive-id');
@@ -302,6 +304,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: "Nathan's Bills",
+      forChange: true,
       params: { path: 'moveToFolder' },
     });
     expect(actions.moveToFolder).toBe('apostrophe-id');
@@ -480,6 +483,7 @@ describe('buildActions', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockToken, {
       name: 'Projects/Backup',
+      forChange: true,
       params: { path: 'copyToFolder' },
     });
     expect(actions.copyToFolder).toBe('copy-folder-id');

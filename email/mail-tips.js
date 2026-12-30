@@ -7,6 +7,9 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
+const { clipText } = require('../utils/clip-text');
+const { inlineText, codeSpan } = require('../utils/response-formatter');
+const { addressNeededStep, splitAddresses } = require('../utils/recipients');
 const {
   graphFailureError,
   sharedSendError,
@@ -62,7 +65,7 @@ function formatMailTips(mailTips) {
       flag('outOfOffice');
       const reply = tip.automaticReplies;
       tipLines.push(
-        `  **Out of Office**: ${reply.message.replace(/\n/g, ' ').substring(0, 200)}`
+        `  **Out of Office**: ${codeSpan(clipText(reply.message, { units: 200 }))}`
       );
       if (reply.scheduledStartTime || reply.scheduledEndTime) {
         const start = reply.scheduledStartTime?.dateTime || '';
@@ -86,7 +89,7 @@ function formatMailTips(mailTips) {
     if (tip.customMailTip) {
       warnings.push('Custom Tip');
       flag('customTip');
-      tipLines.push(`  **Notice**: ${tip.customMailTip}`);
+      tipLines.push(`  **Notice**: ${codeSpan(tip.customMailTip)}`);
     }
 
     // Delivery restriction
@@ -97,7 +100,7 @@ function formatMailTips(mailTips) {
       warnings.push('Delivery Restricted');
       flag('deliveryRestricted');
       tipLines.push(
-        `  **Delivery Restricted**: ${tip.deliveryRestriction?.message || 'Cannot deliver to this recipient'}`
+        `  **Delivery Restricted**: ${inlineText(tip.deliveryRestriction?.message) || 'Cannot deliver to this recipient'}`
       );
     }
 
@@ -160,7 +163,7 @@ function formatMailTips(mailTips) {
 
     // Build section for this recipient
     const statusIcon = warnings.length > 0 ? '⚠' : '✓';
-    lines.push(`### ${statusIcon} ${email}`);
+    lines.push(`### ${statusIcon} ${inlineText(email)}`);
 
     if (warnings.length > 0) {
       lines.push(`**Warnings**: ${warnings.join(', ')}`);
@@ -227,6 +230,27 @@ function missingRecipients(requested, mailTips) {
 }
 
 /**
+ * The addresses to check. Unlike send-email and draft, get-mail-tips also
+ * takes an array, which some clients send as JSON text.
+ * @param {string|string[]} recipients
+ * @returns {string[]} Without blank entries
+ */
+function addressesToCheck(recipients) {
+  let list = recipients;
+  const text = typeof recipients === 'string' ? recipients.trim() : '';
+  if (text.startsWith('[')) {
+    try {
+      list = JSON.parse(text);
+    } catch {
+      // Not JSON: split at its commas below
+    }
+  }
+  return Array.isArray(list)
+    ? list.map((address) => String(address).trim()).filter(Boolean)
+    : splitAddresses(list);
+}
+
+/**
  * Get mail tips for specified recipients
  * @param {object} args - Tool arguments
  * @param {{prefix: string, sharedMailbox: string|null}} [mailbox] - Sending
@@ -242,35 +266,18 @@ async function handleGetMailTips(
   const { recipients, tipTypes } = args;
 
   if (!recipients || recipients.length === 0) {
-    return toolError('At least one recipient email address is required.');
+    return toolError('At least one recipient email address is required.', {
+      nextStep: addressNeededStep('recipients'),
+    });
   }
 
-  // Normalise recipients to a clean array of email strings
-  let recipientList;
-  if (Array.isArray(recipients)) {
-    recipientList = recipients.map((e) => String(e).trim());
-  } else if (typeof recipients === 'string') {
-    // Handle JSON array strings like '["a@b.com","c@d.com"]' from MCP clients
-    const trimmed = recipients.trim();
-    if (trimmed.startsWith('[')) {
-      try {
-        recipientList = JSON.parse(trimmed).map((e) => String(e).trim());
-      } catch (_e) {
-        // Fall through to comma-split
-      }
-    }
-    if (!recipientList) {
-      recipientList = trimmed.split(',').map((e) => e.trim());
-    }
-  } else {
-    recipientList = [String(recipients).trim()];
-  }
-
-  // Filter out empty strings
-  recipientList = recipientList.filter((e) => e.length > 0);
+  const recipientList = addressesToCheck(recipients);
 
   if (recipientList.length === 0) {
-    return toolError('At least one valid recipient email address is required.');
+    return toolError(
+      'At least one valid recipient email address is required.',
+      { nextStep: addressNeededStep('recipients') }
+    );
   }
 
   try {

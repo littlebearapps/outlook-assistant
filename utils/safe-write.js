@@ -6,7 +6,12 @@
  * directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, with no dotfile
  * or dot-directory below them. Caller paths must be absolute or start with
  * `~`; relative paths are refused rather than resolved against the server's
- * working directory.
+ * working directory. One of those directories itself is always a folder, never
+ * the name of a file, whether or not it exists yet (isAllowedFolder). The
+ * writers check their folder against the same list again.
+ *
+ * With no path from the caller, files go into a private folder this process
+ * makes in the temp directory (openOutputDir, #589).
  *
  * Every file the server names itself is written with exclusive create (`wx`),
  * so an existing file is never overwritten and a planted symlink — even a
@@ -38,6 +43,7 @@ const path = require('path');
 const { ownError } = require('./graph-failure');
 const { currentCall, throwIfCancelled } = require('./cancellation');
 const { fitFileName } = require('./file-name');
+const { oneLine } = require('./response-formatter');
 
 /** Our own write refusals are shown to the caller as they are (#408). */
 const CLEAR_DIR_NEXT_STEP =
@@ -125,12 +131,8 @@ function expandHome(p) {
   return p;
 }
 
-/**
- * The directories exports and downloads may write into, each resolved to
- * where it really is. Read on every call, so env changes apply at once.
- * @returns {Array<{label: string, dir: string}>}
- */
-function allowedOutputBases() {
+/** The directories exports and downloads may write into, as configured. */
+function configuredBases() {
   const home = os.homedir();
   const bases = [
     { label: 'the system temp directory', dir: os.tmpdir() },
@@ -144,7 +146,16 @@ function allowedOutputBases() {
       dir: path.resolve(expandHome(exportDir)),
     });
   }
-  return bases.flatMap((base) => {
+  return bases;
+}
+
+/**
+ * The directories exports and downloads may write into, each resolved to
+ * where it really is. Read on every call, so env changes apply at once.
+ * @returns {Array<{label: string, dir: string}>}
+ */
+function allowedOutputBases() {
+  return configuredBases().flatMap((base) => {
     try {
       return [{ ...base, dir: resolveReal(base.dir) }];
     } catch {
@@ -169,6 +180,58 @@ function segmentsBelow(parent, child) {
 }
 
 /**
+ * Where `dir` is or would be, also when nothing can be there now because a
+ * file has the place of a folder above it.
+ */
+function resolveAsFar(dir) {
+  try {
+    return resolveReal(dir);
+  } catch {
+    const parent = path.dirname(dir);
+    return parent === dir
+      ? dir
+      : path.join(resolveAsFar(parent), path.basename(dir));
+  }
+}
+
+/**
+ * Whether a resolved path is one of the allowed directories, or a directory
+ * one of them is in. Such a path can only be a folder, so no file is ever
+ * created there, not even while that directory can't be used.
+ * @param {string} resolved
+ * @returns {boolean}
+ */
+function isAllowedFolder(resolved) {
+  // Macs usually ignore letter case; path.relative does so only on Windows.
+  const same = (p) =>
+    process.platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p;
+  return configuredBases().some(
+    ({ dir }) => segmentsBelow(same(resolved), same(resolveAsFar(dir))) !== null
+  );
+}
+
+/**
+ * What to do when a file, or a link that leads to no folder, has taken the
+ * place of an allowed directory. It is the user's to move.
+ * @param {string} target - Absolute path in or at that directory
+ * @returns {string|null} null when something else is wrong
+ */
+function takenFolderStep(target) {
+  let entry = target;
+  while (!pathEntryExists(entry) && path.dirname(entry) !== entry) {
+    entry = path.dirname(entry);
+  }
+  const stat = fs.lstatSync(entry, { throwIfNoEntry: false });
+  if (!stat || stat.isDirectory()) return null;
+  entry = path.join(resolveReal(path.dirname(entry)), path.basename(entry));
+  if (!isAllowedFolder(entry)) return null;
+  const what = stat.isSymbolicLink()
+    ? 'a link that does not lead to a folder'
+    : 'a file';
+  return `Choose another folder, or ask the user to move or rename ${entry} (it is ${what}) and then retry: the folder is created when it is missing.`;
+}
+
+/**
  * Resolve an output file or directory and check it may be written: it must
  * be inside an allowed base, with no dotfile or dot-directory below that
  * base. Callers must write to the returned `path`, not the one passed in;
@@ -184,7 +247,7 @@ function confineOutputTarget(target) {
   if (typeof absolute !== 'string' || !path.isAbsolute(absolute)) {
     throw new OutputPathError(
       `Refusing to write to ${JSON.stringify(target)}: output paths must be absolute (or start with ~/ for the home directory). A relative path would land in the server's working directory.`,
-      'Pass an absolute path, or omit the path to use the system temp directory.'
+      'Pass an absolute path. Unless this is a batch export, which needs a folder, you can also omit the path to use a private folder in the system temp directory.'
     );
   }
   const requested = path.resolve(absolute);
@@ -194,7 +257,8 @@ function confineOutputTarget(target) {
   } catch (error) {
     throw new OutputPathError(
       `Cannot use output path ${JSON.stringify(target)}: ${error.message}`,
-      'Pass a plain absolute path, or omit the path to use the system temp directory.'
+      takenFolderStep(requested) ||
+        'Pass a plain absolute path. Unless this is a batch export, which needs a folder, you can also omit the path to use a private folder in the system temp directory.'
     );
   }
   const bases = allowedOutputBases();
@@ -242,7 +306,8 @@ function confineOutputPath(target) {
 function notAFolderError(dir) {
   return new OutputPathError(
     `Cannot use ${dir} as the output folder: it is not a folder, or part of its path is not. Nothing was written there.`,
-    'Choose another folder; one that does not exist yet is created.'
+    takenFolderStep(dir) ||
+      'Choose another folder; one that does not exist yet is created.'
   );
 }
 
@@ -259,6 +324,39 @@ function confineOutputDir(target) {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (stat && !stat.isDirectory()) throw notAFolderError(requested);
   return dir;
+}
+
+/**
+ * confineOutputTarget for a path that may name a file or a folder (export
+ * savePath). It is a folder when it ends in a separator (#301) or in `/.` or
+ * `/..`, when a folder exists there, or when isAllowedFolder says so.
+ * @param {string} savePath
+ * @returns {{dir: string}|{file: string, requested: string, base: string}}
+ * @throws {OutputPathError}
+ */
+function confineSavePath(savePath) {
+  // Resolving the path drops such an ending, so look for it here.
+  if (/[\\/]\.{0,2}$/.test(savePath)) {
+    return { dir: confineOutputDir(savePath) };
+  }
+  const { path: file, requested, base } = confineOutputTarget(savePath);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (isAllowedFolder(file) || stat?.isDirectory()) {
+    return { dir: confineOutputDir(savePath) };
+  }
+  return { file, requested, base };
+}
+
+/**
+ * Refuse to name a file in a folder that isn't, or is no longer, inside an
+ * allowed directory. Every file and folder the server names goes through
+ * here just before it is created, whichever path the caller gave.
+ * @param {string} folder - Resolved folder, already created
+ * @throws {OutputPathError}
+ */
+function assertConfined(folder) {
+  assertInPlace(folder);
+  confineOutputDir(folder);
 }
 
 /**
@@ -359,6 +457,70 @@ function assertOpenedInPlace(fd, filePath) {
   const folder = path.dirname(filePath);
   assertInPlace(folder);
   if (isOpenFile(fd, filePath) === false) throw folderChangedError(folder);
+}
+
+/** Stands for the private folder, where the caller gave no path (#589). */
+const PRIVATE_TEMP_DIR = Symbol('private temp folder');
+
+/** The private folder this process made last: its path and what it was. */
+let privateDir = null;
+
+/**
+ * What must not have changed since the private folder was made.
+ * @param {string} folder
+ * @returns {string|null} null when it isn't there
+ */
+function identityOf(folder) {
+  const stat = fs.lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.uid, stat.mode].join(':');
+}
+
+/**
+ * Where to write: the caller's folder, checked now, or the private folder.
+ * @param {string|undefined} requested
+ * @returns {string|symbol} For openOutputDir and writeInDir
+ * @throws {OutputPathError}
+ */
+function outputDirFor(requested) {
+  const dir = confineOutputDir(requested || os.tmpdir());
+  return requested ? dir : PRIVATE_TEMP_DIR;
+}
+
+/**
+ * Create the output folder if need be, just before the first file is written.
+ *
+ * With no path given that is one folder for this process inside the temp
+ * directory, which everyone on the computer may be able to list: file names
+ * carry subjects and attachment names (#589). It is made with an exclusive
+ * mkdir, mode 0700, and used again only while it is unchanged, so a folder or
+ * link somebody else put there is never written to.
+ * @param {string|symbol} dir - From outputDirFor or confineOutputDir
+ * @returns {{folder: string, created: string[]}} `created` is for
+ *   removeCreatedDirs when nothing was written
+ */
+function openOutputDir(dir) {
+  if (dir !== PRIVATE_TEMP_DIR) {
+    return { folder: dir, created: ensureOutputDir(dir) };
+  }
+  const base = confineOutputDir(os.tmpdir());
+  if (
+    // No identity: it was gone again as soon as it was made.
+    privateDir?.identity &&
+    path.dirname(privateDir.path) === base &&
+    identityOf(privateDir.path) === privateDir.identity
+  ) {
+    return { folder: privateDir.path, created: [] };
+  }
+  const created = ensureOutputDir(base);
+  try {
+    const name = `outlook-assistant-${crypto.randomBytes(6).toString('hex')}`;
+    const folder = makeClaimedDir(base, name);
+    privateDir = { path: folder, identity: identityOf(folder) };
+    return { folder, created: [...created, folder] };
+  } catch (error) {
+    removeCreatedDirs(created);
+    throw error;
+  }
 }
 
 const MAX_ATTEMPTS = 1000;
@@ -492,14 +654,14 @@ function removeCreatedDirs(created) {
  * the directories created for it are removed again (#451). Synchronous, so
  * messages of a batch written at the same time can't get in between.
  * @template T
- * @param {string} dir
- * @param {() => T} write
+ * @param {string|symbol} dir - From outputDirFor or confineOutputDir
+ * @param {(folder: string) => T} write - Given the folder's path
  * @returns {T}
  */
 function writeInDir(dir, write) {
-  const created = ensureOutputDir(dir);
+  const { folder, created } = openOutputDir(dir);
   try {
-    return write();
+    return write(folder);
   } catch (error) {
     removeCreatedDirs(created);
     throw error;
@@ -547,7 +709,7 @@ function candidatePath(root, base, ext, suffix) {
 /**
  * Claim a not-yet-used path in `outputDir`: the plain name, else `-1`, `-2`, …
  * until the name is free both on disk and among the paths already claimed in
- * this batch.
+ * this batch, and isn't where an allowed folder goes (isAllowedFolder).
  *
  * Silent overwrite is the dangerous part of the batch-export collision defect:
  * the exporter reported `Successful N / Failed 0` while messages vanished.
@@ -568,12 +730,16 @@ function claimUniquePath(outputDir, base, extension, claimed) {
   const ext = extension ? `.${extension}` : '';
   for (let suffix = 0; suffix < MAX_ATTEMPTS; suffix++) {
     const candidate = candidatePath(root, base, ext, suffix);
-    if (!claimed.has(candidate) && !pathEntryExists(candidate)) {
+    if (
+      !claimed.has(candidate) &&
+      !pathEntryExists(candidate) &&
+      !isAllowedFolder(candidate)
+    ) {
       claimed.add(candidate);
       return candidate;
     }
   }
-  throw ownError(`Too many files named ${base}${ext} in ${root}`, {
+  throw ownError(oneLine(`Too many files named ${base}${ext} in ${root}`), {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
 }
@@ -631,6 +797,7 @@ function removePartialFile(candidate) {
  * @returns {string} - Absolute path actually written
  */
 function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
+  assertConfined(outputDir);
   const seen = claimed || new Set();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const candidate = claimUniquePath(outputDir, base, extension, seen);
@@ -641,7 +808,7 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
       if (error.code !== 'EEXIST') throw error;
     }
   }
-  throw ownError(`Too many files named ${base} in ${outputDir}`, {
+  throw ownError(oneLine(`Too many files named ${base} in ${outputDir}`), {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
 }
@@ -658,6 +825,7 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
 function makeClaimedDir(outputDir, base) {
   throwIfCancelled(currentCall());
   const root = path.resolve(outputDir);
+  assertConfined(root);
   for (let suffix = 0; suffix < MAX_ATTEMPTS; suffix++) {
     const candidate = candidatePath(root, base, '', suffix);
     assertInPlace(root);
@@ -722,6 +890,12 @@ function writeExplicitFile(
   data,
   { overwrite = false, encoding, displayPath = filePath, base } = {}
 ) {
+  if (isAllowedFolder(filePath)) {
+    throw new OutputPathError(
+      `Refusing to write a file at ${displayPath}: exports are saved in that folder, or in one inside it. Nothing was written.`,
+      'Add a file name to the path, or a / to its end so a new, unique file name is used.'
+    );
+  }
   const dir = path.dirname(filePath);
   try {
     writeInDir(dir, () => writeNewFile(filePath, data, encoding));
@@ -771,6 +945,8 @@ function writeExplicitFile(
 module.exports = {
   FILE_MODE,
   DIR_MODE,
+  outputDirFor,
+  openOutputDir,
   ensureOutputDir,
   removeCreatedDirs,
   writeInDir,
@@ -781,6 +957,7 @@ module.exports = {
   confineOutputPath,
   confineOutputDir,
   confineOutputTarget,
+  confineSavePath,
   allowedOutputBases,
   fileExistsError,
   pathEntryExists,

@@ -5,7 +5,7 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders } = require('./resolve');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError, isOwnError } = require('../utils/graph-failure');
 
@@ -24,18 +24,19 @@ async function handleCreateFolder(args) {
   const folderName = (args.name || '').trim();
   const parentFolder = args.parentFolder || '';
   const parentFolderId = args.parentFolderId || '';
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   if (!folderName) {
     return toolError('Folder name is required.');
   }
 
   try {
-    // Get access token
+    // Before sign-in and the parent lookup, so a refused change sends nothing.
+    const prefix = buildWriteMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Create folder with appropriate parent
-    const result = await createMailFolder(accessToken, folderName, {
+    const result = await createMailFolder(accessToken, prefix, folderName, {
       name: parentFolder,
       id: parentFolderId,
       mailbox: sharedMailbox,
@@ -68,13 +69,13 @@ async function handleCreateFolder(args) {
 /**
  * Create a new mail folder
  * @param {string} accessToken - Access token
+ * @param {string} prefix - `me` or `users/{mailbox}`, from buildWriteMailboxPrefix
  * @param {string} folderName - Name of the folder to create
  * @param {{name?: string, id?: string, mailbox?: string|null}} parentSpec - Parent folder name/path or ID, plus optional shared mailbox
  * @returns {Promise<object>} - Result object with status and message
  */
-async function createMailFolder(accessToken, folderName, parentSpec) {
+async function createMailFolder(accessToken, prefix, folderName, parentSpec) {
   const mailbox = parentSpec.mailbox || null;
-  const prefix = buildMailboxPrefix(mailbox);
   try {
     // Resolve the parent folder if one was specified (supports "Parent/Child"
     // paths and explicit IDs). Leaf name (folderName) is created, not
@@ -85,6 +86,7 @@ async function createMailFolder(accessToken, folderName, parentSpec) {
         // Its steps name this action's parameters (#416, live F5).
         parent = await resolveFolder(accessToken, {
           ...parentSpec,
+          forChange: true,
           params: { path: 'parentFolder', id: 'parentFolderId' },
         });
       } catch (resolveError) {

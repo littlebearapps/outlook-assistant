@@ -67,7 +67,8 @@ jest.mock('../../utils/graph-api', () => {
 
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
-const { takesArg } = require('../helpers/draft-args');
+const { takenArgs } = require('../helpers/action-args');
+const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
 const { ruleFolderNextStep } = require('../../rules/rule-builder');
 const { tokenStorage } = require('../../auth');
 
@@ -136,12 +137,12 @@ describe('own refusals carry a next step (static)', () => {
       'utf8'
     );
     const made = callsOf(source, ' resolverError(').filter(
-      (call) => !call.startsWith(' resolverError(kind')
+      (call) => !/^ resolverError\(\s*kind/.test(call)
     );
     expect(made.length).toBeGreaterThanOrEqual(8);
     for (const call of made) {
       expect(call).toMatch(
-        /^ resolverError\(\s*'(list|pathOrId|ambiguous|walk)'/
+        /^ resolverError\(\s*'(list|pathOrId|ambiguous|idOnly|blankPart|walk)'/
       );
     }
   });
@@ -210,7 +211,6 @@ function argsFor(tool, action, { omitIds, folder }) {
     tool.inputSchema?.properties || {}
   )) {
     if (SKIP.includes(name) || drop.includes(name)) continue;
-    if (!takesArg(tool.name, action, name)) continue;
     if (omitIds && /id$/i.test(name)) continue;
     args[name] = sampleValue(name, schema);
     if (/folder/i.test(name) && typeof args[name] === 'string') {
@@ -219,7 +219,7 @@ function argsFor(tool, action, { omitIds, folder }) {
   }
   Object.assign(args, OVERRIDES[tool.name]);
   if (action) args.action = action;
-  return args;
+  return takenArgs(tool.name, action, args);
 }
 
 const cases = [];
@@ -245,6 +245,8 @@ for (const tool of TOOLS) {
 }
 
 const call = createRequestHandler(TOOLS);
+
+useScratchTmpdir(); // exports with no path given go there
 
 beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});

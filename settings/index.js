@@ -7,13 +7,34 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { toolMetadata } = require('../utils/risk-classes');
-const { toolError } = require('../utils/tool-error');
+const { toolError, nextStepText } = require('../utils/tool-error');
+const { refuseStrayFields } = require('../utils/action-fields');
+const { SETTINGS_ACTION_FIELDS } = require('./action-fields');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { graphFailureError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  acceptedUnconfirmed,
+  retryNextStep,
+} = require('../utils/graph-failure');
+const {
+  characterCount,
+  clipText,
+  clipWithMark,
+} = require('../utils/clip-text');
+const { codeBlock, codeSpan } = require('../utils/response-formatter');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
   'Microsoft Graph refused the settings as sent: check the values (dates, times, time zone; personal accounts support fewer options), preview with dryRun: true where offered, then retry.';
+/** How to see what is stored when a change couldn't be confirmed (#535). */
+const CHECK_REPLIES =
+  'Run `mailbox-settings` with action=get and section=automaticRepliesSetting before repeating the change, and tell the user what it shows. If that fails too, they can look in Outlook on the web (Settings > Mail > Automatic replies).';
+const CHECK_HOURS =
+  'Run `mailbox-settings` with action=get and section=workingHours before repeating the change. If that fails too, the user can look in Outlook on the web (Settings > Calendar > Work hours and location).';
+/** For a value Graph left out: a default would read as a fact (#535). */
+const NOT_GIVEN = 'not given by Microsoft Graph';
+/** A write with no clear answer (a server error, a timeout, a lost reply). */
+const MAYBE_CHANGED = 'The change may have been made. ';
 const { dryRunResult, dryRunUnsupported } = require('../utils/safety');
 const { formatScheduleTime, readSchedule } = require('./schedule');
 
@@ -32,19 +53,18 @@ const DAYS_OF_WEEK = [
  * Format time for display (HH:MM)
  */
 function formatTime(timeString) {
-  if (!timeString) return 'Not set';
+  if (!timeString) return NOT_GIVEN;
   // Graph API returns time in ISO format like "08:00:00.0000000"
-  return timeString.substring(0, 5);
+  return clipText(timeString, { units: 5 });
 }
 
 /**
  * Format working hours for display
  */
-function formatWorkingHours(workingHours) {
-  if (!workingHours) return 'Not configured';
-
+function formatWorkingHours(settings) {
+  const workingHours = settings || {};
   const lines = [];
-  lines.push(`**Time Zone**: ${workingHours.timeZone?.name || 'Not set'}`);
+  lines.push(`**Time Zone**: ${workingHours.timeZone?.name || NOT_GIVEN}`);
   lines.push(`**Start Time**: ${formatTime(workingHours.startTime)}`);
   lines.push(`**End Time**: ${formatTime(workingHours.endTime)}`);
 
@@ -58,15 +78,45 @@ function formatWorkingHours(workingHours) {
   return lines.join('\n');
 }
 
+/** The lines that hold a value: what was sent never came from Graph. */
+const withoutMissing = (text) =>
+  text
+    .split('\n')
+    .filter((line) => !line.endsWith(NOT_GIVEN))
+    .join('\n');
+
+/** Where a stored reply message stops, in UTF-16 units. */
+const STORED_REPLY_CHARS = 500;
+
+/** A stored reply message as it is, in a fence, with a note when it is cut. */
+function storedReply(message) {
+  const shown = clipText(message, { units: STORED_REPLY_CHARS });
+  if (shown.length === message.length) return codeBlock(shown);
+  const [first, all] = [shown, message].map((text) =>
+    characterCount(text).toLocaleString('en-AU')
+  );
+  return `${codeBlock(shown)}\n_Reply cut at ${first} of ${all} characters. Outlook has the rest, and a new message replaces all of it._`;
+}
+
+/** The same on one line, for the result of a change. */
+const storedReplyLine = (message) =>
+  codeSpan(clipWithMark(message, STORED_REPLY_CHARS, '…'));
+
 /**
  * Format automatic replies for display
+ * @param {object} reply - The automaticRepliesSetting
+ * @param {{onOneLine?: boolean}} [options] - onOneLine: each reply on the
+ *   line of its label, not with its own line breaks
  */
-function formatAutomaticReplies(settings) {
-  if (!settings) return 'Not configured';
-
+function formatAutomaticReplies(reply, { onOneLine = false } = {}) {
+  const settings = reply || {};
+  const shown = (message) =>
+    onOneLine ? ` ${storedReplyLine(message)}` : `\n${storedReply(message)}`;
   const lines = [];
   lines.push(
-    `**Status**: ${{ disabled: '🔴 Disabled', alwaysEnabled: '🟢 Always Enabled' }[settings.status] || '📅 Scheduled'}`
+    settings.status
+      ? `**Status**: ${{ disabled: '🔴 Disabled', alwaysEnabled: '🟢 Always Enabled' }[settings.status] || '📅 Scheduled'}`
+      : `**Status**: ${NOT_GIVEN}, so replies may be on. Look in Outlook on the web (Settings > Mail > Automatic replies).`
   );
 
   if (settings.status !== 'disabled') {
@@ -85,18 +135,18 @@ function formatAutomaticReplies(settings) {
 
     if (settings.internalReplyMessage) {
       lines.push(
-        `\n**Internal Reply**:\n${settings.internalReplyMessage.substring(0, 500)}${settings.internalReplyMessage.length > 500 ? '...' : ''}`
+        `\n**Internal Reply**:${shown(settings.internalReplyMessage)}`
       );
     }
 
     if (settings.externalReplyMessage) {
       lines.push(
-        `\n**External Reply**:\n${settings.externalReplyMessage.substring(0, 500)}${settings.externalReplyMessage.length > 500 ? '...' : ''}`
+        `\n**External Reply**:${shown(settings.externalReplyMessage)}`
       );
     }
 
     lines.push(
-      `\n**External Audience**: ${settings.externalAudience || 'none'}`
+      `\n**External Audience**: ${settings.externalAudience || NOT_GIVEN}`
     );
   }
 
@@ -122,14 +172,12 @@ const EXTERNAL_AUDIENCE_LABELS = {
 /** Longest stretch of a reply message quoted in a preview. */
 const REPLY_PREVIEW_CHARS = 100;
 
-/** The start of a reply message, quoted. */
+/** The start of a reply message, as code: it is often HTML. */
 function quoteReply(message) {
-  return message.length > REPLY_PREVIEW_CHARS
-    ? `"${message.substring(0, REPLY_PREVIEW_CHARS)}…"`
-    : `"${message}"`;
+  return codeSpan(clipWithMark(message, REPLY_PREVIEW_CHARS, '…'));
 }
 
-/** "get a 25-character reply: "…"" (or no message) for a preview. */
+/** "get a 25-character reply: `…`" (or no message) for a preview. */
 function describeReply(message, unchanged) {
   const tag = unchanged ? ' (unchanged)' : '';
   if (!message) return `— no reply message is set${tag}`;
@@ -140,6 +188,73 @@ function describeReply(message, unchanged) {
 function describeSchedule(start, end) {
   if (!start?.dateTime || !end?.dateTime) return 'scheduled';
   return `scheduled, from ${formatScheduleTime(start)} to ${formatScheduleTime(end)}`;
+}
+
+/**
+ * What an accepted but unconfirmed set-auto-replies may have started, and
+ * what was sent (#535). Only fields the call set are named: the rest may
+ * hold anything.
+ * @param {object} sent - The automaticRepliesSetting in the PATCH
+ * @param {string|null} zoneNote - Which zone a time without one was read in
+ */
+function describeSentReplies(sent, zoneNote) {
+  const { status, externalAudience: audience } = sent;
+  const start = formatScheduleTime(sent.scheduledStartDateTime);
+  const end = formatScheduleTime(sent.scheduledEndDateTime);
+  const effect = {
+    alwaysEnabled:
+      'Automatic replies may be on now and going to other people, with no end date.',
+    scheduled: `Automatic replies may go to other people from ${start} to ${end}.`,
+    disabled: 'Automatic replies may still be on and going to other people.',
+  }[status];
+  const lines = [
+    `**${effect || 'If automatic replies are on, other people may already be getting them with this change.'}**`,
+    '',
+    '**Sent**:',
+  ];
+  if (status) lines.push(`- Status: ${status}`);
+  if (audience) {
+    lines.push(
+      `- External audience: ${EXTERNAL_AUDIENCE_LABELS[audience]} (${audience})`
+    );
+  }
+  for (const [label, message] of [
+    ['Internal', sent.internalReplyMessage],
+    ['External', sent.externalReplyMessage],
+  ]) {
+    if (message !== undefined) {
+      lines.push(
+        `- ${label} reply: ${message ? codeSpan(clipWithMark(message, REPLY_PREVIEW_CHARS, '…')) : 'empty'}`
+      );
+    }
+  }
+  if (zoneNote) lines.push('', `**Time zone**: ${zoneNote}`);
+  if (status && status !== 'disabled') lines.push('', PERSONAL_DELIVERY_NOTE);
+  return lines.join('\n');
+}
+
+/** The argument behind each automaticRepliesSetting field named otherwise. */
+const REPLY_ARGS = {
+  scheduledStartDateTime: 'startDateTime',
+  scheduledEndDateTime: 'endDateTime',
+};
+
+/**
+ * The arguments whose values the read-back left out, so nothing shows whether
+ * they were saved (#535). The times sent to switch replies off don't count.
+ * @param {object} sent - The automaticRepliesSetting in the PATCH
+ * @param {object} updated - What Graph returned afterwards
+ * @returns {string[]}
+ */
+function leftOut(sent, updated) {
+  return Object.keys(sent)
+    .filter((field) => !(sent.status === 'disabled' && REPLY_ARGS[field]))
+    .filter(
+      (field) =>
+        updated[field] === undefined ||
+        (updated[field] === null && sent[field] !== '')
+    )
+    .map((field) => REPLY_ARGS[field] || field);
 }
 
 /**
@@ -406,6 +521,10 @@ async function handleSetAutomaticReplies(args) {
   } = buildAutomaticReplies(args);
   if (refusal) return refusal;
   const requestedStatus = settings.status || null;
+  // Whether the PATCH was tried, and whether Graph accepted it: a failure
+  // means something else each time (#535).
+  let attempted = false;
+  let accepted = false;
 
   try {
     const accessToken = await ensureAuthenticated();
@@ -425,9 +544,11 @@ async function handleSetAutomaticReplies(args) {
     }
 
     // Apply settings
+    attempted = true;
     await callGraphAPI(accessToken, 'PATCH', 'me/mailboxSettings', {
       automaticRepliesSetting: settings,
     });
+    accepted = true;
 
     // Get updated settings
     const updated = await callGraphAPI(
@@ -435,6 +556,7 @@ async function handleSetAutomaticReplies(args) {
       'GET',
       'me/mailboxSettings/automaticRepliesSetting'
     );
+    if (!updated?.status) throw new Error('the read-back has no status');
 
     const output = [];
     if (requestedStatus) {
@@ -448,7 +570,7 @@ async function handleSetAutomaticReplies(args) {
         `Updated automatic-reply settings (${otherFields}). No status change applied — pass \`enabled\` or \`startDateTime\`+\`endDateTime\` to change state.\n`
       );
     }
-    output.push(formatAutomaticReplies(updated));
+    output.push(formatAutomaticReplies(updated, { onOneLine: true }));
     if (zoneNote) output.push(`\n**Time zone**: ${zoneNote}`);
 
     // F-7: Graph silently coerces alwaysEnabled → disabled on personal
@@ -473,24 +595,36 @@ async function handleSetAutomaticReplies(args) {
       output.push(`\n**${PERSONAL_DELIVERY_NOTE.replace(': ', '**: ')}`);
     }
 
-    // Warn if enabling without messages
+    // Warn if enabling without messages, when Graph said what is saved
+    const messagesGiven =
+      updated.internalReplyMessage !== undefined &&
+      updated.externalReplyMessage !== undefined;
     if (
       updated.status !== 'disabled' &&
       !internalReplyMessage &&
       !externalReplyMessage
     ) {
       if (updated.internalReplyMessage || updated.externalReplyMessage) {
-        const preview = (
-          updated.internalReplyMessage || updated.externalReplyMessage
-        ).substring(0, 100);
-        output.push(
-          `\n**Note**: Using previously configured message: "${preview}${preview.length >= 100 ? '...' : ''}"`
+        const preview = clipWithMark(
+          updated.internalReplyMessage || updated.externalReplyMessage,
+          100
         );
-      } else {
+        output.push(
+          `\n**Note**: Using previously configured message: ${codeSpan(preview)}`
+        );
+      } else if (messagesGiven) {
         output.push(
           '\n**Warning**: Auto-replies enabled with no message configured. Recipients will receive a blank reply.'
         );
       }
+    }
+
+    const unconfirmed = leftOut(settings, updated);
+    if (unconfirmed.length > 0) {
+      const names = unconfirmed.map((name) => `\`${name}\``).join(' and ');
+      output.push(
+        `\n**⚠ Warning**: Microsoft Graph accepted the change but left out ${names} when it was read back, so what is stored for that is unknown.\n\n${nextStepText(CHECK_REPLIES)}`
+      );
     }
 
     return {
@@ -502,15 +636,26 @@ async function handleSetAutomaticReplies(args) {
       ],
       _meta: {
         settings: stripODataKeys(updated),
+        ...(unconfirmed.length > 0 && { confirmed: false, unconfirmed }),
       },
     };
   } catch (error) {
+    if (accepted) {
+      return acceptedUnconfirmed(error, 'The automatic replies change', {
+        details: describeSentReplies(settings, zoneNote),
+        nextStep: CHECK_REPLIES,
+        meta: { requested: settings },
+      });
+    }
     const zoneStep = uncheckedZone
       ? `Check OUTLOOK_DEFAULT_TIMEZONE first: it is "${uncheckedZone}", and only Microsoft Graph can tell whether that is a time zone. An IANA name such as Australia/Melbourne, or an offset on both times, avoids the question. `
       : '';
     return graphFailureError(error, 'Error setting automatic replies', {
       refused: 'settings update',
       byStatus: { 400: `${zoneStep}${SETTINGS_REFUSED_NEXT_STEP}` },
+      uncertainNextStep: attempted
+        ? `${MAYBE_CHANGED}${CHECK_REPLIES}`
+        : undefined,
     });
   }
 }
@@ -553,6 +698,11 @@ async function handleSetWorkingHours(args) {
     }
   }
 
+  // The whole workingHours of the PATCH, once it is tried, and whether Graph
+  // accepted it (#535)
+  let workingHours = null;
+  let accepted = false;
+
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -562,11 +712,12 @@ async function handleSetWorkingHours(args) {
       'GET',
       'me/mailboxSettings/workingHours'
     );
+    if (!current) throw new Error('the current working hours came back empty');
 
     // Build update
     const padTime = (t) =>
       t.length === 5 ? `${t}:00.0000000` : `${t}.0000000`;
-    const workingHours = {
+    workingHours = {
       startTime: startTime ? padTime(startTime) : current.startTime,
       endTime: endTime ? padTime(endTime) : current.endTime,
       daysOfWeek: daysOfWeek
@@ -579,6 +730,7 @@ async function handleSetWorkingHours(args) {
     await callGraphAPI(accessToken, 'PATCH', 'me/mailboxSettings', {
       workingHours,
     });
+    accepted = true;
 
     // Get updated settings
     const updated = await callGraphAPI(
@@ -586,6 +738,10 @@ async function handleSetWorkingHours(args) {
       'GET',
       'me/mailboxSettings/workingHours'
     );
+    const asked = { startTime, endTime, daysOfWeek, timeZone };
+    if (Object.keys(asked).some((key) => asked[key] && !updated?.[key])) {
+      throw new Error('the read-back left out a requested value');
+    }
 
     const output = [];
     output.push('Working hours updated!\n');
@@ -603,9 +759,23 @@ async function handleSetWorkingHours(args) {
       },
     };
   } catch (error) {
+    if (accepted) {
+      return acceptedUnconfirmed(error, 'The working hours change', {
+        details: `**Sent**:\n${withoutMissing(formatWorkingHours(workingHours))}`,
+        nextStep: CHECK_HOURS,
+        meta: { requested: stripODataKeys(workingHours) },
+      });
+    }
+    if (!workingHours) {
+      return graphFailureError(error, 'Error setting working hours', {
+        refused: 'read of the current working hours, so nothing was changed',
+        nextStep: `Nothing was changed: the current working hours couldn't be read first. ${retryNextStep(error)}`,
+      });
+    }
     return graphFailureError(error, 'Error setting working hours', {
       refused: 'settings update',
       byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
+      uncertainNextStep: `${MAYBE_CHANGED}${CHECK_HOURS}`,
     });
   }
 }
@@ -669,7 +839,7 @@ const settingsTools = [
   {
     name: 'mailbox-settings',
     description:
-      'Read or update mailbox-level settings (idempotent — safe to retry; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Returns the updated settings object on set actions.',
+      'Read or update mailbox-level settings (idempotent; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Set actions return the updated settings; when they cannot be read back, `_meta.confirmed` is false: check with action=`get` before repeating. A field that belongs to another action is refused.',
     ...toolMetadata('mailbox-settings', 'Mailbox Settings'),
     inputSchema: {
       type: 'object',
@@ -751,7 +921,7 @@ const settingsTools = [
         timeZone: {
           type: 'string',
           description:
-            "Time zone name, e.g. 'Australia/Melbourne' (action=set-working-hours)",
+            "Time zone name, e.g. 'Australia/Melbourne' (action=set-working-hours). For automatic replies, put an offset on startDateTime and endDateTime.",
         },
       },
       additionalProperties: false,
@@ -766,6 +936,8 @@ const settingsTools = [
           'set-auto-replies'
         );
       }
+      const stray = refuseStrayFields(args, action, SETTINGS_ACTION_FIELDS);
+      if (stray) return stray;
       switch (action) {
         case 'set-auto-replies':
           return handleSetAutomaticReplies(args);

@@ -22,7 +22,13 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
+Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
+
+**Online meetings**: a new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
+
+If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event's text, or makes it an online meeting, while a new `body` is being saved, the update is refused and nothing is changed.
+
+**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 
@@ -40,6 +46,8 @@ params:
 If any attendee is given without a type, the event's current attendee list is read first, so the `dryRun: true` preview shows the types that would be sent.
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every address on the new `attendees` list, rooms included, must be on it. One blocked address refuses the whole update (`Event update refused: …`): nothing changes and nobody is emailed, and a `dryRun` reports the same refusal. The allowlist isn't checked when you change other fields without passing `attendees`, or on decline, cancel and delete. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist).
+
+If the server has a session limit on `create-event` (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`), an update that adds anyone the event doesn't have, rooms included, counts as one `create-event` call, however many it adds. With the limit at `0` or used up, the whole update is refused (`Event not updated: …`): nothing changes and nobody is emailed. A `dryRun` still previews it and says the real update would be refused. An update Microsoft Graph rejects (a 4xx error) doesn't count; a timeout or server error does, because the invitations may have gone out. If someone else changes the event while your attendee list is being saved, the list is checked once more against the latest event; if it changes again, nothing is saved and the error says to look at the event again. Nothing else here is limited: cancellations, declines, deletes and updates to people already on the event still go out with the limit at `0`. To stop those too, turn on read-only mode (`OUTLOOK_READ_ONLY=true`).
 
 Updates preserve attendee RSVP state — unlike delete-and-recreate, attendees keep their accepted/tentative status on the rescheduled event. Attendees are notified of the change.
 
@@ -66,6 +74,8 @@ params:
   eventId: "AAMkAGR..."
   sendResponse: false
 ```
+
+This works only with `decline`. An update, a cancellation or a deletion can email the attendees and `sendResponse` can't stop that, so those actions refuse `sendResponse: false` and nothing is sent.
 
 ## Cancel an Event You Organised
 
@@ -127,7 +137,7 @@ params:
   dryRun: true
 ```
 
-The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. It says exactly who would be emailed:
+The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. An all-day event is named by its date or dates, as in `list-events`, for example "on 2026-12-26 to 2026-12-28 (all day)". It says exactly who would be emailed:
 
 - **cancel**: "Cancels 'Team sync' on 3 Apr 2026, 9:00 am GMT+11:00 and emails a cancellation to 6 attendees (2 external)", followed by your message and the attendee list
 - **decline**: the organiser who would get your response (and whether they're external), or that nobody is told when `sendResponse: false`
@@ -153,10 +163,12 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 | `eventId` | The event ID (from `list-events`) | Yes |
 | `scope` | `series` acts on every occurrence; needs the series ID | Only for a whole recurring series |
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
-| `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only) |
+| `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only; the other actions refuse `false`) |
 | `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
 | `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
+
+A field that belongs to another action, such as `subject` on `cancel` or `comment` on `delete`, is refused by name before anything is sent, dry runs included. The exceptions are values that AI clients send for fields they aren't using: `null`, blank text, `0`, `false`, `[]`, `sendResponse: true`, and a time or attendee whose `dateTime` or `email` is blank count as left out there. A blank `importance`, `showAs`, `sensitivity`, `bodyFormat` or `scope` is still refused as an invalid value: leave it out or send `null`. `sendResponse: false` never does, and there `0` means `false` too: only `decline` takes it.
 
 > **Note**: `manage-event` is marked as destructive and open-world at the tool level, because every action can email other people: a decline goes to the organiser, a cancel or delete to the attendees, and an organiser's update to the attendees. Clients that honour MCP annotations ask for confirmation before any action — including `update`. Use `dryRun: true` to preview any action first.
 

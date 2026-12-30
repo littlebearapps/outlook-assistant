@@ -113,6 +113,14 @@ params:
 
 `set` is a deprecated alias for `update`.
 
+After an update, the server reads the category back and tells you what Outlook stored. Some accounts ignore a new name or colour (a personal Outlook.com account kept the old name when we tested it):
+
+| The reply starts with | What it means |
+|-----------------------|---------------|
+| `Category updated!` | Stored. If only the name or only the colour was, a warning says which one wasn't |
+| `Category update was not applied.` | Outlook accepted the request but kept the old values. Repeating it won't help: change the category in Outlook, or create a new one |
+| `Category update was accepted, but it could not be confirmed.` | Only the check afterwards failed. Look at `action: "list"` before you repeat the update |
+
 ## Delete a Category
 
 ```

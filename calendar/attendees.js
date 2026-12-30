@@ -97,6 +97,31 @@ function buildAttendees(list, current = []) {
 }
 
 /**
+ * The addresses on an update's attendee list that the event doesn't have:
+ * Graph sends each an invitation. Letter case makes no difference, and the
+ * organiser is on the event already. Someone Graph gave no address for can't
+ * be matched, so their address counts as new.
+ * @param {Array<{emailAddress: {address: string}}>} attendees - The new list
+ * @param {object} event - The event, read with `attendees` and `organizer`
+ * @returns {string[]} each address once
+ */
+function newAddresses(attendees, event) {
+  const known = new Set(
+    [event.organizer, ...(event.attendees || [])]
+      .map((person) => person?.emailAddress?.address?.toLowerCase())
+      .filter(Boolean)
+  );
+  const added = [];
+  for (const { emailAddress } of attendees) {
+    const key = emailAddress.address.toLowerCase();
+    if (known.has(key)) continue;
+    known.add(key);
+    added.push(emailAddress.address);
+  }
+  return added;
+}
+
+/**
  * Refuse an attendee list that OUTLOOK_ALLOWED_RECIPIENTS doesn't fully
  * allow: Graph emails every attendee (rooms and resources included) an
  * invitation or update carrying the event body. The whole call is refused,
@@ -134,4 +159,5 @@ module.exports = {
   normaliseAttendeeInput,
   normaliseAttendees,
   buildAttendees,
+  newAddresses,
 };

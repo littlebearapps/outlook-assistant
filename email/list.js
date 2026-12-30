@@ -9,6 +9,7 @@ const {
   callGraphAPIPaginated,
 } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
+const { namedMailbox } = require('../utils/mailbox');
 const { resolveFolderPath } = require('./folder-utils');
 const {
   formatEmailList,
@@ -20,9 +21,10 @@ const {
   graphFailureError,
   folderIdOptions,
 } = require('../utils/graph-failure');
-const { looksLikeFolderId } = require('../folder/resolve');
+const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { isSentItemsEndpoint } = require('./search');
 const { MAX_COUNT } = require('./count');
+const { spanOf, olderMail } = require('../utils/older-mail');
 
 /**
  * Maps verbosity level to field preset
@@ -51,6 +53,7 @@ function getFieldPresetForVerbosity(verbosity) {
  */
 async function handleListEmails(args) {
   const folder = args.folder || 'inbox';
+  const shown = folderShown(args.folder) || folder;
   // F-17: accept `maxResults` as an alias for `count` here too. The
   // search-mode handler already does this; list-mode used `args.count`
   // only, so callers passing `maxResults=5` to a non-search list call
@@ -60,7 +63,7 @@ async function handleListEmails(args) {
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // `search-emails` falls through to list mode when no filters are supplied,
   // so the shared-mailbox scope has to be honoured here too.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   try {
     // Get access token
@@ -98,7 +101,7 @@ async function handleListEmails(args) {
         content: [
           {
             type: 'text',
-            text: `No emails found in ${folder}.`,
+            text: `No emails found in ${shown}.`,
           },
         ],
       };
@@ -112,18 +115,28 @@ async function handleListEmails(args) {
       verbosity: verbosity,
     };
 
+    const countAtMax = requestedCount >= MAX_COUNT;
+    const older = meta.hasMore
+      ? olderMail(
+          spanOf(response.value),
+          countAtMax ? { raise: '' } : undefined
+        )
+      : null;
+    if (older?.before) meta.nextReceivedBefore = older.before;
+
     // Format results using response-formatter (returns Markdown)
     // No advice to raise `count` once it is at its maximum, nor to name a
     // folder: the listing is already of one. (#368) In Sent Items the
     // advice names `to`, not `from` (#117).
     const formattedOutput = formatEmailList(
       response.value,
-      folder,
+      shown,
       verbosity,
       meta,
       {
-        countAtMax: requestedCount >= MAX_COUNT,
+        countAtMax,
         moreSeen: Boolean(response.moreSeen),
+        older,
         sentItems: isSentItemsEndpoint(endpoint),
         inUse: { folder: true },
       }

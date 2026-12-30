@@ -28,6 +28,12 @@ const {
   describeUnlistedSequence,
 } = require('./sequence');
 const { findRule } = require('./lookup');
+const {
+  alreadySo,
+  nothingToSend,
+  refuseStoredForwarding,
+} = require('./stored-forwarding');
+const { exact, quoted } = require('./format');
 const { classifyFailure } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 
@@ -75,7 +81,7 @@ async function handleDeleteRule(args) {
     }
     const resolvedId = rule.id;
     const deletedLabel = rule.displayName
-      ? `rule "${rule.displayName}"`
+      ? `rule ${quoted(rule.displayName)}`
       : `the rule with ID "${resolvedId}"`;
 
     // Checked only once there is a rule to delete, so a bad call doesn't
@@ -133,6 +139,11 @@ async function handleEditRuleSequence(args) {
     const { rule, error: lookupError } = findRule(rules, { ruleId, ruleName });
     if (lookupError) return lookupError;
 
+    const forwardingError = refuseStoredForwarding({ sequence }, rule);
+    if (forwardingError) return forwardingError;
+    const already = alreadySo({ sequence }, rule);
+    if (already.length > 0) return nothingToSend(rule, already);
+
     // Reordering is a write, so it shares the manage-rules limit (#273)
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
@@ -156,7 +167,7 @@ async function handleEditRuleSequence(args) {
     if (after) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
-        .map((r) => `${r.sequence}: ${r.displayName}`);
+        .map((r) => `${r.sequence}: ${exact(r.displayName)}`);
       order = `\n\nRule order now (sequence: name):\n${lines.join('\n')}\n\n${renumberNote(rules, after, rule.id)}`;
     }
 
@@ -168,8 +179,8 @@ async function handleEditRuleSequence(args) {
       ? describeSequence(stored, sequence)
       : describeUnlistedSequence(stored, sequence);
     const summary = number
-      ? `Successfully updated the sequence of rule "${rule.displayName}" to ${number}.${note}`
-      : `Updated the sequence of rule "${rule.displayName}" (requested ${sequence}), but couldn't confirm the stored number.${note}`;
+      ? `Successfully updated the sequence of rule ${quoted(rule.displayName)} to ${number}.${note}`
+      : `Updated the sequence of rule ${quoted(rule.displayName)} (requested ${sequence}), but couldn't confirm the stored number.${note}`;
 
     return {
       content: [
@@ -192,7 +203,7 @@ const rulesTools = [
   {
     name: 'manage-rules',
     description:
-      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run on the Exchange server whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds conditions/actions/exceptions. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, bodyContains, hasAttachments, importance, sensitivity), action params (9, e.g. moveToFolder/copyToFolder — folder name, nested path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and optional `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist applies to forwardTo/redirectTo. There is no `permanentDelete` action. Changes count against the session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
+      'Server-side inbox rules (destructive: covers `delete`; `dryRun` previews create/update). Rules run whichever client is open. action=`list` (default) returns rules with id/name/sequence; `includeDetails: true` adds what each does. action=`create` builds a rule from condition params (14, e.g. fromAddresses, containsSubject, hasAttachments, importance), action params (9, e.g. moveToFolder/copyToFolder — name, path like `Triage/Delete`, or ID — forwardTo, redirectTo, assignCategories, markAsRead, deleteMessage) and `except*` exceptions. action=`update` patches fields, `reorder` changes priority via `sequence` (lower runs first) and `delete` removes a rule, each by `ruleId` or an unshared `ruleName`. The recipient allowlist covers forwardTo/redirectTo, and recipients already in a rule when it is turned on, moved or matches differently. There is no `permanentDelete` action. Changes count towards a session limit (`OUTLOOK_MAX_MANAGE_RULES_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses them.',
     ...toolMetadata('manage-rules', 'Inbox Rules'),
     inputSchema: {
       type: 'object',
@@ -313,16 +324,17 @@ const rulesTools = [
         moveToFolder: {
           type: 'string',
           description:
-            'Folder to move matching emails to: a name, a nested path like `Triage/Delete`, a well-known name (e.g. `archive`), or a folder ID (action=create/update)',
+            'Folder to move matching emails to: a name, a nested path like `Triage/Delete`, a well-known name (e.g. `archive`; refused if another top-level folder is also called that), or a folder ID (action=create/update)',
         },
         copyToFolder: {
           type: 'string',
           description:
-            'Folder to copy matching emails to: a name, a nested path like `Projects/Backup`, a well-known name, or a folder ID (action=create/update)',
+            'Folder to copy matching emails to: a name, a nested path like `Projects/Backup`, a well-known name (refused if another top-level folder is also called that), or a folder ID (action=create/update)',
         },
         markAsRead: {
           type: 'boolean',
-          description: 'Mark matching emails as read (action=create/update)',
+          description:
+            "Mark matching emails as read (action=create/update). On update, false can't remove it from a rule that has it.",
         },
         markImportance: {
           type: 'string',
@@ -348,12 +360,12 @@ const rulesTools = [
         stopProcessingRules: {
           type: 'boolean',
           description:
-            'Stop evaluating subsequent rules (action=create/update)',
+            "Stop evaluating subsequent rules (action=create/update). On update, false can't remove it from a rule that has it.",
         },
         deleteMessage: {
           type: 'boolean',
           description:
-            'Move matching emails to Deleted Items (action=create/update)',
+            "Move matching emails to Deleted Items (action=create/update). On update, false can't remove it from a rule that has it.",
         },
 
         // --- Exceptions (rule skipped when these match) ---
@@ -379,7 +391,8 @@ const rulesTools = [
         },
         exceptHasAttachments: {
           type: 'boolean',
-          description: 'Exclude emails with attachments (action=create/update)',
+          description:
+            "Exclude emails with attachments (action=create/update). On update, false can't remove it from a rule that has it.",
         },
 
         // === Update + Reorder + Delete params ===

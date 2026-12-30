@@ -53,6 +53,20 @@ const WELL_KNOWN = {
   outbox: 'outbox',
 };
 
+/** Outlook's English names for the system folders the shortcuts lead to. */
+const SYSTEM_NAMES = {
+  inbox: 'Inbox',
+  drafts: 'Drafts',
+  sentitems: 'Sent Items',
+  deleteditems: 'Deleted Items',
+  junkemail: 'Junk Email',
+  archive: 'Archive',
+  outbox: 'Outbox',
+};
+
+/** What older English mailboxes call Junk Email. */
+const OLDER_JUNK_NAME = 'Junk E-mail';
+
 // NB: mailFolder has no selectable `wellKnownName` property (Graph 400s on it,
 // verified against consumer accounts) — well-known folders are addressed by
 // name in the URL, not via a returned field.
@@ -71,8 +85,10 @@ const MAX_TREE_REQUESTS = 200;
  * - `list`: the folder wasn't found: where to look it up;
  * - `pathOrId`: a name or path the resolver can't use as given;
  * - `ambiguous`: pick one of the candidates the message lists;
+ * - `idOnly`: as `ambiguous`, but the candidates' paths don't tell them apart;
+ * - `blankPart`: the path has a slash or space too many, or the folder does;
  * - `walk`: the folder walk itself failed: an ID needs no walk.
- * @param {'list'|'pathOrId'|'ambiguous'|'walk'} kind
+ * @param {'list'|'pathOrId'|'ambiguous'|'idOnly'|'blankPart'|'walk'} kind
  * @param {{path: string, id?: string}|null} [params]
  * @returns {string}
  */
@@ -88,6 +104,12 @@ function folderNextStep(kind, params = null) {
   if (kind === 'ambiguous') {
     return `Disambiguate with one of the folder paths above${pathIn} or its ID${idIn}.`;
   }
+  if (kind === 'idOnly') {
+    return `Ask which folder is meant if it isn't clear, then retry with its ID${idIn}, not its path.`;
+  }
+  if (kind === 'blankPart') {
+    return `Retry with the path${pathIn} without the extra slash or space (e.g. "Parent/Child"), or, if the folder's name really has it, with its ID${idIn}.`;
+  }
   if (kind === 'walk') {
     return `Retry once. If it happens again, retry with the folder's ID${idIn} (take it from Outlook or an earlier listing), which needs no folder walk.`;
   }
@@ -101,11 +123,11 @@ function resolverError(kind, message) {
   return error;
 }
 
-function notFoundError(spec) {
-  return resolverError('list', `Folder "${spec}" not found.`);
+function notFoundError(spec, note = '') {
+  return resolverError('list', `Folder "${spec}" not found.${note}`);
 }
 
-function ambiguousError(spec, candidates) {
+function candidateLines(candidates) {
   const shown = candidates.slice(0, 20);
   const lines = shown
     .map((c) => `  - ${c.path}  (folderId: ${c.id})`)
@@ -114,9 +136,160 @@ function ambiguousError(spec, candidates) {
     candidates.length > shown.length
       ? `\n  … and ${candidates.length - shown.length} more`
       : '';
+  return `${lines}${more}`;
+}
+
+function ambiguousError(spec, candidates, kind = 'ambiguous') {
   return resolverError(
-    'ambiguous',
-    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${lines}${more}`
+    kind,
+    `Folder "${spec}" is ambiguous — ${candidates.length} folders match:\n${candidateLines(candidates)}`
+  );
+}
+
+/** The parts of a folder path as the resolver reads it: trimmed, blank ends dropped. */
+function pathParts(text) {
+  const parts = String(text ?? '')
+    .split('/')
+    .map((part) => part.trim());
+  while (parts.length && parts[0] === '') parts.shift();
+  while (parts.length && parts.at(-1) === '') parts.pop();
+  return parts;
+}
+
+/** Whether two folder names are the same, by Exchange's rules: any case. */
+const sameName = (a, b) =>
+  String(a ?? '')
+    .trim()
+    .toLowerCase() ===
+  String(b ?? '')
+    .trim()
+    .toLowerCase();
+const isShortcut = (name) => Object.hasOwn(WELL_KNOWN, name.toLowerCase());
+
+/**
+ * Whether a folder's name, given as a path, reads as something else: it holds
+ * a slash, or a space at either end. Exchange keeps both, so `A/B` can stand
+ * beside `A` with a `B` in it, and `A ` beside `A` (live, #539).
+ */
+function misread(folder) {
+  const name = String(folder.displayName ?? '');
+  const parts = pathParts(name);
+  return parts.length !== 1 || parts[0] !== name;
+}
+
+/** Whether a path starts with this folder name, which may hold slashes. */
+function leadsWith(parts, displayName) {
+  const own = pathParts(displayName);
+  return (
+    own.length > 0 &&
+    own.length <= parts.length &&
+    own.every((part, i) => sameName(part, parts[i]))
+  );
+}
+
+/**
+ * Every folder at or below `children` that `folders` action=list prints as
+ * the path `parts`. There can be several, because of names `misread`.
+ */
+async function listedAs(accessToken, children, parts, mailbox, base = '') {
+  const found = [];
+  for (const folder of children) {
+    if (!leadsWith(parts, folder.displayName)) continue;
+    const path = `${base}${folder.displayName}`;
+    const rest = parts.slice(pathParts(folder.displayName).length);
+    if (rest.length === 0) {
+      found.push(toRecord(folder, path));
+      continue;
+    }
+    const below = await listChildFolders(
+      accessToken,
+      folder.id,
+      undefined,
+      mailbox
+    );
+    found.push(
+      ...(await listedAs(accessToken, below, rest, mailbox, `${path}/`))
+    );
+  }
+  return found;
+}
+
+/**
+ * Refuse a change when another folder is listed under the same path (#539).
+ * Costs no request unless a `misread` name starts that path.
+ */
+async function refuseTwins(accessToken, children, parts, mailbox, base = '') {
+  const suspect = (f) => misread(f) && leadsWith(parts, f.displayName);
+  if (!children.some(suspect)) return;
+  const all = await listedAs(accessToken, children, parts, mailbox, base);
+  if (all.length > 1) {
+    throw ambiguousError(`${base}${parts.join('/')}`, all, 'idOnly');
+  }
+}
+
+/**
+ * Refuse a change to a folder named by a shortcut (`sent`, `spam/2023`) when
+ * the mailbox also has a top-level folder of that name (#539). The system
+ * folder's own name needs no check, as no other folder beside it can have it,
+ * unless spaces or an end slash were taken off the text (`trimmed`): `Inbox `
+ * or `/Inbox` can be another.
+ */
+async function refuseShortcutClash(
+  accessToken,
+  parts,
+  target,
+  { mailbox, trimmed }
+) {
+  if (!trimmed && sameName(target.displayName, parts[0])) return;
+  const rest = parts.slice(1);
+  const inSystemFolder = async () => {
+    if (rest.length === 0) return [target];
+    const below = await listChildFolders(
+      accessToken,
+      target.id,
+      undefined,
+      mailbox
+    );
+    return listedAs(accessToken, below, rest, mailbox, `${target.path}/`);
+  };
+  let top;
+  try {
+    top = await listChildFolders(accessToken, null, undefined, mailbox);
+  } catch (error) {
+    // The system folder was just read, so this is only about the listing: a
+    // shared mailbox may open some folders and not the list of them.
+    if (![403, 404].includes(failureDetails(error).status)) throw error;
+    throw uncheckedError(parts, target, await inSystemFolder(), error);
+  }
+  const others = top.filter(
+    (f) => f.id !== target.id && leadsWith(parts, f.displayName)
+  );
+  if (others.length === 0) return;
+
+  const matches = await inSystemFolder();
+  matches.push(...(await listedAs(accessToken, others, parts, mailbox)));
+  const path = parts.join('/');
+  if (matches.length === 0) throw notFoundError(path);
+  throw resolverError(
+    'idOnly',
+    `Folder "${path}" is ambiguous — "${parts[0]}" is a shortcut for Outlook's own "${target.displayName}" folder, and this mailbox has another top-level folder with that name. What it could mean:\n${candidateLines(matches)}`
+  );
+}
+
+/**
+ * A shortcut that can't be checked for a second folder, because the top-level
+ * folders can't be read (#539). An ID needs no check, so it gives the ones in
+ * Outlook's own folder.
+ */
+function uncheckedError(parts, target, matches, error) {
+  const system = `Outlook's own "${target.displayName}" folder`;
+  const found =
+    matches.length > 0
+      ? `In ${system} it means:\n${candidateLines(matches)}`
+      : `${system} has no "${parts.slice(1).join('/')}".`;
+  return resolverError(
+    'idOnly',
+    `Couldn't check whether "${parts[0]}" is also the name of another top-level folder, because the mailbox's folder list couldn't be read (${shortLabel(error)}). ${found}`
   );
 }
 
@@ -258,8 +431,9 @@ function matchName(folders, name) {
  * Resolve a bare display name: a unique top-level match wins (fast path,
  * back-compat); otherwise search the whole tree, reporting ambiguity.
  */
-async function resolveByName(accessToken, name, mailbox) {
+async function resolveByName(accessToken, name, mailbox, forChange) {
   const top = await listChildFolders(accessToken, null, undefined, mailbox);
+  if (forChange) await refuseTwins(accessToken, top, [name], mailbox);
   const topMatches = matchName(top, name);
   if (topMatches.length === 1) {
     return toRecord(topMatches[0], topMatches[0].displayName);
@@ -273,6 +447,12 @@ async function resolveByName(accessToken, name, mailbox) {
   // Not top-level — search nested folders.
   const tree = await buildTree(accessToken, top, mailbox);
   const matches = matchName(tree, name);
+  if (forChange) {
+    const all = tree.filter((f) => leadsWith([name], f.displayName));
+    if (all.length > 1 && all.some(misread)) {
+      throw ambiguousError(name, all, 'idOnly');
+    }
+  }
   if (matches.length === 0) {
     throw notFoundError(name);
   }
@@ -285,13 +465,21 @@ async function resolveByName(accessToken, name, mailbox) {
 /**
  * Resolve a path (segments already split/trimmed) by traversing childFolders.
  */
-async function resolvePath(accessToken, segments, mailbox) {
+async function resolvePath(accessToken, segments, options) {
+  const { mailbox, forChange } = options;
   let current;
+  let shortcutNote = '';
   const first = segments[0];
-  if (Object.hasOwn(WELL_KNOWN, first.toLowerCase())) {
+  if (isShortcut(first)) {
     current = await resolveWellKnown(accessToken, first.toLowerCase(), mailbox);
+    if (forChange) {
+      await refuseShortcutClash(accessToken, segments, current, options);
+    } else if (!sameName(current.displayName, first)) {
+      shortcutNote = ` "${first}" always means Outlook's own "${current.displayName}" folder here; a folder of your own with that name needs its ID.`;
+    }
   } else {
     const top = await listChildFolders(accessToken, null, undefined, mailbox);
+    if (forChange) await refuseTwins(accessToken, top, segments, mailbox);
     const matches = matchName(top, first);
     if (matches.length === 0) {
       throw notFoundError(first);
@@ -313,9 +501,14 @@ async function resolvePath(accessToken, segments, mailbox) {
       undefined,
       mailbox
     );
+    if (forChange) {
+      const rest = segments.slice(i);
+      const base = `${current.path}/`;
+      await refuseTwins(accessToken, children, rest, mailbox, base);
+    }
     const matches = matchName(children, seg);
     if (matches.length === 0) {
-      throw notFoundError(`${current.path}/${seg}`);
+      throw notFoundError(`${current.path}/${seg}`, shortcutNote);
     }
     if (matches.length > 1) {
       throw ambiguousError(
@@ -353,9 +546,11 @@ function looksLikeFolderId(value) {
 /**
  * Resolve a folder from a name/path and/or explicit ID.
  * @param {string} accessToken
- * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, params?: {path: string, id?: string}}} spec
+ * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, forChange?: boolean, params?: {path: string, id?: string}}} spec
  *   `extraSelect`: more fields to read when resolving by ID (e.g. item
  *   counts), returned as `fields` so the caller needn't read the folder again.
+ *   `forChange`: the caller will write, so a shortcut that is also the name of
+ *   another top-level folder is refused; a read keeps the shortcut (#539).
  *   `params`: the caller's parameter names, which the next steps name
  * @returns {Promise<{id: string, displayName: string, parentId: string|null, path: string, idFromGraph?: boolean, fields?: object}>}
  *   `path` is the full slash-separated path when resolved by name/path/alias;
@@ -412,17 +607,32 @@ async function resolveFolderSpec(accessToken, spec) {
   if (!name) {
     throw resolverError('list', 'A folder name, path, or ID is required.');
   }
+  const { forChange = false } = spec;
+  const given = spec.name.split('/');
+  // Whether the folder looked for differs from the text given: spaces were
+  // trimmed, or a slash was dropped at an end. (#539)
+  const trimmed =
+    spec.trimmed ||
+    given.some((part) => part !== part.trim()) ||
+    (given.length > 1 && (given[0] === '' || given.at(-1) === ''));
+  // A folder can be called "/" or " ", so on a change `Projects//` isn't taken
+  // as `Projects`: only one slash at each end is dropped. (#539)
+  const ends = [given.slice(0, 2), given.slice(-2).reverse()];
+  if (
+    forChange &&
+    given.length > 1 &&
+    ends.some(([end, next]) => end.trim() === '' && (end || !next.trim()))
+  ) {
+    throw resolverError(
+      'blankPart',
+      `Folder path "${spec.name}" has a part with no name.`
+    );
+  }
   if (name.includes('/')) {
-    // Trim each segment and drop leading/trailing empties ("/Inbox/" is fine),
-    // but reject INTERIOR empty segments ("A//B") so a typo can't silently
+    // Leading and trailing empties are dropped ("/Inbox/" is fine), but
+    // INTERIOR empty segments ("A//B") are rejected so a typo can't silently
     // collapse to a real folder — important for the destructive delete path.
-    const segments = name.split('/').map((s) => s.trim());
-    while (segments.length && segments[0] === '') {
-      segments.shift();
-    }
-    while (segments.length && segments[segments.length - 1] === '') {
-      segments.pop();
-    }
+    const segments = pathParts(name);
     if (segments.length === 0) {
       throw resolverError('pathOrId', `Invalid folder path "${spec.name}".`);
     }
@@ -433,18 +643,98 @@ async function resolveFolderSpec(accessToken, spec) {
       );
     }
     if (segments.length === 1) {
-      return resolveFolderSpec(accessToken, { name: segments[0], mailbox });
+      return resolveFolderSpec(accessToken, {
+        name: segments[0],
+        mailbox,
+        forChange,
+        trimmed,
+      });
     }
-    return resolvePath(accessToken, segments, mailbox);
+    return resolvePath(accessToken, segments, { mailbox, forChange, trimmed });
   }
-  if (Object.hasOwn(WELL_KNOWN, name.toLowerCase())) {
-    return resolveWellKnown(accessToken, name.toLowerCase(), mailbox);
+  if (isShortcut(name)) {
+    const target = await resolveWellKnown(
+      accessToken,
+      name.toLowerCase(),
+      mailbox
+    );
+    if (forChange) {
+      await refuseShortcutClash(accessToken, [name], target, {
+        mailbox,
+        trimmed,
+      });
+    }
+    return target;
   }
-  return resolveByName(accessToken, name, mailbox);
+  return resolveByName(accessToken, name, mailbox, forChange);
+}
+
+/**
+ * The folder text a read shows when it hasn't read the folder's own name:
+ * `sent/2023` is `Sent Items (system folder)/2023`, since a read always takes
+ * the shortcut (#539). Anything else is returned as given.
+ */
+function folderShown(given) {
+  const [first = '', ...rest] = pathParts(given);
+  if (!isShortcut(first)) return given;
+  const name = SYSTEM_NAMES[WELL_KNOWN[first.toLowerCase()]];
+  return [`${name} (system folder)`, ...rest].join('/');
+}
+
+/**
+ * The top-level folders whose name is a shortcut for another folder, as
+ * Map(folder ID → the system folder's name), for the folder list (#539).
+ * Each system folder in doubt costs one read. None is in doubt in a mailbox
+ * with the usual English names and no folder called `Sent`, `Spam` and so on.
+ */
+async function shortcutClashes(accessToken, top, mailbox = null) {
+  const has = (name) => top.some((f) => sameName(f.displayName, name));
+  // Beside the older name, a folder called "Junk Email" isn't Outlook's own.
+  const olderJunk = has(OLDER_JUNK_NAME);
+  const english =
+    ['inbox', 'drafts', 'sentitems', 'deleteditems'].every((key) =>
+      has(SYSTEM_NAMES[key])
+    ) &&
+    (olderJunk || has(SYSTEM_NAMES.junkemail));
+  const isSystemName = (key, name) =>
+    english &&
+    sameName(SYSTEM_NAMES[key], name) &&
+    !(key === 'junkemail' && olderJunk);
+  const inDoubt = new Map();
+  for (const folder of top) {
+    const name = String(folder.displayName ?? '').trim();
+    const key = isShortcut(name) ? WELL_KNOWN[name.toLowerCase()] : null;
+    if (key && !isSystemName(key, name)) {
+      inDoubt.set(key, [...(inDoubt.get(key) || []), folder]);
+    }
+  }
+  const clashes = new Map();
+  await Promise.all(
+    [...inDoubt].map(async ([key, suspects]) => {
+      let real;
+      try {
+        real = await resolveWellKnown(accessToken, key, mailbox);
+      } catch {
+        // No such folder, or not readable: nothing to warn about for sure.
+        return;
+      }
+      for (const folder of suspects) {
+        if (real.id && folder.id !== real.id) {
+          clashes.set(folder.id, real.displayName);
+        }
+      }
+    })
+  );
+  return clashes;
 }
 
 module.exports = {
   WELL_KNOWN,
+  SYSTEM_NAMES,
+  folderShown,
+  misread,
+  pathParts,
+  shortcutClashes,
   folderNextStep,
   looksLikeFolderId,
   resolveFolder,

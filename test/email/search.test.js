@@ -3013,7 +3013,7 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     expect(result.content[0].text).toContain('Partial coverage');
   });
 
-  test('the more-available footer for a $search result suggests count and an earlier receivedBefore (#339)', async () => {
+  test('the more-available footer for a $search result showing one message suggests count alone (#339, #530)', async () => {
     callGraphAPIPaginated.mockResolvedValueOnce({
       value: [mockEmail({ id: 'f1', subject: 'invoice' })],
       hasMore: true,
@@ -3025,7 +3025,9 @@ describe('handleSearchEmails — narrowing across pages (#261 follow-up)', () =>
     const text = result.content[0].text;
     expect(result._meta.hasMore).toBe(true);
     expect(text).toContain('raise `count`');
-    expect(text).toContain('set `receivedBefore` to the oldest date shown');
+    // One message fills the page, so its date would only repeat it (#530).
+    expect(text).toContain('To see any, raise `count` (up to 50)._');
+    expect(text).not.toContain('receivedBefore');
     expect(text).not.toContain('receivedAfter');
   });
 });
@@ -3160,7 +3162,7 @@ describe('handleSearchEmails — receivedDateTime leads a sorted $filter (#331)'
 
     const [params] = sentParams();
     expect(params.$filter).toBe(
-      'receivedDateTime ge 2025-01-01T00:00:00.000Z and receivedDateTime le 2026-01-01T00:00:00.000Z' +
+      'receivedDateTime ge 2025-01-01T00:00:00.000Z and receivedDateTime le 2026-01-01T00:00:00.999Z' +
         " and contains(subject, 'password') and hasAttachments eq true and isRead eq false"
     );
     expect(params.$orderby).toBe('receivedDateTime desc');
@@ -3175,7 +3177,7 @@ describe('handleSearchEmails — receivedDateTime leads a sorted $filter (#331)'
     });
 
     expect(sentParams()[0].$filter).toBe(
-      `${EARLIEST} and receivedDateTime le 2026-01-01T00:00:00.000Z and contains(subject, 'password')`
+      `${EARLIEST} and receivedDateTime le 2026-01-01T00:00:00.999Z and contains(subject, 'password')`
     );
   });
 
@@ -3264,7 +3266,7 @@ describe('handleSearchEmails — receivedDateTime leads a sorted $filter (#331)'
     ],
     [
       { unreadOnly: true, receivedBefore: '2026-09-01T00:00:00Z' },
-      `${EARLIEST} and receivedDateTime le 2026-09-01T00:00:00.000Z and isRead eq false`,
+      `${EARLIEST} and receivedDateTime le 2026-09-01T00:00:00.999Z and isRead eq false`,
     ],
   ])(
     'a boolean-only search is sorted, receivedDateTime first: %j',
@@ -4107,7 +4109,7 @@ describe('handleSearchEmails — a window beyond $search paging (#261)', () => {
       .map((c) => c[3])
       .find((params) => params.$filter);
     expect(fallback.$filter).toBe(
-      "receivedDateTime ge 1900-01-01T00:00:00Z and receivedDateTime le 2025-10-01T00:00:00.000Z and contains(subject, 'invoice')"
+      "receivedDateTime ge 1900-01-01T00:00:00Z and receivedDateTime le 2025-10-01T00:00:00.999Z and contains(subject, 'invoice')"
     );
     expect(fallback.$orderby).toBe('receivedDateTime desc');
     expect(result._meta.returned).toBe(3);
@@ -4123,7 +4125,7 @@ describe('handleSearchEmails — a window beyond $search paging (#261)', () => {
       .filter((params) => params.$filter);
     expect(filters.at(-1).$orderby).toBeUndefined();
     expect(filters.at(-1).$filter).toBe(
-      "contains(subject, 'invoice') and receivedDateTime le 2025-10-01T00:00:00.000Z"
+      "contains(subject, 'invoice') and receivedDateTime le 2025-10-01T00:00:00.999Z"
     );
     expect(order(result)).toEqual(['b', 'a', 'c']);
     expect(result._meta.searchMetadata.searchWindowUnreached).toBe(true);
@@ -4523,7 +4525,7 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
       .map((c) => c[3])
       .find((p) => p.$orderby && !/toRecipients/.test(p.$filter || ''));
     expect(scan.$filter).toBe(
-      'receivedDateTime ge 2021-01-01T00:00:00.000Z and receivedDateTime le 2022-01-01T00:00:00.000Z'
+      'receivedDateTime ge 2021-01-01T00:00:00.000Z and receivedDateTime le 2022-01-01T00:00:00.999Z'
     );
   });
 
@@ -4598,16 +4600,13 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
   );
 
   test.each([
-    [{}, 'set `receivedBefore`'],
-    [{ receivedAfter: '2026-01-01' }, 'set `receivedBefore`'],
-    [{ receivedBefore: '2026-06-01' }, 'set an earlier `receivedBefore`'],
-    [
-      { receivedAfter: '2026-01-01', receivedBefore: '2026-06-01' },
-      'set an earlier `receivedBefore`',
-    ],
+    [{}],
+    [{ receivedAfter: '2026-01-01' }],
+    [{ receivedBefore: '2026-06-01' }],
+    [{ receivedAfter: '2026-01-01', receivedBefore: '2026-06-01' }],
   ])(
-    'a scan that hit its limit with window %j says to %s',
-    async (window, advice) => {
+    'a scan that hit its limit with window %j gives the date it stopped at',
+    async (window) => {
       mockPersonalMailbox(buildMailbox());
 
       const result = await handleSearchEmails({
@@ -4619,7 +4618,7 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
       const text = result.content[0].text;
       expect(result._meta.returned).toBe(0);
       expect(text).toContain('the scan stopped at its limit of 500');
-      expect(text).toContain(advice);
+      expect(text).toContain('set `receivedBefore: "2026-01-05T00:00:00Z"`');
       expect(text).not.toContain('narrow with `receivedAfter`');
     }
   );

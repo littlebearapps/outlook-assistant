@@ -23,6 +23,7 @@ const {
   handleExportConversation,
 } = require('./conversations');
 const { withCount } = require('./count');
+const { withUnappliedNote } = require('./unapplied-filters');
 const { handleGetMailTips } = require('./mail-tips');
 const handleDraft = require('./draft');
 
@@ -34,13 +35,56 @@ const {
 } = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { namedMailbox } = require('../utils/mailbox');
+
+/**
+ * Which messages an `update-email` call means when it gives both `id` and
+ * `ids`. An action uses only one of them, so a call where they disagree would
+ * leave a message unchanged and still report success: it is refused.
+ * @param {{action: string, id?: string, ids?: string[]}} args
+ * @returns {{id?: string, ids?: string[], places?: number[], refusal?: object}}
+ *   The IDs to send: spaces around them and blanks are dropped. places: where
+ *   each of `ids` was in the caller's list, from 1, to name a failure by (#542)
+ */
+function messagesToUpdate({ action, id, ids }) {
+  const given = (ids || [])
+    .map((item, i) => ({ item: item.trim(), place: i + 1 }))
+    .filter(({ item }) => item);
+  const listed = given.map(({ item }) => item);
+  const batch = { ids: listed, places: given.map(({ place }) => place) };
+  const single = id?.trim();
+  if (listed.length === 0) return single ? { id: single } : {};
+  if (!single) return batch;
+  if (action === 'mark-read' || action === 'mark-unread') {
+    if (listed.every((item) => item === single)) return { id: single };
+    return {
+      refusal: toolError(
+        `${action} changes one message, \`id\`, but \`ids\` names others too. Nothing was changed.`,
+        {
+          nextStep:
+            'Pass `id`, leave `ids` out, and make the call once per message. `ids` works only with flag, unflag and complete.',
+        }
+      ),
+    };
+  }
+  if (listed.includes(single)) return batch;
+  return {
+    refusal: toolError(
+      "`id` names a message that isn't in `ids`. Nothing was changed.",
+      {
+        nextStep:
+          'Pass every message in `ids` and leave `id` out, or pass `id` alone for one message.',
+      }
+    ),
+  };
+}
 
 // Consolidated email tool definitions (17 → 6)
 const emailTools = [
   {
     name: 'search-emails',
     description:
-      'Search, list, delta-sync or thread-group emails (read-only); parameters set the mode. No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state plus a `deltaToken` to pass back next time for changes only. `groupByConversation: true`: conversation threads. `conversationId`: every message in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. `_meta.searchMetadata` names the strategy that answered. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
+      'Search, list, delta-sync or thread-group emails (read-only); parameters set the mode. No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state plus a `deltaToken` to pass back next time for changes only. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. `_meta.searchMetadata` names the strategy that answered. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
     ...toolMetadata('search-emails', 'Search Emails'),
     inputSchema: {
       type: 'object',
@@ -49,22 +93,22 @@ const emailTools = [
         deltaMode: {
           type: 'boolean',
           description:
-            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox. In `_meta.changesSummary` after the first sync, `updated` counts new and changed messages together (Graph does not say which) and `deleted` counts messages moved out of the folder or deleted.',
+            'Enable delta sync mode. Returns only changes since last sync. Use deltaToken for subsequent calls; an initial sync larger than `maxResults` arrives over several pages, each returning a continuation token to pass back until a delta token is returned. Search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` (and custom `folder` paths) to sync within a shared/delegated mailbox. In `_meta.changesSummary` after the first sync, `updated` counts new and changed messages together (Graph does not say which) and `deleted` counts messages moved out of the folder or deleted.',
         },
         internetMessageId: {
           type: 'string',
           description:
-            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
+            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Looks in every folder; search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
         },
         conversationId: {
           type: 'string',
           description:
-            'Get the messages in a conversation thread by conversationId, oldest first (up to 100; a longer thread is marked truncated — use `export target=conversation` for up to 1000). Honors `sharedMailbox`/`email` to thread within a shared/delegated mailbox.',
+            'Get the messages in a conversation thread by conversationId, oldest first (up to 100; a longer thread is marked truncated — use `export target=conversation` for up to 1000). At most 80,000 characters in all: to fit, long bodies and recipient lists are shortened, then the oldest messages left out, and a note says what. Search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to thread within a shared/delegated mailbox.',
         },
         groupByConversation: {
           type: 'boolean',
           description:
-            'List conversations (threads) grouped by conversationId, not individual emails. Honors `sharedMailbox`/`email` (and custom `folder` paths) to group within a shared/delegated mailbox.',
+            'List conversations (threads) and not individual emails. Applies `from`, `to`, `subject`, `hasAttachments`, `unreadOnly`, `receivedAfter`, `receivedBefore`, `folder`, `searchAllFolders` and `sharedMailbox`/`email` as a search does; a thread is listed when a message in it matches. `query`, `searchExpression` and `kqlQuery` are refused. Reads at most 200 matching messages, newest first, with two exceptions: when Graph refuses a filter (`to`, on personal accounts) or the sort, the newest 500 messages (`OUTLOOK_SEARCH_SCAN_LIMIT`) are checked locally and every match counts; and over 200 matches for a `to` that Graph applies (Microsoft 365) come in no set order, so the newest may be missing. The result says when some were not read.',
         },
         // Search/list params
         query: {
@@ -85,7 +129,7 @@ const emailTools = [
         folder: {
           type: 'string',
           description:
-            "Email folder (default: 'inbox'). Accepts a well-known name, a custom/localized display name, or a nested path like `Inbox/Subfolder`.",
+            "Email folder (default: 'inbox'). Accepts a well-known name ('sent', 'junk': always Outlook's own folder), a custom/localized display name, a nested path like `Inbox/Subfolder`, or a folder ID.",
         },
         sharedMailbox: {
           type: 'string',
@@ -119,11 +163,13 @@ const emailTools = [
         },
         receivedAfter: {
           type: 'string',
-          description: 'Filter emails received after date (ISO 8601)',
+          description:
+            'Only emails received at or after this date/time (ISO 8601). A time without a zone is read in the server’s local time; a date alone is midnight UTC.',
         },
         receivedBefore: {
           type: 'string',
-          description: 'Filter emails received before date (ISO 8601)',
+          description:
+            'Only emails received at or before this date/time (ISO 8601); the whole second is included. For older mail, pass the value a result gives (`_meta.nextReceivedBefore`) unchanged. Zones as for `receivedAfter`.',
         },
         searchAllFolders: {
           type: 'boolean',
@@ -136,7 +182,7 @@ const emailTools = [
         count: {
           type: 'number',
           description:
-            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or narrow `receivedAfter`/`receivedBefore`.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
         },
         outputVerbosity: {
           type: 'string',
@@ -152,7 +198,7 @@ const emailTools = [
         maxResults: {
           type: 'number',
           description:
-            'Delta sync page size (deltaMode only): 1-200, default 100, sent to Graph as the `Prefer: odata.maxpagesize` header. It sizes each page, not the whole sync: while a page returns a continuation token, keep calling with that token until a delta token is returned, and pass the same `maxResults` on every page (an omitted value means 100).',
+            'Delta sync page size with `deltaMode`; another name for `count` in a list, search or conversation listing. With `deltaMode`: 1-200, default 100, sent to Graph as the `Prefer: odata.maxpagesize` header. It sizes each page, not the whole sync: while a page returns a continuation token, keep calling with that token until a delta token is returned, and pass the same `maxResults` on every page (an omitted value means 100).',
         },
         // Conversation params
         includeHeaders: {
@@ -167,25 +213,31 @@ const emailTools = [
     handler: async (args) => {
       // Route to appropriate handler based on mode
       if (args.deltaMode) {
-        return handleListEmailsDelta(args);
+        const changes = await handleListEmailsDelta(args);
+        return withUnappliedNote(changes, 'deltaMode', args);
       }
       if (args.internetMessageId) {
-        return handleSearchByMessageId({
+        const found = await handleSearchByMessageId({
           messageId: args.internetMessageId,
           outputVerbosity: args.outputVerbosity,
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
         });
+        return withUnappliedNote(found, 'internetMessageId', args);
       }
       if (args.conversationId) {
         return handleGetConversation(args);
       }
-      if (args.groupByConversation) {
-        // 0 has always meant the default here.
-        const grouped = { ...args, count: args.count || undefined };
-        return withCount(handleListConversations, grouped, ['count']);
-      }
       // `maxResults` sizes delta pages; here it is another name for `count`.
       const countNames = ['count', 'maxResults'];
+      if (args.groupByConversation) {
+        // 0 has always meant the default here.
+        const grouped = {
+          ...args,
+          count: args.count || undefined,
+          maxResults: args.maxResults || undefined,
+        };
+        return withCount(handleListConversations, grouped, countNames);
+      }
       // If any search params provided, use search handler
       if (
         args.query ||
@@ -209,7 +261,7 @@ const emailTools = [
   {
     name: 'read-email',
     description:
-      'Read a single email by id (read-only). Returns subject, from/to/cc/bcc, date and the body as plain text (HTML tags removed, so formatting and link addresses are lost): up to 2,000 characters by default, up to 40,000 with `outputVerbosity: full`; a cut body ends with a note on how to get the rest. With `headersMode: true`: returns RFC-822 forensic headers in place of the body (DKIM, SPF, DMARC, Received chain, Message-ID, Authentication-Results) — `importantOnly: true` for the security-relevant subset, `groupByType: true` for a category-bucketed view, `raw: true` for JSON. With `includeHeaders: true` (non-headers-mode): adds basic headers alongside the body. **If the id came from a shared/delegated mailbox (e.g. via `search-emails` or `access-shared-mailbox` with `sharedMailbox` set), you MUST pass the same `sharedMailbox` (or alias `email`) here** — message IDs are mailbox-scoped, and reading a shared-mailbox id without it fails with 404 ErrorInvalidMailboxItemId.',
+      'Read a single email by id (read-only). Returns subject, from/to/cc/bcc, date and the body as plain text in a code fence (HTML tags removed, so formatting and link addresses are lost): up to 2,000 characters by default, up to 40,000 with `outputVerbosity: full`; a cut body ends with a note on how to get the rest. With `headersMode: true`: returns RFC-822 forensic headers in place of the body (DKIM, SPF, DMARC, Received chain, Message-ID, Authentication-Results) — `importantOnly: true` for the security-relevant subset, `groupByType: true` for a category-bucketed view, `raw: true` for JSON. With `includeHeaders: true` (non-headers-mode): adds basic headers alongside the body. **If the id came from a shared/delegated mailbox (e.g. via `search-emails` or `access-shared-mailbox` with `sharedMailbox` set), you MUST pass the same `sharedMailbox` (or alias `email`) here** — message IDs are mailbox-scoped, and reading a shared-mailbox id without it fails with 404 ErrorInvalidMailboxItemId.',
     ...toolMetadata('read-email', 'Read Email'),
     inputSchema: {
       type: 'object',
@@ -292,7 +344,8 @@ const emailTools = [
         },
         subject: {
           type: 'string',
-          description: 'Email subject',
+          description:
+            'Email subject. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         body: {
           type: 'string',
@@ -386,7 +439,7 @@ const emailTools = [
         subject: {
           type: 'string',
           description:
-            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in.',
+            'Email subject. On `reply`, `reply-all` and `forward` it replaces the RE:/FW: one filled in. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         body: {
           type: 'string',
@@ -453,13 +506,13 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Single message ID (required for mark-read/mark-unread; flag actions take `id` or `ids`)',
+            'Single message ID (required for mark-read/mark-unread; flag actions take `id` or `ids`). Refused with an `ids` that names other messages (mark-read/mark-unread) or leaves this one out (flag actions).',
         },
         ids: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Array of message IDs for batch flag/unflag/complete operations',
+            'Array of message IDs for batch flag/unflag/complete operations. mark-read/mark-unread change one message per call, by `id`.',
         },
         // Flag params
         dueDateTime: {
@@ -475,7 +528,7 @@ const emailTools = [
         sharedMailbox: {
           type: 'string',
           description:
-            'Email address of the shared/delegated mailbox whose message(s) to update (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX (otherwise the call is refused with setup guidance).',
+            'Email address of the shared/delegated mailbox whose message(s) to update (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=true or send (otherwise, read mode included, the call is refused with setup guidance).',
         },
         email: {
           type: 'string',
@@ -486,41 +539,46 @@ const emailTools = [
       required: ['action'],
     },
     handler: async (args) => {
-      const sharedMailbox = args.sharedMailbox || args.email || null;
+      const { id, ids, places, refusal } = messagesToUpdate(args);
+      if (refusal) return refusal;
+      const sharedMailbox = namedMailbox(args);
       switch (args.action) {
         case 'mark-read':
           return handleMarkAsRead({
-            id: args.id,
-            ids: args.ids,
+            id,
+            ids,
             isRead: true,
             sharedMailbox,
           });
         case 'mark-unread':
           return handleMarkAsRead({
-            id: args.id,
-            ids: args.ids,
+            id,
+            ids,
             isRead: false,
             sharedMailbox,
           });
         case 'flag':
           return handleSetMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
+            places,
             dueDateTime: args.dueDateTime,
             startDateTime: args.startDateTime,
             sharedMailbox,
           });
         case 'unflag':
           return handleClearMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
+            places,
             markComplete: false,
             sharedMailbox,
           });
         case 'complete':
           return handleClearMessageFlag({
-            messageId: args.id,
-            messageIds: args.ids,
+            messageId: id,
+            messageIds: ids,
+            places,
             markComplete: true,
             sharedMailbox,
           });
@@ -534,7 +592,7 @@ const emailTools = [
   {
     name: 'attachments',
     description:
-      'Inspect or retrieve email attachments. action=`list` (default) returns metadata for all attachments on `messageId` (id, name, contentType, size, isInline) — read-only. action=`view` returns inline content for text/JSON/XML attachments via `attachmentId`; binary types require download. action=`download` saves the attachment under a new, unique name in `outputDir` (default system temp directory, auto-created; must be inside the temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR) and returns the saved file path. `messageId` is required for all actions; `attachmentId` is required for view/download. If `messageId` came from a shared/delegated mailbox, pass the same `sharedMailbox` (or alias `email`) — attachment IDs are scoped to the message and fail under /me otherwise.',
+      'Inspect or retrieve email attachments. action=`list` (default) returns metadata for all attachments on `messageId` (id, name, contentType, size, isInline) — read-only. action=`view` returns inline content for text/JSON/XML attachments via `attachmentId`; binary types require download. action=`download` saves a file attachment under a new, unique name in `outputDir` (default: a private folder in the system temp directory; auto-created; must be inside the temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR) and returns the saved file path, also in `_meta.savedPath`; embedded items and cloud links are not saved. `messageId` is required for all actions; `attachmentId` is required for view/download. If `messageId` came from a shared/delegated mailbox, pass the same `sharedMailbox` (or alias `email`) — attachment IDs are scoped to the message and fail under /me otherwise.',
     ...toolMetadata('attachments', 'Attachments'),
     inputSchema: {
       type: 'object',
@@ -564,7 +622,7 @@ const emailTools = [
         outputDir: {
           type: 'string',
           description:
-            'Absolute directory (or ~/…) to save the file in (action=download, default: system temp directory). Auto-created if missing. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, with no dot-prefixed folder names.',
+            'Absolute directory (or ~/…) to save the file in (action=download, default: a private folder in the system temp directory). Auto-created if missing. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, with no dot-prefixed folder names.',
         },
         savePath: {
           type: 'string',
@@ -594,7 +652,7 @@ const emailTools = [
   {
     name: 'export',
     description:
-      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (the default), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
+      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (default: a private folder), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
     ...toolMetadata('export', 'Export Emails'),
     inputSchema: {
       type: 'object',
@@ -618,7 +676,7 @@ const emailTools = [
         savePath: {
           type: 'string',
           description:
-            'Absolute file path or directory, or one starting with ~/ (target=message). Relative paths are refused. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR. An existing file is not replaced unless overwrite is true.',
+            'Absolute file path or directory, or one starting with ~/ (target=message). Relative paths are refused. Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR; one of those itself is always a folder, created if missing. An existing file is not replaced unless overwrite is true.',
         },
         overwrite: {
           type: 'boolean',
@@ -628,7 +686,7 @@ const emailTools = [
         includeAttachments: {
           type: 'boolean',
           description:
-            'Save attached files as separate files. Default: true for target=message and target=conversation, false for target=messages. A conversation gets a folder of attachments next to its file; its eml and mbox files already contain the attachments, so those two formats write separate copies only when this is set to true. Forwarded items and cloud links are not saved, only named. Messages whose only attachments are inline images count as having none.',
+            'Save attached files as separate files. Default: true for target=message and target=conversation, false for target=messages. A conversation, or a csv batch, gets a folder of attachments next to its file, each name starting with the number of its message or row; the eml and mbox files of a conversation already contain the attachments, so those two formats write separate copies only when this is set to true. Forwarded items and cloud links are not saved, only named. Messages whose only attachments are inline images count as having none.',
         },
         // Batch export
         emailIds: {
@@ -662,7 +720,7 @@ const emailTools = [
             receivedBefore: {
               type: 'string',
               description:
-                'Only messages received at or before this date/time (ISO 8601)',
+                'Only messages received at or before this date/time (ISO 8601); the whole second is included',
             },
             maxResults: {
               type: 'number',
@@ -683,7 +741,7 @@ const emailTools = [
         outputDir: {
           type: 'string',
           description:
-            'Absolute output directory, or one starting with ~/ (target=messages, required; target=message/conversation, default: system temp directory). Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR.',
+            'Absolute output directory, or one starting with ~/ (target=messages, required; target=message/conversation, default: a private folder in the system temp directory). Must be inside the system temp directory, ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR.',
         },
         // Conversation export
         conversationId: {

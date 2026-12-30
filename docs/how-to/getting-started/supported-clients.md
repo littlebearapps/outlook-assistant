@@ -27,7 +27,7 @@ Test results for each client and model are in the [cross-client verification mat
 
 The confirmation level sets how often the hook asks:
 
-- `outward` (default) asks before sends, invitations, cancellations, every delete, rules and automatic replies.
+- `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports.
 - `all-writes` also asks before flags, moves, drafts and other changes you can undo.
 - `off` never asks (not recommended).
 - `block` (Hermes guard only) refuses those calls instead of asking.
@@ -39,11 +39,11 @@ The hook never asks before reads, or before `dryRun: true` previews on calls tha
 These checks run inside the server, so they apply whichever client you use and whether or not the plugin is installed:
 
 - **Read-only mode** (`OUTLOOK_READ_ONLY=true`) refuses every call that isn't a read before it runs. See [Trying It Out Safely](connect-outlook-to-claude.md#trying-it-out-safely).
-- **The optional recipient allowlist and per-session cap** (`OUTLOOK_ALLOWED_RECIPIENTS`, `OUTLOOK_MAX_EMAILS_PER_SESSION`; a cap of `0` blocks the tool, unset means no limit). The allowlist covers sends, drafts (including replies, and the draft's current recipients on send), rule forwards and event attendees; the cap covers `send-email`, `draft`, `manage-rules` and `create-event`. See the [README's environment variables table](../../../README.md#environment-variables).
+- **The optional recipient allowlist and per-session cap** (`OUTLOOK_ALLOWED_RECIPIENTS`, `OUTLOOK_MAX_EMAILS_PER_SESSION`; a cap of `0` blocks the tool, unset means no limit). The allowlist covers sends, drafts (including replies, and the draft's current recipients on send), rule forwards and event attendees; the cap covers `send-email`, `draft`, `manage-rules` and `create-event` (with `manage-event` updates that add attendees), but not cancellations, declines or updates to people already on an event. See the [README's environment variables table](../../../README.md#environment-variables).
 - **`dryRun: true` previews** for `send-email`, `draft` create, `create-event`, `manage-event` update/decline/cancel/delete, `mailbox-settings` set-auto-replies, `manage-rules` create/update, and `folders` and `manage-contact` delete. `dryRun: true` on any other call is refused, so a preview never makes the change for real.
 - **Pre-send recipient checks.** With `checkRecipients: true`, `send-email` refuses to send to a flagged recipient, or one that couldn't be checked, until you repeat the call with `acknowledgeWarnings: true`. See [Check Recipients Before Sending](../email/check-recipients-before-sending.md).
-- **Rules and events refused whole.** When the allowlist blocks a rule's forward or redirect address, or an event attendee, `manage-rules`, `create-event` or `manage-event` update refuses the whole call rather than saving it without that address.
-- **Shared mailboxes off by default.** Every shared-mailbox call is refused unless `OUTLOOK_SHARED_MAILBOX` is set, and sending or drafting as one needs `send`, which `OUTLOOK_SEND_AS_MAILBOXES` can limit to named mailboxes. See [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
+- **Rules and events refused whole.** When the allowlist blocks a rule's forward or redirect address, or an event attendee, `manage-rules`, `create-event` or `manage-event` update refuses the whole call rather than saving it without that address. A rule that already sends mail to such an address can't be turned on, and while it is on its conditions, exceptions and order can't be changed.
+- **Shared mailboxes off by default.** Every shared-mailbox call is refused unless `OUTLOOK_SHARED_MAILBOX` is set. With `read` the server refuses every change to one, and sending or drafting as one needs `send`, which `OUTLOOK_SEND_AS_MAILBOXES` can limit to named mailboxes. See [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
 - **Whole recurring series only on request.** `manage-event` refuses a series ID unless the call says `scope: "series"`.
 - **Export and download limits.** `export` and attachment downloads write only inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`, and `export` replaces an existing file only with `overwrite: true`. See [Where exports can be written](../email/export-emails.md#where-exports-can-be-written).
 - **MCP annotations** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on every tool. Clients use them to decide when to ask, so how much they help depends on your client's approval settings.

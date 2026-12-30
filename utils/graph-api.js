@@ -8,6 +8,7 @@ const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
 const { currentCall, throwIfCancelled } = require('./cancellation');
+const { clipText } = require('./clip-text');
 const {
   cancelledError,
   isCancelled,
@@ -51,10 +52,19 @@ function assertGraphUrl(url) {
   }
 }
 
-/** Thrown before any request; `graph-failure.js` recognises the prefix. */
+/**
+ * Thrown before the request; `graph-failure.js` recognises the prefix and
+ * gives this next step.
+ */
 function unsafePathError() {
-  return new Error(
-    'Invalid resource path: IDs must not contain "." or ".." path segments'
+  return Object.assign(
+    new Error(
+      'Invalid resource path: IDs must not contain "." or ".." path segments'
+    ),
+    {
+      nextStep:
+        'Pass the ID exactly as the matching list or search tool returned it. The server refused this one itself, because no Outlook ID has a "." or ".." segment.',
+    }
   );
 }
 
@@ -655,7 +665,7 @@ function httpFailure(response, what) {
     status === 401
       ? 'UNAUTHORIZED'
       : // Truncated to avoid leaking sensitive data in error messages
-        `${what} with status ${status}: ${response.text.substring(0, 200)}`
+        `${what} with status ${status}: ${clipText(response.text, { units: 200 })}`
   );
   failure.status = status;
   if (response.afterServerError) failure.afterServerError = true;

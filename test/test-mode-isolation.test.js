@@ -12,6 +12,7 @@ const https = require('https');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { takenArgs } = require('./helpers/action-args');
 
 const SAVED_ENV = { ...process.env };
 const ROOT = path.join(__dirname, '..');
@@ -155,7 +156,8 @@ test('no tool or action reaches the network or the real files', async () => {
         args[name] = sampleValue(name, schema);
       }
       const only = action ? { action } : {};
-      for (const params of [only, { ...args, ...only }]) {
+      const all = takenArgs(tool.name, action, { ...args, ...only });
+      for (const params of [only, all]) {
         const result = await call(tool.name, params);
         if (!result.isError) ok++;
       }

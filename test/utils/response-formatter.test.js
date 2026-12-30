@@ -9,6 +9,7 @@ const {
   DEFAULT_LIMITS,
   countOf,
 } = require('../../utils/response-formatter');
+const { bodyOf } = require('../helpers/markdown-cells');
 
 describe('countOf (#376)', () => {
   test('singular for one, plural otherwise', () => {
@@ -138,7 +139,6 @@ describe('invisible preheader padding (#370)', () => {
     receivedDateTime: '2026-11-02T12:00:00Z',
     body: { contentType, content },
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
   const PADDING_CHARS = /[\u00AD\u200B-\u200F\u2060\uFEFF]|\u034F/;
 
   it('removes Substack-style padding from an HTML body', () => {
@@ -188,7 +188,9 @@ describe('invisible preheader padding (#370)', () => {
       },
       VERBOSITY.MINIMAL
     );
-    expect(bodyOf(result)).toBe('Preview');
+    expect(bodyOf(result)).toBe(
+      'Preview\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
+    );
   });
 
   it('leaves no long blank runs where padding filled whole lines', () => {
@@ -262,7 +264,6 @@ describe('body cleanup edge cases (#370 review)', () => {
     body: { contentType, content },
     ...extra,
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
 
   it('decodes entities once: an escaped entity stays as text', () => {
     expect(stripHtml('<p>Type &amp;#8203; or &amp;shy; to pad</p>')).toBe(
@@ -438,11 +439,11 @@ describe('escapeCSV', () => {
   });
 
   it('prefixes with single-quote when value starts with a tab character', () => {
-    expect(escapeCSV('\t=formula')).toBe('"\'\t=formula"');
+    expect(escapeCSV('\t=formula')).toBe('"\'\t\'=formula"');
   });
 
   it('prefixes with single-quote when value starts with a newline character', () => {
-    expect(escapeCSV('\n=formula')).toBe('"\'\n=formula"');
+    expect(escapeCSV('\n=formula')).toBe('"\'\n\'=formula"');
   });
 
   it('does not double-protect a safe value that happens to contain =', () => {
@@ -658,7 +659,6 @@ describe('stripHtml drops non-content markup (#414)', () => {
     receivedDateTime: '2026-11-17T09:00:00Z',
     body: { contentType: 'html', content },
   });
-  const bodyOf = (result) => result.split('\n\n---\n\n')[1];
 
   it('drops a <style> block inside a comment (the live-test case)', () => {
     const html = `<html><head><!--\n<style type="text/css">\n${CSS_LINES}\n</style>\n--></head><body><p>Hello Nathan,</p><p>Our spring sale starts today.</p></body></html>`;

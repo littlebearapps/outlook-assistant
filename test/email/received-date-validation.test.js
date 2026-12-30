@@ -118,8 +118,11 @@ describe.each(TOOLS_UNDER_TEST)('%s, %s', (_name, key, call) => {
     const result = await call(key, value);
 
     expect(result.isError).toBeFalsy();
-    const op = /After$/.test(key) ? 'ge' : 'le';
-    const clause = `receivedDateTime ${op} ${new Date(value).toISOString()}`;
+    const instant = new Date(value).toISOString();
+    // Up to the end of a whole second: Graph compares fractions (#530).
+    const clause = /After$/.test(key)
+      ? `receivedDateTime ge ${instant}`
+      : `receivedDateTime le ${instant.replace('.000Z', '.999Z')}`;
     const filters = [
       ...callGraphAPI.mock.calls.map((c) => c[4]?.$filter),
       ...callGraphAPIPaginated.mock.calls.map((c) => c[3]?.$filter),

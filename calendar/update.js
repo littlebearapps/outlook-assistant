@@ -24,17 +24,22 @@
  * `dryRun: true` returns a preview of the PATCH payload without changing
  * anything — useful for confirming behaviour before mutating real data.
  * The event is read first, once: its type, because a series ID needs
- * `scope: "series"` (#405), and its current attendees when an attendee has no
- * explicit type, so existing optional/resource attendees keep theirs (#249).
+ * `scope: "series"` (#405), its current attendees when an attendee has no
+ * explicit type, so existing optional/resource attendees keep theirs (#249),
+ * and with a new body whether it is an online meeting, where that is refused
+ * (#527). With a session limit on create-event, the read also shows who is new
+ * to the event: inviting them counts towards that limit.
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
+const { inlineText } = require('../utils/response-formatter');
 const {
   normaliseAttendees,
   buildAttendees,
   checkAttendeeAllowlist,
+  newAddresses,
 } = require('./attendees');
 const {
   bodyFormatOf,
@@ -42,10 +47,25 @@ const {
   eventBody,
 } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
-const { dryRunResult } = require('../utils/safety');
+const {
+  graphFailureError,
+  isStaleWrite,
+  nothingWritten,
+} = require('../utils/graph-failure');
+const {
+  checkRateLimit,
+  dryRunResult,
+  peekRateLimit,
+  resolveSessionLimit,
+  writeWithSlot,
+} = require('../utils/safety');
 const { describeUpdateRecipients } = require('./preview');
 const { EVENT_ID_STEPS, appliesTo, readGuardedEvent } = require('./series');
+const {
+  ONLINE_MEETING_FIELDS,
+  onlineMeetingRefusal,
+  droppedLinkLines,
+} = require('./online-meeting');
 
 const SENSITIVITY_VALUES = new Set([
   'normal',
@@ -62,6 +82,64 @@ const SHOW_AS_VALUES = new Set([
   'unknown',
 ]);
 const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
+
+/** For an update with no clear answer: Graph can save it, then fail (#527). */
+const MAYBE_UPDATED_NEXT_STEP =
+  "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
+
+/** The session limit that new attendees count towards. */
+const INVITE_LIMIT = 'create-event';
+
+/**
+ * The session limit's refusal of an update that adds people, saying why an
+ * update counts at all.
+ * @param {object} refusal - From `checkRateLimit`
+ * @param {string[]} added - The addresses the event doesn't have
+ */
+function inviteRefusal(refusal, added) {
+  const [first, ...rest] = refusal.content;
+  const text = `Event not updated: it would add ${added.join(', ')}, and adding attendees counts towards the ${INVITE_LIMIT} session limit. An update that adds nobody isn't limited. ${first.text}`;
+  return { ...refusal, content: [{ ...first, text }, ...rest] };
+}
+
+/** For a preview: whether the session limit would refuse the real update. */
+function inviteLimitLines(added) {
+  if (added.length === 0 || !peekRateLimit(INVITE_LIMIT)) return [];
+  const { limit, envKey, raw } = resolveSessionLimit(INVITE_LIMIT);
+  return [
+    `The real update would be refused: adding attendees counts towards the ${INVITE_LIMIT} session limit (${envKey}=${raw}), which ${limit === 0 ? 'allows none' : 'is used up'}.`,
+  ];
+}
+
+/**
+ * With a session limit, an attendee list that adds nobody needs the version of
+ * the event it was compared with.
+ */
+function noVersionRefusal() {
+  return toolError(
+    "Event not updated: Microsoft Graph gave no version of the event, so the attendee list can't be checked against later changes. Nothing was changed.",
+    {
+      nextStep:
+        'Retry once. If it happens again, ask the user to change the attendees in Outlook; the other fields can still be changed here without `attendees`.',
+    }
+  );
+}
+
+/**
+ * Whether an update refused for an old version may go to the event as it is
+ * `now`: still the same one event, occurrence or series as `before`, and with
+ * a new body, still no online meeting and still the same text.
+ */
+function mayResend(before, now, hasBody) {
+  if (!now['@odata.etag'] || appliesTo(now) !== appliesTo(before)) return false;
+  if (!hasBody) return true;
+  return (
+    Boolean(now.body) &&
+    !onlineMeetingRefusal(now) &&
+    now.body.content === before.body?.content &&
+    now.body.contentType === before.body?.contentType
+  );
+}
 
 /**
  * Update event handler
@@ -210,15 +288,40 @@ async function handleUpdateEvent(args, { signal } = {}) {
     );
   }
 
+  const limited =
+    patch.attendees?.length > 0 &&
+    resolveSessionLimit(INVITE_LIMIT).limit !== null;
+  /** Who the update would invite, where a session limit makes that matter. */
+  const invited = (event) =>
+    limited ? newAddresses(patch.attendees, event) : [];
+
+  let attempted = false;
+  let droppedLinks = [];
   try {
     const accessToken = await ensureAuthenticated();
-    const { event, refusal } = await readGuardedEvent(accessToken, args, {
-      what: 'Error updating event',
-      refused: 'event update',
-      signal,
-      fields: untypedAttendees ? ['attendees'] : [],
-    });
+    const read = () =>
+      readGuardedEvent(accessToken, args, {
+        what: 'Error updating event',
+        refused: 'event update',
+        signal,
+        fields: [
+          ...(untypedAttendees || limited ? ['attendees'] : []),
+          ...(limited ? ['organizer'] : []),
+          ...(format ? ONLINE_MEETING_FIELDS : []),
+        ],
+      });
+    const { event, refusal } = await read();
     if (refusal) return refusal;
+    const online = format ? onlineMeetingRefusal(event) : null;
+    if (online) return online;
+    if (limited && !event['@odata.etag'] && invited(event).length === 0) {
+      return noVersionRefusal();
+    }
+    if (format) {
+      droppedLinks = droppedLinkLines(event.body?.content, patch.body.content, {
+        done: !dryRun,
+      });
+    }
 
     // Keep the type of attendees already on the event: an entry without an
     // explicit type takes its current type, so a room or optional attendee
@@ -239,7 +342,9 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return dryRunResult(
         [
           ...recipients.lines,
+          ...inviteLimitLines(invited(event)),
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
+          ...droppedLinks,
           '',
           `Would PATCH \`me/events/${eventId}\` with:`,
           '',
@@ -262,10 +367,56 @@ async function handleUpdateEvent(args, { signal } = {}) {
 
     const endpoint = `me/events/${idSegment(eventId)}`;
 
-    const response = await callGraphAPI(accessToken, 'PATCH', endpoint, patch);
+    // A new body only goes to the version just read: someone may have made it
+    // an online meeting since. So do attendees under a session limit, which
+    // rests on who was on the event. Graph doesn't document If-Match for
+    // events, but honours it (live test, Dec 2026).
+    const versioned = Boolean(format) || limited;
+    /** One try, for the event as `current`: refused by the limit, or sent. */
+    const send = async (current) => {
+      const adding = invited(current);
+      const limitError =
+        adding.length > 0 ? checkRateLimit(INVITE_LIMIT) : null;
+      if (limitError) return { refused: inviteRefusal(limitError, adding) };
+      const version = versioned && current['@odata.etag'];
+      const write = () =>
+        callGraphAPI(
+          accessToken,
+          'PATCH',
+          endpoint,
+          patch,
+          {},
+          version ? { 'If-Match': version } : {}
+        );
+      attempted = true;
+      const response = await (adding.length > 0
+        ? writeWithSlot(INVITE_LIMIT, write)
+        : write());
+      return { response };
+    };
+    let sent;
+    try {
+      sent = await send(event);
+    } catch (error) {
+      const checked = versioned && event['@odata.etag'];
+      if (!checked || !isStaleWrite(error)) throw error;
+      // Nothing was written, nobody emailed, and any slot was given back.
+      // Exchange gives a new event a new version within a second of its
+      // creation (live test, Dec 2026), so look once more, recheck who is new
+      // against the latest event, and send it again if nothing that matters
+      // changed.
+      const { event: now } = await read();
+      if (!now || !mayResend(event, now, Boolean(format))) throw error;
+      if (untypedAttendees) {
+        patch.attendees = buildAttendees(untypedAttendees, now.attendees);
+      }
+      sent = await send(now);
+    }
+    if (sent.refused) return sent.refused;
+    const { response } = sent;
 
     const output = [
-      `Event '${response.subject || eventId}' updated successfully.`,
+      `Event '${inlineText(response.subject) || eventId}' updated successfully.`,
     ];
     const target = appliesTo(event);
     if (target === 'series') {
@@ -293,6 +444,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       output.push(`**Link**: ${response.webLink}`);
     }
     output.push(`\nFields changed: ${Object.keys(patch).join(', ')}`);
+    if (droppedLinks.length > 0) output.push('', ...droppedLinks);
 
     return {
       content: [
@@ -311,10 +463,25 @@ async function handleUpdateEvent(args, { signal } = {}) {
       },
     };
   } catch (error) {
-    return graphFailureError(error, 'Error updating event', {
+    if (isStaleWrite(error)) {
+      return toolError(
+        'Event not updated: it was changed after it was read, so nothing was changed here.',
+        {
+          nextStep:
+            'Look at the event again with `list-events`, then repeat the update if it is still wanted.',
+        }
+      );
+    }
+    const result = graphFailureError(error, 'Error updating event', {
       refused: 'event update',
       byStatus: EVENT_ID_STEPS,
+      uncertainNextStep: attempted ? MAYBE_UPDATED_NEXT_STEP : undefined,
     });
+    // If the new body was saved, nothing else still shows the old link.
+    if (attempted && !nothingWritten(error) && droppedLinks.length > 0) {
+      result.content[0].text += `\n\n${droppedLinks.join('\n')}`;
+    }
+    return result;
   }
 }
 

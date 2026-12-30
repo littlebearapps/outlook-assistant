@@ -265,7 +265,7 @@ function folderHint(param) {
  * @param {string} folder - Folder ID, alias, path, or name
  * @param {string} label - Warning prefix, e.g. "Target folder"
  * @param {string} param - The rule parameter, e.g. `moveToFolder`
- * @returns {Promise<{ folderId?: string, warning?: string, nextStep?: string }>}
+ * @returns {Promise<{ folderId?: string, folderName?: string, warning?: string, nextStep?: string, stepKind?: string }>} stepKind: the kind of next step it needs, when it isn't `list` (#539)
  */
 async function resolveRuleFolder(accessToken, folder, label, param) {
   // The resolver's steps name the rule parameter, which takes a path or an
@@ -273,10 +273,10 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
   const params = { path: param };
   const spec = looksLikeFolderId(folder)
     ? { id: folder.trim(), params }
-    : { name: folder, params };
+    : { name: folder, params, forChange: true };
   try {
     const resolved = await resolveFolder(accessToken, spec);
-    return { folderId: resolved.id };
+    return { folderId: resolved.id, folderName: resolved.path };
   } catch (error) {
     const own = isOwnError(error);
     const message = own ? error.message : '';
@@ -284,11 +284,16 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
     // refused rule can show one step of its own.
     const nextStep = (own && error.nextStep) || folderHint(param);
     // Decided by the resolver's kind of refusal, not its wording (review).
-    if (own && error.stepKind === 'ambiguous') {
+    if (own && ['ambiguous', 'idOnly'].includes(error.stepKind)) {
       return {
         warning: `${label} "${folder}" not found as a single folder. ${message}`,
         nextStep,
+        stepKind: error.stepKind,
       };
+    }
+    if (own && error.stepKind === 'blankPart') {
+      const warning = `${label} not found. ${message}`;
+      return { warning, nextStep, stepKind: error.stepKind };
     }
     // A Graph 400/404 (the resolver passes one on for an ID, P4) by status
     // and code only, never its body (#408), inside the sentence (P5). A 400
@@ -318,7 +323,7 @@ async function resolveRuleFolder(accessToken, folder, label, param) {
  * Async because folder resolution requires API calls.
  * @param {object} args - Tool arguments
  * @param {string} accessToken - Graph API access token
- * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[] }>}
+ * @returns {Promise<{ actions: object, warnings: string[], folderErrors: string[], failedFolderParams: string[], idOnlyParams: string[], blankPartParams: string[], folderNames: Object<string, string> }>} folderNames: each folder's path, by its ID
  */
 async function buildActions(args, accessToken) {
   const actions = {};
@@ -328,6 +333,9 @@ async function buildActions(args, accessToken) {
   // ruleFolderNextStep (#416, #440).
   const folderErrors = [];
   const failedFolderParams = [];
+  const idOnlyParams = [];
+  const blankPartParams = [];
+  const folderNames = {};
 
   // Folder-based actions (ID, alias, nested path or name → ID)
   const folderActions = [
@@ -336,17 +344,16 @@ async function buildActions(args, accessToken) {
   ];
   for (const [param, label] of folderActions) {
     if (args[param]) {
-      const { folderId, warning, nextStep } = await resolveRuleFolder(
-        accessToken,
-        args[param],
-        label,
-        param
-      );
+      const { folderId, folderName, warning, nextStep, stepKind } =
+        await resolveRuleFolder(accessToken, args[param], label, param);
       if (folderId) {
         actions[param] = folderId;
+        folderNames[folderId] = folderName;
       } else {
         folderErrors.push(warning);
         failedFolderParams.push(param);
+        if (stepKind === 'idOnly') idOnlyParams.push(param);
+        if (stepKind === 'blankPart') blankPartParams.push(param);
         warnings.push(`${warning} ${nextStep}`);
       }
     }
@@ -357,7 +364,9 @@ async function buildActions(args, accessToken) {
   if (args.stopProcessingRules === true) actions.stopProcessingRules = true;
   if (args.deleteMessage === true) {
     actions.delete = true;
-    warnings.push('This rule will move matching messages to Deleted Items.');
+    warnings.push(
+      'While it is on, this rule moves matching messages to Deleted Items.'
+    );
   }
 
   // Enum actions
@@ -385,7 +394,7 @@ async function buildActions(args, accessToken) {
       }
       actions.forwardTo = recipients;
       warnings.push(
-        `This rule will forward all matching emails to: ${args.forwardTo}. Verify these addresses are correct.`
+        `While it is on, this rule forwards all matching emails to: ${args.forwardTo}. Verify these addresses are correct.`
       );
     }
   }
@@ -400,7 +409,7 @@ async function buildActions(args, accessToken) {
       }
       actions.redirectTo = recipients;
       warnings.push(
-        `This rule will redirect all matching emails to: ${args.redirectTo}. The original sender will appear as the sender.`
+        `While it is on, this rule redirects all matching emails to: ${args.redirectTo}. The original sender will appear as the sender.`
       );
     }
   }
@@ -412,7 +421,15 @@ async function buildActions(args, accessToken) {
     if (categories.length > 0) actions.assignCategories = categories;
   }
 
-  return { actions, warnings, folderErrors, failedFolderParams };
+  return {
+    actions,
+    warnings,
+    folderErrors,
+    failedFolderParams,
+    idOnlyParams,
+    blankPartParams,
+    folderNames,
+  };
 }
 
 /** Rule actions that send matching mail to other people. */
@@ -546,14 +563,36 @@ function hasAnyAction(args) {
  * The next step when a rule's folder action didn't resolve and nothing was
  * saved (#416), naming only the folder parameters that failed (N4).
  * @param {string[]} params - e.g. ['moveToFolder']
+ * @param {string[]} [idOnly] - Those of them that need an ID (#539)
+ * @param {string[]} [blankPart] - Those with a slash or space too many
  * @returns {string}
  */
-function ruleFolderNextStep(params) {
-  const both = params.length > 1;
-  const names = params.map((p) => `\`${p}\``).join(' and ');
-  return both
-    ? `Nothing was saved. Run \`folders\` action=list to find the folders, then retry with their paths (e.g. "Parent/Child") or IDs in ${names}.`
-    : `Nothing was saved. Run \`folders\` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in ${names}.`;
+function ruleFolderNextStep(params, idOnly = [], blankPart = []) {
+  const names = (list) => list.map((p) => `\`${p}\``).join(' and ');
+  const others = params.filter(
+    (p) => !idOnly.includes(p) && !blankPart.includes(p)
+  );
+  const steps = ['Nothing was saved.'];
+  if (others.length > 1) {
+    steps.push(
+      `Run \`folders\` action=list to find the folders, then retry with their paths (e.g. "Parent/Child") or IDs in ${names(others)}.`
+    );
+  } else if (others.length > 0) {
+    steps.push(
+      `Run \`folders\` action=list to find the folder, then retry with its path (e.g. "Parent/Child") or ID in ${names(others)}.`
+    );
+  }
+  if (idOnly.length > 0) {
+    steps.push(
+      `Ask which folder is meant if it isn't clear, then give its ID in ${names(idOnly)}, not its path.`
+    );
+  }
+  if (blankPart.length > 0) {
+    steps.push(
+      `Give the path without the extra slash or space (e.g. "Parent/Child"), or, if the folder's name really has it, its ID in ${names(blankPart)}.`
+    );
+  }
+  return steps.join(' ');
 }
 
 module.exports = {

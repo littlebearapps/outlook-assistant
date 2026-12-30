@@ -249,7 +249,9 @@ test('a complete export names its folder and says nothing is missing', async () 
 
   expect(text).toContain('# Conversation Exported');
   expect(text).toContain('**Messages**: 2\n');
-  expect(text).toContain(`**Output Directory**: ${path.join(outputDir, BASE)}`);
+  expect(text).toContain(
+    `**Output Directory**: \`${path.join(outputDir, BASE)}\``
+  );
   expect(text).not.toMatch(/Not Exported|Next step/);
   expect(result._meta).toMatchObject({ successful: 2, failed: 0 });
 });

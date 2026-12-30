@@ -8,10 +8,24 @@ const {
   checkRateLimit,
   peekRateLimit,
   writeWithSlot,
-  formatRuleDryRunPreview,
 } = require('../utils/safety');
+const {
+  describeRule,
+  describeWritten,
+  quoted,
+  removedLines,
+  ruleAfterWrite,
+  warningLines,
+} = require('./format');
 const { getInboxRules } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
+const { refuseRemovals } = require('./removals');
+const {
+  alreadySo,
+  alreadyText,
+  nothingToSend,
+  refuseStoredForwarding,
+} = require('./stored-forwarding');
 const {
   buildConditions,
   buildActions,
@@ -90,6 +104,14 @@ async function handleUpdateRule(args) {
     if (found.error) return found.error;
     const currentRule = found.rule;
     const resolvedId = currentRule.id;
+    // Both before any folder is looked up, dry runs included. This one first:
+    // it says what the other would, which can't be followed on such a rule.
+    const forwardingError = refuseStoredForwarding(args, currentRule);
+    if (forwardingError) return forwardingError;
+    // (#540)
+    const removalError = refuseRemovals(args, currentRule);
+    if (removalError) return removalError;
+    const currentName = quoted(currentRule.displayName);
 
     // Build PATCH payload — only include fields the user provided
     const patch = {};
@@ -103,8 +125,11 @@ async function handleUpdateRule(args) {
         allWarnings.push(duplicate);
       }
     }
-    if (isEnabled !== undefined) patch.isEnabled = isEnabled;
-    if (sequence) patch.sequence = sequence;
+    const already = alreadySo(args, currentRule);
+    if (isEnabled !== undefined && !already.includes('isEnabled')) {
+      patch.isEnabled = isEnabled;
+    }
+    if (sequence && !already.includes('sequence')) patch.sequence = sequence;
 
     // Build conditions if any condition param was provided
     const { conditions, warnings: condWarnings } = buildConditions(args);
@@ -122,6 +147,9 @@ async function handleUpdateRule(args) {
       warnings: actWarnings,
       folderErrors,
       failedFolderParams,
+      idOnlyParams,
+      blankPartParams,
+      folderNames,
     } = await buildActions(args, accessToken);
     // Any folder that didn't resolve refuses the whole update, dry runs
     // included: actions are replaced whole, so the rule would lose the ones
@@ -130,7 +158,11 @@ async function handleUpdateRule(args) {
     // review).
     if (folderErrors.length > 0) {
       return toolError(folderErrors.join('\n'), {
-        nextStep: ruleFolderNextStep(failedFolderParams),
+        nextStep: ruleFolderNextStep(
+          failedFolderParams,
+          idOnlyParams,
+          blankPartParams
+        ),
       });
     }
     if (Object.keys(actions).length > 0) {
@@ -149,18 +181,33 @@ async function handleUpdateRule(args) {
 
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
-      return toolError(
-        `No changes specified for rule "${currentRule.displayName}". Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+      if (already.length === 0) {
+        return toolError(
+          `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
+        );
+      }
+      if (!dryRun) return nothingToSend(currentRule, already);
+      allWarnings.push(
+        `${alreadyText(currentRule, already)}, so nothing would be sent.`
       );
     }
 
+    // Graph replaces each section sent whole, and keeps the others (measured)
+    const updatedRule = { ...currentRule, ...patch };
+
     // Dry-run: show before/after preview
     if (dryRun) {
-      const updatedRule = { ...currentRule, ...patch };
-      const currentPreview = formatRuleDryRunPreview(currentRule);
-      const updatedPreview = formatRuleDryRunPreview(updatedRule);
+      const currentPreview = describeRule(currentRule, folderNames);
+      const updatedPreview = describeRule(updatedRule, folderNames);
 
-      let text = `Update preview for "${currentRule.displayName}" (not applied):\n\n`;
+      let text = `Update preview for ${currentName} (not applied):\n\n`;
+      // First, so a long rule can't bury them
+      for (const line of [
+        ...warningLines(updatedRule, currentRule),
+        ...removedLines(currentRule, updatedRule, folderNames),
+      ]) {
+        text += `${line}\n\n`;
+      }
       text += `CURRENT:\n${currentPreview}\n\n`;
       text += `AFTER UPDATE:\n${updatedPreview}`;
       const notes = patch.sequence
@@ -207,7 +254,7 @@ async function handleUpdateRule(args) {
     const changedFields = Object.keys(patch)
       .map((k) => {
         if (k === 'displayName') {
-          return `name: "${currentRule.displayName}" → "${patch.displayName}"`;
+          return `name: ${currentName} → ${quoted(patch.displayName)}`;
         }
         if (k === 'isEnabled') {
           // Show explicit before/after to remove the F-45 ambiguity:
@@ -228,8 +275,13 @@ async function handleUpdateRule(args) {
       })
       .join(', ');
 
-    let text = `Successfully updated rule "${currentRule.displayName}": ${changedFields}.`;
+    let text = `Successfully updated rule ${currentName}: ${changedFields}.`;
     if (sequenceReport) text += sequenceReport.note;
+    const written = ruleAfterWrite(updated, updatedRule);
+    for (const line of removedLines(currentRule, written.rule, folderNames)) {
+      text += `\n\n${line}`;
+    }
+    text += `\n\n${describeWritten(written, folderNames)}`;
     // Filter out the replace/merge info warnings from the response since the update is done
     const relevantWarnings = allWarnings.filter(
       (w) =>

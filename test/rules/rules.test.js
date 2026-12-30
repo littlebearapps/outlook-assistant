@@ -499,6 +499,7 @@ describe('handleCreateRule', () => {
 
     expect(resolveFolder).toHaveBeenCalledWith(mockAccessToken, {
       name: 'Triage/Delete',
+      forChange: true,
       params: { path: 'moveToFolder' },
     });
     const postCall = callGraphAPI.mock.calls[1];

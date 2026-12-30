@@ -55,4 +55,17 @@ function readCodeSpan(text) {
   };
 }
 
-module.exports = { rowCells, shownText, readCodeSpan };
+/**
+ * What `read-email` shows of a body, out of its fence, with any note under it.
+ * Our own words in place of a body ("No content") have no fence.
+ */
+function bodyOf(result) {
+  const shown = result.split('\n\n---\n\n')[1];
+  const [, fence] = /^(`{3,})\n/.exec(shown) || [];
+  if (!fence) return shown;
+  const inside = shown.slice(fence.length + 1);
+  const close = inside.indexOf(`\n${fence}`);
+  return inside.slice(0, close) + inside.slice(close + fence.length + 1);
+}
+
+module.exports = { rowCells, shownText, readCodeSpan, bodyOf };

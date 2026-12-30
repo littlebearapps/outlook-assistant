@@ -57,7 +57,7 @@ params:
 
 You can update any combination of subject, body, recipients (to/cc/bcc), and importance. Only the fields you include are changed.
 
-- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out.
+- **Recipients**: `to`, `cc` and `bcc` each replace the whole list, so include everyone who should stay. A blank value clears that list, for example `cc: ""`, and the result shows `none (cleared)`. To keep a list as it is, leave it out. Stray commas are ignored, but a value of only commas (`cc: ","`) is refused rather than clearing the list (v3.14.7); the other actions that take recipients refuse it too.
 - **Body of an ordinary draft**: a new `body` replaces the whole old one, and the result says so.
 - **Body of a reply or forward**: a new `body` replaces your own text and keeps the quoted thread below it. Pass only the new text, not the thread.
 - **Nothing to change**: an update without any of these is refused. `sharedMailbox` on its own is fine, because it sets the From.
@@ -109,7 +109,10 @@ params:
   id: "draft-id-from-create"
 ```
 
-The draft is sent and moved to Sent Items. **Note**: The draft ID becomes invalid after sending — the message gets a new ID in Sent Items. The result's **From** line says who it went out as.
+The draft is sent and moved to Sent Items. The result's **From** line says who it went out as, and its **Note** says what happened to the draft ID:
+
+- **By default**, the draft ID stops working. The message gets a new ID in Sent Items.
+- **With `OUTLOOK_IMMUTABLE_IDS=true`**, the note normally gives an ID that should find the message in Sent Items, though it can take a moment to appear there. Use that ID, not one you saved before turning the setting on: turning it on doesn't convert older IDs. If the note says the ID may no longer work, look for the message in Sent Items.
 
 The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
 

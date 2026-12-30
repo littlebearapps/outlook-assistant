@@ -19,6 +19,13 @@ const {
   formatDryRunPreview,
 } = require('../utils/safety');
 const { handleGetMailTips } = require('./mail-tips');
+const {
+  addressNeededStep,
+  formatRecipients,
+  refuseEmptyLists,
+  splitAddresses,
+} = require('../utils/recipients');
+const { inlineText } = require('../utils/response-formatter');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
@@ -80,18 +87,6 @@ function draftSendRetryNextStep(sharedMailbox) {
     ? `folder=sent and sharedMailbox=${sharedMailbox}`
     : 'folder=sent';
   return `A timeout or server error can come after the draft was sent: check Sent Items (\`search-emails\` with ${where}) before retrying.`;
-}
-
-/**
- * Format comma-separated email string into Graph API recipient objects
- * @param {string} recipientString - Comma-separated email addresses
- * @returns {Array<{emailAddress: {address: string}}>}
- */
-function formatRecipients(recipientString) {
-  if (!recipientString?.trim()) return [];
-  return recipientString.split(',').map((email) => ({
-    emailAddress: { address: email.trim() },
-  }));
 }
 
 /** The Graph field each recipient argument fills. */
@@ -200,11 +195,11 @@ function formatDraftResponse(
 ) {
   let text = `${actionLabel}.\n\n`;
   text += `**ID**: \`${draft.id}\`\n`;
-  if (draft.subject) text += `**Subject**: ${draft.subject}\n`;
+  if (draft.subject) text += `**Subject**: ${inlineText(draft.subject)}\n`;
   for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
-    const list = (draft[field] || [])
-      .map((r) => r.emailAddress?.address)
-      .join(', ');
+    const list = inlineText(
+      (draft[field] || []).map((r) => r.emailAddress?.address).join(', ')
+    );
     const shown = list || (cleared.includes(field) ? 'none (cleared)' : '');
     const label = name.charAt(0).toUpperCase() + name.slice(1);
     if (shown) text += `**${label}**: ${shown}\n`;
@@ -299,7 +294,9 @@ async function assertIsDraft(
   }
 
   if (message?.isDraft !== true) {
-    const subject = message?.subject ? ` ("${message.subject}")` : '';
+    const subject = message?.subject
+      ? ` ("${inlineText(message.subject)}")`
+      : '';
     throw new DraftGuardError(
       `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`,
       notADraftNextStep(sharedMailbox)
@@ -403,6 +400,8 @@ async function handleDraft(args) {
  */
 async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   const { dryRun = false, checkRecipients: doCheckRecipients = false } = args;
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
     return unusedBodyFormat(
@@ -525,6 +524,9 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   if (!id) {
     return toolError('Draft ID (id) is required for update.');
   }
+
+  const emptyList = refuseEmptyLists(args, { canClear: true });
+  if (emptyList) return emptyList;
 
   const bodyFormat = draftBodyFormat(args);
   if (args.bodyFormat && !bodyFormat) {
@@ -749,6 +751,26 @@ function sentAs(draft) {
 }
 
 /**
+ * What a send did to the draft's ID (#574). Only an ID Graph returned while
+ * immutable IDs are on is known to be immutable; the caller's may have been
+ * saved before the setting was.
+ * @param {string} id - The ID the caller passed
+ * @param {string|undefined} returnedId - The ID the draft's look-up returned
+ * @param {string|null} sharedMailbox
+ */
+function sentIdNote(id, returnedId, sharedMailbox) {
+  const sentItems = sharedMailbox
+    ? `the Sent Items of ${sharedMailbox}`
+    : 'Sent Items';
+  if (!config.USE_IMMUTABLE_IDS) {
+    return `The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`;
+  }
+  return returnedId
+    ? `With immutable IDs enabled, \`${returnedId}\` should find the message in ${sentItems} once it has been sent; indexing can take a moment.`
+    : `The draft ID \`${id}\` may no longer work. If it doesn't, look for the message in ${sentItems}.`;
+}
+
+/**
  * Send an existing draft
  */
 async function handleSendDraft(args, { prefix, sharedMailbox }) {
@@ -777,7 +799,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const blocked = findBlockedRecipients(recipientsOf(draft));
     if (blocked) {
       return toolError(
-        `Draft not sent: it is addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+        `Draft not sent: it is addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
         {
           nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}: pass the whole new to, cc or bcc list, or an empty string to clear it), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
         }
@@ -805,14 +827,12 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
         `${prefix}/messages/${idSegment(id)}/send`
       )
     );
-    const sentItems = sharedMailbox
-      ? `the Sent Items of ${sharedMailbox}`
-      : 'Sent Items';
+    const idNote = sentIdNote(id, draft.id, sharedMailbox);
     return {
       content: [
         {
           type: 'text',
-          text: `Draft sent successfully.\n\n**From**: ${sentAs(draft)}\n\n**Note**: The draft ID \`${id}\` is no longer valid — the message has been moved to ${sentItems} with a new ID.`,
+          text: `Draft sent successfully.\n\n**From**: ${sentAs(draft)}\n\n**Note**: ${idNote}`,
         },
       ],
     };
@@ -866,6 +886,9 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       `Message ID (id) is required for ${endpoint === 'createReplyAll' ? 'reply-all' : 'reply'}.`
     );
   }
+
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
 
   if (comment && body) {
     return toolError(
@@ -1078,7 +1101,7 @@ async function finishNewDraft(
         ? `, both with sharedMailbox=${sharedMailbox}`
         : '';
       return discard(
-        `The ${actionName} draft would be addressed to ${blocked.blocked.join(', ')}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
+        `The ${actionName} draft would be addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
         `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
       );
     }
@@ -1138,7 +1161,7 @@ function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
     .filter(([, field]) => draft[field]?.length > 0)
     .map(
       ([name, field]) =>
-        `${name}: ${draft[field].map((r) => r.emailAddress?.address).join(', ')}`
+        `${name}: ${inlineText(draft[field].map((r) => r.emailAddress?.address).join(', '))}`
     );
   const unread = Object.entries(RECIPIENT_ARGS)
     .filter(([, field]) => !Array.isArray(draft[field]))
@@ -1224,9 +1247,14 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     return toolError('Message ID (id) is required for forward.');
   }
 
-  if (!to?.trim()) {
-    return toolError('Forward recipient (to) is required for forward.');
+  if (splitAddresses(to).length === 0) {
+    return toolError('Forward recipient (to) is required for forward.', {
+      nextStep: addressNeededStep('to'),
+    });
   }
+
+  const emptyList = refuseEmptyLists(args);
+  if (emptyList) return emptyList;
 
   if (comment && body) {
     return toolError(

@@ -11,6 +11,7 @@ const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
   formatEmailMinimal,
+  tableCell,
   VERBOSITY,
 } = require('../utils/response-formatter');
 const { getEmailFields } = require('../utils/field-presets');
@@ -18,6 +19,7 @@ const {
   assertSharedMailboxEnabled,
   buildMailboxPrefix,
   validateMailboxPrefix,
+  namedMailbox,
 } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
@@ -220,15 +222,34 @@ function syncPhase(deltaToken) {
 }
 
 /**
- * Graph sends an incremental update with only the properties that changed
- * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread), so
- * subject and sender may be missing. Absent is not empty: don't print
- * "(no subject)" or "unknown" for them.
- * @param {object} email - Delta item
- * @returns {boolean} - True when neither subject nor sender came back
+ * What Graph sends with every whole message, empty values included, and every
+ * token has asked for. Not `from`: a draft without a sender comes without the
+ * property (live, 2026-12-28), and is otherwise whole.
  */
-function isPartialItem(email) {
-  return !('subject' in email) && !('from' in email);
+const WHOLE_MESSAGE_FIELDS = [
+  'subject',
+  'receivedDateTime',
+  'isRead',
+  'hasAttachments',
+];
+
+/**
+ * Graph sends an incremental update with only the properties that changed
+ * (live, 2026-10-08: `{ id, parentFolderId, isRead }` after a mark-unread).
+ * Absent is not empty, so an item that lacks what its layout shows is listed
+ * by its changed fields, not as a message with defaults. (#526)
+ * Recipients and importance don't count: a token from before v3.14.7 never
+ * asked for them, and a token doesn't say what it asked for, so an item
+ * without them keeps its layout and only loses those lines.
+ * @param {object} email - Item of an incremental sync
+ * @param {string} verbosity
+ * @returns {boolean}
+ */
+function isPartialItem(email, verbosity) {
+  if (WHOLE_MESSAGE_FIELDS.every((field) => field in email)) return false;
+  return (
+    verbosity !== VERBOSITY.MINIMAL || !('subject' in email && 'from' in email)
+  );
 }
 
 const BOOKKEEPING_FIELDS = new Set(['id', 'parentFolderId', 'changeKey']);
@@ -255,21 +276,7 @@ const UPDATED_NOTE =
   'New and changed messages both count as Created/Updated (`_meta.changesSummary.updated`): Graph does not say which.';
 
 const PARTIAL_NOTE =
-  'Graph returns only the changed properties of an updated message, so items marked `changed:` have no subject or sender here; read one by ID for the rest.';
-
-/**
- * One minimal line per changed item: the search-emails minimal format, or
- * the ID and changed fields for a partial update.
- * @param {object} email - Delta item
- * @param {number} index - 1-based position
- * @returns {string}
- */
-function formatDeltaMinimal(email, index) {
-  if (isPartialItem(email)) {
-    return `${index}. ${email.id} | changed: ${changedFields(email)}`;
-  }
-  return formatEmailMinimal(email, index);
-}
+  'Graph returns only the changed properties of an updated message, so items marked `changed:` show only which ones; read one by ID for the rest.';
 
 const PHASE_LABEL = {
   initial: 'Initial',
@@ -294,7 +301,7 @@ async function handleListEmailsDelta(args) {
   const verbosity = args.outputVerbosity || 'standard';
   // Optional: scope the delta sync to a shared/delegated mailbox rather than
   // the signed-in account. Accepts a custom/localized folder name or path.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
   if (deltaToken) {
     const refusal = deltaTokenRefusal(deltaToken, prefix);
@@ -307,6 +314,8 @@ async function handleListEmailsDelta(args) {
     // Build delta query
     let endpoint;
     let queryParams = {};
+    // The folder a first sync reads, by its own name: `spam` is Junk Email.
+    let folderPath = null;
 
     if (deltaToken) {
       // Continue from previous sync - use deltaLink directly. The token is
@@ -327,6 +336,7 @@ async function handleListEmailsDelta(args) {
           ? { id: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
           : { name: folder, mailbox: sharedMailbox, params: { path: 'folder' } }
       );
+      folderPath = resolved.path || folder;
       endpoint = `${prefix}/mailFolders/${idSegment(resolved.id)}/messages/delta`;
       // No `$top`: on messages/delta it caps the whole sync, not the page.
       queryParams = { $select: getEmailFields('delta') };
@@ -380,6 +390,9 @@ async function handleListEmailsDelta(args) {
 
     // Build response
     const isInitialSync = phase === 'initial';
+    // A first sync brings whole messages: what one lacks, it doesn't have.
+    const isPartial = (email) =>
+      !isInitialSync && isPartialItem(email, verbosity);
     const hasMoreChanges = Boolean(nextLink);
     const newDeltaToken = deltaLink || nextLink;
     // F-15: nextLink is a continuation token (more pages of the same
@@ -391,10 +404,14 @@ async function handleListEmailsDelta(args) {
 
     // Format output based on verbosity
     let resultText;
+    const folderRow = folderPath
+      ? `| Folder | ${tableCell(folderPath)} |\n`
+      : '';
     if (verbosity === 'minimal') {
       resultText = `## Delta Sync\n\n`;
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
+      resultText += folderRow;
       resultText += `| Items | ${processedEmails.length} |\n`;
       resultText += `| Type | ${PHASE_LABEL[phase]} |\n`;
       resultText += `| More | ${hasMoreChanges ? 'Yes' : 'No'} |\n`;
@@ -405,10 +422,14 @@ async function handleListEmailsDelta(args) {
       if (changed.length > 0) {
         resultText += `\n**${isInitialSync ? 'Synced' : 'Created/Updated'} (${changed.length})**:\n`;
         resultText += changed
-          .map((e, i) => formatDeltaMinimal(e, i + 1))
+          .map((e, i) =>
+            isPartial(e)
+              ? `${i + 1}. ${e.id} | changed: ${changedFields(e)}`
+              : formatEmailMinimal(e, i + 1)
+          )
           .join('\n');
         resultText += '\n';
-        if (changed.some(isPartialItem)) {
+        if (changed.some(isPartial)) {
           resultText += `\n${PARTIAL_NOTE}\n`;
         }
       }
@@ -433,6 +454,7 @@ async function handleListEmailsDelta(args) {
       resultText += `### Changes Summary\n\n`;
       resultText += `| Change Type | Count |\n`;
       resultText += `|-------------|-------|\n`;
+      resultText += folderRow;
       if (!isInitialSync) {
         resultText += `| Created/Updated | ${changesSummary.updated} |\n`;
         resultText += `| Removed (moved or deleted) | ${changesSummary.deleted} |\n`;
@@ -446,7 +468,7 @@ async function handleListEmailsDelta(args) {
 
       // Emails list (non-deleted only)
       const activeEmails = processedEmails.filter(
-        (e) => !e.removed && !isPartialItem(e)
+        (e) => !e.removed && !isPartial(e)
       );
       if (activeEmails.length > 0) {
         resultText += `\n### Emails\n\n`;
@@ -454,14 +476,14 @@ async function handleListEmailsDelta(args) {
         // used to land in the folder slot ("Emails in standard", #306).
         resultText += formatEmailList(
           activeEmails,
-          deltaToken ? 'this sync page' : folder,
+          folderPath || 'this sync page',
           verbosity === 'full' ? VERBOSITY.FULL : VERBOSITY.STANDARD
         );
       }
 
       // Updates that came back with only their changed properties (#322)
       const partialEmails = processedEmails.filter(
-        (e) => !e.removed && isPartialItem(e)
+        (e) => !e.removed && isPartial(e)
       );
       if (partialEmails.length > 0) {
         resultText += `\n### Changed Items (${partialEmails.length})\n\n`;

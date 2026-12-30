@@ -3,17 +3,16 @@
  * Provides tools to list and download email attachments via Microsoft Graph API
  */
 const _https = require('https'); // Reserved for future use
-const os = require('os');
 const path = require('path');
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
   writeInDir,
-  confineOutputDir,
+  outputDirFor,
   OutputPathError,
 } = require('../utils/safe-write');
 const { toolError } = require('../utils/tool-error');
@@ -29,13 +28,18 @@ const ATTACHMENT_ID_NEXT_STEP =
  */
 function attachmentFailedError(error, args, what) {
   return graphFailureError(error, what, {
-    sharedMailbox: args.sharedMailbox || args.email || null,
+    sharedMailbox: namedMailbox(args),
     refused: 'attachment request',
     byStatus: { 400: ATTACHMENT_ID_NEXT_STEP, 404: ATTACHMENT_ID_NEXT_STEP },
   });
 }
 const { log } = require('../utils/logger');
-const { countOf } = require('../utils/response-formatter');
+const {
+  codeBlock,
+  countOf,
+  inlineText,
+  oneLine,
+} = require('../utils/response-formatter');
 const { fitFileName } = require('../utils/file-name');
 
 /**
@@ -79,6 +83,30 @@ function isFileAttachment(att) {
   return att['@odata.type'] === '#microsoft.graph.fileAttachment';
 }
 
+/** An attachment's name on one line, for the result. */
+const shownName = (att) => inlineText(att.name) || 'attachment';
+
+/** An attachment's content type on one line, for the result. */
+const shownType = (att) =>
+  inlineText(att.contentType) || 'application/octet-stream';
+
+/**
+ * Where a download was saved, as one line of the result (#591). A line
+ * separator such as U+2028 stays in the name on disk; the path is then given
+ * escaped, as a JSON string. Without the separator it could be the path of
+ * another file.
+ * @param {string} savedPath
+ * @returns {string}
+ */
+function savedToText(savedPath) {
+  if (oneLine(savedPath) === savedPath) return `Saved to: ${savedPath}`;
+  const exact = JSON.stringify(savedPath).replace(
+    /[\x7f-\x9f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+  return `Saved to (JSON string): ${exact}`;
+}
+
 /**
  * List attachments for a specific email
  * @param {object} args - Tool arguments
@@ -89,7 +117,7 @@ async function handleListAttachments(args) {
   const messageId = args.messageId;
   // Attachment IDs live under a mailbox-scoped message ID; route to the owning
   // shared/delegated mailbox when supplied, else the signed-in account.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId) {
     return toolError('Error: messageId is required');
@@ -129,7 +157,7 @@ async function handleListAttachments(args) {
       .map((att, index) => {
         const sizeKB = (att.size / 1024).toFixed(1);
         const inline = att.isInline ? ' [inline]' : '';
-        return `${index + 1}. ${att.name}${inline}\n   Type: ${att.contentType}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
+        return `${index + 1}. **${shownName(att)}**${inline}\n   Type: ${shownType(att)}\n   Size: ${sizeKB} KB\n   ID: ${att.id}`;
       })
       .join('\n\n');
 
@@ -151,7 +179,7 @@ async function handleListAttachments(args) {
  * @param {object} args - Tool arguments
  * @param {string} args.messageId - The ID of the email message
  * @param {string} args.attachmentId - The ID of the attachment
- * @param {string} args.savePath - Deprecated alias for outputDir (absolute or ~/…; default: system temp directory)
+ * @param {string} args.savePath - Deprecated alias for outputDir (absolute or ~/…; default: a private folder in the system temp directory)
  * @returns {object} - MCP response with download result
  */
 async function handleDownloadAttachment(args) {
@@ -161,19 +189,20 @@ async function handleDownloadAttachment(args) {
   // tree with downloaded files.
   const { messageId, attachmentId } = args;
   const savePath = args.outputDir || args.savePath;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
     return toolError('Error: Both messageId and attachmentId are required');
   }
 
-  // Determine save location before fetching anything. F-19: default to
-  // os.tmpdir() instead of cwd so attachments don't silently land in the
-  // source tree when the caller forgets to pass outputDir. The directory
-  // must be inside an allowed base; write only to the resolved path.
+  // Determine save location before fetching anything. F-19: default to the
+  // temp directory instead of cwd so attachments don't silently land in the
+  // source tree when the caller forgets to pass outputDir; there they go into
+  // a private folder (#589). The directory must be inside an allowed base;
+  // write only to the resolved path.
   let outputDir;
   try {
-    outputDir = confineOutputDir(savePath || os.tmpdir());
+    outputDir = outputDirFor(savePath);
   } catch (error) {
     if (!(error instanceof OutputPathError)) throw error;
     return toolError(error.message, { nextStep: error.nextStep });
@@ -198,9 +227,6 @@ async function handleDownloadAttachment(args) {
       return toolError('Error: Attachment not found');
     }
 
-    const filename = metadata.name || 'attachment';
-    const contentType = metadata.contentType || 'application/octet-stream';
-
     // For file attachments, the content is base64 encoded in contentBytes
     if (isFileAttachment(metadata)) {
       const buffer = attachmentBytes(metadata);
@@ -211,11 +237,11 @@ async function handleDownloadAttachment(args) {
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
-      const safeName = safeAttachmentFilename(filename);
+      const safeName = safeAttachmentFilename(metadata.name);
       const ext = path.extname(safeName);
-      const outputPath = writeInDir(outputDir, () =>
+      const outputPath = writeInDir(outputDir, (folder) =>
         writeClaimedFile(
-          outputDir,
+          folder,
           safeName.slice(0, safeName.length - ext.length),
           ext.slice(1),
           null,
@@ -229,14 +255,15 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `Successfully downloaded attachment:\n\nFilename: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\nSaved to: ${outputPath}`,
+            text: `Successfully downloaded attachment:\n\nFilename: ${shownName(metadata)}\nType: ${shownType(metadata)}\nSize: ${sizeKB} KB\n${savedToText(outputPath)}`,
           },
         ],
+        _meta: { savedPath: outputPath },
       };
     } else if (metadata['@odata.type'] === '#microsoft.graph.itemAttachment') {
       // Item attachments (embedded emails, calendar items) need different handling
       return toolError(
-        `This is an embedded item attachment (${metadata.name}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
+        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
       );
     } else if (
       metadata['@odata.type'] === '#microsoft.graph.referenceAttachment'
@@ -246,12 +273,14 @@ async function handleDownloadAttachment(args) {
         content: [
           {
             type: 'text',
-            text: `This is a reference attachment (cloud link):\n\nName: ${metadata.name}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
+            text: `This is a reference attachment (cloud link):\n\nName: ${shownName(metadata)}\nThis attachment is a link to a file stored in the cloud and cannot be downloaded directly.`,
           },
         ],
       };
     } else {
-      return toolError(`Unknown attachment type: ${metadata['@odata.type']}`);
+      return toolError(
+        `Unknown attachment type: ${oneLine(metadata['@odata.type'])}`
+      );
     }
   } catch (error) {
     if (error instanceof OutputPathError) {
@@ -270,7 +299,7 @@ async function handleDownloadAttachment(args) {
  */
 async function handleGetAttachmentContent(args) {
   const { messageId, attachmentId } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
     return toolError('Error: Both messageId and attachmentId are required');
@@ -288,8 +317,9 @@ async function handleGetAttachmentContent(args) {
       return toolError('Error: Attachment not found');
     }
 
-    const filename = response.name || 'attachment';
     const contentType = response.contentType || 'application/octet-stream';
+    const name = shownName(response);
+    const type = shownType(response);
     const sizeBytes = response.size || 0;
     const sizeKB = (sizeBytes / 1024).toFixed(1);
 
@@ -310,7 +340,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
+              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\nThis file is empty.`,
             },
           ],
         };
@@ -322,7 +352,7 @@ async function handleGetAttachmentContent(args) {
           content: [
             {
               type: 'text',
-              text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\n--- Content ---\n${content}`,
+              text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\n--- Content ---\n${codeBlock(content)}`,
             },
           ],
         };
@@ -333,7 +363,7 @@ async function handleGetAttachmentContent(args) {
         content: [
           {
             type: 'text',
-            text: `Attachment: ${filename}\nType: ${contentType}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
+            text: `Attachment: ${name}\nType: ${type}\nSize: ${sizeKB} KB\n\nThis is a binary file. Use \`attachments\` action=\`download\` to save it to disk.`,
           },
         ],
       };
@@ -343,7 +373,7 @@ async function handleGetAttachmentContent(args) {
       content: [
         {
           type: 'text',
-          text: `Attachment: ${filename}\nType: ${response['@odata.type']}\nSize: ${sizeKB} KB`,
+          text: `Attachment: ${name}\nType: ${oneLine(response['@odata.type'])}\nSize: ${sizeKB} KB`,
         },
       ],
     };

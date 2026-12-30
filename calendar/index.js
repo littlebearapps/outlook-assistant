@@ -14,6 +14,8 @@ const {
 } = require('../utils/body-format');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { refuseStrayFields } = require('../utils/action-fields');
+const { EVENT_ACTION_FIELDS } = require('./event-fields');
 
 // One attendee: an email string, or {email, type} (#249).
 const ATTENDEE_ITEM_SCHEMA = {
@@ -76,7 +78,7 @@ const calendarTools = [
         subject: {
           type: 'string',
           description:
-            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers five years ahead (soonest first), then five years back (newest first) if `count` leaves room.',
+            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers five years ahead (soonest first), then five years back (newest first) if `count` leaves room. Matched as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
           maxLength: 255,
         },
       },
@@ -88,14 +90,15 @@ const calendarTools = [
   {
     name: 'create-event',
     description:
-      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id` and `webLink`. Attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`); 0 refuses every create.",
+      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id` and `webLink`. Attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`), as do updates that add attendees; 0 refuses them all.",
     ...toolMetadata('create-event', 'Create Calendar Event'),
     inputSchema: {
       type: 'object',
       properties: {
         subject: {
           type: 'string',
-          description: 'The subject of the event',
+          description:
+            'The subject of the event. Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         start: {
           ...EVENT_TIME_SCHEMA,
@@ -136,7 +139,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action.',
+      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass; `body` is refused on an online meeting, to keep its join link. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -169,11 +172,12 @@ const calendarTools = [
         sendResponse: {
           type: 'boolean',
           description:
-            'Send the decline to the organiser (action=decline only; default true). Pass false to decline without notifying the organiser.',
+            "Send the decline to the organiser (action=decline only; default true). Pass false to decline without notifying the organiser. Other actions refuse false: it can't stop the emails they send.",
         },
         subject: {
           type: 'string',
-          description: 'New subject (action=update only)',
+          description:
+            'New subject (action=update only). Saved as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
         },
         start: {
           ...EVENT_TIME_SCHEMA,
@@ -189,12 +193,12 @@ const calendarTools = [
           type: 'array',
           items: ATTENDEE_ITEM_SCHEMA,
           description:
-            "Full replacement attendee list — pass the complete desired list, or [] to clear (action=update only). Each entry is an email address string or an {email, type} object (type 'required', 'optional' or 'resource'). A string, or an object without a type, keeps the type that address already has on the event (new addresses are required); an explicit type always wins. When OUTLOOK_ALLOWED_RECIPIENTS is set, every address on the list must be allowed or the update is refused.",
+            "Full replacement attendee list — pass the complete desired list, or [] to clear (action=update only). Each entry is an email address string or an {email, type} object (type 'required', 'optional' or 'resource'). A string, or an object without a type, keeps the type that address already has on the event (new addresses are required); an explicit type always wins. When OUTLOOK_ALLOWED_RECIPIENTS is set, every address on the list must be allowed or the update is refused. An update that adds an address the event doesn't have counts as one `create-event` call against its session limit; one that adds nobody isn't limited.",
         },
         body: {
           type: 'string',
           description:
-            'New body content, text or HTML; replaces the whole body (action=update only)',
+            'New body content, text or HTML; replaces the whole body (action=update only). Refused on an online meeting such as Teams, whose body holds the details people join with; the other fields can still be changed.',
         },
         bodyFormat: {
           type: 'string',
@@ -252,6 +256,8 @@ const calendarTools = [
       required: ['action'],
     },
     handler: async (args, call) => {
+      const stray = refuseStrayFields(args, args.action, EVENT_ACTION_FIELDS);
+      if (stray) return stray;
       // F-37: accept `id` as alias for `eventId` so callers don't have
       // to remember which tool uses which name. Both work; eventId
       // remains the canonical Graph param.

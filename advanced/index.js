@@ -12,12 +12,20 @@ const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
-const { tableCell } = require('../utils/response-formatter');
+const { tableCell, inlineText } = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  buildMailboxPrefix,
+  buildWriteMailboxPrefix,
+  namedMailbox,
+} = require('../utils/mailbox');
 const { resolveFolder } = require('../folder/resolve');
-const { getAllFoldersHierarchy } = require('../folder/list');
+const {
+  getAllFoldersHierarchy,
+  inTreeOrder,
+  ID_ONLY,
+} = require('../folder/list');
 const {
   InvalidDateTimeError,
   toGraphDateTimeTimeZone,
@@ -25,6 +33,8 @@ const {
   zonedWallTimeToUtcMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
+const { clipText, clipWithMark } = require('../utils/clip-text');
+const { spanOf, olderMail } = require('../utils/older-mail');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -32,6 +42,8 @@ const {
   failureReason,
   graphFailureError,
   batchNextSteps,
+  failedItem,
+  failureLines,
   batchFailureError,
   isOwnError,
   isUnknownMailbox,
@@ -71,9 +83,7 @@ function flagBatchResult(output, results, errors, failures, meta, opts) {
   }
   if (errors.length > 0) {
     output.push(`\n${errors.length} error(s):`);
-    errors.forEach((e) => {
-      output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-    });
+    output.push(...failureLines(failures));
     const step = nextStepText(
       batchNextSteps(
         failures.map((f) => f.error),
@@ -121,17 +131,17 @@ function formatEmail(email, verbosity = 'standard') {
  * nothing is left (#486), so this never says there are more. There is no page
  * cursor yet (#286): it names what reaches the rest today.
  * @param {number} pageSize - Emails asked for, at most 50
- * @param {object} [oldest] - The last email shown, the oldest on the page
+ * @param {object|null} [older] - From `olderMail`; none on an empty page
  * @returns {string}
  */
-function moreEmailsNote(pageSize, oldest) {
+function moreEmailsNote(pageSize, older) {
+  if (older?.raiseOnly) {
+    return `There may be more emails. To see any, ${older.advice}.`;
+  }
   const raise = pageSize < 50 ? 'raise `count` (up to 50), or ' : '';
   const search = `There may be more emails. To see any, ${raise}use \`search-emails\` with the same \`sharedMailbox\``;
-  if (!oldest) return `${search} and this folder's name or ID as \`folder\`.`;
-  const before = oldest.receivedDateTime
-    ? `\`receivedBefore: "${oldest.receivedDateTime}"\``
-    : '`receivedBefore`';
-  return `${search}, this folder's name or ID as \`folder\`, and ${before} for older ones.`;
+  if (!older) return `${search} and this folder's name or ID as \`folder\`.`;
+  return `${search}, this folder's name or ID as \`folder\` and, for older ones, ${older.setting}.`;
 }
 
 /**
@@ -146,7 +156,7 @@ async function handleAccessSharedMailbox(args) {
   // F-46: accept `email` as alias for `sharedMailbox`. The original
   // param name is awkward; most callers reach for `email` first.
   const { folder, folderId, count, outputVerbosity, listFolders } = args;
-  const sharedMailbox = args.sharedMailbox || args.email;
+  const sharedMailbox = namedMailbox(args);
 
   if (!sharedMailbox) {
     return toolError(
@@ -197,6 +207,8 @@ async function handleAccessSharedMailbox(args) {
       resolvedFolder = resolved.id;
       // `folderId` wins over `folder`, so name what it led to.
       if (folderId) folderLabel = resolved.displayName || folderId;
+      // A shortcut such as `spam` is named as the folder it led to (#539).
+      else if (folder) folderLabel = resolved.path || folder;
     } catch (resolveError) {
       // Only the resolver's own not-found/ambiguous messages get the
       // discovery hint — a Graph error (access denied, 5xx) must fall
@@ -262,14 +274,21 @@ async function handleAccessSharedMailbox(args) {
       };
     }
 
+    const older = hasMore
+      ? olderMail(spanOf(messages), pageSize < 50 ? undefined : { raise: '' })
+      : null;
+
     const output = [];
     output.push(`# Shared Mailbox: ${sharedMailbox}`);
     output.push(`**Folder**: ${folderLabel} | **Count**: ${messages.length}\n`);
 
     if (verbosity === 'minimal') {
       messages.forEach((msg, i) => {
-        output.push(`${i + 1}. ${msg.subject || '(no subject)'}`);
-        output.push(`   From: ${msg.from?.emailAddress?.address || 'Unknown'}`);
+        const subject = inlineText(msg.subject);
+        output.push(`${i + 1}. ${subject ? `**${subject}**` : '(no subject)'}`);
+        output.push(
+          `   From: ${inlineText(msg.from?.emailAddress?.address) || 'Unknown'}`
+        );
       });
     } else {
       output.push('| # | Subject | From | Date | Read |');
@@ -282,11 +301,9 @@ async function handleAccessSharedMailbox(args) {
           'Unknown';
         const read = msg.isRead ? 'Y' : 'N';
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
-        const subject = msg.subject || '(no subject)';
-        const shortSubject =
-          subject.length > 40 ? `${subject.substring(0, 40)}...` : subject;
+        const subject = clipWithMark(msg.subject || '(no subject)', 40);
         output.push(
-          `| ${i + 1} | ${tableCell(shortSubject)}${attach} | ${tableCell(from.substring(0, 20))} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} |`
         );
       });
     }
@@ -299,9 +316,7 @@ async function handleAccessSharedMailbox(args) {
     }
 
     if (hasMore) {
-      output.push(
-        `\n---\n_${moreEmailsNote(pageSize, messages[messages.length - 1])}_`
-      );
+      output.push(`\n---\n_${moreEmailsNote(pageSize, older)}_`);
     }
 
     return {
@@ -316,6 +331,7 @@ async function handleAccessSharedMailbox(args) {
         folder: folderLabel,
         count: messages.length,
         hasMore,
+        ...(older?.before && { nextReceivedBefore: older.before }),
         messages: messages.map((m) => formatEmail(m, verbosity)),
       },
     };
@@ -358,7 +374,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const { folders, warnings } = await getAllFoldersHierarchy(
+    const { folders, warnings, idNote } = await getAllFoldersHierarchy(
       accessToken,
       true,
       sharedMailbox
@@ -381,13 +397,15 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       `**Folders**: ${folders.length}${warnings.length > 0 ? ' (partial)' : ''}\n`
     );
 
-    folders.forEach((f) => {
-      const depth = f.path ? f.path.split('/').length - 1 : 0;
-      const indent = '  '.repeat(depth);
+    inTreeOrder(folders).forEach((f) => {
+      const indent = '  '.repeat(f.depth - 1);
       let line = `${indent}- ${f.displayName}`;
       const total = f.totalItemCount || 0;
       const unread = f.unreadItemCount || 0;
       line += ` (${total} items${unread > 0 ? `, ${unread} unread` : ''})`;
+      // At `full` the ID is on its own line below.
+      if (f.idOnly && verbosity !== 'full') line += ` [id: ${f.id}]`;
+      if (f.idOnly) line += ID_ONLY;
       output.push(line);
       if (verbosity === 'full') {
         output.push(`${indent}  path: \`${f.path}\``);
@@ -401,6 +419,8 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
       );
       warnings.forEach((w) => output.push(`- ${w}`));
     }
+
+    if (idNote) output.push(`\n${idNote}`);
 
     output.push(
       '\nRead a folder with `access-shared-mailbox` using its name, ' +
@@ -485,8 +505,9 @@ function describeFlagTime(envelope) {
 /**
  * Set the same flag on every message (#245). Each ID is reported once, in
  * order, whether it worked or not.
+ * @param {number[]} [places] - Where each ID was in the caller's list, from 1
  */
-async function patchFlags(accessToken, prefix, ids, flag) {
+async function patchFlags(accessToken, prefix, ids, flag, places) {
   const answers = await callGraphAPIBatch(
     accessToken,
     ids.map((id) => ({
@@ -510,7 +531,8 @@ async function patchFlags(accessToken, prefix, ids, flag) {
       error: failureReason(error),
       ...(unconfirmed && { unconfirmed }),
     });
-    failures.push({ label: `${id.substring(0, 20)}...`, error });
+    const place = places?.[index] ?? index + 1;
+    failures.push(failedItem('Message', place, id, error));
   });
   return { results, errors, failures };
 }
@@ -536,7 +558,7 @@ async function handleSetMessageFlag(args) {
     startDateTime,
     reminderDateTime: _reminderDateTime,
   } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildWriteMailboxPrefix(namedMailbox(args));
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -582,7 +604,8 @@ async function handleSetMessageFlag(args) {
       accessToken,
       prefix,
       ids,
-      flag
+      flag,
+      args.places
     );
 
     const output = [];
@@ -607,7 +630,7 @@ async function handleSetMessageFlag(args) {
       {
         summary: noMessageUpdated('flag', ids.length),
         failureOptions: {
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
           refused: 'flag update',
           byStatus: MESSAGE_ID_STEPS,
         },
@@ -615,7 +638,7 @@ async function handleSetMessageFlag(args) {
     );
   } catch (error) {
     return graphFailureError(error, 'Error setting message flag', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'flag update',
       byStatus: MESSAGE_ID_STEPS,
     });
@@ -627,7 +650,7 @@ async function handleSetMessageFlag(args) {
  */
 async function handleClearMessageFlag(args) {
   const { messageId, messageIds, markComplete } = args;
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildWriteMailboxPrefix(namedMailbox(args));
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -656,7 +679,8 @@ async function handleClearMessageFlag(args) {
       accessToken,
       prefix,
       ids,
-      flag
+      flag,
+      args.places
     );
 
     const action = markComplete ? 'marked complete' : 'cleared';
@@ -683,7 +707,7 @@ async function handleClearMessageFlag(args) {
           ? noMessageUpdated('mark', ids.length, ' complete')
           : noMessageUpdated('clear the flag on', ids.length),
         failureOptions: {
-          sharedMailbox: args.sharedMailbox || args.email || null,
+          sharedMailbox: namedMailbox(args),
           refused: 'flag update',
           byStatus: MESSAGE_ID_STEPS,
         },
@@ -691,7 +715,7 @@ async function handleClearMessageFlag(args) {
     );
   } catch (error) {
     return graphFailureError(error, 'Error clearing message flag', {
-      sharedMailbox: args.sharedMailbox || args.email || null,
+      sharedMailbox: namedMailbox(args),
       refused: 'flag update',
       byStatus: MESSAGE_ID_STEPS,
     });

@@ -7,14 +7,15 @@
 const { isUtf8 } = require('buffer');
 const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { codeBlock } = require('../utils/response-formatter');
+const { codeBlock, inlineText } = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 const { decodeWindows1252 } = require('../utils/windows-1252');
+const { clipWithMark } = require('../utils/clip-text');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -170,7 +171,7 @@ function getMimeStats(raw, mimeContent) {
 /** Any other failure, by status and code only (#408). */
 function mimeFailedError(error, args) {
   return graphFailureError(error, 'Failed to get MIME content', {
-    sharedMailbox: args.sharedMailbox || args.email || null,
+    sharedMailbox: namedMailbox(args),
     refused: 'MIME read',
     byStatus: {
       400: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -185,7 +186,7 @@ async function handleGetMimeContent(args) {
   const returnBase64 = args.base64 || false;
   const maxSize = args.maxSize !== undefined ? args.maxSize : 1024 * 1024; // 1MB default
   // Mailbox-scoped IDs: route to /users/{mailbox} for a shared/delegated mailbox.
-  const prefix = buildMailboxPrefix(args.sharedMailbox || args.email || null);
+  const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!emailId) {
     return toolError('Email ID is required.');
@@ -249,7 +250,7 @@ async function handleGetMimeContent(args) {
                 `**Size**: ${stats.formattedSize}\n` +
                 `**Limit**: ${(maxSize / 1024).toFixed(0)} KB\n\n` +
                 `Use \`headersOnly: true\` to get just headers, or increase \`maxSize\` parameter.\n\n` +
-                `## MIME Headers Preview\n\n${codeBlock(`${parsed.headerSection.substring(0, 2000)}${parsed.headerSection.length > 2000 ? '\n...' : ''}`)}`,
+                `## MIME Headers Preview\n\n${codeBlock(clipWithMark(parsed.headerSection, 2000, '\n...'))}`,
             },
           ],
           _meta: {
@@ -281,14 +282,14 @@ async function handleGetMimeContent(args) {
 
       // Show key headers
       if (parsed.headers.Subject) {
-        output.push(`**Subject**: ${parsed.headers.Subject}`);
+        output.push(`**Subject**: ${inlineText(parsed.headers.Subject)}`);
       }
       if (parsed.headers.From) {
-        output.push(`**From**: ${parsed.headers.From}`);
+        output.push(`**From**: ${inlineText(parsed.headers.From)}`);
       }
       if (parsed.headers['Content-Type']) {
         output.push(
-          `**Content-Type**: ${parsed.headers['Content-Type'].split(';')[0]}`
+          `**Content-Type**: ${inlineText(parsed.headers['Content-Type'].split(';')[0])}`
         );
       }
 

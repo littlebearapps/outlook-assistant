@@ -9,6 +9,7 @@
  */
 const { getInboxRules } = require('./list');
 const { log, redact } = require('../utils/logger');
+const { quoted } = require('./format');
 const { toolError } = require('../utils/tool-error');
 
 /**
@@ -130,7 +131,7 @@ function renumberNote(before, after, ruleId) {
   );
   if (moved.length === 0) return 'No other rule was renumbered.';
   const list = moved
-    .map((r) => `"${r.displayName}" ${was.get(r.id)} → ${r.sequence}`)
+    .map((r) => `${quoted(r.displayName)} ${was.get(r.id)} → ${r.sequence}`)
     .join('; ');
   return `Renumbered by Exchange: ${list}. Tell the user; deleting a rule later doesn't shift them back.`;
 }

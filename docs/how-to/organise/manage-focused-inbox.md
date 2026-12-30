@@ -6,7 +6,7 @@ tags: [outlook-assistant, organise, how-to]
 
 # How to Manage Focused Inbox
 
-Control which senders always appear in your Focused tab and which get routed to Other.
+Choose which senders go to your Focused tab and which go to Other.
 
 ## View Current Overrides
 
@@ -66,6 +66,8 @@ params:
   emailAddress: "marketing@example.com"
 ```
 
+Spaces before or after the address make no difference. An old override may have been saved with such spaces, so one sender can have two. `delete` removes one at a time and says if another is left: an address typed with the same spaces removes that one, otherwise the one without spaces goes first. If only several saved with different spaces are left, it lists them and asks which one to remove. `set` always saves the address without spaces, and says if an older override is still there.
+
 ## Parameter Reference
 
 | Parameter | What it does | Used with |
@@ -77,7 +79,7 @@ params:
 
 ## Tips
 
-- Focused Inbox overrides are meant for work/school Microsoft 365 accounts. On a personal Outlook.com account an override may be saved without changing where mail lands
+- Focused Inbox overrides are meant for work/school Microsoft 365 accounts. On a personal Outlook.com account an override may be saved without changing where mail lands, so `set` tells you what was saved, not where the next email will go
 - Overrides apply to future emails from that sender, not retroactively
 - Use this alongside inbox rules for comprehensive email sorting
 

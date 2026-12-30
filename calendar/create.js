@@ -4,6 +4,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
+const { inlineText } = require('../utils/response-formatter');
 const { buildAttendees, checkAttendeeAllowlist } = require('./attendees');
 const {
   checkRateLimit,
@@ -70,7 +71,7 @@ function alreadyCreatedResult(subject) {
     content: [
       {
         type: 'text',
-        text: `Event '${subject}' had already been created: Microsoft Graph recognised this as a repeat of an earlier create-event call. No second event was created. The first may have been changed since, so use list-events (startAfter and startBefore around its date) to check it and get its ID. ${BOOK_ANOTHER}`,
+        text: `Event '${inlineText(subject)}' had already been created: Microsoft Graph recognised this as a repeat of an earlier create-event call. No second event was created. The first may have been changed since, so use list-events (startAfter and startBefore around its date) to check it and get its ID. ${BOOK_ANOTHER}`,
       },
     ],
     _meta: { repeatedCreate: true },
@@ -190,8 +191,8 @@ async function handleCreateEvent(args, { signal } = {}) {
     // with our clock would only guess, as the two can differ.
     const output = [
       attempt.repeat
-        ? `Event '${subject}' is booked. An earlier identical create-event call was still running or had no clear outcome, so this one was sent as a repeat of it: there is one event, not two, whichever call created it. ${BOOK_ANOTHER}`
-        : `Event '${subject}' has been successfully created.`,
+        ? `Event '${inlineText(subject)}' is booked. An earlier identical create-event call was still running or had no clear outcome, so this one was sent as a repeat of it: there is one event, not two, whichever call created it. ${BOOK_ANOTHER}`
+        : `Event '${inlineText(subject)}' has been successfully created.`,
     ];
     if (response.id) {
       output.push(`**ID**: \`${response.id}\``);

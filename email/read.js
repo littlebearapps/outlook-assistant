@@ -12,8 +12,11 @@ const {
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
-const { getEmailFields } = require('../utils/field-presets');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const {
+  getEmailFields,
+  getReadFieldPreset,
+} = require('../utils/field-presets');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -56,27 +59,6 @@ function readFailedError(error, sharedMailbox) {
 }
 
 /**
- * Get field preset based on verbosity and options
- * @param {string} verbosity - Verbosity level
- * @param {boolean} includeHeaders - Whether headers are requested
- * @returns {string} - Field preset name
- */
-function getReadFieldPreset(verbosity, includeHeaders) {
-  if (includeHeaders) {
-    return 'forensic'; // Includes internetMessageHeaders
-  }
-  switch (verbosity) {
-    case VERBOSITY.MINIMAL:
-      return 'read-minimal'; // Includes bodyPreview + toRecipients
-    case VERBOSITY.FULL:
-      return 'read-full'; // Adds the conversation ID and Message-ID
-    case VERBOSITY.STANDARD:
-    default:
-      return 'read';
-  }
-}
-
-/**
  * Read email handler
  * @param {object} args - Tool arguments
  * @param {string} args.id - Email ID (required)
@@ -90,7 +72,7 @@ async function handleReadEmail(args) {
   const includeHeaders = args.includeHeaders || false;
   // Message IDs are mailbox-scoped: an ID issued by a shared/delegated mailbox
   // is not resolvable under /me. Route to /users/{mailbox} when supplied.
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
 
   if (!emailId) {

@@ -6,6 +6,7 @@ const { ensureAuthenticated } = require('../auth');
 const { graphFailureError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
+const { exact, sectionLines, stateTags } = require('./format');
 
 /**
  * List rules handler
@@ -76,7 +77,7 @@ function sortBySequence(rules) {
  * short, unlike message IDs.
  */
 function ruleLine(rule) {
-  return `[${rule.sequence || 'N/A'}] ${rule.displayName}${rule.isEnabled ? '' : ' (Disabled)'} - ID \`${rule.id}\``;
+  return `[${rule.sequence || 'N/A'}] ${exact(rule.displayName)}${stateTags(rule)} - ID \`${rule.id}\``;
 }
 
 /**
@@ -91,26 +92,9 @@ function formatRulesList(rules, includeDetails) {
   }
 
   if (includeDetails) {
-    const detailedRules = rules.map((rule) => {
-      let ruleText = ruleLine(rule);
-
-      const conditions = formatRuleConditions(rule);
-      if (conditions) {
-        ruleText += `\n   Conditions: ${conditions}`;
-      }
-
-      const actions = formatRuleActions(rule);
-      if (actions) {
-        ruleText += `\n   Actions: ${actions}`;
-      }
-
-      const exceptions = formatRuleExceptions(rule);
-      if (exceptions) {
-        ruleText += `\n   Exceptions: ${exceptions}`;
-      }
-
-      return ruleText;
-    });
+    const detailedRules = rules.map((rule) =>
+      [ruleLine(rule), ...sectionLines(rule)].join('\n   ')
+    );
 
     return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${detailedRules.join('\n\n')}\n\nRules are processed in order of their sequence number. You can change rule order using manage-rules with action=reorder.`;
   }
@@ -118,182 +102,6 @@ function formatRulesList(rules, includeDetails) {
   const simpleRules = rules.map(ruleLine);
 
   return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${simpleRules.join('\n')}\n\nTip: Use manage-rules with includeDetails=true to see conditions, actions, and exceptions for each rule.`;
-}
-
-/**
- * Format rule conditions for display
- * @param {object} rule - Rule object
- * @returns {string} - Formatted conditions
- */
-function formatRuleConditions(rule) {
-  const conditions = [];
-  const c = rule.conditions;
-  if (!c) return '';
-
-  // Recipient-based
-  if (c.fromAddresses?.length > 0) {
-    const senders = c.fromAddresses
-      .map((addr) => addr.emailAddress?.address)
-      .join(', ');
-    conditions.push(`From: ${senders}`);
-  }
-  if (c.sentToAddresses?.length > 0) {
-    const recipients = c.sentToAddresses
-      .map((addr) => addr.emailAddress?.address)
-      .join(', ');
-    conditions.push(`Sent to: ${recipients}`);
-  }
-
-  // String collections
-  if (c.subjectContains?.length > 0) {
-    conditions.push(`Subject contains: "${c.subjectContains.join('", "')}"`);
-  }
-  if (c.bodyContains?.length > 0) {
-    conditions.push(`Body contains: "${c.bodyContains.join('", "')}"`);
-  }
-  if (c.bodyOrSubjectContains?.length > 0) {
-    conditions.push(
-      `Body/subject contains: "${c.bodyOrSubjectContains.join('", "')}"`
-    );
-  }
-  if (c.senderContains?.length > 0) {
-    conditions.push(`Sender contains: "${c.senderContains.join('", "')}"`);
-  }
-  if (c.recipientContains?.length > 0) {
-    conditions.push(
-      `Recipient contains: "${c.recipientContains.join('", "')}"`
-    );
-  }
-  if (c.headerContains?.length > 0) {
-    conditions.push(`Header contains: "${c.headerContains.join('", "')}"`);
-  }
-
-  // Booleans
-  if (c.hasAttachments === true) conditions.push('Has attachment');
-  if (c.sentToMe === true) conditions.push('Sent to me');
-  if (c.sentOnlyToMe === true) conditions.push('Sent only to me');
-  if (c.sentCcMe === true) conditions.push('I am in CC');
-  if (c.sentToOrCcMe === true) conditions.push('Sent to me or CC');
-  if (c.isAutomaticReply === true) conditions.push('Is automatic reply');
-  if (c.isAutomaticForward === true) conditions.push('Is automatic forward');
-  if (c.isMeetingRequest === true) conditions.push('Is meeting request');
-  if (c.isMeetingResponse === true) conditions.push('Is meeting response');
-  if (c.isReadReceipt === true) conditions.push('Is read receipt');
-  if (c.isEncrypted === true) conditions.push('Is encrypted');
-  if (c.notSentToMe === true) conditions.push('Not sent to me');
-
-  // Enums
-  if (c.importance) conditions.push(`Importance: ${c.importance}`);
-  if (c.sensitivity) conditions.push(`Sensitivity: ${c.sensitivity}`);
-  if (c.messageActionFlag) conditions.push(`Flag: ${c.messageActionFlag}`);
-
-  // Categories
-  if (c.categories?.length > 0) {
-    conditions.push(`Categories: ${c.categories.join(', ')}`);
-  }
-
-  // Size range
-  if (c.withinSizeRange) {
-    const min = c.withinSizeRange.minimumSize || 0;
-    const max = c.withinSizeRange.maximumSize || '∞';
-    conditions.push(`Size: ${min}–${max} bytes`);
-  }
-
-  return conditions.join('; ');
-}
-
-/**
- * Format rule actions for display
- * @param {object} rule - Rule object
- * @returns {string} - Formatted actions
- */
-function formatRuleActions(rule) {
-  const actions = [];
-  const a = rule.actions;
-  if (!a) return '';
-
-  if (a.moveToFolder) actions.push(`Move to folder: ${a.moveToFolder}`);
-  if (a.copyToFolder) actions.push(`Copy to folder: ${a.copyToFolder}`);
-  if (a.markAsRead === true) actions.push('Mark as read');
-  if (a.markImportance) actions.push(`Mark importance: ${a.markImportance}`);
-
-  if (a.forwardTo?.length > 0) {
-    const recipients = a.forwardTo
-      .map((r) => r.emailAddress?.address)
-      .join(', ');
-    actions.push(`Forward to: ${recipients}`);
-  }
-  if (a.forwardAsAttachmentTo?.length > 0) {
-    const recipients = a.forwardAsAttachmentTo
-      .map((r) => r.emailAddress?.address)
-      .join(', ');
-    actions.push(`Forward as attachment to: ${recipients}`);
-  }
-  if (a.redirectTo?.length > 0) {
-    const recipients = a.redirectTo
-      .map((r) => r.emailAddress?.address)
-      .join(', ');
-    actions.push(`Redirect to: ${recipients}`);
-  }
-
-  if (a.assignCategories?.length > 0) {
-    actions.push(`Assign categories: ${a.assignCategories.join(', ')}`);
-  }
-  if (a.stopProcessingRules === true) actions.push('Stop processing rules');
-  if (a.delete === true) actions.push('Delete (move to Deleted Items)');
-  if (a.permanentDelete === true) actions.push('Permanently delete');
-
-  return actions.join('; ');
-}
-
-/**
- * Format rule exceptions for display
- * @param {object} rule - Rule object
- * @returns {string} - Formatted exceptions
- */
-function formatRuleExceptions(rule) {
-  const parts = [];
-  const e = rule.exceptions;
-  if (!e) return '';
-
-  if (e.fromAddresses?.length > 0) {
-    const senders = e.fromAddresses
-      .map((addr) => addr.emailAddress?.address)
-      .join(', ');
-    parts.push(`From: ${senders}`);
-  }
-  if (e.sentToAddresses?.length > 0) {
-    const recipients = e.sentToAddresses
-      .map((addr) => addr.emailAddress?.address)
-      .join(', ');
-    parts.push(`Sent to: ${recipients}`);
-  }
-  if (e.subjectContains?.length > 0) {
-    parts.push(`Subject contains: "${e.subjectContains.join('", "')}"`);
-  }
-  if (e.bodyContains?.length > 0) {
-    parts.push(`Body contains: "${e.bodyContains.join('", "')}"`);
-  }
-  if (e.bodyOrSubjectContains?.length > 0) {
-    parts.push(
-      `Body/subject contains: "${e.bodyOrSubjectContains.join('", "')}"`
-    );
-  }
-  if (e.senderContains?.length > 0) {
-    parts.push(`Sender contains: "${e.senderContains.join('", "')}"`);
-  }
-  if (e.recipientContains?.length > 0) {
-    parts.push(`Recipient contains: "${e.recipientContains.join('", "')}"`);
-  }
-  if (e.hasAttachments === true) parts.push('Has attachment');
-  if (e.importance) parts.push(`Importance: ${e.importance}`);
-  if (e.sensitivity) parts.push(`Sensitivity: ${e.sensitivity}`);
-  if (e.sentToMe === true) parts.push('Sent to me');
-  if (e.sentOnlyToMe === true) parts.push('Sent only to me');
-  if (e.sentCcMe === true) parts.push('I am in CC');
-  if (e.isAutomaticReply === true) parts.push('Is automatic reply');
-
-  return parts.join('; ');
 }
 
 module.exports = {

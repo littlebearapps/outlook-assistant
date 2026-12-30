@@ -30,6 +30,7 @@ const PREVIEW_FIELDS = [
   'subject',
   'start',
   'end',
+  'isAllDay',
   'isOrganizer',
   'isCancelled',
   'organizer',
@@ -134,7 +135,8 @@ function seriesRefusal(event, scope) {
  * @param {string} accessToken
  * @param {{eventId: string, scope?: string, dryRun?: boolean}} args
  * @param {{what: string, refused: string, fields?: string[], signal?: AbortSignal}} options
- *   what/refused: as for `graphFailureError`; fields: more fields to read;
+ *   what/refused: as for `graphFailureError`; fields: more fields to read,
+ *   on a dry run too;
  *   signal: aborted once the client has cancelled the call
  * @returns {Promise<{event?: object, refusal?: object}>} one of the two
  */
@@ -144,9 +146,12 @@ async function readGuardedEvent(
   { what, refused, fields = [], signal }
 ) {
   const select = [
-    'type',
-    'seriesMasterId',
-    ...(dryRun ? PREVIEW_FIELDS : fields),
+    ...new Set([
+      'type',
+      'seriesMasterId',
+      ...(dryRun ? PREVIEW_FIELDS : []),
+      ...fields,
+    ]),
   ].join(',');
   let event;
   try {

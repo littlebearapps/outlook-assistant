@@ -6,6 +6,7 @@
  * `2026-02-30` over to 2 March. (#402, building on #400)
  */
 const { toolError } = require('./tool-error');
+const { clipText } = require('./clip-text');
 
 /** What a received-date filter accepts, for error messages. */
 const DATE_FILTER_FORMAT =
@@ -69,7 +70,7 @@ function readReceivedWindow(source = {}, prefix = '') {
     const value = typeof raw === 'string' ? raw.trim() : raw;
     if (Number.isNaN(parseDateFilter(value))) {
       const name = `${prefix}${key}`;
-      const shown = String(raw).slice(0, 40);
+      const shown = clipText(String(raw), { units: 40 });
       return {
         error: toolError(`\`${name}\` is not a valid date: "${shown}".`, {
           nextStep: `Give \`${name}\` as ${DATE_FILTER_FORMAT}, then retry.`,
@@ -81,4 +82,26 @@ function readReceivedWindow(source = {}, prefix = '') {
   return { window };
 }
 
-module.exports = { DATE_FILTER_FORMAT, parseDateFilter, readReceivedWindow };
+/**
+ * A valid `receivedBefore` as the instant to compare with, for `le`. Graph
+ * shows received times to the second but compares the fraction it stored
+ * (measured: `le …:31.000Z` misses a message shown as :31), so a whole second
+ * is taken to its end. A fraction the caller gave is kept, rounded up to the
+ * next millisecond. (#530)
+ * @param {string} value
+ * @returns {string} - UTC, ISO 8601 with milliseconds
+ */
+function receivedBeforeBound(value) {
+  const time = Date.parse(value);
+  const fraction = /\.(\d+)/.exec(value)?.[1] || '';
+  if (!Number(fraction)) return new Date(time + 999).toISOString();
+  const finer = Number(fraction.slice(3)) > 0;
+  return new Date(finer ? time + 1 : time).toISOString();
+}
+
+module.exports = {
+  DATE_FILTER_FORMAT,
+  parseDateFilter,
+  readReceivedWindow,
+  receivedBeforeBound,
+};

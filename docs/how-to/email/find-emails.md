@@ -54,7 +54,7 @@ params:
   subject: "quarterly report"
 ```
 
-The `subject` parameter uses an OData filter (`contains(subject, ...)`) which works reliably on both personal and work/school accounts.
+The `subject` parameter uses an OData filter (`contains(subject, ...)`) which works reliably on both personal and work/school accounts. You can usually copy a subject or a name from a result: when the text as given finds nothing, the few characters a result writes differently, such as `&lt;` for `<`, are read back. If a subject had such text of its own as well, search for its other words.
 
 ## Search by Keywords
 
@@ -159,7 +159,7 @@ params:
 
 > **Personal accounts**: Free-text `query` searches use Microsoft's `$search` API, which takes no other filters. Use structured filters (`subject`, `receivedAfter`, `hasAttachments`) for the most reliable results in any folder. These use `$filter` which works consistently across both personal and work accounts.
 >
-> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set an earlier `receivedBefore` or name a `folder`, or raise the setting.
+> `to` is the exception: personal accounts reject the server-side recipient filter, so it is matched **locally over the 500 most recent messages** (`OUTLOOK_SEARCH_SCAN_LIMIT`, max 5000). On a large mailbox that excludes older mail, so pair `to` with `receivedAfter`/`receivedBefore` to reach further back. Since v3.11.1 the response says so whenever that scan was truncated, whether or not it matched; since v3.14.3 it says "the scan stopped at its limit", and a higher `count` won't help: set the `receivedBefore` it gives or name a `folder`, or raise the setting.
 
 ## Search Across All Folders
 
@@ -172,7 +172,7 @@ params:
   searchAllFolders: true
 ```
 
-Cross-folder search is a strict **superset** of an inbox-only search — it never returns fewer results than searching the inbox alone (v3.9.0). Multi-word queries also match when the words aren't adjacent in the subject, and if nothing turns up the result explicitly reports that it searched **all folders**.
+Cross-folder search covers every folder, the inbox included. When a filter such as `to` is matched locally, it reads the 500 newest messages across all of them, so it can miss an older one that an inbox search finds; the result says when it stopped early. Multi-word queries also match when the words aren't adjacent in the subject, and if nothing turns up the result explicitly reports that it searched **all folders**.
 
 > **`$search` and all folders**: a `query` or `searchExpression` answered by Graph `$search` across all folders leaves out Deleted Items and Junk Email (measured on a personal mailbox). From v3.14.6 a `query` that finds nothing anywhere else is then run in those two as well, bodies included, and the result says which one each match is in. When a `query` did find something elsewhere, or for a `searchExpression`, name the folder to search inside one of them. Whether that covers sub-folders of Deleted Items hasn't been tested. The structured filters (`from`, `to`, `subject`, dates) do cover every folder. Since v3.14.2 a boolean `searchExpression` (`invoice OR receipt`, `subject:… AND received>=…`) works on personal accounts; one made only of `from:`/`to:`/`subject:` terms is answered by filters there, as before.
 
@@ -207,9 +207,9 @@ params:
 | Search | 10 | 50 |
 | Threads (`groupByConversation`) | 20 | 50 |
 
-A higher `count` is cut to 50 and the result says so; 0 or a negative number is refused.
+A higher `count` is cut to 50 and the result says so; a negative number is refused, and so is 0, except with `groupByConversation`, where 0 means the default.
 
-There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: a date range, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
+There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or, for older mail, repeat the search with the `receivedBefore` it gives, for example `receivedBefore: "2026-03-01T10:00:31Z"`. Copy that value rather than a `Date:` from the list, which has no seconds or time zone; it is also in `_meta.nextReceivedBefore`. `receivedBefore` includes the whole second it names, so the last email may appear again. With a `query`, Microsoft describes its search results as sorted by the date sent; on the personal accounts we tested they came by the date received. If yours come by the date sent, going back by date could skip an email that arrived long after it was sent, so when you need every match, search one date range at a time with `receivedAfter` and `receivedBefore`. If a full page arrived in one second, the result says so, and how to go on. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: that date, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
 ![Search results with email list](../../assets/screenshots/find-emails-01.png)
 
@@ -233,6 +233,8 @@ params:
   deltaMode: true
   deltaToken: "previous-token-here"
 ```
+
+A delta sync returns every change in one folder. Search filters such as `from` or `unreadOnly` are not applied, and a note at the top names any you gave.
 
 Delta sync is useful for inbox monitoring workflows, audit trails, and notification triggers. See [Monitor Your Inbox with Delta Sync](../ai-agents/monitor-inbox-with-delta-sync.md) for agent integration patterns.
 

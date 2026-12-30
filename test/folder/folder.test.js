@@ -18,7 +18,12 @@ jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 // The shared resolver is unit-tested in resolve.test.js; here we mock it so
 // handler tests exercise handler logic, not Graph traversal. (#216)
-jest.mock('../../folder/resolve');
+jest.mock('../../folder/resolve', () => ({
+  ...jest.requireActual('../../folder/resolve'),
+  resolveFolder: jest.fn(),
+  listChildFolders: jest.fn(),
+  shortcutClashes: () => Promise.resolve(new Map()),
+}));
 
 const mockAccessToken = 'test_token';
 
@@ -406,6 +411,7 @@ describe('handleMoveEmails', () => {
       name: '',
       id: 'abc123',
       mailbox: null,
+      forChange: true,
       params: { path: 'targetFolder', id: 'targetFolderId' },
     });
   });
@@ -509,8 +515,10 @@ describe('handleMoveEmails', () => {
     expect(result.content[0].text).toContain('Failed to move 1');
     // Per message: status and code only (#408), numbered by its place in
     // `emailIds`: the second email failed (P6).
-    expect(result.content[0].text).toContain('Email 2: 404 ErrorItemNotFound');
-    expect(result.content[0].text).not.toContain('Email 1:');
+    expect(result.content[0].text).toContain(
+      'Email 2 (ID `msg-2`): 404 ErrorItemNotFound'
+    );
+    expect(result.content[0].text).not.toContain('Email 1 ');
     expect(JSON.stringify(result)).not.toContain('secret body text');
   });
 

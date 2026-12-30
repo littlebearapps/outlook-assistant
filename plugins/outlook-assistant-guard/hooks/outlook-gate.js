@@ -34,6 +34,7 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const { domainToASCII } = require('url');
 const path = require('path');
 
@@ -81,6 +82,8 @@ const MAX_LIST = 10;
  * and end.
  */
 const MAX_ID = 512;
+/** Shorter for names: they can hold spaces, so a sentence (see `clip`). */
+const MAX_NAME = 120;
 const MAX_ADDRESS = 320;
 /** The longest domain DNS allows. */
 const MAX_DOMAIN = 253;
@@ -195,10 +198,24 @@ function falsy(value) {
   return value === false || value === 'false' || value === 0 || value === '0';
 }
 
+/**
+ * The first or last `length` characters of a text, one fewer where that would
+ * split an emoji: half of one makes the answer JSON a strict parser refuses
+ * (#529). The hook runs alone, so it can't use the server's `clipText`.
+ */
+function startOf(text, length) {
+  const splits = text.codePointAt(length - 1) > 0xffff;
+  return text.slice(0, splits ? length - 1 : length);
+}
+function endOf(text, length) {
+  const splits = text.codePointAt(text.length - length - 1) > 0xffff;
+  return text.slice(splits ? 1 - length : -length);
+}
+
 /** One line of user-supplied text, trimmed and capped. */
 function clean(value) {
   const text = oneLine(value);
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 3)}...` : text;
+  return text.length > MAX_TEXT ? `${startOf(text, MAX_TEXT - 3)}...` : text;
 }
 
 /**
@@ -211,7 +228,7 @@ function clean(value) {
 function clip(value) {
   const text = oneLine(value);
   if (text.length <= MAX_TEXT) return text;
-  return `${text.slice(0, 50)}...${text.slice(-20)} (${text.length} characters)`;
+  return `${startOf(text, 50)}...${endOf(text, 20)} (${text.length} characters)`;
 }
 
 /**
@@ -255,22 +272,12 @@ const PLAIN_ADDRESS =
 /** A Graph-style ID or folder path: no spaces, so it can't carry a sentence. */
 const PLAIN_ID = /^[A-Za-z0-9+/=_.:-]+$/;
 
-/**
- * An identifier or name for the prompt. A plain ID or path is shown whole
- * (Graph IDs often pass 150 characters and share long prefixes, so cutting
- * one could make two targets look the same); anything else is clipped.
- */
-function idText(value) {
-  const text = oneLine(value);
-  return PLAIN_ID.test(text) ? whole(text, MAX_ID) : clip(text);
-}
-
 /** One line of text shown whole, or its start and end if over `max`. */
 function whole(value, max) {
   const text = oneLine(value);
   if (text.length <= max) return text;
   const half = Math.floor((max - 3) / 2);
-  return `${text.slice(0, half)}...${text.slice(-half)}`;
+  return `${startOf(text, half)}...${endOf(text, half)}`;
 }
 
 /** A value the server treats as set where it trims: not empty, 0 or blank. */
@@ -285,8 +292,8 @@ function given(value) {
 
 /**
  * The items of a comma-separated string or an array, split exactly as the
- * server splits them (email/send.js, utils/safety.js), so the prompt lists
- * the recipients the server will use.
+ * server splits them (utils/recipients.js, rules/rule-builder.js), so the
+ * prompt lists the recipients the server will use.
  */
 function listItems(value) {
   if (!value) return [];
@@ -380,17 +387,83 @@ function quoted(value, fallback) {
 /**
  * "the draft «AAMk…»" or "the draft": a noun named by the first of `fields`
  * the call sets. The server uses that one even if it is only spaces, and as
- * it stands, so spaces the prompt can't show are mentioned: rules «A  B» and
- * «A B» are two rules. Folders (`trims`) are the exception: there the server
- * trims, and skips a blank.
+ * it stands. Folders (`trims`) are the exception: there the server trims, and
+ * skips a blank.
  */
 function named(noun, input, fields, { trims = false } = {}) {
   const value = fields.map((f) => input[f]).find(trims ? present : Boolean);
   if (!value) return `the ${noun}`;
   const text = trims ? String(value).trim() : String(value);
-  const spaces =
-    text === text.replace(/\s+/g, ' ').trim() ? '' : ' (with extra spaces)';
-  return `the ${noun} ${wrap(idText(text))}${spaces}`;
+  return `the ${noun} ${wrap(exactName(text))}`;
+}
+
+/**
+ * An identifier or name the server matches exactly. One that holds something a
+ * line hides (outer or double spaces, a line break, an invisible character) is
+ * put in double quotes with that escaped, as the server shows it
+ * (rules/format.js): "A\nB" and "A  B" can be two rules. So is one that starts
+ * with a quote, to tell it from those.
+ *
+ * A long one keeps its start and end, and a checksum tells it from others
+ * that share both.
+ */
+function exactName(text) {
+  const plain = text === oneLine(text) && !text.startsWith('"');
+  const show = (part) => (plain ? part : escaped(part));
+  const inQuotes = (shown) => (plain ? shown : `"${shown}"`);
+  const all = show(text);
+  if (all.length <= (PLAIN_ID.test(text) ? MAX_ID : MAX_NAME)) {
+    return inQuotes(all);
+  }
+  const ends = `${show(startOf(text, 50))}...${show(endOf(text, 20))}`;
+  const sum = crypto.createHash('sha256').update(text).digest('hex');
+  return `${inQuotes(ends)} (${text.length} characters, checksum ${sum.slice(0, 8)})`;
+}
+
+/** Text as in a JSON string, with all that can't be seen as its code. */
+function escaped(text) {
+  return JSON.stringify(text)
+    .slice(1, -1)
+    .replace(/(?! )\s/g, codes)
+    .replace(HIDDEN_CHARS, codes);
+}
+
+/** A character as its code or codes: \u00a0. */
+function codes(char) {
+  return char
+    .split('')
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('');
+}
+
+/** " (with extra spaces)" for text whose spaces the prompt can't show. */
+function extraSpaces(text) {
+  return text === text.replace(/\s+/g, ' ').trim()
+    ? ''
+    : ' (with extra spaces)';
+}
+
+/**
+ * The Focused Inbox override a delete names. The server ignores spaces around
+ * the address, except that an old override saved with the same ones goes
+ * first (categories/index.js, #583), so those are shown, in quotes.
+ */
+function overrideTarget(address) {
+  const what = 'the Focused Inbox override for';
+  if (!present(address)) return `${what} a sender`;
+  const text = String(address);
+  if (text === text.trim()) {
+    return `${what} ${quoted(text)}${extraSpaces(text)}`;
+  }
+  const before = visibleSpaces(text.slice(0, -text.trimStart().length));
+  const after = visibleSpaces(text.slice(text.trimEnd().length));
+  return `${what} ${wrap(`"${before}${clip(text)}${after}"`)} (typed with extra spaces: an override saved with the same spaces is removed first, otherwise the one for the address itself)`;
+}
+
+/** Whitespace as it is, with any but a plain space as its code, or counted. */
+function visibleSpaces(run) {
+  if (run.length > 10) return `[${run.length} spaces]`;
+  return run.replace(/[^ ]/g, codes);
 }
 
 /**
@@ -497,14 +570,28 @@ function count(n, noun) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 
+/** What `sharedMailbox` and its alias `email` name, without blank ones. */
+function mailboxesNamed({ sharedMailbox, email }) {
+  return [sharedMailbox, email]
+    .map((value) => (typeof value === 'string' ? value.trim() : value))
+    .filter(Boolean);
+}
+
+/** Whether a call names two different mailboxes, which the server refuses. */
+function namesTwoMailboxes(tool, input) {
+  if (!SHARED_MAILBOX_TOOLS.has(tool) || SEND_TOOLS.has(tool)) return false;
+  const [first, second = first] = mailboxesNamed(input);
+  return String(first).toLowerCase() !== String(second).toLowerCase();
+}
+
 /** " in the shared mailbox x@y" (or " as …" with `as`), or '' for your own. */
 function mailbox(tool, input, as = 'in') {
   if (!SHARED_MAILBOX_TOOLS.has(tool)) return '';
-  // The server takes `sharedMailbox || email`, but send-email and draft
-  // take `sharedMailbox` only (`resolveSendMailbox`, #422).
+  // The server takes the one that isn't blank (`namedMailbox`), but send-email
+  // and draft take `sharedMailbox` only (`resolveSendMailbox`, #422).
   const shared = SEND_TOOLS.has(tool)
     ? input.sharedMailbox
-    : input.sharedMailbox || input.email;
+    : mailboxesNamed(input)[0];
   return typeof shared === 'string' && shared.includes('@')
     ? ` ${as} the shared mailbox ${cleanAddress(shared)}`
     : '';
@@ -518,7 +605,7 @@ function mailbox(tool, input, as = 'in') {
  * @param {object} input
  * @returns {string}
  */
-function describe(tool, action, input) {
+function describe(tool, action, input, env) {
   // Left unsaid, these would read as sending as yourself. The server refuses
   // them all, blank and `me` included (`resolveSendMailbox`).
   const { sharedMailbox } = input;
@@ -537,11 +624,18 @@ function describe(tool, action, input) {
   }
   switch (`${tool}:${action ?? ''}`) {
     case 'send-email:': {
-      const to = recipients(input) ?? 'to the recipients given';
+      // The server needs an address in `to`. A blank cc or bcc counts as left
+      // out, but one of only commas, say, is refused.
+      const empty = ['to', 'cc', 'bcc'].find(
+        (field) =>
+          (field === 'to' || present(input[field])) &&
+          !listItems(input[field]).length
+      );
+      if (empty) return refusal(`${empty} has no email address in it`);
       const copy = falsy(input.saveToSentItems)
         ? ', and it asks for no copy in Sent Items'
         : '';
-      return `Sends an email${mailbox(tool, input, 'as')} ${to}, subject ${quoted(input.subject, '(none)')}. It can't be unsent${copy}.`;
+      return `Sends an email${mailbox(tool, input, 'as')} ${recipients(input)}, subject ${quoted(input.subject, '(none)')}. It can't be unsent${copy}.`;
     }
     case 'draft:send':
       return `Sends ${named('draft', input, ['id'])}${mailbox(tool, input, 'as')} to everyone on it. It can't be unsent.`;
@@ -583,9 +677,9 @@ function describe(tool, action, input) {
     case 'manage-category:delete':
       return `Deletes ${named('category', input, CATEGORY_ID)} from your category list.`;
     case 'export:':
-      return describeExport(input);
+      return describeExport(input, env);
     case 'manage-focused-inbox:delete':
-      return `Removes the Focused Inbox override for ${quoted(input.emailAddress, 'a sender')}.`;
+      return `Removes ${overrideTarget(input.emailAddress)}.`;
     default: {
       const call = action ? `${tool} action=${action}` : tool;
       return `Runs ${call}${mailbox(tool, input)}, which changes your mailbox.`;
@@ -611,22 +705,54 @@ function describeEventUpdate(input) {
     EVENT_VALUES.has(field) ? input[field] != null : given(input[field])
   );
   const what = `Updates ${eventTarget(input)} (${fields.join(', ') || 'no fields'})`;
+  // Only the server can tell which it is (calendar/online-meeting.js, #527).
+  const online = fields.includes('body')
+    ? " If it's an online meeting, the server changes nothing: a new body could remove its join link."
+    : '';
   if (fields.includes('attendees')) {
     const invited = attendees(input.attendees);
     if (!invited.length) {
-      return `${what} and removes every attendee. If you organise it, they are sent a cancellation.`;
+      return `${what} and removes every attendee. If you organise it, they are sent a cancellation.${online}`;
     }
     const others = fields.length > 1 ? ', and the rest the update' : '';
-    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.`;
+    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.${online}`;
   }
   if (fields.length && fields.every((field) => PERSONAL_FIELDS.has(field))) {
     return `${what}. Only your own settings change, so attendees aren't sent an update.`;
   }
-  return `${what}. If you organise it, attendees are sent the update.`;
+  return `${what}. If you organise it, attendees are sent the update.${online}`;
+}
+
+/**
+ * Whether an export's savePath is a folder, where nothing is ever replaced:
+ * the rules of confineSavePath (utils/safe-write.js). Looks on disk only in
+ * the folders the server may write to. A path it can't place counts as a file.
+ */
+function isFolder(savePath, env) {
+  const text = String(savePath);
+  if (/[\\/]\.{0,2}$/.test(text)) return true;
+  const full = (p) =>
+    path.resolve(p.replace(/^~(?=$|[\\/])/, () => os.homedir()));
+  const contains = (folder, p) => {
+    const rel = path.relative(folder, p);
+    return !/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel);
+  };
+  const target = full(text);
+  const allowed = [os.tmpdir(), '~/Downloads', '~/Documents'];
+  const exportDir = (env.OUTLOOK_EXPORT_DIR || '').trim();
+  if (exportDir) allowed.push(exportDir);
+  const folders = allowed.map(full);
+  if (folders.some((folder) => contains(target, folder))) return true;
+  if (!folders.some((folder) => contains(folder, target))) return false;
+  try {
+    return fs.statSync(target).isDirectory();
+  } catch {
+    return false; // Not there yet, or unreadable
+  }
 }
 
 /** What an export writes, and where (email/export.js). */
-function describeExport(input) {
+function describeExport(input, env) {
   const target = input.target || 'message';
   const from = mailbox('export', input);
   const { outputDir } = input;
@@ -641,6 +767,8 @@ function describeExport(input) {
     const ids = new Set(listItems(input.emailIds)).size;
     what = count(ids, 'email');
     if (ids > MAX_EXPORT) what = `the first ${MAX_EXPORT} of ${what}`;
+    // Off by default here, on for one message or a conversation.
+    if (truthy(input.includeAttachments)) what += ' and their attachments';
   } else if (target === 'conversation') {
     what = named('conversation', input, ['conversationId']);
   } else if (!outputDir) {
@@ -650,12 +778,27 @@ function describeExport(input) {
 
   const where = outputDir || savePath;
   const place = where ? quoted(where) : 'your temp folder';
-  // A path ending in a slash is a folder, where nothing is ever replaced.
   const replace =
-    savePath && !/[\\/]$/.test(savePath) && truthy(input.overwrite)
+    savePath && truthy(input.overwrite) && !isFolder(savePath, env)
       ? ', replacing any file already there'
       : '';
-  return `Writes ${what}${from} to ${place} on this computer${replace}.`;
+  const beside = attachmentsBeside(target, input)
+    ? ' Any attachments are saved beside it.'
+    : '';
+  return `Writes ${what}${from} to ${place} on this computer${replace}.${beside}`;
+}
+
+/**
+ * Whether one message or a conversation is exported with its attachments as
+ * files of their own: by default, except in the conversation formats that hold
+ * them already (email/conversations.js).
+ */
+function attachmentsBeside(target, { includeAttachments, format }) {
+  if (target === 'messages') return false; // Said with the emails
+  const inside =
+    target === 'conversation' &&
+    ['eml', 'mbox'].includes(String(format).toLowerCase());
+  return inside ? truthy(includeAttachments) : !falsy(includeAttachments);
 }
 
 /**
@@ -663,7 +806,26 @@ function describeExport(input) {
  * call that might go through.
  */
 function refusal(why) {
-  return `The server will refuse this and change nothing: ${why}.`;
+  return `${WILL_REFUSE} ${why}.`;
+}
+const WILL_REFUSE = 'The server will refuse this and change nothing:';
+
+/** A refusal that servers before v3.14.7 don't make: they run the call. */
+function orOlderServer(why, effect) {
+  if (effect.startsWith(WILL_REFUSE)) return effect;
+  return `The server should refuse this, because ${why}. If it runs anyway (an older server): ${effect}`;
+}
+
+/**
+ * The reason for a call with fields of another action. Servers before v3.14.7
+ * ignore those on some tools and run the call, and the user may have set up
+ * their own server, so what the call does is still said.
+ */
+function strayReason(stray, action, effect) {
+  return orOlderServer(
+    `action=${action} doesn't take ${sentenceList(stray)}`,
+    effect
+  );
 }
 
 /** Whether a folder name, alias, path or ID means Deleted Items (or a folder in it). */
@@ -705,7 +867,9 @@ function ruleEffects(input) {
     const folder = input[field];
     if (!folder) continue;
     const note = isDeletedItems(folder) ? ' (Deleted Items)' : '';
-    effects.push(`${verb} matching mail to ${quoted(folder)}${note}`);
+    // The server trims it and matches the rest exactly (folder/resolve.js).
+    const name = wrap(exactName(String(folder).trim()));
+    effects.push(`${verb} matching mail to ${name}${note}`);
   }
   const { markImportance: importance } = input;
   if (importance) {
@@ -751,7 +915,7 @@ function describeRule(action, input) {
 
   let rule = `Changes ${named('inbox rule', input, RULE_ID)}`;
   const rename = RULE_NEW_NAME.map((f) => input[f]).find(Boolean);
-  if (rename) rule += ` (renaming it to ${quoted(rename)})`;
+  if (rename) rule += ` (renaming it to ${wrap(exactName(String(rename)))})`;
   if (truthy(input.isEnabled)) rule += ' and turns it on';
 
   const anySet = (fields, flags) =>
@@ -764,9 +928,14 @@ function describeRule(action, input) {
   const replaces = replaced.length
     ? ` This replaces all of the rule's current ${sentenceList(replaced)}.`
     : '';
+  // The rule isn't in the call, so what it already does can only be mentioned.
+  const keeps =
+    off || effects.length
+      ? ''
+      : " It keeps the actions it already has, any forwarding or permanent deletion included; this prompt can't see them, but a dryRun preview shows them.";
   return off
     ? `${rule} and turns it off, so it stops acting on new mail. While on, it keeps acting until removed${does}.${replaces}${order}`
-    : `${rule}, which keeps acting on new mail until removed${does}.${replaces}${order}`;
+    : `${rule}, which keeps acting on new mail until removed${does}.${keeps}${replaces}${order}`;
 }
 
 const ISO_TIME =
@@ -982,6 +1151,66 @@ function withoutFiller(input, entry) {
 }
 
 /**
+ * Whether a value asks for something, as the server judges it after turning
+ * text into the field's own type (utils/schema-coerce.js).
+ * @param {*} value
+ * @param {{text?: boolean, object?: boolean}} [takes] - text: the field, or a
+ *   list item, takes free text, where "false" or "[]" are words; object: an
+ *   object too, which may come as JSON text
+ */
+function asksForSomething(value, { text = false, object = false } = {}) {
+  if (value == null || value === false || value === 0) return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => asksForSomething(item, { text: true, object }));
+  }
+  if (typeof value === 'object') {
+    // An event time or an attendee means nothing without this part.
+    const main = ['dateTime', 'email'].find((p) => Object.hasOwn(value, p));
+    const parts = main ? [value[main]] : Object.values(value);
+    return parts.some((v) => asksForSomething(v, { text: true }));
+  }
+  const words = String(value).trim();
+  if (words === '') return false;
+  if ((object && words[0] === '{') || (!text && words[0] === '[')) {
+    try {
+      return asksForSomething(JSON.parse(words), { text: true, object });
+    } catch {
+      return true;
+    }
+  }
+  return text || !(words === 'false' || Number(words) === 0);
+}
+
+/** Whether a value is the field's default, which some clients fill in. */
+function isDefault(value, standard) {
+  return standard === true ? truthy(value) : value === standard;
+}
+
+/**
+ * The fields of a call that belong to another action, which the server
+ * refuses (utils/action-fields.js). Only names from the risk map: the server
+ * refuses an unknown one too, but it could carry any text.
+ */
+function strayFields(entry, action, input) {
+  const { common, actions, objects = [], defaults = {} } = entry.fields ?? {};
+  if (!actions) return [];
+  const taken = new Set([...common, ...actions[action]]);
+  const known = new Set(Object.values(actions).flat());
+  const text = new Set(entry.text);
+  return Object.keys(input).filter(
+    (name) =>
+      known.has(name) &&
+      !taken.has(name) &&
+      !isDefault(input[name], defaults[name]) &&
+      (asksForSomething(input[name], {
+        text: text.has(name),
+        object: objects.includes(name),
+      }) ||
+        (defaults[name] === true && falsy(input[name])))
+  );
+}
+
+/**
  * The hook's output for one PreToolUse call, or null to stay silent.
  * @param {object} payload - hook input (tool_name, tool_input)
  * @param {object} [env]
@@ -1027,7 +1256,15 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
-  return ask(describe(tool, action, input), client);
+  const effect = describe(tool, action, input, env);
+  if (namesTwoMailboxes(tool, input)) {
+    return ask(orOlderServer('sharedMailbox and email differ', effect), client);
+  }
+  const stray = strayFields(entry, action, input);
+  return ask(
+    stray.length ? strayReason(stray, action, effect) : effect,
+    client
+  );
 }
 
 /**
@@ -1229,6 +1466,15 @@ function handle(raw, eventArg, env = process.env, client = 'claude') {
   }
 }
 
+/** An answer as JSON, with U+FFFD for any lone surrogate left in its text. */
+function toJson(output) {
+  return JSON.stringify(output, (_key, value) =>
+    typeof value === 'string'
+      ? value.replace(/\p{Surrogate}/gu, '\ufffd')
+      : value
+  );
+}
+
 if (require.main === module) {
   const chunks = [];
   process.stdin.on('data', (chunk) => chunks.push(chunk));
@@ -1240,7 +1486,7 @@ if (require.main === module) {
       process.argv[3]
     );
     // Let stdout drain (pipes can be asynchronous) before the process ends.
-    if (output) process.stdout.write(JSON.stringify(output));
+    if (output) process.stdout.write(toJson(output));
     process.exitCode = 0;
   });
 }

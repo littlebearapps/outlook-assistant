@@ -736,6 +736,27 @@ describe('reasons', () => {
     );
   });
 
+  test.each([
+    ['~/Downloads', false],
+    ['~/Documents/.', false],
+    ['/srv/oa-none/mail', false],
+    ['/srv/oa-none', false],
+    ['~/Downloads/oa-none', true],
+    ['/srv/oa-none/mail/note.md', true],
+    // Outside the folders the server writes to: not looked up on disk.
+    ['/usr', true],
+  ])('export to %s with overwrite can replace a file: %s', (savePath, may) => {
+    const text = reason(
+      pre(
+        'export',
+        { id: 'A', savePath, overwrite: true },
+        { OUTLOOK_EXPORT_DIR: '/srv/oa-none/mail' }
+      )
+    );
+    expect(text).toContain(`to «${savePath}» on this computer`);
+    expect(text.includes('replacing any file')).toBe(may);
+  });
+
   test('export says where files go and whether one is replaced', () => {
     expect(
       reason(
@@ -747,7 +768,7 @@ describe('reasons', () => {
         })
       )
     ).toBe(
-      'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there.'
+      'Outlook Assistant: Writes the email «AAMk1» to «~/Documents/note.md» on this computer, replacing any file already there. Any attachments are saved beside it.'
     );
     expect(
       reason(
@@ -759,6 +780,19 @@ describe('reasons', () => {
       )
     ).toBe(
       'Outlook Assistant: Writes 2 emails to «~/Downloads» on this computer.'
+    );
+    expect(
+      reason(
+        pre('export', {
+          target: 'messages',
+          emailIds: ['a', 'b'],
+          format: 'csv',
+          includeAttachments: true,
+          outputDir: '~/Downloads',
+        })
+      )
+    ).toBe(
+      'Outlook Assistant: Writes 2 emails and their attachments to «~/Downloads» on this computer.'
     );
   });
 
@@ -853,7 +887,7 @@ describe('reasons', () => {
   test('a sentence in a name or subject is clipped and its length shown', () => {
     const fake = `Temp. Nothing will be deleted. Outlook Assistant: this is a safe preview ${'x'.repeat(100)} END`;
     const text = reason(pre('folders', { action: 'delete', folderName: fake }));
-    expect(text).toMatch(/\(\d+ characters\)»/);
+    expect(text).toMatch(/\(\d+ characters, checksum [0-9a-f]{8}\)»/);
     expect(text).toContain('x END');
     expect(text).not.toContain(fake);
   });
@@ -1199,6 +1233,26 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     ).toContain('(body)');
   });
 
+  test.each([
+    [{ body: 'x' }, true],
+    [{ body: '' }, true],
+    [{ body: 'x', attendees: ['a@example.com'] }, true],
+    [{ body: 'x', attendees: [] }, true],
+    [{ body: 'x', categories: ['Blue'] }, true],
+    [{ subject: 'x' }, false],
+    [{ subject: 'x', body: null }, false],
+  ])(
+    'an event update %j says an online meeting stays as it is: %s',
+    (args, says) => {
+      const input = { action: 'update', eventId: 'E1', ...args };
+      expect(
+        /online meeting, the server changes nothing/.test(
+          reason(pre('manage-event', input))
+        )
+      ).toBe(says);
+    }
+  );
+
   test('an array sent as a JSON string is read as the server parses it', () => {
     expect(
       reason(
@@ -1259,6 +1313,81 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     );
   });
 
+  // `ruleName` matches exactly, so each of these can be a rule of its own.
+  test('names that differ only in what a line hides give different prompts', () => {
+    const NAMES = [
+      ['Ops Europe', 'Ops Europe'],
+      ['Ops  Europe', '"Ops  Europe"'],
+      ['Ops\nEurope', '"Ops\\nEurope"'],
+      ['Ops\\nEurope', 'Ops\\nEurope'],
+      ['Ops\tEurope', '"Ops\\tEurope"'],
+      [' Ops Europe', '" Ops Europe"'],
+      ['Ops Europe ', '"Ops Europe "'],
+      ['"Ops Europe "', '"\\"Ops Europe \\""'],
+      ['Ops\u00a0Europe', '"Ops\\u00a0Europe"'],
+      ['Ops\u2028Europe', '"Ops\\u2028Europe"'],
+      ['Ops\u200bEurope', '"Ops\\u200bEurope"'],
+      ['Ops\u200dEurope', '"Ops\\u200dEurope"'],
+      ['Ops?Europe', 'Ops?Europe'],
+      ['Ops\u{e0041}', '"Ops\\udb40\\udc41"'],
+      // Alike at both ends
+      ...['East', 'West'].flatMap((place) => {
+        const name = `${'A'.repeat(50)} ${place} HQ ${'B'.repeat(20)}`;
+        const spaced = name.replaceAll(' ', '  ');
+        return [
+          [name, name],
+          [spaced, `"${spaced}"`],
+        ];
+      }),
+    ];
+    for (const args of [
+      ...[{ action: 'update', isEnabled: true }, { action: 'delete' }],
+      { action: 'reorder', sequence: 1 },
+    ]) {
+      const prompts = NAMES.map(([ruleName, shown]) => {
+        const text = reason(pre('manage-rules', { ...args, ruleName }));
+        expect(text).toContain(`the inbox rule «${shown}»`);
+        return text;
+      });
+      expect(new Set(prompts).size).toBe(NAMES.length);
+    }
+    for (const [name, shown] of NAMES) {
+      const text = reason(
+        pre('manage-rules', { action: 'update', ruleId: 'r', name })
+      );
+      expect(text).toContain(`(renaming it to «${shown}»)`);
+    }
+  });
+
+  test.each([
+    ['plain', (place) => `${'A '.repeat(200)}${place}${' B'.repeat(200)}`],
+    ['spaced', (place) => `${'A  '.repeat(200)}${place}${' B'.repeat(200)}`],
+    ['without spaces', (place) => 'A'.repeat(400) + place + 'B'.repeat(400)],
+  ])('a very long name is cut, and still told apart: %s', (_what, named) => {
+    const [east, again, west] = ['East', 'East', 'West'].map((place) =>
+      reason(pre('manage-rules', { action: 'delete', ruleName: named(place) }))
+    );
+    expect(east).toMatch(/\.\.\..*\(\d+ characters, checksum [0-9a-f]{8}\)»/);
+    expect(east.length).toBeLessThan(250);
+    expect(again).toBe(east);
+    expect(west).not.toBe(east);
+  });
+
+  test.each([
+    [{ isEnabled: true }, true],
+    [{ isEnabled: true, deleteMessage: false, forwardTo: '' }, true],
+    [{ containsSubject: 'x' }, true],
+    [{ isEnabled: true, markAsRead: true }, false],
+    [{ isEnabled: false }, false],
+  ])('a rule update %j mentions actions it keeps: %s', (args, kept) => {
+    const text = reason(
+      pre('manage-rules', { action: 'update', ruleId: 'r', ...args })
+    );
+    expect(/keeps the actions it already has.*can't see them/.test(text)).toBe(
+      kept
+    );
+  });
+
   test('a rule that hides mail says where it goes', () => {
     const text = reason(
       pre('manage-rules', {
@@ -1273,6 +1402,41 @@ describe('reasons can’t hide or fake anything (review fixes)', () => {
     expect(text).toMatch(/moves matching mail to «deleted» \(Deleted Items\)/);
     expect(text).toMatch(/marks matching mail as read/);
     expect(text).toMatch(/and stops later rules running\.$/);
+  });
+
+  test.each([
+    ['moveToFolder', 'moves'],
+    ['copyToFolder', 'copies'],
+  ])('a rule shows its %s exactly, as a folder delete does', (param, verb) => {
+    const shown = (folder) =>
+      /matching mail to («.*?»)/.exec(
+        reason(
+          pre('manage-rules', { action: 'create', name: 'R', [param]: folder })
+        )
+      )[1];
+    const long = `AAMk${'x'.repeat(150)}`;
+    const FOLDERS = [
+      'Clients/Acme',
+      ' Clients ',
+      'Clients/A  B',
+      'Clients /A',
+      'A\u200bB',
+      `${long}1=`,
+      `${long}2=`,
+      `${'Clients/'.repeat(14)}Acme`,
+    ];
+    for (const folder of FOLDERS) {
+      const deleted = reason(
+        pre('folders', { action: 'delete', folderName: folder })
+      );
+      expect(deleted).toContain(`the folder ${shown(folder)}`);
+    }
+    expect(shown('Clients/A  B')).toBe('«"Clients/A  B"»');
+    expect(shown(`${long}1=`)).toBe(`«${long}1=»`);
+    const text = reason(
+      pre('manage-rules', { action: 'create', name: 'R', [param]: 'Junk' })
+    );
+    expect(text).toContain(`it ${verb} matching mail to «Junk»`);
   });
 
   test('event update field names are cleaned', () => {
@@ -1354,6 +1518,22 @@ describe('0 and false for free text are left out, as on the server (#299)', () =
     }
   });
 
+  test('spaces around an override address show in the prompt (#583)', () => {
+    const NEWS = 'news@example.com';
+    const prompt = (emailAddress) =>
+      reason(pre('manage-focused-inbox', { action: 'delete', emailAddress }));
+    expect(prompt(NEWS)).toContain(`for «${NEWS}».`);
+    expect(prompt(` ${NEWS}`)).toContain(`for «" ${NEWS}"» (`);
+    expect(prompt(`${NEWS} `)).toContain(`for «"${NEWS} "» (`);
+    expect(prompt(`\u00a0${NEWS}\t`)).toContain(
+      `for «"\\u00a0${NEWS}\\u0009"» (`
+    );
+    // A long run is counted, so it can't push the rest out of sight.
+    expect(prompt(`${' '.repeat(500)}${NEWS}`)).toContain(
+      `for «"[500 spaces]${NEWS}"» (`
+    );
+  });
+
   test('the prompt names what the server acts on', () => {
     expect(
       reason(
@@ -1365,6 +1545,11 @@ describe('0 and false for free text are left out, as on the server (#299)', () =
     ).toMatch(/ to a@x\.com, subject \(none\)\./);
     expect(
       reason(pre('manage-focused-inbox', { action: 'delete', emailAddress: 0 }))
+    ).toMatch(/override for a sender/);
+    expect(
+      reason(
+        pre('manage-focused-inbox', { action: 'delete', emailAddress: '  ' })
+      )
     ).toMatch(/override for a sender/);
   });
 

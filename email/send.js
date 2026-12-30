@@ -3,6 +3,7 @@
  */
 const _config = require('../config'); // Reserved for future use
 const { callGraphAPI } = require('../utils/graph-api');
+const { inlineText, itemText } = require('../utils/response-formatter');
 const { ensureAuthenticated } = require('../auth');
 const {
   checkRateLimit,
@@ -20,6 +21,11 @@ const {
   sharedSendError,
 } = require('../utils/graph-failure');
 const { resolveSendMailbox, sharedFrom } = require('../utils/mailbox');
+const {
+  addressNeededStep,
+  formatRecipients,
+  refuseEmptyLists,
+} = require('../utils/recipients');
 
 /**
  * A send may have gone through before a timeout or a server error. A shared
@@ -64,7 +70,10 @@ const DELIVERY_CAVEAT =
  */
 function formatBlockingIssues(issues) {
   return issues
-    .map((issue) => `- ${issue.address}: ${BLOCKING_TIP_LABELS[issue.type]}`)
+    .map(
+      (issue) =>
+        `- ${itemText(issue.address)}: ${BLOCKING_TIP_LABELS[issue.type]}`
+    )
     .join('\n');
 }
 
@@ -89,9 +98,14 @@ async function handleSendEmail(args) {
   } = args;
 
   // Validate required parameters
-  if (!to) {
-    return toolError('Recipient (to) is required.');
+  const toRecipients = formatRecipients(to);
+  if (toRecipients.length === 0) {
+    return toolError('Recipient (to) is required.', {
+      nextStep: addressNeededStep('to'),
+    });
   }
+  const emptyList = refuseEmptyLists({ cc, bcc });
+  if (emptyList) return emptyList;
 
   if (!subject) {
     return toolError('Subject is required.');
@@ -112,37 +126,8 @@ async function handleSendEmail(args) {
   }
 
   try {
-    // Format recipients
-    const toRecipients = to.split(',').map((email) => {
-      email = email.trim();
-      return {
-        emailAddress: {
-          address: email,
-        },
-      };
-    });
-
-    const ccRecipients = cc
-      ? cc.split(',').map((email) => {
-          email = email.trim();
-          return {
-            emailAddress: {
-              address: email,
-            },
-          };
-        })
-      : [];
-
-    const bccRecipients = bcc
-      ? bcc.split(',').map((email) => {
-          email = email.trim();
-          return {
-            emailAddress: {
-              address: email,
-            },
-          };
-        })
-      : [];
+    const ccRecipients = formatRecipients(cc);
+    const bccRecipients = formatRecipients(bcc);
 
     // Check recipient allowlist (all recipients combined)
     const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients];
@@ -258,7 +243,7 @@ async function handleSendEmail(args) {
       callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
     );
 
-    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${subject}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nBody Format: ${bodyFormatLabel(format)}\nMessage Length: ${body.length} characters`;
+    const sentText = `Email sent successfully!\n\n${sharedMailbox ? `From: ${sharedMailbox}\n` : ''}Subject: ${inlineText(subject)}\nRecipients: ${toRecipients.length}${ccRecipients.length > 0 ? ` + ${ccRecipients.length} CC` : ''}${bccRecipients.length > 0 ? ` + ${bccRecipients.length} BCC` : ''}\nBody Format: ${bodyFormatLabel(format)}\nMessage Length: ${body.length} characters`;
 
     if (!mailTips) {
       return { content: [{ type: 'text', text: sentText }] };

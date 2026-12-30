@@ -38,7 +38,24 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call.
+Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
+
+## When a Name Means Two Folders
+
+The shortcuts `inbox`, `drafts`, `sent`, `deleted`, `junk`, `spam`, `archive` and `outbox` (and `sentitems`, `sent items`, `deleteditems`, `deleted items`, `junkemail`, `junk email`) always mean Outlook's own folders, whatever language your mailbox is in. Your mailbox can also have a folder of its own with one of those names at the top level. A `Sent` or `Spam` folder is often left behind by an older mail app or a mailbox move.
+
+- **Changes are refused.** `create`, `move` and `delete`, and `moveToFolder`/`copyToFolder` in [inbox rules](create-inbox-rules.md), stop before changing anything, dry runs included. The error lists the folders the name or path could mean, with their IDs. Retry with the ID of the one you want.
+- **A shared mailbox may not let you read its folder list.** Then a shortcut can't be checked for a second folder, so a change is refused too, and the error gives the ID of Outlook's own folder to retry with.
+- **Reads use Outlook's own folder.** `stats`, searches, listings and exports take the shortcut, and the result names the folder used: `folder: "sent"` shows `Sent Items`, or `Sent Items (system folder)` where the server hasn't looked up the name your mailbox uses. To read your own folder, pass its ID.
+- **The list marks them.** `folders action=list` adds "(use the ID, not the path)" to each folder whose path would lead somewhere else, and says why.
+
+```
+Folder "Sent/Invoices" is ambiguous — "Sent" is a shortcut for Outlook's own "Sent Items" folder, and this mailbox has another top-level folder with that name. What it could mean:
+  - Sent Items/Invoices  (folderId: AAMkAGR1...)
+  - Sent/Invoices  (folderId: AAMkAGR2...)
+```
+
+The same goes for names a path can't hold: a folder called `Clients/Acme` reads as `Acme` inside `Clients`, and `Acme ` with a space at the end reads as `Acme`. Use their IDs. A change also refuses a path with a part that has no name, such as `Projects//`: leave out the extra slash, or use the folder's ID if its name really has one. If you give the system folder's own name (`Inbox/Clients`), your other top-level folders aren't checked, so a folder literally called `Inbox/Clients` isn't noticed.
 
 ## Create a New Folder
 
@@ -136,7 +153,7 @@ params:
   folderId: "AAMkAGR..."
 ```
 
-`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted, however you address them: by name in any language, by path or by ID, dry runs included. A folder of your own that shares one of those names (e.g. `Projects/Archive`) can be: pass its full path or its ID. If the server can't check the folder against the mailbox's system folders, it deletes nothing and says so. In a shared mailbox you can still delete a folder you have access to when its system folders aren't shared with you. `folderId` takes an ID only: a path there (e.g. `inbox/messages`) is refused.
+`folderName` also accepts a nested path (e.g. `Clients/Acme`); it's resolved to an ID before deletion. Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) cannot be deleted, however you address them: by name in any language, by path or by ID, dry runs included. A folder of your own that shares one of those names (e.g. `Projects/Archive`) can be: pass its ID, or its full path if it is inside another folder. If the server can't check the folder against the mailbox's system folders, it deletes nothing and says so. In a shared mailbox you can still delete a folder you have access to when its system folders aren't shared with you. `folderId` takes an ID only: a path there (e.g. `inbox/messages`) is refused.
 
 Deleting a folder doesn't put it in **Deleted Items**, and Microsoft Graph doesn't document whether a deleted folder can be restored. On some accounts it may be restorable for a limited time with **Recover deleted items** in Outlook, but don't rely on it: move anything you might need out of the folder before deleting it.
 
@@ -149,6 +166,8 @@ params:
   folderName: "Clients/Acme"
   dryRun: true
 ```
+
+The preview starts:
 
 ```
 DRY RUN — nothing was changed.
@@ -175,7 +194,7 @@ The preview counts up to 100 subfolders; beyond that it says "at least".
 | `folderId` | Folder ID (stats or delete) | `stats`, `delete` |
 | `folderName` | Folder name or path to delete (resolved to ID) | `delete` |
 | `dryRun` | Preview the folder, items and subfolders that would be lost, without deleting | `delete` |
-| `sharedMailbox` | Act on a shared mailbox's folders instead of your own (alias `email`; opt-in, `create`/`move`/`delete` need `OUTLOOK_SHARED_MAILBOX=true` or `send`) | All |
+| `sharedMailbox` | Act on a shared mailbox's folders instead of your own (alias `email`; opt-in, `create`/`move`/`delete` need `OUTLOOK_SHARED_MAILBOX=true` or `send` and are refused with `read`) | All |
 
 ## Tips
 

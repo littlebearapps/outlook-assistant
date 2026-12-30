@@ -90,6 +90,8 @@ params:
 | `cc` | Carbon copy — visible to all |
 | `bcc` | Blind carbon copy — hidden from other recipients |
 
+A stray comma does no harm: `"sarah@company.com, "` is one recipient, and the addresses checked, sent and counted are the same (v3.14.7). A `to` with no address in it is refused, dry runs included. So is a `cc` or `bcc` that holds only commas; a blank one counts as left out.
+
 ## Set Email Importance
 
 ```
@@ -133,7 +135,7 @@ Set a per-session send limit to prevent runaway sends:
 OUTLOOK_MAX_EMAILS_PER_SESSION=10
 ```
 
-Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, each counted separately (dry runs don't count). Only a call that sent or changed something, or may have, counts: a refusal, a sign-in failure or a request Microsoft Graph rejects (a 4xx error) doesn't, but a timeout or a server error (5xx) does. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
+Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, each counted separately (dry runs don't count). A `manage-event` update that adds attendees counts towards `create-event`; cancellations, declines and updates to people already on an event aren't limited. Only a call that sent or changed something, or may have, counts: a refusal, a sign-in failure or a request Microsoft Graph rejects (a 4xx error) doesn't, but a timeout or a server error (5xx) does. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
 
 > **`0` means blocked, not unlimited.** Leave the setting unset for no limit. Since v3.14.1, `0` refuses every real call to that tool (dry runs still preview), and so does any value that isn't a whole number. Before v3.14.1, `0` meant no limit. To let the AI write drafts but never send, set `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` and `OUTLOOK_MAX_DRAFT_PER_SESSION=20`. `auth action=about` lists each tool's limit, and blocked tools are named in the instructions the server gives the AI.
 
@@ -153,7 +155,7 @@ The allowlist applies to:
 
 - `send-email`: `to`, `cc` and `bcc`
 - `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; a refused draft is deleted); and the draft's current recipients when you send it
-- `manage-rules`: `forwardTo` and `redirectTo`
+- `manage-rules`: `forwardTo` and `redirectTo`, and the recipients a rule already has when a call [turns it on or changes what it matches](../organise/create-inbox-rules.md#forwarding-a-rule-already-has)
 - `create-event`: every attendee, rooms included
 - `manage-event` action=`update`: the whole attendee list you set
 

@@ -6,7 +6,9 @@
  * request locked the user out until a restart. Now only a write that
  * happened, or may have (5xx, 408, timeout, network failure), uses a slot.
  *
- * Every rate-limited action is checked. Modules are reloaded per test so each
+ * Every rate-limited action is checked, apart from manage-event update, which
+ * has to read the event first: test/calendar/update-session-limit.test.js.
+ * Modules are reloaded per test so each
  * one starts with fresh counters.
  */
 jest.mock('../../utils/graph-api');

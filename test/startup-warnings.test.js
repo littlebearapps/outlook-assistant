@@ -62,6 +62,12 @@ describe('recipient allowlist', () => {
   });
 });
 
+test('a limit of 0 says that adding attendees counts as create-event', () => {
+  expect(startupLines({ OUTLOOK_MAX_EMAILS_PER_SESSION: '0' })).toMatch(
+    /Session limits block .*create-event.*update that adds attendees counts as create-event/
+  );
+});
+
 describe('OUTLOOK_SEARCH_SCAN_LIMIT', () => {
   test.each(['0', 'lots'])('%j is reported', (value) => {
     expect(startupLines({ OUTLOOK_SEARCH_SCAN_LIMIT: value })).toContain(

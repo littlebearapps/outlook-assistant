@@ -40,10 +40,11 @@ In Claude Code you can also enter the client ID when you enable the plugin.
 
 - `dryRun` previews for sending, drafts, rules, new events, every meeting action (update, decline, cancel, delete), automatic replies, and folder and contact deletes. Other calls refuse `dryRun`, so a preview never runs for real.
 - Pre-send recipient checks (out-of-office, full mailbox, external recipients); when the check is on, a send to a flagged recipient, or one that couldn't be checked, is refused until the warnings are acknowledged.
-- A per-session limit on sends, drafts, rule changes and new events (10 each by default in this plugin; `0` blocks them, empty means no limit).
+- A per-session limit on sends, drafts, rule changes and invitations (10 each by default in this plugin; `0` blocks them, empty means no limit). Invitations are new events and updates that add attendees. Cancellations, declines and updates to people already on an event aren't limited.
 - An optional recipient allowlist for sends, drafts (including replies), rule forwards and meeting attendees.
 - An optional read-only mode that refuses every change before it runs.
 - MCP safety annotations on every tool.
+- Changing a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=true` or `send`; with `read` every change is refused.
 - Sending and drafting as a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=send`, under the same checks.
 
 ## Skill and safety hook
@@ -61,7 +62,7 @@ The plugin adds two safety layers on top of the server's own checks.
 
 > Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
-- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so.
+- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. When a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action, it says the server should refuse it, and what the call does if an older server runs it.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
 - **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
@@ -125,7 +126,7 @@ The server here starts with the send limit (10) and nothing else, so give your c
 - Your OAuth tokens are stored locally in `~/.outlook-assistant-tokens.json`. The client ID you enter is saved locally in `~/.outlook-assistant-config.json`.
 - Email content the tools return goes to the AI model you're using, under that client's own data policy.
 - By default the server's own log (stderr) has one line per tool call (tool, action, outcome, duration), never its arguments or email content. `OUTLOOK_DEBUG=true` adds detail for troubleshooting, with addresses and IDs redacted.
-- Attachments and exports are written only when you ask, and only inside your system temp folder (the default), `~/Downloads`, `~/Documents` or a folder you set in `OUTLOOK_EXPORT_DIR`. Files are readable only by you, and an existing file is replaced only if you ask for it (`overwrite: true`).
+- Attachments and exports are written only when you ask, and only inside your system temp folder (by default in a private folder there), `~/Downloads`, `~/Documents` or a folder you set in `OUTLOOK_EXPORT_DIR`. Files are readable only by you, and an existing file is replaced only if you ask for it (`overwrite: true`).
 
 More detail is in the [security policy](https://github.com/littlebearapps/outlook-assistant/blob/main/SECURITY.md) and the [privacy policy](https://littlebearapps.com/privacy/).
 
@@ -135,7 +136,7 @@ More detail is in the [security policy](https://github.com/littlebearapps/outloo
 |---|---|---|
 | Azure application (client) ID | `OUTLOOK_CLIENT_ID` | asked for at sign-in |
 | Sign-in audience | `OUTLOOK_AUTH_AUDIENCE` | `common` |
-| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sending, drafts, invitations and rule changes) |
+| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sending, drafts, invitations and rule changes, but not cancellations, declines or updates to people already invited) |
 | Allowed recipients | `OUTLOOK_ALLOWED_RECIPIENTS` | none (all allowed) |
 | Read-only mode | `OUTLOOK_READ_ONLY` | `false` |
 | Confirmation level (safety hook) | Claude Code plugin setting; `OUTLOOK_CONFIRM_LEVEL` in Copilot CLI, VS Code and Cursor; the guard plugin's `confirm_level` in Hermes Agent | `outward` |

@@ -35,6 +35,12 @@ const SHARED_MAILBOX_DISABLED_NEXT_STEP =
 const INVALID_MAILBOX_NEXT_STEP =
   "Pass the shared mailbox's full email address, or leave `sharedMailbox` out for the signed-in mailbox.";
 
+const TWO_MAILBOXES_MESSAGE =
+  '`sharedMailbox` and `email` name different mailboxes. Nothing was sent or changed.';
+
+const TWO_MAILBOXES_NEXT_STEP =
+  '`email` is another name for `sharedMailbox`: pass only one of them, with the mailbox the user means.';
+
 const SHARED_MAILBOX_SEND_DISABLED_MESSAGE =
   'Sending and drafting as a shared mailbox is turned off. It is opt-in and ' +
   'work/school only: set OUTLOOK_SHARED_MAILBOX=send in the MCP server ' +
@@ -42,6 +48,21 @@ const SHARED_MAILBOX_SEND_DISABLED_MESSAGE =
   '`auth action=authenticate force=true` so the token carries ' +
   'Mail.Send.Shared. Your account also needs Full Access to the shared ' +
   'mailbox in Exchange, plus "Send As" or "Send on Behalf" on it.';
+
+const SHARED_MAILBOX_READ_ONLY_MESSAGE =
+  'Changing a shared mailbox is turned off: with OUTLOOK_SHARED_MAILBOX=read ' +
+  'this server only reads shared mailboxes. Nothing was changed.';
+
+const SHARED_MAILBOX_READ_ONLY_NEXT_STEP =
+  'Tell the user, and do not make the change another way or leave ' +
+  '`sharedMailbox` out, which means their own mailbox. To allow changes, the ' +
+  'user can set OUTLOOK_SHARED_MAILBOX=true (read and organise) or ' +
+  'OUTLOOK_SHARED_MAILBOX=send (also send and draft as the shared mailbox) in ' +
+  'the MCP server environment, restart the server, then re-authenticate with ' +
+  '`auth action=authenticate force=true`.';
+
+/** The modes that allow changes to a shared mailbox. */
+const WRITE_MODES = new Set(['readwrite', 'send']);
 
 const SEND_AS_NOT_LISTED_NEXT_STEP =
   'This refusal is final: do not retry as another mailbox. If the user wants to send as it, ask them to add it to OUTLOOK_SEND_AS_MAILBOXES and restart the server.';
@@ -117,6 +138,28 @@ function validateMailboxPrefix(mailbox) {
 }
 
 /**
+ * The mailbox a call names, for every tool that takes `sharedMailbox` and its
+ * alias `email`. A blank or null one counts as left out, so it can't hide the
+ * other. Call it before sign-in.
+ * @param {object} args - Tool arguments
+ * @returns {string|null} The address without spaces around it (or `me`), null
+ *   when neither names one
+ * @throws {Error} If they name two different mailboxes
+ */
+function namedMailbox({ sharedMailbox, email }) {
+  const named = [sharedMailbox, email]
+    .map((value) => (typeof value === 'string' ? value.trim() : value))
+    .filter(Boolean);
+  const [first = null, second = first] = named;
+  if (String(first).toLowerCase() !== String(second).toLowerCase()) {
+    throw ownError(TWO_MAILBOXES_MESSAGE, {
+      nextStep: TWO_MAILBOXES_NEXT_STEP,
+    });
+  }
+  return first;
+}
+
+/**
  * Refuse when shared-mailbox support is off. For a mailbox that isn't named
  * by address (an object ID in a delta link); otherwise buildMailboxPrefix.
  * @throws {Error} If OUTLOOK_SHARED_MAILBOX is not set
@@ -130,8 +173,9 @@ function assertSharedMailboxEnabled() {
 }
 
 /**
- * Build the Graph resource prefix for a mailbox. A non-`me` mailbox requires
- * shared-mailbox support to be enabled (OUTLOOK_SHARED_MAILBOX).
+ * Build the Graph resource prefix for reading a mailbox. A non-`me` mailbox
+ * requires shared-mailbox support to be enabled (OUTLOOK_SHARED_MAILBOX).
+ * Anything that changes the mailbox uses buildWriteMailboxPrefix.
  * @param {string|null} [mailbox] - Shared mailbox email address, or null/empty for the signed-in user
  * @returns {string} - `me` or `users/{mailbox}`
  * @throws {Error} If `mailbox` is invalid, or shared-mailbox support is off
@@ -139,6 +183,26 @@ function assertSharedMailboxEnabled() {
 function buildMailboxPrefix(mailbox) {
   const prefix = validateMailboxPrefix(mailbox);
   if (prefix !== 'me') assertSharedMailboxEnabled();
+  return prefix;
+}
+
+/**
+ * Build the Graph resource prefix for changing a mailbox: flags, categories,
+ * moves, folders. A non-`me` mailbox requires a mode that allows changes,
+ * whatever the token's scopes are. Call it before sign-in, so that a refused
+ * change sends nothing, not even a folder lookup.
+ * @param {string|null} [mailbox] - Shared mailbox email address, or null/empty for the signed-in user
+ * @returns {string} - `me` or `users/{mailbox}`
+ * @throws {Error} If `mailbox` is invalid, or changes to shared mailboxes are off
+ */
+function buildWriteMailboxPrefix(mailbox) {
+  // With shared-mailbox support off, the same guidance as every other tool.
+  const prefix = buildMailboxPrefix(mailbox);
+  if (prefix !== 'me' && !WRITE_MODES.has(config.SHARED_MAILBOX_MODE)) {
+    throw ownError(SHARED_MAILBOX_READ_ONLY_MESSAGE, {
+      nextStep: SHARED_MAILBOX_READ_ONLY_NEXT_STEP,
+    });
+  }
   return prefix;
 }
 
@@ -216,11 +280,14 @@ module.exports = {
   assertSharedMailboxEnabled,
   buildMailboxPrefix,
   buildSendMailboxPrefix,
+  buildWriteMailboxPrefix,
   checkSendAsMailboxes,
   getSendAsMailboxes,
+  namedMailbox,
   resolveSendMailbox,
   sharedFrom,
   validateMailboxPrefix,
   SHARED_MAILBOX_DISABLED_MESSAGE,
+  SHARED_MAILBOX_READ_ONLY_MESSAGE,
   SHARED_MAILBOX_SEND_DISABLED_MESSAGE,
 };

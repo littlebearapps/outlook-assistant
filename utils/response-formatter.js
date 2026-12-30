@@ -8,6 +8,7 @@
  * - Response metadata (_meta blocks)
  */
 const { WINDOWS_1252 } = require('./windows-1252');
+const { characterCount, clipText, wellFormed } = require('./clip-text');
 
 /**
  * Verbosity levels for response formatting
@@ -31,25 +32,24 @@ const DEFAULT_LIMITS = {
   // 10,000 tokens, where Claude Code starts warning about MCP output, and well
   // under its 25,000-token default limit. File exports are never capped.
   maxFullBodyChars: 40000,
+  // Cap on everything a thread read puts in the chat, headers included, at
+  // every verbosity (#526; email/thread-fit.js): about 20,000 tokens of
+  // English, under that same limit.
+  maxThreadChars: 80000,
+  // Where a recipient or header list stops when that thread needs the room
+  shortListChars: 500,
   maxTableRows: 50,
 };
 
 /**
- * Truncates text with metadata for long content
- * @param {string} text - Text to truncate
- * @param {number} maxChars - Maximum characters (default 2000)
- * @returns {object|string} - Truncated content with metadata or original text
+ * How much of a body is shown, counted in whole characters. (#529)
+ * @param {string} shown - The part shown
+ * @param {number} total - `characterCount` of the whole body
+ * @returns {string}
  */
-function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
-  if (!text || text.length <= maxChars) {
-    return text;
-  }
-
-  return {
-    content: text.substring(0, maxChars),
-    _truncated: true,
-    _fullLength: text.length,
-  };
+function truncatedAt(shown, total) {
+  const count = (n) => n.toLocaleString('en-AU');
+  return `Body truncated at ${count(characterCount(shown))} of ${count(total)} characters.`;
 }
 
 /**
@@ -57,26 +57,22 @@ function truncateWithMeta(text, maxChars = DEFAULT_LIMITS.maxBodyTruncation) {
  * parameters: read-email at outputVerbosity=full, then export for anything
  * longer than the full-body cap.
  * @param {object} email - Email object from Graph API
- * @param {number} shown - Characters shown
- * @param {number} fullLength - Characters in the whole body
+ * @param {string} cutAt - How much is shown, from `truncatedAt`
+ * @param {string} body - The whole body
  * @param {object} context
  * @param {boolean} context.atFull - Whether this was already full verbosity
  * @param {string} [context.sharedMailbox] - Mailbox the email came from, if shared
  * @returns {string} - Markdown note
  */
-function bodyTruncationNote(
-  email,
-  shown,
-  fullLength,
-  { atFull, sharedMailbox }
-) {
+function bodyTruncationNote(email, cutAt, body, { atFull, sharedMailbox }) {
   const id = email.id ? `id=\`${email.id}\`` : 'the same id';
   const mailbox = sharedMailbox ? `, sharedMailbox=${sharedMailbox}` : '';
   const exportHint = `For the whole message, call export with target=message, ${id}${mailbox} and format=markdown (or eml), which writes it to a file.`;
-  let note = `Body truncated at ${shown.toLocaleString('en-AU')} of ${fullLength.toLocaleString('en-AU')} characters.`;
+  let note = cutAt;
   if (!atFull) {
     note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${DEFAULT_LIMITS.maxFullBodyChars.toLocaleString('en-AU')} characters).`;
-    if (fullLength > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
+    // The limits themselves are in UTF-16 units, as `length` is
+    if (body.length > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
   } else {
     note += ` ${exportHint}`;
   }
@@ -90,9 +86,19 @@ function bodyTruncationNote(
  * @returns {string} - Minimal format: ID, subject, from
  */
 function formatEmailMinimal(email, index) {
-  const from = email.from?.emailAddress?.address || 'unknown';
-  return `${index}. ${email.id} | ${email.subject || '(no subject)'} | ${from}`;
+  // Graph leaves `from` out for a draft without a sender. (#526)
+  const from =
+    email.from === undefined
+      ? '(no sender)'
+      : email.from?.emailAddress?.address || 'unknown';
+  return `${index}. ${email.id} | ${inlineText(email.subject) || '(no subject)'} | ${inlineText(from)}`;
 }
+
+/**
+ * A property Graph didn't send is not an empty one: the layouts below leave
+ * its line out, so that a default is never read as a fact. (#526)
+ */
+const given = (value, line) => (value === undefined ? '' : line);
 
 /**
  * Formats a single email for list display (standard verbosity)
@@ -105,14 +111,12 @@ function formatEmailStandard(email, index) {
     name: 'Unknown',
     address: 'unknown',
   };
-  const date = formatDate(email.receivedDateTime);
-  const readStatus = email.isRead ? '' : '**[UNREAD]** ';
+  const readStatus =
+    email.isRead === undefined || email.isRead ? '' : '**[UNREAD]** ';
   const attachIcon = email.hasAttachments ? ' 📎' : '';
 
-  return `${index}. ${readStatus}**${email.subject || '(no subject)'}**${attachIcon}
-   From: ${from.name} <${from.address}>
-   Date: ${date}
-   ID: \`${email.id}\``;
+  return `${index}. ${readStatus}**${inlineText(email.subject) || '(no subject)'}**${attachIcon}
+${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
 }
 
 /**
@@ -128,32 +132,38 @@ function formatEmailFull(email, index) {
   };
   const to = formatRecipients(email.toRecipients);
   const cc = formatRecipients(email.ccRecipients);
-  const date = formatDate(email.receivedDateTime);
-  const readStatus = email.isRead ? 'Read' : '**UNREAD**';
-  const importance = email.importance || 'normal';
+  const rows = [
+    given(
+      email.from,
+      `From | ${tableCell(inlineText(`${from.name} <${from.address}>`))}`
+    ),
+    given(email.toRecipients, `To | ${tableCell(inlineText(to))}`),
+    given(
+      email.receivedDateTime,
+      `Date | ${formatDate(email.receivedDateTime)}`
+    ),
+    given(email.isRead, `Status | ${email.isRead ? 'Read' : '**UNREAD**'}`),
+    given(email.importance, `Importance | ${email.importance || 'normal'}`),
+    given(
+      email.hasAttachments,
+      `Attachments | ${email.hasAttachments ? 'Yes' : 'No'}`
+    ),
+    `ID | \`${email.id}\``,
+    cc && `CC | ${tableCell(inlineText(cc))}`,
+  ].filter(Boolean);
   const bodyPreview = cleanBodyText(email.bodyPreview);
-  const preview = bodyPreview
-    ? truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
-    : '';
+  const preview = oneLine(
+    truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
+  );
 
-  let output = `### ${index}. ${email.subject || '(no subject)'}
+  let output = `### ${index}. ${inlineText(email.subject) || '(no subject)'}
 
 | Field | Value |
 |-------|-------|
-| From | ${tableCell(`${from.name} <${from.address}>`)} |
-| To | ${tableCell(to)} |
-| Date | ${date} |
-| Status | ${readStatus} |
-| Importance | ${importance} |
-| Attachments | ${email.hasAttachments ? 'Yes' : 'No'} |
-| ID | \`${email.id}\` |`;
-
-  if (cc) {
-    output += `\n| CC | ${tableCell(cc)} |`;
-  }
+${rows.map((row) => `| ${row} |`).join('\n')}`;
 
   if (preview) {
-    output += `\n\n> ${preview}`;
+    output += `\n\n${quoteBlock(preview)}`;
   }
 
   return output;
@@ -165,19 +175,18 @@ function formatEmailFull(email, index) {
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, mayHaveGap?: boolean, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
  *   moreSeen: an email past those shown was read, so more certainly exist.
  *   Without it `hasMore` rests on a next-page link, which Graph also sends
  *   when nothing is left (#486), so the footer says only that there may be;
- *   mayHaveGap: the list joins two reads with unread mail between them, so
- *   paging back from the oldest date shown would skip it (#435);
+ *   older: how to reach older mail (`olderMail`, #530), left out where a date
+ *   would skip mail: the list joins two reads with unread mail between them
+ *   (#435), or is a `query` whose dates don't go to Graph (#339);
  *   sentItems: the folder is Sent Items, where `from` matches only the
  *   mailbox itself, so the advice names a recipient (`to`) instead (#117);
- *   inUse: narrowing filters already applied, left out of the advice (#368);
- *   searchTakesDates: a `query` whose dates go to Graph inside the `$search`,
- *   so an earlier `receivedBefore` reaches older mail (#339)
+ *   inUse: narrowing filters already applied, left out of the advice (#368)
  * @returns {string} - Formatted Markdown string
  */
 function formatEmailList(
@@ -189,10 +198,9 @@ function formatEmailList(
     countAtMax = false,
     readCapped = false,
     moreSeen = false,
-    mayHaveGap = false,
+    older = null,
     sentItems = false,
     inUse = {},
-    searchTakesDates = false,
   } = {}
 ) {
   if (!emails || emails.length === 0) {
@@ -236,19 +244,19 @@ function formatEmailList(
     : 'There may be more emails.';
   const them = moreSeen ? 'them' : 'any';
   const rest = moreSeen ? 'the rest' : 'any others';
-  const older = mayHaveGap
-    ? ''
-    : 'for older mail, set `receivedBefore` to the oldest date shown';
+  const back = older ? `for older mail, ${older.advice}` : '';
   // There is no page cursor yet (#286): say what reaches the rest today.
   // A raw `searchExpression` takes no date window, so pointing at
   // `receivedAfter`/`receivedBefore` there would change nothing. (#329)
   if (meta.hasMore && meta.searchMetadata?.finalStrategy === 'raw-kql') {
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
+  } else if (meta.hasMore && older?.raiseOnly) {
+    output += `\n\n---\n_${more} To see ${them}, ${older.advice}._`;
   } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
     // A `query` answered by `$search`. When its dates don't go to Graph (a
     // quote or bracket in it), an earlier `receivedBefore` would re-read the
     // same messages, so it isn't suggested. (#261 follow-up, #339)
-    const dated = searchTakesDates && older ? `${older}, or ` : '';
+    const dated = back ? `${back}, or ` : '';
     output += `\n\n---\n_More emails may match. To see them, ${raise}${dated}add words to \`query\` to narrow it._`;
   } else if (meta.hasMore && meta.searchMetadata?.sortRefused) {
     // The page is Graph's unsorted one, usually its oldest matches, so
@@ -259,11 +267,11 @@ function formatEmailList(
     // so nothing was refused, but the page is still Graph's choice. (#435)
     output += `\n\n---\n_${more} A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   } else if (meta.hasMore && readCapped) {
-    output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: add ${narrowBy}._`;
+    output += `\n\n---\n_More emails may match beyond the messages this search read. To see them, narrow the search: ${back ? `${back}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore && countAtMax) {
-    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${older ? `${older}, or ` : ''}add ${narrowBy}._`;
+    output += `\n\n---\n_${more} \`count\` is already at its maximum of 50, so narrow the search to see ${them}: ${back ? `${back}, or ` : ''}add ${narrowBy}._`;
   } else if (meta.hasMore) {
-    output += `\n\n---\n_${more} To see ${them}, ${raise}narrow the date range with \`receivedAfter\`/\`receivedBefore\`${older ? ` (${older})` : ''}._`;
+    output += `\n\n---\n_${more} To see ${them}, ${raise}${back || 'narrow the date range with `receivedAfter`/`receivedBefore`'}._`;
   }
 
   return output;
@@ -294,9 +302,9 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
     const date = formatDateShort(email.receivedDateTime);
     const status = email.isRead ? '📖' : '📬';
     const subject = truncateText(email.subject || '(no subject)', 40);
-    const shortId = `${email.id.substring(0, 20)}...`;
+    const shortId = `${clipText(email.id, { units: 20 })}...`;
 
-    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(truncateText(from, 20))} | ${tableCell(subject)} | \`${shortId}\` |\n`;
+    output += `| ${i + 1} | ${status} | ${date} | ${tableCell(inlineText(truncateText(from, 20)))} | ${tableCell(inlineText(subject))} | \`${shortId}\` |\n`;
   });
 
   if (emails.length > DEFAULT_LIMITS.maxTableRows) {
@@ -310,51 +318,66 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
   return output;
 }
 
+/** `make`, called at most once, when first needed. */
+function once(make) {
+  let made;
+  return () => (made ??= make());
+}
+
 /**
- * Formats a single email for reading (full content)
+ * Read a single email once, to be shown with its body at one length or
+ * several (a long thread shortens its bodies to fit, see email/thread-fit.js).
  * @param {object} email - Email object from Graph API
  * @param {string} verbosity - Verbosity level
- * @param {object} options - Additional options (includeHeaders,
- *   includeAllHeaders, sharedMailbox for hints, and maxFullBodyChars to cap
- *   the body at full verbosity; uncapped when omitted, as file exports need)
- * @returns {string} - Formatted Markdown string
+ * @param {object} options - See `formatEmailContent`
+ * @returns {(shorter?: {maxBodyChars?: number, shortLists?: boolean}) => {text: string, bodyCut: boolean, recipientsCut: boolean, headersCut: boolean}}
+ *   Gives the usual text when called with nothing. `maxBodyChars` stops the
+ *   body there if that is shorter, with only a short note under it: the caller
+ *   says how to get the rest. `shortLists` shortens long recipient and header
+ *   lists. The flags say what isn't all there.
  */
-function formatEmailContent(
+function prepareEmailContent(
   email,
   verbosity = VERBOSITY.STANDARD,
   options = {}
 ) {
-  const from = formatEmailAddress(email.from?.emailAddress);
-  const to = formatRecipients(email.toRecipients);
-  const cc = formatRecipients(email.ccRecipients);
-  const bcc = formatRecipients(email.bccRecipients);
-  const date = formatDate(email.receivedDateTime);
+  const atFull = verbosity === VERBOSITY.FULL;
+  const headWith = (listChars) => {
+    const to = formatRecipients(email.toRecipients, listChars);
+    const cc = formatRecipients(email.ccRecipients, listChars);
+    const bcc = formatRecipients(email.bccRecipients, listChars);
+    const from = formatEmailAddress(email.from?.emailAddress);
 
-  let output = `# ${email.subject || '(no subject)'}
-
-**From:** ${from}`;
-
-  if (to) output += `\n**To:** ${to}`;
-
-  output += `\n**Date:** ${date}`;
-
-  if (cc) output += `\n**CC:** ${cc}`;
-  if (bcc) output += `\n**BCC:** ${bcc}`;
-
-  output += `\n**Importance:** ${email.importance || 'normal'}`;
-  output += `\n**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`;
-
-  if (verbosity === VERBOSITY.FULL) {
-    output += `\n**ID:** \`${email.id}\``;
-    if (email.conversationId) {
-      output += `\n**Conversation ID:** \`${email.conversationId}\``;
-    }
-    if (email.internetMessageId) {
-      output += `\n**Message-ID:** ${codeSpan(email.internetMessageId)}`;
-    }
-  }
-
-  output += '\n\n---\n\n';
+    const fields = [
+      given(
+        email.from,
+        `**From:** ${inlineText(truncateText(from, listChars))}`
+      ),
+      to && `**To:** ${inlineText(to)}`,
+      given(
+        email.receivedDateTime,
+        `**Date:** ${formatDate(email.receivedDateTime)}`
+      ),
+      cc && `**CC:** ${inlineText(cc)}`,
+      bcc && `**BCC:** ${inlineText(bcc)}`,
+      given(
+        email.importance,
+        `**Importance:** ${email.importance || 'normal'}`
+      ),
+      given(
+        email.hasAttachments,
+        `**Attachments:** ${email.hasAttachments ? 'Yes' : 'No'}`
+      ),
+      atFull && `**ID:** \`${email.id}\``,
+      atFull &&
+        email.conversationId &&
+        `**Conversation ID:** \`${email.conversationId}\``,
+      atFull &&
+        email.internetMessageId &&
+        `**Message-ID:** ${codeSpan(email.internetMessageId)}`,
+    ].filter(Boolean);
+    return `# ${inlineText(email.subject) || '(no subject)'}\n\n${fields.join('\n')}\n\n---\n\n`;
+  };
 
   // Body content
   // F-16, #370: invisible padding (tracking zero-widths, newsletter
@@ -362,46 +385,101 @@ function formatEmailContent(
   // budget: stripHtml does it for HTML, cleanBodyText for plain text and
   // bodyPreview. A body that was all padding gets the placeholder.
   let body;
-  let placeholder = 'No content';
-  if (verbosity === VERBOSITY.MINIMAL) {
-    // At minimal verbosity, show bodyPreview only
-    body = cleanBodyText(email.bodyPreview);
-    placeholder = '_(Body omitted at minimal verbosity)_';
-  } else if (email.body) {
+  let placeholder = ''; // shown in place of a body, in words of our own
+  let previewNote = '';
+  if (verbosity !== VERBOSITY.MINIMAL && email.body) {
     body =
       email.body.contentType === 'html'
         ? stripHtml(email.body.content)
         : cleanBodyText(email.body.content);
+    if (!body) placeholder = 'No content';
   } else {
+    // Graph's preview is about the first 255 characters: say so, or it reads
+    // as the whole message. (#526)
     body = cleanBodyText(email.bodyPreview);
+    if (body) {
+      previewNote =
+        verbosity === VERBOSITY.MINIMAL
+          ? '\n\n_(Preview only: `outputVerbosity: standard` shows the body)_'
+          : '\n\n_(Preview only: the body was not returned)_';
+    } else {
+      placeholder =
+        verbosity === VERBOSITY.MINIMAL
+          ? '_(Body omitted at minimal verbosity)_'
+          : 'No content';
+    }
   }
-  if (!body) body = placeholder;
 
-  // Truncate if needed: standard always, full only when a cap is given
-  const maxChars =
-    verbosity === VERBOSITY.FULL
-      ? options.maxFullBodyChars
-      : DEFAULT_LIMITS.maxBodyTruncation;
-  const truncated = maxChars ? truncateWithMeta(body, maxChars) : body;
-  if (truncated && typeof truncated === 'object') {
-    output += truncated.content;
-    output += bodyTruncationNote(email, maxChars, truncated._fullLength, {
-      atFull: verbosity === VERBOSITY.FULL,
-      sharedMailbox: options.sharedMailbox,
-    });
-  } else {
-    output += body;
-  }
+  body = body || '';
+  // The body is marked as the sender's text, so that nothing in it reads as
+  // another message or as part of this layout.
+  const asBody = options.forFile ? quoteBlock : fencedBody;
 
   // Headers if requested
-  if (options.includeHeaders && email.internetMessageHeaders) {
-    output += formatEmailHeaders(
-      email.internetMessageHeaders,
-      options.includeAllHeaders
-    );
-  }
+  const headersWith = (listChars) =>
+    options.includeHeaders && email.internetMessageHeaders
+      ? formatEmailHeaders(
+          email.internetMessageHeaders,
+          options.includeAllHeaders,
+          listChars
+        )
+      : '';
 
-  return output;
+  // Standard always has a cap, full only when one is given
+  const usualCap =
+    (atFull ? options.maxFullBodyChars : DEFAULT_LIMITS.maxBodyTruncation) ||
+    Infinity;
+
+  const layout = (listChars) => ({
+    head: headWith(listChars),
+    headers: headersWith(listChars),
+  });
+  const usual = layout(Infinity);
+  const short = once(() => layout(DEFAULT_LIMITS.shortListChars));
+  // Counted once: a long thread is rendered at many lengths.
+  const total = once(() => characterCount(body));
+
+  return ({ maxBodyChars = Infinity, shortLists = false } = {}) => {
+    const { head, headers } = shortLists ? short() : usual;
+    const cap = Math.min(usualCap, maxBodyChars);
+    const bodyCut = body.length > cap;
+    let shown;
+    if (bodyCut) {
+      // Cut first, so that the cut can't leave the fence open
+      const start = clipText(body, { units: cap });
+      const cutAt = truncatedAt(start, total());
+      shown = asBody(start);
+      shown +=
+        maxBodyChars === Infinity
+          ? bodyTruncationNote(email, cutAt, body, {
+              atFull,
+              sharedMailbox: options.sharedMailbox,
+            })
+          : `\n\n_${cutAt}${atFull ? '' : ` id=\`${email.id}\``}_`;
+    } else {
+      shown = placeholder || asBody(wellFormed(body));
+    }
+    return {
+      text: `${head}${shown}${previewNote}${headers}`,
+      bodyCut,
+      recipientsCut: head !== usual.head,
+      headersCut: headers !== usual.headers,
+    };
+  };
+}
+
+/**
+ * Formats a single email for reading (full content)
+ * @param {object} email - Email object from Graph API
+ * @param {string} verbosity - Verbosity level
+ * @param {object} options - Additional options (includeHeaders,
+ *   includeAllHeaders, sharedMailbox for hints, maxFullBodyChars to cap the
+ *   body at full verbosity; uncapped when omitted, as file exports need; and
+ *   forFile, for a Markdown file: the body is a quote there, not a fence)
+ * @returns {string} - Formatted Markdown string
+ */
+function formatEmailContent(email, verbosity, options) {
+  return prepareEmailContent(email, verbosity, options)().text;
 }
 
 /**
@@ -452,9 +530,10 @@ function formatEmailsAsCSV(emails) {
  * @param {Array} headers - Array of header objects
  * @param {boolean} includeAll - Every header with its whole value, for a
  *   file (#491); otherwise the important ones, values cut at 60 characters
+ * @param {number} maxChars - Where to stop a long list; see `joinWithin`
  * @returns {string} - Formatted headers section
  */
-function formatEmailHeaders(headers, includeAll = false) {
+function formatEmailHeaders(headers, includeAll = false, maxChars = Infinity) {
   if (!headers || headers.length === 0) return '';
 
   const importantHeaders = [
@@ -482,12 +561,10 @@ function formatEmailHeaders(headers, includeAll = false) {
 
   if (filteredHeaders.length === 0) return '';
 
-  let output = '\n\n---\n\n## Email Headers (Legal/Forensic)\n\n';
-  filteredHeaders.forEach((h) => {
-    output += `${headerLine(h, includeAll ? Infinity : 60)}\n`;
-  });
-
-  return output;
+  const lines = filteredHeaders.map((h) =>
+    headerLine(h, includeAll ? Infinity : 60)
+  );
+  return `\n\n---\n\n## Email Headers (Legal/Forensic)\n\n${joinWithin(lines, '\n', maxChars)}\n`;
 }
 
 /**
@@ -575,11 +652,32 @@ function formatEmailAddress(addr) {
 }
 
 /**
- * Formats recipient array to string
+ * Join as many items as fit in `maxChars`, at least one, and say how many
+ * more there are.
  */
-function formatRecipients(recipients) {
+function joinWithin(items, separator, maxChars) {
+  if (maxChars === Infinity) return items.join(separator);
+  const first = [truncateText(items[0], maxChars)];
+  let length = first[0].length;
+  for (const item of items.slice(1)) {
+    length += separator.length + item.length;
+    if (length > maxChars) break;
+    first.push(item);
+  }
+  const more = items.length - first.length;
+  if (more > 0) first.push(`… and ${more} more`);
+  return first.join(separator);
+}
+
+/**
+ * Formats recipient array to string
+ * @param {Array<object>} recipients
+ * @param {number} [maxChars] - Where to stop a long list; see `joinWithin`
+ */
+function formatRecipients(recipients, maxChars = Infinity) {
   if (!recipients || recipients.length === 0) return '';
-  return recipients.map((r) => formatEmailAddress(r.emailAddress)).join(', ');
+  const people = recipients.map((r) => formatEmailAddress(r.emailAddress));
+  return joinWithin(people, ', ', maxChars);
 }
 
 /**
@@ -587,8 +685,8 @@ function formatRecipients(recipients) {
  */
 function truncateText(text, maxLength) {
   if (!text) return '';
-  if (text.length <= maxLength) return text;
-  return `${text.substring(0, maxLength - 3)}...`;
+  if (text.length <= maxLength) return wellFormed(text);
+  return `${clipText(text, { units: maxLength - 3 })}...`;
 }
 
 /**
@@ -604,6 +702,106 @@ function oneLine(text) {
       .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g, ' ')
       .trim()
   );
+}
+
+/**
+ * What Markdown would read as an image, a link or an HTML tag. A `<` that
+ * starts a web, mail or email address or a Message-ID in brackets, or that no
+ * tag can start with (`3 < 4`), is left alone.
+ */
+const MARKUP =
+  /<(?=[A-Za-z/!?])(?!https?:\/\/|mailto:|[\w.+'=$%#~*&-]+@|\w[\w./+'-]*@)|!\[|\](?=\()/g;
+
+/**
+ * How it is written instead. `<` is an entity, because a backslash can become
+ * part of a web address in front of it. `asStored` reads these back.
+ */
+const MARKUP_AS_TEXT = { '<': '&lt;', '![': '!\\[', ']': ']\\' };
+
+/** `text` with that markup written so that Markdown shows it as text. */
+function escapeMarkup(text) {
+  return text.replace(MARKUP, (found) => MARKUP_AS_TEXT[found]);
+}
+
+/** The same for `[name]: address`, which counts only where a block starts. */
+const escapeDefinitions = (text) => text.replace(/\](?=:)/g, ']\\');
+
+/** Text whose backticks all belong to code spans, as in "Fix `foo`". */
+const WHOLE_CODE_SPANS = /^[^`\\]*(?:`[^`\\]+`(?!`)[^`\\]*)*$/;
+/** What Markdown can read before a code span. */
+const BEFORE_CODE_SPANS = /<|:\/\/|www\.|mailto:/i;
+
+/**
+ * Text from someone else (a subject, a name) for a line of a result or a
+ * Markdown file: on one line, and shown as text. Most text, square brackets
+ * included, comes back as it was; a backtick is an entity unless the line has
+ * only whole code spans and nothing Markdown reads before them. Cut the text
+ * to length first; in a table, put the outcome through `tableCell`. Where the
+ * text comes first in a paragraph or a list item, use `itemText`, or put
+ * something in front, such as the `**` of bold.
+ * @param {string} text
+ * @returns {string} '' when there is nothing to show
+ */
+function inlineText(text) {
+  const line = oneLine(text);
+  const kept = WHOLE_CODE_SPANS.test(line) && !BEFORE_CODE_SPANS.test(line);
+  return escapeMarkup(kept ? line : line.replace(/`/g, '&#96;'));
+}
+
+/**
+ * `inlineText` for the start of a paragraph or a list item, where a link
+ * definition could begin.
+ * @param {string} text
+ * @returns {string}
+ */
+function itemText(text) {
+  return escapeDefinitions(inlineText(text));
+}
+
+const AS_STORED = { '&lt;': '<', '&#96;': '`', '!\\[': '![', ']\\': ']' };
+
+/**
+ * The text behind what `inlineText` shows, for one copied from a result into
+ * a search. Only what `inlineText` writes is changed. Text can hold the same
+ * characters itself, so the outcome is a reading of it, not the only one.
+ * @param {string} text
+ * @returns {string}
+ */
+function asStored(text) {
+  return text?.replace(
+    /&lt;(?=[A-Za-z/!?])|&#96;|!\\\[|\]\\(?=\()/g,
+    (found) => AS_STORED[found]
+  );
+}
+
+/** JSON's own escape for the character that ends or starts the markup. */
+const MARKUP_IN_JSON = { '<': '\\u003c', '![': '!\\u005b', ']': '\\u005d' };
+
+/**
+ * A value as indented JSON for a result. Markup in its strings is escaped the
+ * way JSON has for any character, so it parses to the same value.
+ * @param {*} value
+ * @returns {string}
+ */
+function jsonText(value) {
+  return JSON.stringify(value, null, 2).replace(
+    MARKUP,
+    (found) => MARKUP_IN_JSON[found]
+  );
+}
+
+/**
+ * Text from someone else as a Markdown quote: every line is marked, so none
+ * reads as our own heading or separator, and markup in it shows as text. Web
+ * addresses still work as links.
+ * @param {string} text
+ * @returns {string}
+ */
+function quoteBlock(text) {
+  return escapeDefinitions(escapeMarkup(String(text ?? '')))
+    .split(/\r\n?|[\n\v\f\x85\u2028\u2029]/)
+    .map((line) => (line.trim() ? `> ${line}` : '>'))
+    .join('\n');
 }
 
 /** The most backticks `text` has in a row. */
@@ -637,6 +835,17 @@ function codeSpan(text) {
 function codeBlock(text) {
   const fence = '`'.repeat(Math.max(3, longestBacktickRun(text) + 1));
   return `${fence}\n${text}\n${fence}`;
+}
+
+/**
+ * A body in a fence, for a result. The fence is longer than any run of
+ * backticks in it, so a run of thousands would triple the length: one over 50
+ * is shown shortened, which no ordinary mail has.
+ * @param {string} text
+ * @returns {string}
+ */
+function fencedBody(text) {
+  return codeBlock(text.replace(/`{51,}/g, `${'`'.repeat(50)}…`));
 }
 
 /**
@@ -1730,9 +1939,24 @@ function cleanBodyText(text) {
     .trimEnd();
 }
 
+/**
+ * Where a cell could start inside a value: after a semicolon or a tab when a
+ * spreadsheet splits on those, or after a line break when it does (the quotes
+ * around the value then no longer count). Quotes straight after it are
+ * skipped, because a doubled quote opens and closes an empty string there.
+ */
+const FORMULA_IN_VALUE = /([;\t\r\n])(?="*[=+\-@])/g;
+
+/**
+ * One CSV value. An apostrophe goes before anything a spreadsheet could take
+ * for a formula: at the start, and where the file is split on semicolons or
+ * tabs instead of commas (#590). Nothing else in the text changes.
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeCSV(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  const str = String(value).replace(FORMULA_IN_VALUE, "$1'");
   const needsQuoting =
     str.includes(',') ||
     str.includes('"') ||
@@ -1765,12 +1989,12 @@ module.exports = {
   VERBOSITY,
   countOf,
   DEFAULT_LIMITS,
-  truncateWithMeta,
   formatEmailMinimal,
   formatEmailStandard,
   formatEmailFull,
   formatEmailList,
   formatEmailListAsTable,
+  prepareEmailContent,
   formatEmailContent,
   formatEmailsAsCSV,
   formatEmailHeaders,
@@ -1784,6 +2008,11 @@ module.exports = {
   oneLine,
   codeSpan,
   codeBlock,
+  inlineText,
+  itemText,
+  asStored,
+  jsonText,
+  quoteBlock,
   headerLine,
   tableCell,
   stripHtml,

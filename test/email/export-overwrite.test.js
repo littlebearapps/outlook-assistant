@@ -432,6 +432,10 @@ describe('caller paths must be absolute or start with ~', () => {
     );
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/must be absolute/);
+    // There is no default folder for a batch to fall back on.
+    expect(result.content[0].text).toMatch(
+      /batch export, which needs a folder/
+    );
     expect(callGraphAPI).not.toHaveBeenCalled();
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
@@ -483,11 +487,13 @@ describe('caller paths must be absolute or start with ~', () => {
 });
 
 describe('export output directories are confined', () => {
-  test('target=message with no savePath still writes to the temp directory', async () => {
+  test('target=message with no savePath writes to a private folder in the temp directory', async () => {
     const result = await handleExportEmail({ id: MESSAGE.id, format: 'json' });
 
     expect(result.isError).toBeUndefined();
-    expect(path.dirname(result._meta.filePath)).toBe(tmp);
+    const folder = path.dirname(result._meta.filePath);
+    expect(path.dirname(folder)).toBe(tmp);
+    expect(path.basename(folder)).toMatch(/^outlook-assistant-/);
   });
 
   test('target=message treats outputDir as a directory, even a new one', async () => {
@@ -577,7 +583,7 @@ describe('attachments download output directory is confined', () => {
     contentBytes: Buffer.from('pdf').toString('base64'),
   };
 
-  test('downloads to the temp directory by default', async () => {
+  test('downloads to a private folder in the temp directory by default', async () => {
     callGraphAPI.mockResolvedValue(fileAttachment);
     const result = await handleDownloadAttachment({
       messageId: 'm1',
@@ -585,7 +591,9 @@ describe('attachments download output directory is confined', () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(fs.existsSync(path.join(tmp, 'invoice.pdf'))).toBe(true);
+    const folder = path.dirname(result._meta.savedPath);
+    expect(path.dirname(folder)).toBe(tmp);
+    expect(fs.readdirSync(folder)).toEqual(['invoice.pdf']);
   });
 
   test('downloads into OUTLOOK_EXPORT_DIR', async () => {

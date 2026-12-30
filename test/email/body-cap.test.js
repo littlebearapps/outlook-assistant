@@ -36,6 +36,18 @@ const bigEmail = {
 
 let scratchDir;
 
+/** Only the fields `$select` names, as Graph answers (#526). */
+const selected = (params) => {
+  const keep = params.$select.split(',');
+  return Object.fromEntries(
+    Object.entries(bigEmail).filter(([key]) => keep.includes(key))
+  );
+};
+const answerRead = () =>
+  callGraphAPI.mockImplementation((_t, _m, _p, _b, params) =>
+    Promise.resolve(selected(params))
+  );
+
 beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation();
@@ -50,7 +62,7 @@ afterEach(() => {
 
 describe('read-email outputVerbosity=full', () => {
   test('caps the body and names the export call for the rest', async () => {
-    callGraphAPI.mockResolvedValue(bigEmail);
+    answerRead();
     const result = await handleReadEmail({
       id: 'AAMk-big',
       outputVerbosity: 'full',
@@ -63,7 +75,7 @@ describe('read-email outputVerbosity=full', () => {
   });
 
   test('carries a shared mailbox into the hint', async () => {
-    callGraphAPI.mockResolvedValue(bigEmail);
+    answerRead();
     const result = await handleReadEmail({
       id: 'AAMk-big',
       outputVerbosity: 'full',
@@ -75,13 +87,16 @@ describe('read-email outputVerbosity=full', () => {
 
 describe('search-emails conversationId at outputVerbosity=full', () => {
   test('caps each body', async () => {
-    callGraphAPI.mockResolvedValue({ value: [bigEmail] });
+    callGraphAPI.mockImplementation((_t, _m, _p, _b, params) =>
+      Promise.resolve({ value: [selected(params)] })
+    );
     const result = await handleGetConversation({
       conversationId: 'conv-1',
       outputVerbosity: 'full',
     });
     const text = result.content[0].text;
 
+    expect(text).toContain('y'.repeat(CAP));
     expect(text).not.toContain('y'.repeat(CAP + 1));
     expect(text).toMatch(/export with target=message, id=`AAMk-big`/);
   });
@@ -89,7 +104,7 @@ describe('search-emails conversationId at outputVerbosity=full', () => {
 
 describe('export target=message format=markdown', () => {
   test('writes the whole body to the file', async () => {
-    callGraphAPI.mockResolvedValue(bigEmail);
+    answerRead();
     const result = await handleExportEmail({
       id: 'AAMk-big',
       format: 'markdown',

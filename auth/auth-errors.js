@@ -24,8 +24,12 @@ const AUTH_ERROR_HINTS = [
       'Invalid client secret. The usual cause is pasting the **Secret ID** (a UUID like `a1b2c3d4-…`) instead of the **Secret Value** (a longer string with mixed case and symbols). ' +
       'In Azure → App registrations → your app → Certificates & secrets → Client secrets, copy the *Value* column into `OUTLOOK_CLIENT_SECRET`. ' +
       'The Secret Value is shown only once, when the secret is created — if you have navigated away it can no longer be read, so create a new secret. ' +
-      'An expired secret produces this same error, so check the Expires column too. ' +
+      'Check the Expires column too: an expired secret can give this error as well as AADSTS7000222. ' +
       'See docs/guides/azure-setup.md#4-create-a-client-secret.',
+  },
+  {
+    test: /AADSTS7000222/i,
+    hint: 'The client secret has expired. In Azure → App registrations → your app → Certificates & secrets, create a new one and copy its *Value* into `OUTLOOK_CLIENT_SECRET`.',
   },
   {
     test: /AADSTS9002331|personal.*account/i,
@@ -36,7 +40,7 @@ const AUTH_ERROR_HINTS = [
     // AADSTS7000215 is also delivered as error=invalid_client, but it means the
     // secret is wrong, not that public client flows are disabled. Suppress the
     // generic hint so the specific one above is not drowned out.
-    notWhen: /AADSTS7000215/i,
+    notWhen: /AADSTS7000215|AADSTS7000222/i,
     hint: "Enable 'Allow public client flows' under Azure → App registration → Authentication → Advanced settings, and add the `nativeclient` redirect URI (Mobile and desktop applications platform).",
   },
   {
@@ -103,7 +107,69 @@ function authErrorLogLabel(label, input) {
     : label;
 }
 
+/** Microsoft's codes for a client secret it needs and didn't get, or refused. */
+const SECRET_CODES = ['7000215', '7000218', '7000222'];
+
+/**
+ * Whether a sign-in reply refuses the app's client secret: a setting to fix,
+ * not a sign-out (#528). Only for requests that need one (never device code).
+ * A public app that was sent a secret (AADSTS700025, AADSTS90023) is not one
+ * of these: signing in again is what fixes that.
+ * @param {object} reply - The parsed OAuth error
+ * @param {unknown} secret - The secret that was sent, if any
+ * @returns {{kind: 'missing'|'wrong'|'expired', code?: string}|null}
+ */
+function clientSecretProblem(reply, secret) {
+  // Old replies put AADSTS70002 before the code for an expired session.
+  if (reply.error === 'invalid_grant') return null;
+  const codes = [
+    ...[reply.error_codes].flat().map(String),
+    ...Array.from(
+      String(reply.error_description).matchAll(/AADSTS(\d+)/g),
+      (match) => match[1]
+    ),
+  ].filter((code) => /^\d+$/.test(code));
+  let code = SECRET_CODES.find((known) => codes.includes(known));
+  if (!code) {
+    // Personal accounts get AADSTS70002 for both, with invalid_client.
+    if (reply.error !== 'invalid_client') return null;
+    if (codes.length > 0 && !codes.includes('70002')) return null;
+    if (codes.length > 0) code = '70002';
+  }
+  let kind = 'wrong';
+  if (!secret) kind = 'missing';
+  else if (code === '7000222') kind = 'expired';
+  return { kind, code: code && `AADSTS${code}` };
+}
+
+/**
+ * What to tell the user about `clientSecretProblem`, in our own words: never
+ * Microsoft's text, which can quote what was sent.
+ * @param {{kind: string, code?: string}} problem
+ * @param {string} process - Whose environment has the secret, e.g. "the auth
+ *   server"
+ * @returns {{message: string, fix: string}} Plain text
+ */
+function describeSecretProblem({ kind, code }, process) {
+  const label = code ? ` (${code})` : '';
+  const messages = {
+    missing: `this sign-in needs the Azure app's client secret, and OUTLOOK_CLIENT_SECRET is not set for ${process}${label}.`,
+    wrong: `Microsoft did not accept the OUTLOOK_CLIENT_SECRET set for ${process}${label}.`,
+    expired: `the OUTLOOK_CLIENT_SECRET set for ${process} has expired${label}.`,
+  };
+  const value =
+    kind === 'missing'
+      ? "the client secret's Value (not its Secret ID)"
+      : "the Value (not the Secret ID) of a client secret that hasn't expired, from Azure > App registrations > the app > Certificates & secrets";
+  return {
+    message: messages[kind],
+    fix: `Set OUTLOOK_CLIENT_SECRET in the environment of ${process} to ${value}, and restart it.`,
+  };
+}
+
 module.exports = {
+  clientSecretProblem,
+  describeSecretProblem,
   getAuthErrorHints,
   describeAuthError,
   authErrorLogLabel,

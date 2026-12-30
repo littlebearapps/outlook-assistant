@@ -10,17 +10,26 @@ const {
 } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const { stripODataKeys } = require('../utils/odata-helpers');
-const { tableCell } = require('../utils/response-formatter');
+const {
+  codeSpan,
+  inlineText,
+  itemText,
+  tableCell,
+} = require('../utils/response-formatter');
 const {
   failureDetails,
   failureReason,
   batchNextSteps,
+  itemLabel,
+  failedItem,
+  failureLines,
   batchFailureError,
   graphFailureError,
+  acceptedUnconfirmed,
   isStaleWrite,
   ownError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -30,6 +39,13 @@ const {
 const CATEGORY_NEXT_STEP =
   'Use manage-category with action=list to see current categories, then retry.';
 const CATEGORY_STEPS = { 400: CATEGORY_NEXT_STEP, 404: CATEGORY_NEXT_STEP };
+/** An update Graph accepted and then stored nothing of (#583). */
+const NOT_APPLIED_NEXT_STEP =
+  "Don't repeat the same update: tell the user the category kept the values above. They can change it in Outlook, or manage-category with action=create makes a new one.";
+const UNCONFIRMED_NEXT_STEP =
+  'Use manage-category with action=list to see what is stored before repeating the update.';
+const OVERRIDES_NEXT_STEP =
+  'Use manage-focused-inbox with action=list to see the saved overrides, then pass the address of one as `emailAddress`.';
 const MESSAGE_ID_STEPS = {
   400: FRESH_MESSAGE_ID_NEXT_STEP,
   404: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -281,11 +297,26 @@ async function handleUpdateCategory(args) {
     // values against what Graph actually stored, so the caller
     // doesn't get a misleading "Category updated!" when nothing
     // changed.
-    const fresh = await callGraphAPI(
-      accessToken,
-      'GET',
-      `me/outlook/masterCategories/${idSegment(id)}`
-    );
+    let fresh;
+    try {
+      fresh = await callGraphAPI(
+        accessToken,
+        'GET',
+        `me/outlook/masterCategories/${idSegment(id)}`
+      );
+      // Without what was asked for in it, the answer confirms nothing.
+      if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
+        throw new Error('the read-back left out a requested value');
+      }
+    } catch (error) {
+      // The PATCH succeeded; only reading it back failed, so this is not a
+      // failed update (#583).
+      return acceptedUnconfirmed(error, 'Category update', {
+        details: `**ID**: ${id}`,
+        nextStep: UNCONFIRMED_NEXT_STEP,
+        meta: { categoryId: id },
+      });
+    }
 
     const warnings = [];
     if (color && fresh.color !== color) {
@@ -293,20 +324,37 @@ async function handleUpdateCategory(args) {
         `Requested color \`${color}\` but Graph stored \`${fresh.color}\` (master-category colors may be immutable on this account type).`
       );
     }
-    if (displayName && fresh.displayName !== displayName) {
+    // Outer spaces Outlook trims off the requested name don't count.
+    const nameStored =
+      fresh.displayName === displayName ||
+      fresh.displayName === displayName?.trim();
+    if (displayName && !nameStored) {
       warnings.push(
         `Requested name \`${displayName}\` but Graph stored \`${fresh.displayName}\`.`
       );
     }
 
-    const colorName = COLOR_NAMES[fresh.color] || fresh.color;
-    let text = `Category updated!\n\n**Name**: ${fresh.displayName}\n**Color**: ${colorName} (${fresh.color})\n**ID**: ${fresh.id || id}`;
+    const requested = [];
+    if (color) requested.push(fresh.color === color);
+    if (displayName) requested.push(nameStored);
+    const applied = requested.some(Boolean);
+
+    const { color: storedColor, displayName: storedName } = fresh;
+    const lines = [
+      storedName && `**Name**: ${storedName}`,
+      storedColor &&
+        `**Color**: ${COLOR_NAMES[storedColor] || storedColor} (${storedColor})`,
+      `**ID**: ${fresh.id || id}`,
+    ].filter(Boolean);
+    let text = `${applied ? 'Category updated!' : 'Category update was not applied.'}\n\n${lines.join('\n')}`;
     if (warnings.length > 0) {
       text += `\n\n**⚠ Warning**:\n${warnings.map((w) => `- ${w}`).join('\n')}`;
     }
 
     return {
-      content: [{ type: 'text', text }],
+      ...(applied
+        ? { content: [{ type: 'text', text }] }
+        : toolError(text, { nextStep: NOT_APPLIED_NEXT_STEP })),
       _meta: { category: formatCategory(fresh) },
     };
   } catch (error) {
@@ -561,7 +609,7 @@ async function writeCategories(accessToken, prefix, ids, categories, action) {
  */
 async function handleApplyCategory(args) {
   const { messageId, messageIds, categories, action } = args;
-  const mailbox = args.sharedMailbox || args.email || null;
+  const mailbox = namedMailbox(args);
 
   // Support single ID or array
   const ids = messageIds || (messageId ? [messageId] : []);
@@ -588,7 +636,7 @@ async function handleApplyCategory(args) {
   try {
     // Inside the try so an invalid mailbox returns the handler's normal
     // error object instead of a rejected promise.
-    const prefix = buildMailboxPrefix(mailbox);
+    const prefix = buildWriteMailboxPrefix(mailbox);
     const accessToken = await ensureAuthenticated();
 
     const results = [];
@@ -602,9 +650,15 @@ async function handleApplyCategory(args) {
       categories,
       applyAction
     );
-    outcomes.forEach(({ id, categories: written, error, unconfirmed }) => {
+    // One outcome per ID, in the order given.
+    const changed = [];
+    outcomes.forEach((outcome, index) => {
+      const { id, categories: written, error, unconfirmed } = outcome;
+      const position = index + 1;
       if (!error) {
         results.push({ id, success: true, categories: written });
+        const label = itemLabel('Message', position, id);
+        changed.push(`- ${label}: [${inlineText(written.join(', '))}]`);
         return;
       }
       // Status and code only, never the Graph body (#408).
@@ -613,7 +667,7 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push({ label: `${id.substring(0, 20)}...`, error });
+      failures.push(failedItem('Message', position, id, error));
     });
 
     // Every message failed: an error with the failures' next step (#420).
@@ -655,13 +709,7 @@ async function handleApplyCategory(args) {
         `Categories ${applyAction === 'remove' ? 'removed from' : 'applied to'} ${results.length} message(s)\n`
       );
 
-      if (ids.length <= 5) {
-        results.forEach((r) => {
-          output.push(
-            `- ${r.id.substring(0, 20)}...: [${r.categories.join(', ')}]`
-          );
-        });
-      }
+      if (ids.length <= 5) output.push(...changed);
     }
 
     if (notInMasterList.length > 0) {
@@ -684,9 +732,7 @@ async function handleApplyCategory(args) {
 
     if (errors.length > 0) {
       output.push(`\n${errors.length} error(s):`);
-      errors.forEach((e) => {
-        output.push(`- ${e.id.substring(0, 20)}...: ${e.error}`);
-      });
+      output.push(...failureLines(failures));
       const step = nextStepText(
         batchNextSteps(
           failures.map((f) => f.error),
@@ -721,6 +767,10 @@ async function handleApplyCategory(args) {
   }
 }
 
+/** The sender an override is for: the name saved with it, and the address. */
+const overrideSender = ({ name, address }) =>
+  `**${inlineText(name) || inlineText(address)}** ${inlineText(`<${address}>`)}`;
+
 /**
  * Get Focused Inbox overrides handler
  */
@@ -743,7 +793,7 @@ async function handleGetFocusedInboxOverrides(args) {
         content: [
           {
             type: 'text',
-            text: 'No Focused Inbox overrides configured.\n\nUse manage-focused-inbox with action=set to always show emails from specific senders in Focused or Other.',
+            text: 'No Focused Inbox overrides configured.\n\nUse manage-focused-inbox with action=set to choose Focused or Other for specific senders.',
           },
         ],
       };
@@ -757,13 +807,13 @@ async function handleGetFocusedInboxOverrides(args) {
     const other = overrides.filter((o) => o.classifyAs === 'other');
 
     if (focused.length > 0) {
-      output.push('## Always Focused');
+      output.push('## Focused');
       focused.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
-          output.push(`- ${addr.address}`);
+          output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(`- **${addr.name || addr.address}** <${addr.address}>`);
+          output.push(`- ${overrideSender(addr)}`);
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }
@@ -773,13 +823,13 @@ async function handleGetFocusedInboxOverrides(args) {
     }
 
     if (other.length > 0) {
-      output.push('## Always Other');
+      output.push('## Other');
       other.forEach((o) => {
         const addr = o.senderEmailAddress;
         if (outputVerbosity === 'minimal') {
-          output.push(`- ${addr.address}`);
+          output.push(`- ${itemText(addr.address)}`);
         } else {
-          output.push(`- **${addr.name || addr.address}** <${addr.address}>`);
+          output.push(`- ${overrideSender(addr)}`);
           if (outputVerbosity === 'full') {
             output.push(`  - ID: ${o.id}`);
           }
@@ -808,16 +858,48 @@ async function handleGetFocusedInboxOverrides(args) {
   }
 }
 
+/** Where a classification sends mail, as the replies name it. */
+function destinationName(classification) {
+  return classification === 'other' ? 'Other' : 'Focused inbox';
+}
+
+/**
+ * A note naming the overrides still saved for an address, or '' for none.
+ * An old override may have been saved with spaces around its address, so one
+ * sender can have two.
+ * @param {object[]} others
+ */
+function otherOverridesNote(others) {
+  if (others.length === 0) return '';
+  const saved = others.map(
+    (o) =>
+      `**${destinationName(o.classifyAs)}**${hasOuterSpaces(o) ? ' (saved with extra spaces)' : ''}`
+  );
+  return `Another override for this address is still there: ${saved.join(', ')}.`;
+}
+
+/** Whether an override's address was saved with spaces around it. */
+function hasOuterSpaces({ senderEmailAddress: { address } }) {
+  return address !== address.trim();
+}
+
 /**
  * Set Focused Inbox override handler
  */
 async function handleSetFocusedInboxOverride(args) {
-  const { emailAddress, name, classifyAs } = args;
+  const { name, classifyAs } = args;
+  const rawEmailAddress = args.emailAddress;
+  const emailAddress =
+    typeof rawEmailAddress === 'string'
+      ? rawEmailAddress.trim()
+      : rawEmailAddress;
   // Note: args.action is used by the consolidated dispatcher and also checked here for 'delete'
   const overrideAction = args.action;
 
-  if (!emailAddress) {
-    return toolError('Email address is required.');
+  if (typeof emailAddress !== 'string' || !emailAddress) {
+    return toolError('Email address is required.', {
+      nextStep: "Pass the sender's address as `emailAddress`, then retry.",
+    });
   }
 
   const classification = classifyAs || 'focused';
@@ -835,16 +917,48 @@ async function handleSetFocusedInboxOverride(args) {
       'me/inferenceClassification/overrides'
     );
 
-    const existing = (existingResponse.value || []).find(
+    // Every override for this address, with or without spaces around it.
+    const saved = (existingResponse.value || []).filter(
       (o) =>
-        o.senderEmailAddress.address.toLowerCase() ===
-        emailAddress.toLowerCase()
+        typeof o.senderEmailAddress?.address === 'string' &&
+        o.senderEmailAddress.address.trim().toLowerCase() ===
+          emailAddress.toLowerCase()
     );
+    const savedAs = (value) =>
+      saved.find(
+        (o) =>
+          o.senderEmailAddress.address.toLowerCase() === value.toLowerCase()
+      );
+    // Set only ever writes the clean address. Delete can also remove an old
+    // override saved with spaces: the one typed, else the clean one, else
+    // the only one there is (#583).
+    const clean = savedAs(emailAddress);
+    const chosen =
+      overrideAction === 'delete' ? savedAs(rawEmailAddress) || clean : clean;
+    const existing =
+      chosen || (overrideAction === 'delete' ? saved[0] : undefined);
+    const others = otherOverridesNote(saved.filter((o) => o !== existing));
 
     // Handle delete action
     if (overrideAction === 'delete') {
       if (!existing) {
-        return toolError(`No override found for ${emailAddress}.`);
+        return toolError(`No override found for ${emailAddress}.`, {
+          nextStep: OVERRIDES_NEXT_STEP,
+        });
+      }
+      if (!chosen && saved.length > 1) {
+        // Quoted, because a code span alone would lose the spaces.
+        const lines = saved.map(
+          (o) =>
+            `- ${codeSpan(JSON.stringify(o.senderEmailAddress.address))} (${destinationName(o.classifyAs)})`
+        );
+        return toolError(
+          `${saved.length} overrides for ${emailAddress} differ only in the spaces around the address, so none was removed:\n${lines.join('\n')}`,
+          {
+            nextStep:
+              'Ask the user which one to remove, then pass its address as `emailAddress` exactly as it is between the quotes, spaces included.',
+          }
+        );
       }
 
       await callGraphAPI(
@@ -857,7 +971,11 @@ async function handleSetFocusedInboxOverride(args) {
         content: [
           {
             type: 'text',
-            text: `Removed override for ${emailAddress}. Emails will now follow normal Focused Inbox rules.`,
+            text: `Removed override for ${emailAddress}${hasOuterSpaces(existing) ? ' (saved with extra spaces)' : ''}. ${
+              others
+                ? `${others} Repeat the call to remove it too.`
+                : 'Emails will now follow normal Focused Inbox rules.'
+            }`,
           },
         ],
       };
@@ -893,20 +1011,28 @@ async function handleSetFocusedInboxOverride(args) {
       );
     }
 
-    const shownName =
-      response.senderEmailAddress?.name ||
-      name ||
-      existing?.senderEmailAddress.name ||
-      emailAddress;
+    const sender = overrideSender({
+      name:
+        response.senderEmailAddress?.name ||
+        name ||
+        existing?.senderEmailAddress.name,
+      address: emailAddress,
+    });
     const actionWord = existing ? 'Updated' : 'Created';
-    const destination =
-      classification === 'focused' ? 'Focused inbox' : 'Other';
+    const destination = destinationName(response.classifyAs || classification);
+    const requestedDestination = destinationName(classification);
+    const notes = [
+      destination !== requestedDestination &&
+        `**⚠ Warning**: **${requestedDestination}** was asked for, but Microsoft Graph saved **${destination}**.`,
+      '**Note**: on a personal account, the override can be saved without changing where new mail lands.',
+      others && `**Note**: ${others}`,
+    ].filter(Boolean);
 
     return {
       content: [
         {
           type: 'text',
-          text: `${actionWord} override!\n\nEmails from **${shownName}** <${emailAddress}> will always go to **${destination}**.`,
+          text: `${actionWord} override!\n\n${sender} was saved for **${destination}**.\n\n${notes.join('\n\n')}`,
         },
       ],
       _meta: {
@@ -975,9 +1101,10 @@ const categoriesTools = [
         case 'create':
           return handleCreateCategory(args);
         case 'set': {
-          // Deprecated alias: works, but say so (#306).
+          // Deprecated alias: works, but say so (#306), also when Graph took
+          // the update and stored nothing of it (only then has an error _meta).
           const result = await handleUpdateCategory(args);
-          if (!result.isError && result.content?.[0]?.text) {
+          if ((!result.isError || result._meta) && result.content?.[0]?.text) {
             result.content[0].text +=
               '\n\nNote: action=`set` is a deprecated alias for `update`; use `update`.';
           }
@@ -1027,7 +1154,7 @@ const categoriesTools = [
         sharedMailbox: {
           type: 'string',
           description:
-            'Email address of the shared/delegated mailbox whose messages to categorise (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX (otherwise the call is refused with setup guidance).',
+            'Email address of the shared/delegated mailbox whose messages to categorise (default: the signed-in account). Requires delegate access + Mail.ReadWrite.Shared. Work/school only; needs the server opt-in setting OUTLOOK_SHARED_MAILBOX=true or send (otherwise, read mode included, the call is refused with setup guidance).',
         },
         email: {
           type: 'string',
@@ -1042,7 +1169,7 @@ const categoriesTools = [
   {
     name: 'manage-focused-inbox',
     description:
-      'Manage Focused Inbox sender overrides — explicit rules that force messages from a given sender into Focused or Other regardless of the ML classifier. action=`list` (default) returns existing overrides with id/sender/classifyAs. action=`set` creates or updates an override for `emailAddress` (optional `name`), routing future mail to `focused` (default) or `other`. action=`delete` removes the override for `emailAddress`. Note: this only works on accounts that have Focused Inbox enabled — personal Outlook.com accounts without it return an empty list.',
+      'Manage Focused Inbox sender overrides — explicit rules that force messages from a given sender into Focused or Other regardless of the ML classifier. action=`list` (default) returns existing overrides with id/sender/classifyAs. action=`set` creates or updates an override for `emailAddress` (optional `name`), routing future mail to `focused` (default) or `other`; on a personal account it can be saved without changing where mail lands. action=`delete` removes the override for `emailAddress`. Spaces around the address are ignored. Note: this only works on accounts that have Focused Inbox enabled — personal Outlook.com accounts without it return an empty list.',
     ...toolMetadata('manage-focused-inbox', 'Focused Inbox'),
     inputSchema: {
       type: 'object',

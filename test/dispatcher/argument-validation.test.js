@@ -301,7 +301,7 @@ describe('still accepted', () => {
         attendees: ['/o=ExchangeLabs/ou=Group/cn=Recipients/cn=bob'],
       },
     ],
-    ['manage-event', { action: 'decline', id: 'E1', start: 'x', comment: '' }],
+    ['manage-event', { action: 'decline', id: 'E1', start: '', comment: '' }],
     ['manage-event', { action: 'cancel', eventId: 'E1', comment: false }],
     ['manage-event', { ...UPDATE, subject: 'S', start: false }],
     ['manage-event', { ...UPDATE, subject: 'S', start: 0 }],

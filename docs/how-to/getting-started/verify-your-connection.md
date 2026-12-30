@@ -30,7 +30,7 @@ To see **which account** is connected and **which permissions** were granted, us
 
 ## Re-authenticate After Token Expiry
 
-Tokens auto-refresh in the background (proactive refresh with a 5-minute buffer before expiry). You rarely need to manually re-authenticate. If a tool says "Authentication required" or "Not authenticated", re-authenticate (if it says you're still signed in, wait and retry):
+Tokens auto-refresh in the background (proactive refresh with a 5-minute buffer before expiry). You rarely need to manually re-authenticate. If a tool says "Authentication required" or "Not authenticated", re-authenticate (if it says you're still signed in, wait and retry; if it names `OUTLOOK_CLIENT_SECRET`, fix that setting instead):
 
 1. Ask your AI assistant:
 
@@ -71,9 +71,9 @@ This returns:
 
 - the server version and tool count
 - the connected **mailbox** (display name and address)
-- timezone, test mode, the safety belts with a setup hint if they're off, and whether read-only mode (`OUTLOOK_READ_ONLY`) is on. The **Session limits** row lists each rate-limited tool (`send-email`, `draft`, `create-event`, `manage-rules`) with its limit and how many calls it has used, or BLOCKED when its limit is `0` (or not a whole number); the **Recipient Allowlist** row shows `OUTLOOK_ALLOWED_RECIPIENTS`
+- timezone, test mode, the safety belts with a setup hint if they're off, and whether read-only mode (`OUTLOOK_READ_ONLY`) is on. The **Session limits** row lists each rate-limited tool (`send-email`, `draft`, `create-event`, `manage-rules`) with its limit, how many calls it has used and what counts (a `manage-event` update that adds attendees counts as `create-event`), or BLOCKED when its limit is `0` (or not a whole number); the **Recipient Allowlist** row shows `OUTLOOK_ALLOWED_RECIPIENTS`
 - the **configured** and **granted** scopes
-- **shared-mailbox** status: whether `OUTLOOK_SHARED_MAILBOX` is on and whether each `.Shared` scope was actually granted. The **Send-as mailboxes** row shows how many valid addresses `OUTLOOK_SEND_AS_MAILBOXES` holds, and warns if an entry isn't one
+- **shared-mailbox** status: whether `OUTLOOK_SHARED_MAILBOX` is on and whether each `.Shared` scope was actually granted. With `read` it adds that changes to shared mailboxes are refused, whatever the granted scopes say. The **Send-as mailboxes** row shows how many valid addresses `OUTLOOK_SEND_AS_MAILBOXES` holds, and warns if an entry isn't one
 
 It never shows the tokens themselves, so it's safe to paste into a bug report.
 
@@ -84,7 +84,7 @@ This applies only if you installed the plugin (Claude Code, GitHub Copilot or Cu
 1. Ask your AI assistant to send a short test email to yourself.
 2. When the prompt appears, **decline it**.
 
-In Claude Code, Copilot CLI and Hermes Agent, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject 'Test'. It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in those three, the hook isn't running: check that the plugin is enabled (in Hermes Agent, `outlook-assistant-guard`) and, in Copilot CLI, that you started it in a trusted folder. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
+In Claude Code, Copilot CLI and Hermes Agent, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject «Test». It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in those three, the hook isn't running: check that the plugin is enabled (in Hermes Agent, `outlook-assistant-guard`) and, in Copilot CLI, that you started it in a trusted folder. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
 
 If you use a manual MCP configuration rather than the plugin, there's no hook; your client's own approval prompts and the server's checks apply.
 
@@ -93,11 +93,12 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `auth action=status` says "Not authenticated" | No saved tokens, or they can't be refreshed | Run through the [initial setup](connect-outlook-to-claude.md), or re-authenticate with `force: true` |
-| A tool returns "Authentication required." | Signed out, or Microsoft refused to renew the session (refresh token revoked or expired; on the browser flow, a changed client secret). Or `USE_TEST_MODE=true` is set: test mode has its own sign-in and never reaches your real mailbox, so remove the setting and restart | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
+| A tool returns "Authentication required." | Signed out, or Microsoft refused to renew the session (refresh token revoked or expired). Or `USE_TEST_MODE=true` is set: test mode has its own sign-in and never reaches your real mailbox, so remove the setting and restart | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
 | Auth succeeds but API calls fail with 403 | Insufficient permissions | Add missing permissions in [Azure Portal](https://portal.azure.com), then re-authenticate with `force: true` to pick up new scopes. `auth action=about` lists what was granted |
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Set it, restart, and re-authenticate with `force: true` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md) (work/school accounts only) |
 | "AADSTS700082" | Refresh token expired (>90 days inactive) | Re-authenticate with `force: true` |
-| "AADSTS7000215" | Client secret is wrong (using Secret ID instead of Value) or has expired | Check [Azure Setup Guide — Client Secret](../../guides/azure-setup.md#4-create-a-client-secret) |
+| A tool says `OUTLOOK_CLIENT_SECRET` is not set for this MCP server, wasn't accepted or has expired | Browser flow only: the MCP server renews the session with the client secret, about once an hour. The auth server's copy doesn't count. Before v3.14.7 this showed as "Authentication required." | Set the secret's **Value** in your MCP client's `env` block and restart the server. The session is kept, so you don't need to sign in again. Or sign in with a device code, which needs no secret |
+| "AADSTS7000215" or "AADSTS7000222" | Client secret is wrong (using Secret ID instead of Value) or has expired | Check [Azure Setup Guide — Client Secret](../../guides/azure-setup.md#4-create-a-client-secret) |
 | "Need admin approval" during OAuth | Organisation requires admin consent | Ask your IT admin to grant consent — see [Admin Consent](../../guides/azure-setup.md#for-workschool-accounts-admin-consent) |
 | Token file exists but auth reports failure | Corrupted token file | Delete `~/.outlook-assistant-tokens.json` and re-authenticate |
 | Auth server says "Microsoft Graph API credentials are not set" (a "Configuration Error" page) | Auth server does not have env vars | Create a `.env` file in the directory you start it from, or export `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` in your shell — see [Connect guide](connect-outlook-to-claude.md#authenticate-for-the-first-time) |
@@ -124,8 +125,9 @@ Rarely. Access tokens expire after about 1 hour, but the MCP server automaticall
 - You have not used Outlook Assistant for more than 90 days
 - You changed your Microsoft account password
 - You switched to a different client ID (another Azure app registration)
-- Your client secret expired (browser flow only): create a new one, update `OUTLOOK_CLIENT_SECRET`, then sign in again
 - An admin revoked your app's consent
+
+An expired client secret (browser flow only) doesn't need a new sign-in: create a new secret, update `OUTLOOK_CLIENT_SECRET` for both the MCP server and the auth server, and restart the MCP server.
 
 ### Can I use Outlook Assistant on multiple computers?
 

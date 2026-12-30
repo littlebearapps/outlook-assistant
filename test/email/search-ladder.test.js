@@ -649,7 +649,8 @@ describe('when Graph refuses the sort', () => {
 // #342: a page that came from an unsorted request is in date order, and the
 // advice with it does not assume it holds the newest matches.
 describe('a page from an unsorted request (#342)', () => {
-  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  // The start of any advice to page back by date (#530)
+  const PAGE_BACK = '`receivedBefore: "';
   const NEW_FOOTER =
     '_There may be more emails. Graph refused to sort this search, so the ones shown are in date order but may not be the newest matches (an unsorted request usually returns the oldest). To see any others, raise `count` (up to 50) or set `receivedAfter`/`receivedBefore` around the dates you want._';
   const newestFirst = (ids) =>
@@ -681,7 +682,7 @@ describe('a page from an unsorted request (#342)', () => {
     expect(result._meta.hasMore).toBe(true);
     expect(meta.sortRefused).toBe(true);
     expect(text).toContain(NEW_FOOTER);
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
     // Two refused sorted requests and the one unsorted read, as before.
     expect(calls.map((c) => Boolean(c.$orderby))).toEqual([true, true, false]);
   });
@@ -694,7 +695,7 @@ describe('a page from an unsorted request (#342)', () => {
 
     expect(text).toContain('Graph refused to sort this search');
     expect(text).not.toContain('raise `count`');
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
   });
 
   test('single-term step, narrowed locally: the same footer', async () => {
@@ -711,7 +712,7 @@ describe('a page from an unsorted request (#342)', () => {
         'More emails available.'
       ).replace('any others', 'the rest')
     );
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
   });
 
   test('every match fits on the page: in order, with no footer', async () => {
@@ -741,7 +742,7 @@ describe('a page from an unsorted request (#342)', () => {
     expect(meta.filterApplied).toBe(true);
     expect(meta.sortRefused).toBe(true);
     expect(text).toContain(NEW_FOOTER);
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
     // The sorted request and its one retry: nothing added.
     expect(calls.map((c) => Boolean(c.$orderby))).toEqual([true, false]);
   });
@@ -781,8 +782,9 @@ describe('a page from an unsorted request (#342)', () => {
 
       expect(ids).toEqual(newestFirst(ids));
       expect(meta.sortRefused).toBeUndefined();
+      const oldest = day(Number(ids.at(-1).slice(1))).replace('.000Z', 'Z');
       expect(text).toContain(
-        '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore` (for older mail, set `receivedBefore` to the oldest date shown)._'
+        `_There may be more emails. To see any, raise \`count\` (up to 50) or for older mail, set \`receivedBefore: "${oldest}"\` (UTC; that second is included, so the last email may appear again)._`
       );
       expect(calls).toHaveLength(1);
     }
@@ -794,7 +796,8 @@ describe('a page from an unsorted request (#342)', () => {
 // can show it here: personal accounts refuse the filter, and the order a real
 // tenant returns has not been measured (#334).
 describe('a `to` search Graph answers itself is unsorted, and says so (#435)', () => {
-  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  // The start of any advice to page back by date (#530)
+  const PAGE_BACK = '`receivedBefore: "';
   const footer = (raise, rest = 'any others') =>
     `A search by recipient (\`to\`) is not sorted by Graph, so the ones shown are in date order but may not be the newest matches. To see ${rest}, ${raise}set \`receivedAfter\`/\`receivedBefore\` around the dates you want._`;
   const RAISE = 'raise `count` (up to 50) or ';
@@ -819,7 +822,7 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
     expect(text).not.toContain('refused to sort');
     expect(result._meta.hasMore).toBe(true);
     expect(text).toContain(footer(raise, rest));
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
   }
 
   test('the issue: 61 matches, count 10, no advice that would skip the 51 newer ones', async () => {
@@ -1056,7 +1059,7 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
 
     expect(ids).toEqual(down(2999, 2970));
     expect(meta.unsorted).toBeUndefined();
-    expect(text).toContain(OLD_FOOTER);
+    expect(text).toContain(PAGE_BACK);
   });
 
   test('control: a refused sort is still reported as one', async () => {
@@ -1075,7 +1078,7 @@ describe('a `to` search Graph answers itself is unsorted, and says so (#435)', (
 
     expect(meta.finalStrategy).toBe('client-side-to');
     expect(meta.unsorted).toBeUndefined();
-    expect(text).toContain(OLD_FOOTER);
+    expect(text).toContain(PAGE_BACK);
   });
 });
 
@@ -2590,7 +2593,7 @@ describe('a scan that stopped at its limit: narrowing advice, not "raise count" 
     /^receivedDateTime ge \S+$/.test(p.$filter || '') &&
     Number(p.$top) < 50;
   const ENV =
-    '(the limit is the `OUTLOOK_SEARCH_SCAN_LIMIT` setting, which the user can raise)';
+    'The limit is the `OUTLOOK_SEARCH_SCAN_LIMIT` setting, which the user can raise';
 
   test('all folders + window: no date-only re-read, narrow with a window or a folder', async () => {
     const { result, text, calls } = await run({
@@ -2605,9 +2608,7 @@ describe('a scan that stopped at its limit: narrowing advice, not "raise count" 
       'boolean-filters-only'
     );
     expect(text).toContain(
-      `\`to\` was matched locally after the server-side filter came back empty — 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` or name a \`folder\` ${
-        ENV
-      }`
+      `\`to\` was matched locally after the server-side filter came back empty — 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, set \`receivedBefore: "2021-11-05T00:00:00Z"\` (UTC; that second is included, so the last email may appear again) or name a \`folder\`. ${ENV}`
     );
     expect(text).toContain('may still exist');
     expect(text).not.toMatch(/raise `count`|Raise `count`/);
@@ -2624,9 +2625,7 @@ describe('a scan that stopped at its limit: narrowing advice, not "raise count" 
 
     expect(result.isError).toBeUndefined();
     expect(text).toContain(
-      `— 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` ${
-        ENV
-      }`
+      `— 500 recent messages examined; the scan stopped at its limit of 500, so older mail was not checked. To reach it, set \`receivedBefore: "2021-11-05T00:00:00Z"\` (UTC; that second is included, so the last email may appear again). ${ENV}`
     );
     expect(text).toContain('Try `searchAllFolders: true`');
     expect(text).not.toMatch(/raise `count`|Raise `count`/);
@@ -2655,9 +2654,7 @@ describe('a scan that stopped at its limit: narrowing advice, not "raise count" 
     expect(result.isError).toBeUndefined();
     expect(result._meta.returned).toBe(5);
     expect(text).toContain(
-      `> **Partial coverage**: matched locally within the 500 most recent messages; the scan stopped at its limit of 500, so older mail was not checked. To reach it, narrow the search: set \`receivedBefore\` or name a \`folder\` ${
-        ENV
-      }.`
+      `> **Partial coverage**: matched locally within the 500 most recent messages; the scan stopped at its limit of 500, so older mail was not checked. To reach it, set \`receivedBefore: "2023-03-15T00:00:00Z"\` (UTC; that second is included, so the last email may appear again) or name a \`folder\`. ${ENV}.`
     );
   });
 
@@ -2716,8 +2713,7 @@ describe('a refused windowed scan that stopped at its limit: no date advice (#36
     expect(text).toContain(
       'the scan stopped at its limit of 500, so older mail was not checked. Graph refused the date window for this scan, so a date filter won’t reach it: name a `folder` to narrow the search, or the user can raise the limit with the `OUTLOOK_SEARCH_SCAN_LIMIT` setting'
     );
-    expect(text).not.toContain('set `receivedBefore`');
-    expect(text).not.toContain('set an earlier `receivedBefore`');
+    expect(text).not.toContain('`receivedBefore: "');
   });
 
   test('one folder: only the setting', async () => {
@@ -2738,7 +2734,7 @@ describe('a refused windowed scan that stopped at its limit: no date advice (#36
       'Graph refused the date window for this scan, so a date filter won’t reach it: the user can raise the limit with the `OUTLOOK_SEARCH_SCAN_LIMIT` setting'
     );
     expect(text).not.toContain('name a `folder`');
-    expect(text).not.toContain('set `receivedBefore`');
+    expect(text).not.toContain('`receivedBefore: "');
   });
 
   test('with matches: the partial-coverage note says the same', async () => {
@@ -2983,7 +2979,7 @@ describe('a windowed scan that a failure or Graph stopped: no date-only re-read 
     );
 
     onlyTheFailure(result, text, calls);
-    expect(text).not.toContain('set `receivedBefore`');
+    expect(text).not.toContain('`receivedBefore: "');
   });
 
   test('a scan Graph cut short (repeated nextLink): no date-only re-read', async () => {
@@ -3059,7 +3055,7 @@ describe('a scan Graph cut short says so, with matches or with none read (#413 n
     expect(result._meta.returned).toBe(38);
     expect(result._meta.searchMetadata.partialCoverage).toBe(true);
     expect(text).toContain(
-      '> **Partial coverage**: matched locally within the 38 most recent messages in the date window, where Graph stopped returning pages, so older matches were not seen; to reach them, set `receivedBefore`, or run the search again.'
+      '> **Partial coverage**: matched locally within the 38 most recent messages in the date window, where Graph stopped returning pages, so older matches were not seen; to reach them, set `receivedBefore: "2023-02-10T00:00:00Z"` (UTC; that second is included, so the last email may appear again), or run the search again.'
     );
   });
 
@@ -4004,7 +4000,8 @@ describe('a full page is not proof of more (#486)', () => {
 // The newest and the oldest page of one filter, narrowed locally by another
 // (#435 follow-up). Bob's messages, `n` of them, one a day.
 describe('both ends of a narrowed search (#435)', () => {
-  const OLD_FOOTER = 'set `receivedBefore` to the oldest date shown';
+  // The start of any advice to page back by date (#530)
+  const PAGE_BACK = '`receivedBefore: "';
   const bobs = (n, hits, more = {}) =>
     Array.from({ length: n }, (_, i) =>
       msg({
@@ -4088,7 +4085,7 @@ describe('both ends of a narrowed search (#435)', () => {
     expect(text).toContain('from 20 messages matching the server-side filter');
     expect(text).toContain('may exist between the two');
     expect(meta.partialCoverage).toBe(true);
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
     expect(text).toContain(
       '_There may be more emails. To see any, raise `count` (up to 50) or narrow the date range with `receivedAfter`/`receivedBefore`._'
     );
@@ -4102,7 +4099,7 @@ describe('both ends of a narrowed search (#435)', () => {
     );
 
     expect(ids).toEqual(['d290', 'd5', 'd0']);
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
     expect(text).toContain('so narrow the search to see any: add ');
   });
 
@@ -4114,7 +4111,7 @@ describe('both ends of a narrowed search (#435)', () => {
     );
 
     expect(text).toContain('There may be more emails');
-    expect(text).not.toContain(OLD_FOOTER);
+    expect(text).not.toContain(PAGE_BACK);
   });
 
   test('a subject-only `query` page holding every subject match is still partial', async () => {

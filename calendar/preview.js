@@ -13,11 +13,16 @@ const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { bodyFormatLabel } = require('../utils/body-format');
+const {
+  codeBlock,
+  inlineText,
+  itemText,
+} = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
 
-const { toUtcIso, formatLocal } = handleListEvents;
+const { toUtcIso, formatLocal, allDayDates } = handleListEvents;
 
 /** Most attendees listed by address; the rest are summarised. */
 const MAX_LISTED = 25;
@@ -150,7 +155,9 @@ function recipientLines({ people, resources }) {
   if (people.length > 0) {
     lines.push('', 'Attendees:');
     for (const person of people.slice(0, MAX_LISTED)) {
-      lines.push(`- ${person.address}${person.external ? ' (external)' : ''}`);
+      lines.push(
+        `- ${itemText(person.address)}${person.external ? ' (external)' : ''}`
+      );
     }
     if (people.length > MAX_LISTED) {
       lines.push(`- …and ${people.length - MAX_LISTED} more`);
@@ -159,7 +166,7 @@ function recipientLines({ people, resources }) {
   if (resources.length > 0) {
     lines.push(
       '',
-      `Rooms and resources also notified: ${resources.join(', ')}`
+      `Rooms and resources also notified: ${inlineText(resources.join(', '))}`
     );
   }
   return lines;
@@ -167,21 +174,38 @@ function recipientLines({ people, resources }) {
 
 function messageLine(comment) {
   return typeof comment === 'string' && comment.trim() !== ''
-    ? `Message: "${comment}"`
+    ? `Message:\n${codeBlock(comment)}`
     : 'No message (no `comment` given).';
 }
 
-/** "on 3 Apr 2026, 9:00 am GMT+11:00" for an event read in UTC. */
+/**
+ * "on 3 Apr 2026, 9:00 am GMT+11:00" for an event read in UTC, or the dates
+ * `list-events` gives an all-day one: "on 2026-12-26 to 2026-12-28 (all day)"
+ * (#537). All-day times are midnight UTC, so as local time they name a false
+ * hour and, west of UTC, the day before.
+ */
 function eventWhen(event) {
+  const dates = event.isAllDay ? allDayDates(event) : null;
+  if (dates) return `on ${dates} (all day)`;
+
+  let start = null;
+  let local = null;
   try {
-    const local = formatLocal(toUtcIso(event.start), config.DEFAULT_TIMEZONE);
-    if (local) return `on ${local}`;
+    start = toUtcIso(event.start);
+    local = formatLocal(start, config.DEFAULT_TIMEZONE);
   } catch (_error) {
     // Fall through to the raw value.
   }
-  const start = event.start || {};
-  return start.dateTime
-    ? `on ${start.dateTime} (${start.timeZone || 'UTC'})`
+  if (event.isAllDay) {
+    const starts = start?.endsWith('T00:00:00.000Z')
+      ? start.slice(0, 10)
+      : local;
+    return `all day (dates unknown${starts ? `, starts ${starts}` : ''})`;
+  }
+  if (local) return `on ${local}`;
+  const raw = event.start || {};
+  return raw.dateTime
+    ? `on ${raw.dateTime} (${raw.timeZone || 'UTC'})`
     : 'at an unknown time';
 }
 
@@ -189,9 +213,9 @@ function eventWhen(event) {
 function organiserLabel(event) {
   const organiser = event.organizer?.emailAddress || {};
   if (organiser.name && organiser.address) {
-    return `${organiser.name} <${organiser.address}>`;
+    return inlineText(`${organiser.name} <${organiser.address}>`);
   }
-  return organiser.address || organiser.name || null;
+  return inlineText(organiser.address || organiser.name) || null;
 }
 
 /** "the organiser, Name <address>", or just "the organiser" if unknown. */
@@ -206,7 +230,9 @@ function theOrganiser(event) {
  * (#405).
  */
 function eventTitle(event) {
-  const subject = event.subject ? `'${event.subject}'` : '(no subject)';
+  const subject = event.subject
+    ? `'${inlineText(event.subject)}'`
+    : '(no subject)';
   const when = eventWhen(event);
   switch (appliesTo(event)) {
     case 'series':
@@ -278,7 +304,7 @@ async function previewCreateEvent(event, bodyFormat) {
   const summary = summariseAttendees(attendees, own);
 
   const when = createWhen(start, end);
-  const head = `Creates '${subject}' ${when} in your calendar`;
+  const head = `Creates '${inlineText(subject)}' ${when} in your calendar`;
   const totals = emailedTotals(summary);
   let lines;
   if (summary.people.length > 0) {
@@ -517,22 +543,22 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   const changeLines = [];
   if (added.length > 0) {
     changeLines.push(
-      `Added (sent an invitation): ${added.map((p) => p.address).join(', ')}`
+      `Added (sent an invitation): ${inlineText(added.map((p) => p.address).join(', '))}`
     );
   }
   if (removed.length > 0) {
     changeLines.push(
-      `Removed (sent a cancellation): ${removed.map((p) => p.address).join(', ')}`
+      `Removed (sent a cancellation): ${inlineText(removed.map((p) => p.address).join(', '))}`
     );
   }
   if (addedRooms.length > 0) {
     changeLines.push(
-      `Rooms or resources added (sent an invitation): ${addedRooms.join(', ')}`
+      `Rooms or resources added (sent an invitation): ${inlineText(addedRooms.join(', '))}`
     );
   }
   if (removedRooms.length > 0) {
     changeLines.push(
-      `Rooms or resources removed (sent a cancellation): ${removedRooms.join(', ')}`
+      `Rooms or resources removed (sent a cancellation): ${inlineText(removedRooms.join(', '))}`
     );
   }
   const removedExternal =

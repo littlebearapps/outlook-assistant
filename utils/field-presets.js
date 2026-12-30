@@ -27,13 +27,15 @@ const FIELD_PRESETS = {
 
   /**
    * Minimal fields for reading a single email
-   * Use case: Quick read at minimal verbosity (includes bodyPreview + toRecipients)
+   * Use case: Quick read at minimal verbosity (bodyPreview instead of body)
    */
   'read-minimal': [
     'id',
     'subject',
     'from',
     'toRecipients',
+    'ccRecipients',
+    'bccRecipients',
     'receivedDateTime',
     'bodyPreview',
     'hasAttachments',
@@ -136,6 +138,19 @@ const FIELD_PRESETS = {
     'changeKey',
   ],
 
+  /** The columns of a CSV export (`formatEmailsAsCSV`), and nothing else */
+  'export-csv': [
+    'id',
+    'subject',
+    'from',
+    'toRecipients',
+    'ccRecipients',
+    'receivedDateTime',
+    'isRead',
+    'importance',
+    'hasAttachments',
+  ],
+
   /**
    * Draft fields for viewing/editing drafts
    * Use case: Draft creation, update, listing
@@ -165,6 +180,7 @@ const FIELD_PRESETS = {
     'subject',
     'from',
     'toRecipients',
+    'ccRecipients',
     'receivedDateTime',
     'bodyPreview',
     'hasAttachments',
@@ -177,32 +193,22 @@ const FIELD_PRESETS = {
    * Delta query fields (for incremental sync)
    * Use case: Tracking changes in folder.
    * `hasAttachments` drives the 📎 marker at standard verbosity. (#367)
+   * A delta token keeps the `$select` it was issued with, so this asks for
+   * what full verbosity shows whatever the first call's verbosity: tokens from
+   * before v3.14.7 bring no recipients or importance. (#526)
    */
   delta: [
     'id',
     'subject',
     'from',
+    'toRecipients',
+    'ccRecipients',
     'receivedDateTime',
     'isRead',
     'hasAttachments',
+    'importance',
     'parentFolderId',
     'changeKey',
-  ],
-
-  /**
-   * Conversation fields (for thread grouping)
-   * Use case: Viewing email threads
-   */
-  conversation: [
-    'id',
-    'subject',
-    'from',
-    'toRecipients',
-    'receivedDateTime',
-    'bodyPreview',
-    'conversationId',
-    'conversationIndex',
-    'isRead',
   ],
 };
 
@@ -280,7 +286,7 @@ const FOLDER_FIELDS = {
 
 /**
  * Gets field selection string for Graph API $select parameter
- * @param {string} preset - Preset name (list, read, forensic, export, search, delta, conversation)
+ * @param {string} preset - Preset name (list, read, forensic, export, search, delta)
  * @returns {string} - Comma-separated field list
  */
 function getEmailFields(preset = 'list') {
@@ -290,6 +296,20 @@ function getEmailFields(preset = 'list') {
     return FIELD_PRESETS.list.join(',');
   }
   return fields.join(',');
+}
+
+/**
+ * The preset for reading whole messages, one or a thread: every field that
+ * `formatEmailContent` prints at that verbosity.
+ * @param {string} verbosity - minimal, standard or full
+ * @param {boolean} includeHeaders - Whether headers are requested
+ * @returns {string} - Preset name
+ */
+function getReadFieldPreset(verbosity, includeHeaders) {
+  if (includeHeaders) return 'forensic'; // Includes internetMessageHeaders
+  if (verbosity === 'minimal') return 'read-minimal';
+  if (verbosity === 'full') return 'read-full'; // Adds the IDs
+  return 'read';
 }
 
 /**
@@ -355,6 +375,7 @@ module.exports = {
   EXTENDED_EMAIL_FIELDS,
   FOLDER_FIELDS,
   getEmailFields,
+  getReadFieldPreset,
   getFolderFields,
   buildFieldSelection,
   mergeFields,

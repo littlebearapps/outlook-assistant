@@ -8,7 +8,7 @@ tags: [outlook-assistant, email, how-to]
 
 Save individual emails, batches, or entire conversation threads to disk in various formats for archiving, analysis, or migration.
 
-Without `outputDir` (or `savePath` for a single message), single-message and conversation exports go to your system's temp directory. A batch export (`target: "messages"`) needs an `outputDir`.
+Without `outputDir` (or `savePath` for a single message), single-message and conversation exports go to [a private folder in your system's temp directory](#the-default-folder). A batch export (`target: "messages"`) needs an `outputDir`.
 
 Exports can only be written inside your system's temp directory, `~/Downloads`, `~/Documents`, or a folder you name in `OUTLOOK_EXPORT_DIR` (see [Where exports can be written](#where-exports-can-be-written)).
 
@@ -40,7 +40,7 @@ params:
 
 An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
 
-To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name.
+To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name. `~/Downloads`, `~/Documents`, your `OUTLOOK_EXPORT_DIR` folder and the temp directory are always folders, and so is any folder one of them is in: `savePath: "~/Downloads"` works with or without the `/`, and the folder is created if it doesn't exist yet. Any other path that doesn't exist yet is the name of the file, unless it ends in `/`, `/.` or `/..`.
 
 ## Export a Full Conversation Thread
 
@@ -109,7 +109,7 @@ params:
   outputDir: "~/Documents/finance-export/"
 ```
 
-A batch export takes at most 100 messages per call, and a search stops at `maxResults` (default 25, max 100). When a limit leaves messages out, the result says so: export the remaining IDs in another call, or export a search in date ranges with `receivedAfter`/`receivedBefore`. A search that matches nothing says "No emails matched the search query; nothing was exported."
+A batch export takes at most 100 messages per call, and a search stops at `maxResults` (default 25, max 100). When a limit leaves messages out, the result says so: export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date when some messages failed or weren't tried, or when a CSV export stopped before it had tried every message's attachments, because going on from there would skip them: export those by ID first. A search that matches nothing says "No emails matched the search query; nothing was exported."
 
 One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, up to four messages are read at once in every format, and the export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied). What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs). To get the rest, fix the cause, then pass those IDs and the failed ones as `emailIds` in another call. The text lists the first ten failures; `_meta.failures` has them all.
 
@@ -128,7 +128,21 @@ params:
   outputDir: "~/Documents/finance-audit/"
 ```
 
-Batch CSV exports produce a single aggregated file with one row per email. CSV values are protected against formula injection (OWASP mitigation).
+Batch CSV exports produce a single aggregated file with one row per email.
+
+With `includeAttachments: true`, the emails' attached files are saved too, in a folder named after the CSV: `batch_export_<time>_attachments/`. Each name starts with its email's row, so `3_invoice.pdf` came with the third email in the file (not counting the header row). The CSV is written first and kept whatever happens to the attachments. The result, and `_meta`, say which attachments couldn't be saved, which aren't files (forwarded items and cloud links), and which emails weren't tried because Microsoft throttled the export or stopped answering. Before v3.14.7, a CSV batch ignored `includeAttachments`.
+
+CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value, even with quotes in between:
+
+| In the email | Value in the CSV |
+|--------------|------------|
+| `=1+2` | `'=1+2` |
+| `memo;=1+2` | `memo;'=1+2` |
+| `memo;"=1+2"` | `memo;'"=1+2"` |
+| `Thanks ;-)` | `Thanks ;'-)` |
+| `Re: Q3; = plan` | unchanged (there's a space after the semicolon) |
+
+Nothing else in the text changes. This covers commas, semicolons and tabs. If you import the file by hand, choose the comma as the separator, and don't choose another one, such as `|`, or an option that trims spaces. We test this by parsing the files, not in Excel itself.
 
 ## Get Raw MIME Content
 
@@ -175,6 +189,8 @@ This needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting on a work/school account 
 
 A `markdown` file from `message` or `messages` ends with a list of all the message's headers and their complete values, which often adds 10 to 20 KB. Line breaks inside a value become spaces; for the headers exactly as sent, use `eml`. (Before v3.14.5, values were cut at 60 characters and batch exports listed only the main headers.)
 
+In a `markdown` file each body is a quote: every line starts with `>`, so you can see where one message ends and the next begins. Image and link syntax and HTML tags in an email are written so that they show as text (`!\[`, `]\(`, `]\:`, `&lt;`). Web addresses in the text still work as links. For the text exactly as sent, use `json` or `eml`.
+
 Not every target takes every format:
 
 | Target | Formats |
@@ -194,7 +210,7 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `target` | `message`, `messages`, `conversation`, or `mime` | All |
 | `id` | Email ID | `message`, `mime` |
 | `format` | Output format (see table above) | `message`, `messages`, `conversation` |
-| `savePath` | File path, or a folder (an existing directory, or a path ending in `/`, created if missing) for a single export | `message` |
+| `savePath` | File path, or a folder (an existing directory, or, created if missing, a path ending in `/` or one of the [allowed folders](#where-exports-can-be-written) itself) for a single export | `message` |
 | `overwrite` | Replace an existing file at `savePath` (default: false) | `message` |
 | `outputDir` | Directory for the export (also accepted for `message`, where it is always treated as a directory) | `message`, `messages`, `conversation` |
 | `emailIds` | Array of email IDs | `messages` |
@@ -232,7 +248,7 @@ Two guarantees now hold:
   { "emailId": "AAMk...", "filePath": "/Users/you/Downloads/export/2023-06-15T01-26-00_Another_transfer.json" }
   ```
 
-Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`) and are never overwritten either.
+Attachment files are named `<message tag>_<attachment name>` (in a conversation export, `<message number>_<attachment name>`; in a CSV batch, `<row number>_<attachment name>`) and are never overwritten either.
 
 - **Files stay in the output directory.** Every name the exporter chooses is built from sanitised parts and written with exclusive create, so it can't escape the output directory, overwrite an existing file or follow a planted symlink (v3.12.0). A long name is shortened to 240 bytes, keeping its extension.
 - **An explicit file path is never replaced unless you ask.** If you pass a file path as `savePath` for a single message, that exact path is used for a new file. If a file is already there, the export is refused and the file is left alone; pass `overwrite: true` to replace it. Even with `overwrite: true`, a symlink (wherever it points), a file with other hard links, a dotfile or a file inside a dot-directory below the allowed folder is never replaced. A replaced file keeps its previous permissions.
@@ -240,16 +256,25 @@ Attachment files are named `<message tag>_<attachment name>` (in a conversation 
 
 ## Where exports can be written
 
-Every export path (`savePath`, `outputDir`, and the `attachments` tool's `outputDir`) must be absolute, or start with `~/` for your home directory (for example `~/Downloads/report.md`). A relative path such as `report.md` is refused, because it would land in whatever folder the server happens to run from; leave the path out to use the temp directory. The path must be inside one of:
+Every export path (`savePath`, `outputDir`, and the `attachments` tool's `outputDir`) must be absolute, or start with `~/` for your home directory (for example `~/Downloads/report.md`). A relative path such as `report.md` is refused, because it would land in whatever folder the server happens to run from; leave the path out to use [the default folder](#the-default-folder) (a batch export has none and needs an `outputDir`). The path must be inside one of:
 
-- your system's temp directory (the default; on macOS this is a per-user folder under `/var/folders`, not `/tmp`, so a `/tmp/…` path is refused there)
+- your system's temp directory (on macOS this is a per-user folder under `/var/folders`, not `/tmp`, so a `/tmp/…` path is refused there)
 - `~/Downloads`
 - `~/Documents`
 - the folder named in `OUTLOOK_EXPORT_DIR`, if you set it
 
 The path is resolved first, so `..` and symlinked folders count as wherever they really lead. A `savePath` that is itself a symlink to a file isn't followed: it's refused, with or without `overwrite: true`. Nothing is written to a dotfile or into a dot-directory (a name starting with `.`) below those folders; a dot in the `OUTLOOK_EXPORT_DIR` folder itself (for example `~/.mail-exports`) is fine. Anything else is refused with an error that lists the allowed folders.
 
-An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched.
+An output folder that doesn't exist is created when the first file is written, so a call that is refused, fails or finds nothing leaves no empty folder behind. An `outputDir` that is really a file is refused before anything is fetched. So is any path in or at one of the folders above when a file has taken that folder's place, such as a file called `Downloads` in your home directory. That file is never replaced or deleted, not even with `overwrite: true`: move or rename it, then export again.
+
+### The default folder
+
+With no path given, exports and attachment downloads go into a folder of their own in the temp directory, such as `/tmp/outlook-assistant-3f9c2a71b0de/`. Only you can open it (mode `0700`). File names carry subjects and attachment names, and on a computer with several users anyone can list `/tmp`, so files saved straight into it would show them. Before v3.14.7 they were saved there.
+
+- The result of a single export gives the full path of the message's file; the attachments it saved are listed by name, and are in the same folder. A conversation export gives its output folder and the names in it, and an attachment download the full path of the file. To save more files in the same place, pass the folder the file is in as `outputDir`, not the path of the file itself.
+- All such files go into one folder until the server restarts; then a new one is made. If the folder has been removed, replaced or opened to others in the meantime, the next export makes a new one too.
+- Nothing is deleted for you: the files stay until your system clears its temp directory, which can be at the next restart. Pass `outputDir` for anything you want to keep.
+- A path you give is used as it is. `outputDir: "/tmp"` still writes straight into `/tmp`, where others can see the names.
 
 To export somewhere else, set `OUTLOOK_EXPORT_DIR` to an absolute path (a leading `~` is expanded) in your MCP client's `env` block for the server, then restart the server:
 

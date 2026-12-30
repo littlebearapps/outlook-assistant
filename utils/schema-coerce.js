@@ -17,6 +17,7 @@
  * Tracks GH #160 (param-shape mismatches) and #162 (unknown-action
  * fallthrough — enums caught here instead of in switch defaults).
  */
+const { clipWithMark } = require('./clip-text');
 
 class CoercionError extends Error {
   constructor(message) {
@@ -41,8 +42,7 @@ function commaStringHint(values) {
   if (!values.every((v) => typeof v === 'string')) {
     return 'a comma-separated string instead of an array';
   }
-  const clip = (v) =>
-    v.length > HINT_VALUE_CHARS ? `${v.slice(0, HINT_VALUE_CHARS)}…` : v;
+  const clip = (v) => clipWithMark(v, HINT_VALUE_CHARS, '…');
   const shown = values.slice(0, HINT_VALUES).map(clip);
   const more = values.length > HINT_VALUES ? ',…' : '';
   const given = `[${shown.map((v) => JSON.stringify(v)).join(',')}${more}]`;
@@ -102,6 +102,16 @@ function coerceField(value, schema, path) {
   return (value === false || value === 0) && takesFreeText(schema)
     ? null
     : coerceValue(value, schema, path);
+}
+
+/** The array a string such as `["a","b"]` spells out, or null. */
+function jsonArray(value) {
+  if (typeof value !== 'string' || !/^\s*\[[^]*\]\s*$/.test(value)) return null;
+  try {
+    return JSON.parse(value.trim());
+  } catch (_e) {
+    return null;
+  }
 }
 
 /** A list item in the case its enum uses: `Monday` for `monday`. */
@@ -223,21 +233,11 @@ function coerceValue(value, schema, path) {
     // (brackets and quotes intact). Array.isArray returns false; the
     // value would otherwise pass through and Graph would reject the
     // literal-bracket address with a confusing 400.
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-        let parsed;
-        try {
-          parsed = JSON.parse(trimmed);
-        } catch (_e) {
-          parsed = undefined;
-        }
-        if (Array.isArray(parsed)) {
-          throw new CoercionError(
-            `${path}: expected comma-separated string, got JSON-encoded array — pass ${commaStringHint(parsed)}`
-          );
-        }
-      }
+    const parsed = jsonArray(value);
+    if (parsed) {
+      throw new CoercionError(
+        `${path}: expected comma-separated string, got JSON-encoded array — pass ${commaStringHint(parsed)}`
+      );
     }
     // A number is that text: a folder named 2026, a search for it. A boolean
     // and 0 are left for the validator, which refuses them in a list.
@@ -339,8 +339,7 @@ function describeType(value) {
 }
 
 function truncate(s, n = 60) {
-  if (typeof s !== 'string') s = String(s);
-  return s.length > n ? `${s.slice(0, n)}…` : s;
+  return clipWithMark(String(s), n, '…');
 }
 
 module.exports = {
@@ -348,6 +347,7 @@ module.exports = {
   coerceValue,
   CoercionError,
   describeType,
+  jsonArray,
   takesFreeText,
   truncate,
 };

@@ -5,6 +5,7 @@
  * to protect against unintended destructive actions.
  */
 const { bodyFormatLabel } = require('./body-format');
+const { codeBlock, inlineText } = require('./response-formatter');
 const { toolError } = require('./tool-error');
 const { nothingWritten } = require('./graph-failure');
 
@@ -16,12 +17,14 @@ const DEFAULT_LIMIT_ENV = 'OUTLOOK_MAX_EMAILS_PER_SESSION';
 
 /**
  * Rate-limit buckets and what each counts. `draft` action=send counts
- * against `send-email`, so blocking `send-email` blocks every send.
+ * against `send-email`, so blocking `send-email` blocks every send. A
+ * `manage-event` update that adds attendees counts against `create-event`.
  */
 const RATE_LIMITED_TOOLS = {
   'send-email': 'sends (send-email and draft action=send)',
   draft: 'draft writes (create, update, reply, reply-all, forward)',
-  'create-event': 'calendar invitations (create-event)',
+  'create-event':
+    'calendar invitations (create-event, and manage-event updates that add attendees)',
   'manage-rules': 'inbox rule changes (create, update, reorder, delete)',
 };
 
@@ -81,7 +84,7 @@ function describeSessionLimits() {
       return `${tool}: BLOCKED (${envKey}=0 allows no ${counts})`;
     }
     const used = sessionCounters[tool] || 0;
-    return `${tool}: ${limit} per session, ${used} used (${envKey})`;
+    return `${tool}: ${limit} per session, ${used} used (${envKey}), for ${counts}`;
   });
 }
 
@@ -300,134 +303,25 @@ function formatDryRunPreview(emailObject, bodyFormat) {
     .join(', ');
 
   let preview = `Email NOT sent.\n\n`;
-  if (msg.from) preview += `From: ${msg.from.emailAddress.address}\n`;
-  preview += `To: ${to}\n`;
-  if (cc) preview += `CC: ${cc}\n`;
-  if (bcc) preview += `BCC: ${bcc}\n`;
-  preview += `Subject: ${msg.subject}\n`;
+  if (msg.from) {
+    preview += `From: ${inlineText(msg.from.emailAddress.address)}\n`;
+  }
+  preview += `To: ${inlineText(to)}\n`;
+  if (cc) preview += `CC: ${inlineText(cc)}\n`;
+  if (bcc) preview += `BCC: ${inlineText(bcc)}\n`;
+  preview += `Subject: ${inlineText(msg.subject) || '(no subject)'}\n`;
   preview += `Importance: ${msg.importance || 'normal'}\n`;
   preview += `Content-Type: ${bodyFormat ? bodyFormatLabel(bodyFormat) : 'text'}\n`;
   // A draft is never "saved to Sent", so its preview leaves this out.
   if (!emailObject.isDraft) {
     preview += `Save to Sent: ${emailObject.saveToSentItems !== false}\n`;
   }
-  preview += `\n--- Body ---\n${msg.body?.content || '(empty)'}\n--- End Body ---`;
+  const body = msg.body?.content;
+  preview += `\n--- Body ---\n${body ? codeBlock(body) : '(empty)'}\n--- End Body ---`;
 
   return {
     content: [{ type: 'text', text: preview }],
   };
-}
-
-/**
- * Format a dry-run preview for a mail rule (create or update).
- * @param {object} rule - The composed Graph API rule object
- * @returns {string} - Human-readable rule preview text
- */
-function formatRuleDryRunPreview(rule) {
-  const lines = [];
-
-  lines.push(`Name: ${rule.displayName}`);
-  lines.push(`Enabled: ${rule.isEnabled !== false}`);
-  if (rule.sequence) lines.push(`Sequence: ${rule.sequence}`);
-
-  // Conditions
-  const cond = rule.conditions || {};
-  const condParts = [];
-  if (cond.fromAddresses?.length > 0) {
-    condParts.push(
-      `From: ${cond.fromAddresses.map((a) => a.emailAddress?.address).join(', ')}`
-    );
-  }
-  if (cond.subjectContains?.length > 0) {
-    condParts.push(
-      `Subject contains (any): "${cond.subjectContains.join('", "')}"`
-    );
-  }
-  if (cond.bodyContains?.length > 0) {
-    condParts.push(`Body contains (any): "${cond.bodyContains.join('", "')}"`);
-  }
-  if (cond.bodyOrSubjectContains?.length > 0) {
-    condParts.push(
-      `Body or subject contains (any): "${cond.bodyOrSubjectContains.join('", "')}"`
-    );
-  }
-  if (cond.senderContains?.length > 0) {
-    condParts.push(
-      `Sender contains (any): "${cond.senderContains.join('", "')}"`
-    );
-  }
-  if (cond.recipientContains?.length > 0) {
-    condParts.push(
-      `Recipient contains (any): "${cond.recipientContains.join('", "')}"`
-    );
-  }
-  if (cond.sentToAddresses?.length > 0) {
-    condParts.push(
-      `Sent to: ${cond.sentToAddresses.map((a) => a.emailAddress?.address).join(', ')}`
-    );
-  }
-  if (cond.hasAttachments === true) condParts.push('Has attachment');
-  if (cond.importance) condParts.push(`Importance: ${cond.importance}`);
-  if (cond.sensitivity) condParts.push(`Sensitivity: ${cond.sensitivity}`);
-  if (cond.sentToMe === true) condParts.push('Sent to me');
-  if (cond.sentOnlyToMe === true) condParts.push('Sent only to me');
-  if (cond.sentCcMe === true) condParts.push('I am in CC');
-  if (cond.isAutomaticReply === true) condParts.push('Is automatic reply');
-  if (condParts.length > 0) {
-    lines.push(`Conditions: ${condParts.join('; ')}`);
-  }
-
-  // Actions
-  const act = rule.actions || {};
-  const actParts = [];
-  if (act.moveToFolder) actParts.push(`Move to folder: ${act.moveToFolder}`);
-  if (act.copyToFolder) actParts.push(`Copy to folder: ${act.copyToFolder}`);
-  if (act.markAsRead === true) actParts.push('Mark as read');
-  if (act.markImportance) {
-    actParts.push(`Mark importance: ${act.markImportance}`);
-  }
-  if (act.forwardTo?.length > 0) {
-    actParts.push(
-      `Forward to: ${act.forwardTo.map((r) => r.emailAddress?.address).join(', ')}`
-    );
-  }
-  if (act.redirectTo?.length > 0) {
-    actParts.push(
-      `Redirect to: ${act.redirectTo.map((r) => r.emailAddress?.address).join(', ')}`
-    );
-  }
-  if (act.assignCategories?.length > 0) {
-    actParts.push(`Assign categories: ${act.assignCategories.join(', ')}`);
-  }
-  if (act.stopProcessingRules === true) actParts.push('Stop processing rules');
-  if (act.delete === true) actParts.push('Delete (move to Deleted Items)');
-  if (actParts.length > 0) {
-    lines.push(`Actions: ${actParts.join('; ')}`);
-  }
-
-  // Exceptions
-  const exc = rule.exceptions || {};
-  const excParts = [];
-  if (exc.fromAddresses?.length > 0) {
-    excParts.push(
-      `From: ${exc.fromAddresses.map((a) => a.emailAddress?.address).join(', ')}`
-    );
-  }
-  if (exc.subjectContains?.length > 0) {
-    excParts.push(`Subject contains: "${exc.subjectContains.join('", "')}"`);
-  }
-  if (exc.senderContains?.length > 0) {
-    excParts.push(`Sender contains: "${exc.senderContains.join('", "')}"`);
-  }
-  if (exc.bodyContains?.length > 0) {
-    excParts.push(`Body contains: "${exc.bodyContains.join('", "')}"`);
-  }
-  if (exc.hasAttachments === true) excParts.push('Has attachment');
-  if (excParts.length > 0) {
-    lines.push(`Exceptions (rule skipped when): ${excParts.join('; ')}`);
-  }
-
-  return lines.join('\n');
 }
 
 /** First line of every dry-run preview, so it can't be read as a result (#274). */
@@ -481,7 +375,6 @@ module.exports = {
   getRecipientAllowlist,
   isPlainAddress,
   formatDryRunPreview,
-  formatRuleDryRunPreview,
   DRY_RUN_LABEL,
   dryRunResult,
   dryRunUnsupported,

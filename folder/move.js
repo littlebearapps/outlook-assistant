@@ -5,16 +5,22 @@ const { callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
-const { buildMailboxPrefix } = require('../utils/mailbox');
+const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
   isOwnError,
   failureReason,
   batchNextSteps,
+  failedItem,
+  failureLines,
   batchFailureError,
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
+
+/** A failed move, as `failureLines` takes it. */
+const emailFailure = ({ id, position, cause }) =>
+  failedItem('Email', position, id, cause);
 
 /**
  * Move emails handler
@@ -26,7 +32,7 @@ async function handleMoveEmails(args) {
   const targetFolder = args.targetFolder || '';
   const targetFolderId = args.targetFolderId || '';
   const sourceFolder = args.sourceFolder || '';
-  const sharedMailbox = args.sharedMailbox || args.email || null;
+  const sharedMailbox = namedMailbox(args);
 
   if (!emailIds) {
     return toolError(
@@ -41,7 +47,8 @@ async function handleMoveEmails(args) {
   }
 
   try {
-    // Get access token
+    // Before sign-in and the folder lookup, so a refused change sends nothing.
+    const prefix = buildWriteMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Parse email IDs
@@ -57,6 +64,7 @@ async function handleMoveEmails(args) {
     // Move emails
     const result = await moveEmailsToFolder(
       accessToken,
+      prefix,
       ids,
       { name: targetFolder, id: targetFolderId, mailbox: sharedMailbox },
       sourceFolder
@@ -82,7 +90,7 @@ async function handleMoveEmails(args) {
           ids.length === 1
             ? "Couldn't move the email"
             : `Couldn't move any of the ${ids.length} emails`,
-          failed.map((f) => ({ label: `Email ${f.position}`, error: f.cause })),
+          failed.map(emailFailure),
           failureOptions
         ),
         _meta: {
@@ -126,6 +134,7 @@ async function handleMoveEmails(args) {
 /**
  * Move emails to a folder
  * @param {string} accessToken - Access token
+ * @param {string} prefix - `me` or `users/{mailbox}`, from buildWriteMailboxPrefix
  * @param {Array<string>} emailIds - Array of email IDs to move
  * @param {{name?: string, id?: string, mailbox?: string|null}} targetSpec - Target folder name/path or ID, plus optional shared mailbox
  * @param {string} sourceFolderName - Name of the source folder (optional)
@@ -133,11 +142,11 @@ async function handleMoveEmails(args) {
  */
 async function moveEmailsToFolder(
   accessToken,
+  prefix,
   emailIds,
   targetSpec,
   _sourceFolderName
 ) {
-  const prefix = buildMailboxPrefix(targetSpec.mailbox);
   try {
     // Resolve the target folder (supports "Parent/Child" paths, aliases, and
     // explicit IDs — nested folders are now addressable). (#216)
@@ -146,6 +155,7 @@ async function moveEmailsToFolder(
       // Its steps name this action's parameters (#416, live F5).
       target = await resolveFolder(accessToken, {
         ...targetSpec,
+        forChange: true,
         params: { path: 'targetFolder', id: 'targetFolderId' },
       });
     } catch (resolveError) {
@@ -216,19 +226,8 @@ async function moveEmailsToFolder(
 
     if (results.failed.length > 0) {
       if (message) message += '\n\n';
-      message += `Failed to move ${results.failed.length} email(s). Errors:`;
-
-      // Show first few errors with details
-      const maxErrors = Math.min(results.failed.length, 3);
-      for (let i = 0; i < maxErrors; i++) {
-        const failure = results.failed[i];
-        message += `\n- Email ${failure.position}: ${failure.error}`;
-      }
-
-      // If there are more errors, just mention the count
-      if (results.failed.length > maxErrors) {
-        message += `\n...and ${results.failed.length - maxErrors} more.`;
-      }
+      message += `Failed to move ${results.failed.length} email(s). Errors:\n`;
+      message += failureLines(results.failed.map(emailFailure)).join('\n');
     }
 
     return {

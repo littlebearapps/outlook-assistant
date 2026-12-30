@@ -549,6 +549,9 @@ function noteBothSearches(found, both) {
   if (!infos.every(Boolean)) return result;
   const strategies = infos.flatMap((info) => info.strategies);
   const cutShort = infos.find((info) => info.incomplete);
+  const unfinished = both.filter(
+    (response) => leftUnchecked(response) || response._searchInfo.incomplete
+  );
   const info = result._searchInfo;
   Object.assign(info, {
     strategies,
@@ -557,11 +560,14 @@ function noteBothSearches(found, both) {
     ...(cutShort && { incomplete: true, failure: cutShort.failure }),
   });
   const other = both.find((response) => response !== result);
-  if (leftUnchecked(other)) {
-    const spans = both.filter(leftUnchecked).map(uncheckedFrom);
-    // Where no date reaches what one of them left, none is given for the two.
-    if (spans.includes(null)) info.undated = true;
-    if (!leftUnchecked(result)) info.otherUnchecked = true;
+  if (unfinished.includes(other)) {
+    const spans = unfinished.map(uncheckedFrom);
+    // Where no date reaches what one of them left, or a request failed, none is
+    // given for the two.
+    if (cutShort || spans.includes(null)) info.undated = true;
+    if (leftUnchecked(other) && !leftUnchecked(result)) {
+      info.otherUnchecked = true;
+    }
     info.partlyReadSpan = spans.reduce(nearerSpan, null);
   }
   return result;

@@ -26,6 +26,12 @@ const done = () => ({
   value: [],
   _searchInfo: { strategies: ['x'], originalTerms: {}, noResults: true },
 });
+/** One a failed request cut short, which has no end to go on from. */
+const failed = () => {
+  const response = done();
+  Object.assign(response._searchInfo, { incomplete: true, failure: '500' });
+  return response;
+};
 const before = (first, second) =>
   olderThanRead(noteBothSearches(first, [first, second]), false, true)?.before;
 
@@ -42,6 +48,8 @@ test.each([
   ['the first', stopped(null), stopped(MAY)],
   ['the second', stopped(MAY), stopped(null)],
   ['either', stopped(null), stopped(null)],
+  ['the failed first', failed(), stopped(MAY)],
+  ['the failed second', stopped(MAY), failed()],
 ])('no date when none reaches what %s left', (_, first, second) => {
   expect(before(first, second)).toBeUndefined();
 });

@@ -331,6 +331,21 @@ describe('requests', () => {
     }
   );
 
+  test('the first failed, the second has more: no date is given', async () => {
+    const down = Object.assign(new Error('API call failed with status 500: '), {
+      status: 500,
+    });
+    serve(many(STORED, 1000), {
+      fail: (_n, { $search }) => ($search?.includes('&lt;') ? down : null),
+    });
+    const { text, meta } = await run('search-emails', { query: SHOWN });
+
+    expect(meta.returned).toBeGreaterThan(0);
+    expect(meta.searchMetadata.incomplete).toBe(true);
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(text).not.toContain('receivedBefore: "');
+  });
+
   test('the first stopped early, the second found something: both are said', async () => {
     const it = msg({
       id: 'it',

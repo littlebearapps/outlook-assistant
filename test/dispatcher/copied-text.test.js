@@ -286,6 +286,23 @@ describe('requests', () => {
     }
   );
 
+  test('nor is what a `query` found but could not check to the end', async () => {
+    serve(
+      Array.from({ length: 600 }, (_, i) =>
+        msg({ id: `m${i}`, i, body: '<EXTERNAL> Q3', isRead: true })
+      )
+    );
+    const { text, meta } = await run('search-emails', {
+      query: '&lt;EXTERNAL> Q3',
+      unreadOnly: true,
+    });
+
+    expect(meta.returned).toBe(0);
+    expect(meta.searchMetadata.partialCoverage).toBe(true);
+    expect(meta.searchMetadata.originalFilters.query).toBe('&lt;EXTERNAL> Q3');
+    expect(text).toMatch(/\b250\b/);
+  });
+
   test('a `searchExpression` is sent as written', async () => {
     const calls = serve([other()]);
     await run('search-emails', { searchExpression: 'invoice &lt;b>' });

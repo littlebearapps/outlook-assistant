@@ -78,7 +78,7 @@ const calendarTools = [
         subject: {
           type: 'string',
           description:
-            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers five years ahead (soonest first), then five years back (newest first) if `count` leaves room.',
+            'Optional substring (max 255 characters) to match against the event subject, case-insensitive (Graph `contains()`). On its own it covers five years ahead (soonest first), then five years back (newest first) if `count` leaves room. Matched as given: for `&lt;`, `&#96;`, `!\\[` or `]\\(` in a subject copied from a result, write `<`, a backtick, `![` or `](`.',
           maxLength: 255,
         },
       },

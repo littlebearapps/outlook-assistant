@@ -182,7 +182,7 @@ function droppedLinks(before, after) {
 /**
  * Lines that name the join links a new body leaves out, or none.
  * @param {string|undefined} before - The event's body as read
- * @param {string} after - The caller's new body
+ * @param {string} after - The new body as it will be saved
  * @param {{done?: boolean}} [options] - done: the update has been made
  * @returns {string[]}
  */

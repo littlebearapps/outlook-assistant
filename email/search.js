@@ -520,11 +520,24 @@ async function handleSearchEmails(args) {
   }
 }
 
+/** Whether a search left mail it could not check. */
+const leftUnchecked = ({ _searchInfo: info = {}, _partialNarrowing }) =>
+  Boolean(
+    _partialNarrowing ||
+    info.truncated ||
+    info.narrowedCandidates ||
+    info.scanCutShort ||
+    info.leftOutUnread
+  );
+
 /**
  * For a search made two ways (`searchCopied`): every step tried goes on the
- * result returned, which is marked incomplete when either search was.
+ * result returned, which is marked incomplete when either search was. When
+ * neither found anything, that is the one that left mail unchecked.
  */
-function noteBothSearches(result, both) {
+function noteBothSearches(found, both) {
+  const none = !(found.value?.length > 0);
+  const result = (none && both.find(leftUnchecked)) || found;
   const infos = both.map((response) => response._searchInfo);
   if (!infos.every(Boolean)) return result;
   const strategies = infos.flatMap((info) => info.strategies);
@@ -532,6 +545,8 @@ function noteBothSearches(result, both) {
   Object.assign(result._searchInfo, {
     strategies,
     attemptsCount: strategies.length,
+    // The filters as the caller gave them.
+    ...(none && { originalTerms: infos[0].originalTerms }),
     ...(cutShort && { incomplete: true, failure: cutShort.failure }),
   });
   return result;

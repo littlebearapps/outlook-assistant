@@ -106,11 +106,15 @@ describe('a thread result', () => {
 test('a body of backticks stays within the limit for one body', async () => {
   const content = '`'.repeat(45000);
   serve(message({ body: { contentType: 'text', content } }));
-  const { text } = await run('read-email', {
+  const { text, isError } = await run('read-email', {
     id: 'm1',
     outputVerbosity: 'full',
   });
+  expect(isError).toBeFalsy();
   expect(text.length).toBeLessThan(45000);
+  // The run is cut to 50, in a longer fence that is closed.
+  const fence = '`'.repeat(51);
+  expect(text).toContain(`\n${fence}\n${'`'.repeat(50)}…\n${fence}`);
 });
 
 describe('subjects and names in results', () => {

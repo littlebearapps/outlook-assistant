@@ -301,6 +301,16 @@ describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
       }
     );
 
+    test('is named when plain text has the `&` as an entity, which breaks it', async () => {
+      const link = 'https://zoom.us/j/123?pwd=abc&amp;tk=token';
+      const call = await update(holding(link), {
+        body: `Join: ${link.replace('&amp;', '&#38;')}`,
+        bodyFormat: 'text',
+        dryRun,
+      });
+      expect(call.text).toMatch(/join link/);
+    });
+
     // Another meeting, or a link that no longer lets people in.
     const WEBEX = 'https://acme.webex.com/acme/j.php?MTID=m111';
     const TEAMS = 'https://teams.microsoft.com/meet/123?p=xyz';

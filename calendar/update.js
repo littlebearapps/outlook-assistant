@@ -318,7 +318,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return noVersionRefusal();
     }
     if (format) {
-      droppedLinks = droppedLinkLines(event.body?.content, body, {
+      droppedLinks = droppedLinkLines(event.body?.content, patch.body.content, {
         done: !dryRun,
       });
     }

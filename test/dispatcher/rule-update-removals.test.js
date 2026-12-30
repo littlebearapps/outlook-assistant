@@ -259,3 +259,11 @@ test('a keyword the tool would refuse is never suggested', async () => {
   expect(text).not.toContain('pass the conditions');
   expect(text).toContain("this tool can't write these again");
 });
+
+test('a JSON list with a non-breaking space around it is still refused', async () => {
+  const containsSubject = '\u00a0["invoice"]\u00a0';
+  const { text, isError, sent } = await update(RULE, { containsSubject });
+  expect(isError).toBe(true);
+  expect(text).toContain('JSON-encoded array');
+  expect(sent).toBeUndefined();
+});

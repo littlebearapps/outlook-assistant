@@ -108,7 +108,7 @@ function coerceField(value, schema, path) {
 function jsonArray(value) {
   if (typeof value !== 'string' || !/^\s*\[[^]*\]\s*$/.test(value)) return null;
   try {
-    return JSON.parse(value);
+    return JSON.parse(value.trim());
   } catch (_e) {
     return null;
   }

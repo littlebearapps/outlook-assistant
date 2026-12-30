@@ -18,10 +18,12 @@ new body on an online meeting (#527), fields that belong to another action
 name that means two folders (#539). Exports with no path given go into a
 private folder (#589). The settings that limit what an assistant can do cover
 more calls: read-only shared mailboxes, session limits and the recipient
-allowlist. And results mark which words are an email's own. Five of the fixes
-started as pull requests: one from **@r00tkrnl** (#592) and four from
-**@SaltGardenia** (#593, #594, #595, #596). Thanks! Read the upgrade notes if
-you script calls: some that used to be accepted are now refused.
+allowlist. And results mark which words are an email's own. Read the upgrade
+notes if you script calls: some that used to be accepted are now refused.
+
+Six pull requests in this release came from the community: one from
+**@r00tkrnl** (#592), four from **@SaltGardenia** (#593, #594, #595, #596) and
+one from **@gitchw** (#597). Thank you!
 
 We test live on a personal Outlook.com account. The shared-mailbox code was run
 there too, with our own address as the shared mailbox (#541). Not tested: a real
@@ -87,8 +89,10 @@ Calendar
   `sendResponse: false` still emailed everyone, and automatic replies given
   `startTime` and `endTime` started at once with no end. The error names the
   field and where it belongs, and nothing is sent.
-- **`manage-event` previews give the right date for all-day events** (#537).
-  They showed a clock time, and west of UTC the day before.
+- **`manage-event` previews give the right date for all-day events** (#537, PR
+  #597 by @gitchw). They showed a clock time, and west of UTC the day before.
+  When an event's times don't fit whole days, the preview says that the dates
+  are unknown and when the event starts.
 
 Rules, folders and settings
 

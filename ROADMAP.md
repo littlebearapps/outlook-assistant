@@ -73,8 +73,9 @@ No milestone yet.
   attachments (#532), exports go to a private folder by default (#589), and
   browser sign-ins name a missing or expired client secret (#528). Read-only
   shared mailboxes, session limits and the recipient allowlist cover more
-  calls, and results mark which words are an email's own. Five
-  community PRs, from @r00tkrnl (#592) and @SaltGardenia (#593–#596).
+  calls, and results mark which words are an email's own. Six
+  community PRs, from @r00tkrnl (#592), @SaltGardenia (#593–#596) and @gitchw
+  (#597).
   **Upgrade note:** some calls that used to be accepted are now refused; see
   the changelog.
 - **v3.14.6** (Dec 2026) — **Fixes & enhancements** (milestone #7, 18 issues).

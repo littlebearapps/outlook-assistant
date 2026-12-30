@@ -27,7 +27,7 @@ Test results for each client and model are in the [cross-client verification mat
 
 The confirmation level sets how often the hook asks:
 
-- `outward` (default) asks before sends, invitations, cancellations, every delete, rules and automatic replies.
+- `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports.
 - `all-writes` also asks before flags, moves, drafts and other changes you can undo.
 - `off` never asks (not recommended).
 - `block` (Hermes guard only) refuses those calls instead of asking.

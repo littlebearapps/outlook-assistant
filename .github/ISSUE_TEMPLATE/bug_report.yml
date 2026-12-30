@@ -8,6 +8,8 @@ body:
       value: |
         Thank you for reporting a bug! Please fill out the details below.
 
+        Issues are public: remove names, email addresses, your recipient allowlist, message text, file paths and IDs first.
+
   - type: textarea
     id: description
     attributes:

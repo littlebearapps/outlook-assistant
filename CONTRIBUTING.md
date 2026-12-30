@@ -43,7 +43,7 @@ Feature requests are welcome! Use the [feature request template](https://github.
 
 ## Development Setup
 
-The server runs on Node.js 18.18+, but the development tooling (the lint-staged pre-commit hook and `npm run inspect`) needs **Node.js 22.22.1 or newer**.
+The server runs on Node.js 18.18+, but the development tooling needs a newer one: the lint-staged pre-commit hook needs **22.22.1 or newer**, and `npm run inspect` needs **22.23.4 or newer in 22.x, 24.22.1 or newer in 24.x, or 26.12.1 or newer**.
 
 ```bash
 # Clone your fork
@@ -76,9 +76,9 @@ npm run inspect
 When adding new tools:
 
 1. Create a new module directory if needed (e.g. `tasks/`)
-2. Implement tool handlers in separate files. Put IDs into Graph paths with `idSegment` (`utils/graph-path.js`); a test fails otherwise
+2. Implement tool handlers in separate files. Put IDs into Graph paths with `idSegment` (`utils/graph-path.js`); a test fails otherwise. A tool that changes a mailbox builds its path with `buildWriteMailboxPrefix` (`utils/mailbox.js`), before sign-in, so that `OUTLOOK_SHARED_MAILBOX=read` refuses it
 3. Export tool definitions from the module's `index.js` — prefer consolidating related operations into a single tool with an `action` parameter (STRAP pattern)
-4. Classify the tool, and each of its actions, in `utils/risk-classes.js` (`TOOL_RISK`) as `read`, `reversible`, `outward`, `destructive` or `persistent`, then spread `...toolMetadata(name, title)` into the definition. The annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are derived from the class, and a test fails on anything unclassified — see the [Tools Reference](docs/quickrefs/tools-reference.md#safety-annotations). If an action returns a preview for `dryRun: true`, add it to `DRY_RUN_ACTIONS` in the same file
+4. Classify the tool, and each of its actions, in `utils/risk-classes.js` (`TOOL_RISK`) as `read`, `reversible`, `outward`, `destructive` or `persistent`, then spread `...toolMetadata(name, title)` into the definition. The annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are derived from the class, and a test fails on anything unclassified — see the [Tools Reference](docs/quickrefs/tools-reference.md#safety-annotations). If an action returns a preview for `dryRun: true`, add it to `DRY_RUN_ACTIONS` in the same file. A new parameter on `draft`, `manage-event` or `mailbox-settings` also goes in that tool's table of fields per action (`email/draft-fields.js`, `calendar/event-fields.js` or `settings/action-fields.js`), or the server refuses it
 5. Run `node scripts/sync-risk-map.js` (after a change to a tool's text parameters too) to copy the classes and the text parameters' names into the plugin hook's `plugins/outlook-assistant/hooks/risk-map.json` and the skill's risk table, and to refresh the Hermes guard's copies in `plugins/outlook-assistant-guard/` (`--check` reports drift; a test fails while any is stale)
 6. For any new `outward`, `destructive` or `persistent` action, add a reason to `describe()` in `plugins/outlook-assistant/hooks/outlook-gate.js` that says exactly who is notified or what is lost (a test fails on the generic fallback)
 7. Update the skill reference for that surface under `plugins/outlook-assistant/skills/using-outlook-assistant/references/`; a new Microsoft surface gets its own reference file and a row in the `SKILL.md` routing table

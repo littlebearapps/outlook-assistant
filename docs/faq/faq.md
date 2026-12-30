@@ -69,7 +69,7 @@ Shared/delegated mailbox tools reach **custom subfolders and localised folder na
 
 Four entry points:
 
-1. **Discover the folder tree.** Call `access-shared-mailbox` with `listFolders: true` (or `folders action=list, sharedMailbox: "shared@company.com"`) to enumerate the reachable folders with their names, full paths, IDs, and item counts. The listing is best-effort: if a branch can't be traversed (depth limit, throttling, or a per-folder permission error), the output says so explicitly — check for traversal warnings before concluding a folder doesn't exist.
+1. **Discover the folder tree.** Call `access-shared-mailbox` with `listFolders: true` and `outputVerbosity: "full"`, or `folders` with `action: "list"`, `sharedMailbox: "shared@company.com"` and `includeItemCounts: true`, to list the reachable folders with their names, full paths, IDs and item counts. The listing is best-effort: if a branch can't be traversed (depth limit, throttling, or a per-folder permission error), the output says so explicitly — check for traversal warnings before concluding a folder doesn't exist.
 2. **Read a custom folder.** Pass `folder` as a display name (`Archiv`), a nested path (`Inbox/Vendors/Acme`), or a raw `folderId` to `access-shared-mailbox`. Localised and case-insensitive names resolve correctly.
 3. **Search within a custom folder.** `search-emails` accepts `sharedMailbox` (alias `email`) alongside `folder` (name or path) or `searchAllFolders: true`.
 4. **Open an individual message.** Message IDs are *mailbox-scoped*, so once you have an ID from `access-shared-mailbox` or `search-emails`, pass the **same** `sharedMailbox` (alias `email`) to `read-email` (full body or `headersMode` forensic headers), `attachments` (list/view/download), and `export` (`message`, `messages`, `conversation`, or `mime`) to open it. Conversation retrieval (`search-emails` with `conversationId` or `groupByConversation`) is mailbox-aware too. Omitting it makes the tool look the ID up in *your* mailbox, where it doesn't exist — the source of the `404 ErrorInvalidMailboxItemId` error.
@@ -177,7 +177,7 @@ What your MCP client (Claude Desktop, Claude Code, Cursor, Windsurf, etc.) does 
 
 ## Where can I get help, report a bug, or request a feature?
 
-- **Bugs and feature requests** — open an issue at <https://github.com/littlebearapps/outlook-assistant/issues>. Include the version (`auth action=about`), the tool call that failed, and the exact error text.
+- **Bugs and feature requests** — open an issue at <https://github.com/littlebearapps/outlook-assistant/issues>. Include the version (`auth action=about`), the tool call that failed, and the exact error text. Issues are public, so first remove names, email addresses, your recipient allowlist, message text, file paths and IDs.
 - **Security concerns** — see the [Security Policy](../../SECURITY.md). Don't open public issues for vulnerabilities.
 - **General usage questions** — the [How-To Guides](../how-to/index.md) cover 30 practical scenarios across email, calendar, contacts, settings, and AI agents.
 - **What's coming next** — [`ROADMAP.md`](../../ROADMAP.md) is the active milestone snapshot; the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones) is authoritative.

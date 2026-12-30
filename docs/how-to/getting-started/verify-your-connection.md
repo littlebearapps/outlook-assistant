@@ -84,7 +84,7 @@ This applies only if you installed the plugin (Claude Code, GitHub Copilot or Cu
 1. Ask your AI assistant to send a short test email to yourself.
 2. When the prompt appears, **decline it**.
 
-In Claude Code, Copilot CLI and Hermes Agent, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject 'Test'. It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in those three, the hook isn't running: check that the plugin is enabled (in Hermes Agent, `outlook-assistant-guard`) and, in Copilot CLI, that you started it in a trusted folder. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
+In Claude Code, Copilot CLI and Hermes Agent, the prompt includes the hook's reason, starting "Outlook Assistant:", for example "Outlook Assistant: Sends an email to you@example.com, subject «Test». It can't be unsent." Cursor shows its own "Run this MCP tool?" prompt without the reason. If the prompt has no "Outlook Assistant:" reason in those three, the hook isn't running: check that the plugin is enabled (in Hermes Agent, `outlook-assistant-guard`) and, in Copilot CLI, that you started it in a trusted folder. Which client shows what is set out in [Supported Clients and Their Limits](supported-clients.md).
 
 If you use a manual MCP configuration rather than the plugin, there's no hook; your client's own approval prompts and the server's checks apply.
 

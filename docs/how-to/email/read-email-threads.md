@@ -94,7 +94,7 @@ params:
   conversationId: "AAQkAGR..."
 ```
 
-Messages are returned in chronological order (oldest first) so you can follow the discussion. Each message has its own `## Message 1 of 5` heading, with its body in a code fence below: a heading or separator inside a fence belongs to that email. Up to 100 messages are returned; a longer thread ends with a "Conversation truncated at 100 messages" note, so export it with `export target: "conversation"` (up to 1000 messages) to get the rest.
+Messages are returned in chronological order (oldest first) so you can follow the discussion. Each message has its own `## Message 1 of 5` heading, with its body in a code fence below: a heading or separator inside a fence belongs to that email. Up to 100 messages are returned; for a longer thread, a note at the top says "Conversation truncated at 100 messages", so export it with `export target: "conversation"` (up to 1000 messages) to get the rest.
 
 The conversation is read across all folders, without search filters. If the call also has some, such as `from` or `unreadOnly`, a note at the top names those that were not applied.
 

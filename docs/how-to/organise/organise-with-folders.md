@@ -167,6 +167,8 @@ params:
   dryRun: true
 ```
 
+The preview starts:
+
 ```
 DRY RUN — nothing was changed.
 

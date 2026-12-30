@@ -180,7 +180,7 @@ All four hints are set explicitly on every tool, and derived from the risk-class
 
 > **`dryRun` only where it previews**: `send-email`, `draft` create, `create-event`, every `manage-event` action, `manage-rules` create/update, `mailbox-settings` set-auto-replies, and `folders` and `manage-contact` delete. `dryRun: true` on any other call is refused before it runs (`dryRun is not supported for …; nothing was changed.`), so a preview never makes the change for real.
 
-> **`openWorldHint: true`** is set on tools that return content authored by external/untrusted parties (`search-emails`, `read-email`, `list-events`, `get-mail-tips`, `search-people`, `access-shared-mailbox`, `attachments`, `export`, `draft`) or that reach other people (`send-email`, `draft`, `create-event`, `manage-event`, `manage-rules`, `mailbox-settings`), signalling MCP clients to apply appropriate caution (e.g. prompt-injection defences).
+> **`openWorldHint: true`** is set on tools that return content authored by external/untrusted parties (`search-emails`, `read-email`, `list-events`, `get-mail-tips`, `search-people`, `access-shared-mailbox`, `attachments`, `export`, `draft`, `send-email`, `manage-event`, `manage-contact`) or that reach other people (`send-email`, `draft`, `create-event`, `manage-event`, `manage-rules`, `mailbox-settings`), signalling MCP clients to apply appropriate caution (e.g. prompt-injection defences).
 
 ## send-email Safety Controls
 

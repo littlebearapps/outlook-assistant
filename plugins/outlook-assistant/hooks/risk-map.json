@@ -28,6 +28,7 @@
         "cancel": "outward",
         "delete": "outward"
       },
+      "untrustedContent": true,
       "dryRun": ["update", "decline", "cancel", "delete"],
       "fields": {
         "common": ["action", "eventId", "id", "scope", "dryRun"],
@@ -92,6 +93,7 @@
     },
     "send-email": {
       "default": "outward",
+      "untrustedContent": true,
       "dryRun": true,
       "text": ["to", "cc", "bcc", "subject", "body"]
     },
@@ -281,6 +283,7 @@
         "delete": "destructive"
       },
       "defaultAction": "list",
+      "untrustedContent": true,
       "dryRun": ["delete"],
       "text": [
         "folder",

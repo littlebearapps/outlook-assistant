@@ -18,7 +18,9 @@
  * Per-tool flags:
  *   - untrustedContent  results can carry content written by other people
  *                       (email bodies, attachments, directory data), which
- *                       makes the tool open-world (#92)
+ *                       makes the tool open-world (#92). The plugin's hook
+ *                       adds its note after these tools; the ones left out
+ *                       on purpose are in test/untrusted-content.test.js
  *   - idempotent        repeating a write with the same arguments has no
  *                       further effect (reads are always idempotent)
  *   - defaultAction     the action the handler runs when a call leaves
@@ -67,12 +69,19 @@ const TOOL_RISK = {
       // Graph sends cancellations when an organiser deletes a meeting.
       delete: 'outward',
     },
+    // Previews show the subject and organiser's name of someone else's event.
+    untrustedContent: true,
   },
 
   // Email
   'search-emails': { default: 'read', untrustedContent: true },
   'read-email': { default: 'read', untrustedContent: true },
-  'send-email': { default: 'outward', requiresUserInteraction: true },
+  // checkRecipients echoes recipients' out-of-office messages.
+  'send-email': {
+    default: 'outward',
+    requiresUserInteraction: true,
+    untrustedContent: true,
+  },
   draft: {
     actions: {
       create: 'reversible',
@@ -146,6 +155,8 @@ const TOOL_RISK = {
       delete: 'destructive',
     },
     defaultAction: 'list',
+    // Notes, job titles and names can come from a contact card someone sent.
+    untrustedContent: true,
   },
   'search-people': { default: 'read', untrustedContent: true },
 

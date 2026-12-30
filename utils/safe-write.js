@@ -131,12 +131,8 @@ function expandHome(p) {
   return p;
 }
 
-/**
- * The directories exports and downloads may write into, each resolved to
- * where it really is. Read on every call, so env changes apply at once.
- * @returns {Array<{label: string, dir: string}>}
- */
-function allowedOutputBases() {
+/** The directories exports and downloads may write into, as configured. */
+function configuredBases() {
   const home = os.homedir();
   const bases = [
     { label: 'the system temp directory', dir: os.tmpdir() },
@@ -150,7 +146,16 @@ function allowedOutputBases() {
       dir: path.resolve(expandHome(exportDir)),
     });
   }
-  return bases.flatMap((base) => {
+  return bases;
+}
+
+/**
+ * The directories exports and downloads may write into, each resolved to
+ * where it really is. Read on every call, so env changes apply at once.
+ * @returns {Array<{label: string, dir: string}>}
+ */
+function allowedOutputBases() {
+  return configuredBases().flatMap((base) => {
     try {
       return [{ ...base, dir: resolveReal(base.dir) }];
     } catch {
@@ -175,9 +180,24 @@ function segmentsBelow(parent, child) {
 }
 
 /**
+ * Where `dir` is or would be, also when nothing can be there now because a
+ * file has the place of a folder above it.
+ */
+function resolveAsFar(dir) {
+  try {
+    return resolveReal(dir);
+  } catch {
+    const parent = path.dirname(dir);
+    return parent === dir
+      ? dir
+      : path.join(resolveAsFar(parent), path.basename(dir));
+  }
+}
+
+/**
  * Whether a resolved path is one of the allowed directories, or a directory
  * one of them is in. Such a path can only be a folder, so no file is ever
- * created there.
+ * created there, not even while that directory can't be used.
  * @param {string} resolved
  * @returns {boolean}
  */
@@ -185,8 +205,8 @@ function isAllowedFolder(resolved) {
   // Macs usually ignore letter case; path.relative does so only on Windows.
   const same = (p) =>
     process.platform === 'darwin' ? p.normalize('NFC').toLowerCase() : p;
-  return allowedOutputBases().some(
-    (base) => segmentsBelow(same(resolved), same(base.dir)) !== null
+  return configuredBases().some(
+    ({ dir }) => segmentsBelow(same(resolved), same(resolveAsFar(dir))) !== null
   );
 }
 

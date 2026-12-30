@@ -352,6 +352,17 @@ describe('folders inside one another', () => {
     expectSavedIn(await exportTo(parent), parent);
   });
 
+  test('a file where a folder above the export folder should be is never replaced', async () => {
+    const archive = path.join(tmp, 'archive');
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(archive, 'mine');
+    process.env.OUTLOOK_EXPORT_DIR = path.join(archive, 'mail');
+    const before = onDisk();
+
+    expectRefused(await exportTo(archive, { overwrite: true }), before);
+    expect(fs.readFileSync(archive, 'utf8')).toBe('mine');
+  });
+
   test('the home folder as export folder', async () => {
     process.env.OUTLOOK_EXPORT_DIR = '~';
     expectSavedIn(await exportTo('~'), home);

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.14.7] - 2026-12-28
+## [3.14.7] - 2026-12-30
 
 Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24
 issues), and a few more fixes. Reading a thread shows what each message really

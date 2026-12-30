@@ -230,10 +230,10 @@ Nothing is changed, a `dryRun` of the update gives the same refusal, and the mes
 
 These still work:
 
-- turning the rule off, or replacing its actions with ones that don't use those recipients, in one call with any other changes. The refusal gives you the actions to pass, or says which this tool can't write;
+- turning the rule off, or replacing its actions with ones that don't use those recipients, together with any other changes the tool accepts (one that is refused, such as a new address that isn't allowed, stops the whole call and the rule stays on, so to be sure turn it off in a call of its own). The refusal gives you the actions to pass, or says which this tool can't write;
 - renaming the rule or deleting it.
 
-To use the rule as it is, add the addresses to the allowlist and restart the server, or change the rule in Outlook. A rule that is already on keeps forwarding until you turn it off: the allowlist doesn't switch rules off. Changing, moving or deleting an earlier rule that stops processing isn't refused, and can let more mail reach a forwarding rule after it. With no allowlist set, none of this applies.
+To use the rule as it is, add the addresses to the allowlist and restart the server. That works for plain email addresses only: for a rule with another kind, such as `/o=`, change it in Outlook. A rule that is already on keeps forwarding until you turn it off: the allowlist doesn't switch rules off. Changing, moving or deleting an earlier rule that stops processing isn't refused, and can let more mail reach a forwarding rule after it. With no allowlist set, none of this applies.
 
 ## Reorder Rule Priority
 

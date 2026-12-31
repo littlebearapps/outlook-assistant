@@ -245,6 +245,7 @@ describe('a create-event cancelled', () => {
     await freeSlots();
     expect(ids()).toEqual([]);
     expect(slotsUsed('create-event')).toBe(0);
+    stub.answer = (req, res) => json(res, { id: 'e1' }, 201);
     const repeat = await start('create-event', EVENT).result;
     expect(repeat._meta.repeatedCreate).toBeUndefined();
   });

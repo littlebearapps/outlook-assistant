@@ -502,15 +502,11 @@ function graphFailureError(error, what, options = {}) {
 
 /**
  * What has to come before checking on a change, if anything: signing in
- * again, checking permissions or waiting out a long throttle (#535, #570).
+ * again, or the wait a long throttle asked for (#535).
  */
 function beforeChecking(error) {
-  const kind = classifyFailure(error);
-  if (kind === 'auth') {
+  if (classifyFailure(error) === 'auth') {
     return 'Sign in with the `auth` tool with action=authenticate first. ';
-  }
-  if (kind === 'forbidden' && error.afterServerError) {
-    return `${FORBIDDEN_NEXT_STEP} `;
   }
   return isLongThrottle(error)
     ? `Wait at least ${throttleWait(error.retryAfter)} first, as Microsoft Graph asked. `
@@ -601,11 +597,14 @@ function failureParts(
       ? refusedOnRetry(status, error)
       : mayHaveHappened(status, error))
   ) {
+    // The check needs no more than reading, so a 403's advice comes after it.
+    const after =
+      classifyFailure(error) === 'forbidden' ? ` ${FORBIDDEN_NEXT_STEP}` : '';
     return {
       message: error?.afterServerError
         ? `${failed} That was the retry. The first attempt returned a server error and may have worked.`
         : failed,
-      nextStep: `${beforeChecking(error)}${uncertainNextStep}`,
+      nextStep: `${beforeChecking(error)}${uncertainNextStep}${after}`,
     };
   }
 

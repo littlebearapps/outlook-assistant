@@ -192,7 +192,9 @@ async function handleDownloadAttachment(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
-    return toolError('Error: Both messageId and attachmentId are required');
+    return toolError('Error: Both messageId and attachmentId are required', {
+      nextStep: ATTACHMENT_ID_NEXT_STEP,
+    });
   }
 
   // Determine save location before fetching anything. F-19: default to the
@@ -302,7 +304,9 @@ async function handleGetAttachmentContent(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
-    return toolError('Error: Both messageId and attachmentId are required');
+    return toolError('Error: Both messageId and attachmentId are required', {
+      nextStep: ATTACHMENT_ID_NEXT_STEP,
+    });
   }
 
   try {

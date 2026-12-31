@@ -27,7 +27,7 @@ const {
   renumberNote,
   describeUnlistedSequence,
 } = require('./sequence');
-const { findRule } = require('./lookup');
+const { LIST_RULES_STEP, findRule } = require('./lookup');
 const {
   alreadySo,
   nothingToSend,
@@ -46,7 +46,9 @@ async function handleDeleteRule(args) {
   const { ruleName, ruleId } = args;
 
   if (!ruleName && !ruleId) {
-    return toolError('Either ruleName or ruleId is required.');
+    return toolError('Either ruleName or ruleId is required.', {
+      nextStep: LIST_RULES_STEP,
+    });
   }
 
   // A blocked or used-up limit refuses before any Graph read (#376).
@@ -125,7 +127,9 @@ async function handleEditRuleSequence(args) {
   const { ruleName, ruleId, sequence } = args;
 
   if (!ruleName && !ruleId) {
-    return toolError('Either ruleName or ruleId is required.');
+    return toolError('Either ruleName or ruleId is required.', {
+      nextStep: LIST_RULES_STEP,
+    });
   }
 
   const sequenceError = sequenceRefusal(sequence, { required: true });

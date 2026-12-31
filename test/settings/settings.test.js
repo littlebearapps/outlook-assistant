@@ -599,6 +599,7 @@ describe('handleSetWorkingHours', () => {
 
     expect(result.content[0].text).toContain('Invalid days');
     expect(result.content[0].text).toContain('funday');
+    expect(result.content[0].text).toMatch(/^Next step: .*daysOfWeek/m);
   });
 
   it('should handle auth error', async () => {

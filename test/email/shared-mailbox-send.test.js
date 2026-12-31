@@ -667,12 +667,12 @@ describe('draft as a shared mailbox', () => {
     );
   });
 
-  test('the alternatives hint for your own blocked reply-all is unchanged', async () => {
+  test('the user chooses who to reply to in their own mailbox', async () => {
     process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'partner.test';
     graph({ ...draft, id: 'reply-1' });
     const result = await handleDraft({ action: 'reply-all', id: 'msg-1' });
-    expect(result.content[0].text).toContain(
-      'or draft action=create addressed to them), or ask the user'
+    expect(result.content[0].text).toMatch(
+      /The user can choose.*draft action=reply just to the sender if allowed, or draft action=create addressed to them\)/
     );
     expect(result.content[0].text).not.toContain('sharedMailbox=');
   });

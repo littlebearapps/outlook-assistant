@@ -5,7 +5,11 @@ const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { DEFAULT_TIMEZONE } = require('../config');
 const { inlineText } = require('../utils/response-formatter');
-const { buildAttendees, checkAttendeeAllowlist } = require('./attendees');
+const {
+  ATTENDEE_NEXT_STEP,
+  buildAttendees,
+  checkAttendeeAllowlist,
+} = require('./attendees');
 const {
   checkRateLimit,
   peekRateLimit,
@@ -109,10 +113,7 @@ async function handleCreateEvent(args, { signal } = {}) {
     try {
       graphAttendees = buildAttendees(attendees);
     } catch (error) {
-      return {
-        content: [{ type: 'text', text: error.message }],
-        isError: true,
-      };
+      return toolError(error.message, { nextStep: ATTENDEE_NEXT_STEP });
     }
     const allowlistError = checkAttendeeAllowlist(graphAttendees, { dryRun });
     if (allowlistError) return allowlistError;

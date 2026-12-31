@@ -166,7 +166,8 @@ async function handleAccessSharedMailbox(args) {
 
   if (!sharedMailbox) {
     return toolError(
-      "Shared mailbox email address is required (e.g., 'shared@company.com')."
+      "Shared mailbox email address is required (e.g., 'shared@company.com').",
+      { nextStep: 'Pass the mailbox address as `sharedMailbox`.' }
     );
   }
 

@@ -13,6 +13,8 @@ const {
   peekRateLimit,
   releaseRateLimit,
   writeWithSlot,
+  ALLOWLIST_NEXT_STEP,
+  ALLOWLIST_CHECK_FAILED_STEP,
   checkRecipientAllowlist,
   findBlockedRecipients,
   getRecipientAllowlist,
@@ -380,6 +382,21 @@ async function handleDraft(args) {
   const unusedError = refuseUnusedFields(args);
   if (unusedError) return unusedError;
 
+  // The source message and a saved draft need different lookups (#608).
+  const draft = ['update', 'send', 'delete'].includes(action);
+  if (
+    !args.id &&
+    (draft || ['reply', 'reply-all', 'forward'].includes(action))
+  ) {
+    const folder = draft ? ' with folder=drafts' : '';
+    return toolError(
+      `${draft ? 'Draft' : 'Message'} ID (id) is required for ${action}.`,
+      {
+        nextStep: `Find it with \`search-emails\`${folder}${sharedMailboxArg(mailbox.sharedMailbox)} and pass its ID as \`id\`.`,
+      }
+    );
+  }
+
   switch (action) {
     case 'create':
       return handleCreateDraft(args, mailbox);
@@ -532,10 +549,6 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
  */
 async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
-
-  if (!id) {
-    return toolError('Draft ID (id) is required for update.');
-  }
 
   const emptyList = refuseEmptyLists(args, { canClear: true });
   if (emptyList) return emptyList;
@@ -793,10 +806,6 @@ function sentIdNote(id, returnedId, sharedMailbox) {
 async function handleSendDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
 
-  if (!id) {
-    return toolError('Draft ID (id) is required for send.');
-  }
-
   // A blocked or used-up limit refuses before sign-in or any Graph request
   // (#433); the slot itself is taken right before the write (#431).
   const limitError = peekRateLimit('send-email');
@@ -818,7 +827,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       return toolError(
         `Draft not sent: it is addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
         {
-          nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}: pass the whole new to, cc or bcc list, or an empty string to clear it), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
+          nextStep: `${ALLOWLIST_NEXT_STEP} The user can choose to remove those recipients from the draft (draft action=update${sharedMailboxArg(sharedMailbox)}, with an empty string to clear a list).`,
         }
       );
     }
@@ -867,10 +876,6 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
 async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
 
-  if (!id) {
-    return toolError('Draft ID (id) is required for delete.');
-  }
-
   let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
@@ -897,17 +902,19 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
   }
 }
 
+// Only the user can choose different recipients for a reply (#608).
+function replyAllowlistStep(sharedMailbox) {
+  const where = sharedMailbox
+    ? `, both with sharedMailbox=${sharedMailbox}`
+    : '';
+  return `${ALLOWLIST_NEXT_STEP} The user can choose to contact only allowed recipients (draft action=reply just to the sender if allowed, or draft action=create addressed to them${where}).`;
+}
+
 /**
  * Create a reply or reply-all draft from an existing message
  */
 async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const { id, body, comment } = args;
-
-  if (!id) {
-    return toolError(
-      `Message ID (id) is required for ${endpoint === 'createReplyAll' ? 'reply-all' : 'reply'}.`
-    );
-  }
 
   const emptyList = refuseEmptyLists(args);
   if (emptyList) return emptyList;
@@ -924,7 +931,10 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
   const extras = newDraftFields(args);
-  const allowlistError = checkRecipientAllowlist(recipientsOf(extras));
+  const allowlistError = checkRecipientAllowlist(
+    recipientsOf(extras),
+    replyAllowlistStep(sharedMailbox)
+  );
   if (allowlistError) return allowlistError;
 
   const requestBody = {};
@@ -1116,7 +1126,7 @@ async function finishNewDraft(
         // Unchecked recipients are treated like blocked ones.
         return discard(
           `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`,
-          'Try the call again.'
+          ALLOWLIST_CHECK_FAILED_STEP
         );
       }
     }
@@ -1127,12 +1137,9 @@ async function finishNewDraft(
     }
     const blocked = findBlockedRecipients(recipientsOf(current));
     if (blocked) {
-      const inMailbox = sharedMailbox
-        ? `, both with sharedMailbox=${sharedMailbox}`
-        : '';
       return discard(
         `The ${actionName} draft would be addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
-        `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
+        replyAllowlistStep(sharedMailbox)
       );
     }
     // The lists sent back are the ones just read: never over a newer edit
@@ -1293,10 +1300,6 @@ async function discardDraft(
  */
 async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   const { id, to, body, comment } = args;
-
-  if (!id) {
-    return toolError('Message ID (id) is required for forward.');
-  }
 
   if (splitAddresses(to).length === 0) {
     return toolError('Forward recipient (to) is required for forward.', {

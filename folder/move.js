@@ -18,6 +18,9 @@ const {
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
 
+const EMAIL_IDS_NEXT_STEP =
+  'Take message IDs from `search-emails` and pass them in `emailIds`, separated by commas.';
+
 /** A failed move, as `failureLines` takes it. */
 const emailFailure = ({ id, position, cause, unconfirmed }) =>
   failedItem('Email', position, id, cause, unconfirmed);
@@ -35,15 +38,16 @@ async function handleMoveEmails(args) {
   const sharedMailbox = namedMailbox(args);
 
   if (!emailIds) {
-    return toolError(
-      'Email IDs are required. Please provide a comma-separated list of email IDs to move.'
-    );
+    return toolError('Email IDs are required.', {
+      nextStep: EMAIL_IDS_NEXT_STEP,
+    });
   }
 
   if (!targetFolder && !targetFolderId) {
-    return toolError(
-      'Target folder is required — pass `targetFolder` (name or "Parent/Child" path) or `targetFolderId`.'
-    );
+    return toolError('Target folder is required.', {
+      nextStep:
+        'Pass `targetFolder` (name or "Parent/Child" path) or `targetFolderId`.',
+    });
   }
 
   try {
@@ -58,7 +62,9 @@ async function handleMoveEmails(args) {
       .filter((id) => id);
 
     if (ids.length === 0) {
-      return toolError('No valid email IDs provided.');
+      return toolError('No valid email IDs provided.', {
+        nextStep: EMAIL_IDS_NEXT_STEP,
+      });
     }
 
     // Move emails

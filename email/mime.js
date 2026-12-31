@@ -189,7 +189,9 @@ async function handleGetMimeContent(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!emailId) {
-    return toolError('Email ID is required.');
+    return toolError('Email ID is required.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
   }
 
   try {

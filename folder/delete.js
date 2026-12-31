@@ -262,7 +262,9 @@ async function handleDeleteFolder(args) {
   const prefix = buildWriteMailboxPrefix(sharedMailbox);
 
   if (!folderId && !folderName) {
-    return toolError('Either folderId or folderName is required.');
+    return toolError('Either folderId or folderName is required.', {
+      nextStep: FOLDER_ID_NEXT_STEP,
+    });
   }
 
   if (NOT_ONE_ID.test(String(folderId || ''))) {

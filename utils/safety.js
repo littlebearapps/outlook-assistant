@@ -269,17 +269,25 @@ function findBlockedRecipients(recipients) {
   return blocked.length > 0 ? { blocked, allowed } : null;
 }
 
+// A refusal is final, even in a preview or for recipients read back (#608).
+const ALLOWLIST_POLICY =
+  'Only the user can change OUTLOOK_ALLOWED_RECIPIENTS in the server configuration. The server must then be restarted. Do not look for a way around the allowlist or another way to reach these recipients.';
+const ALLOWLIST_NEXT_STEP = `Tell the user which recipients were refused and let them decide. ${ALLOWLIST_POLICY}`;
+const ALLOWLIST_CHECK_FAILED_STEP = `Tell the user the recipient check failed and let them decide. ${ALLOWLIST_POLICY}`;
+
 /**
  * Check recipient allowlist. Returns null if OK, or an error response if blocked.
  * @param {Array<{emailAddress: {address: string}}>} recipients - Graph API recipient objects
+ * @param {string} [nextStep] - Can include a choice for the user on a reply
  * @returns {object|null} - MCP error response if blocked, null if OK
  */
-function checkRecipientAllowlist(recipients) {
+function checkRecipientAllowlist(recipients, nextStep = ALLOWLIST_NEXT_STEP) {
   const result = findBlockedRecipients(recipients);
   if (!result) return null;
 
   return toolError(
-    `Recipient not allowed: ${result.blocked.join(', ')}. Allowed recipients/domains: ${result.allowed.join(', ')}. Configure via OUTLOOK_ALLOWED_RECIPIENTS environment variable.`
+    `Recipient not allowed: ${inlineText(result.blocked.join(', '))}. Allowed recipients/domains (OUTLOOK_ALLOWED_RECIPIENTS): ${inlineText(result.allowed.join(', '))}.`,
+    { nextStep }
   );
 }
 
@@ -370,6 +378,8 @@ module.exports = {
   sessionLimitEnvKey,
   RATE_LIMITED_TOOLS,
   DEFAULT_LIMIT_ENV,
+  ALLOWLIST_NEXT_STEP,
+  ALLOWLIST_CHECK_FAILED_STEP,
   checkRecipientAllowlist,
   findBlockedRecipients,
   getRecipientAllowlist,

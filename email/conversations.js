@@ -945,7 +945,10 @@ async function handleExportConversation(args) {
   if (refusal) return refusal;
 
   if (!conversationId) {
-    return toolError('Conversation ID is required.');
+    return toolError('Conversation ID is required.', {
+      nextStep:
+        'Find the thread with `search-emails` and groupByConversation=true, then pass its `conversationId`.',
+    });
   }
 
   // Resolve and check the directory before fetching anything; write only to

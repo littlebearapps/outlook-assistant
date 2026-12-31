@@ -37,6 +37,7 @@ const { DEFAULT_TIMEZONE } = require('../config');
 const { inlineText } = require('../utils/response-formatter');
 const {
   normaliseAttendees,
+  ATTENDEE_NEXT_STEP,
   buildAttendees,
   checkAttendeeAllowlist,
   newAddresses,
@@ -214,10 +215,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     try {
       entries = normaliseAttendees(attendees || []);
     } catch (error) {
-      return {
-        content: [{ type: 'text', text: error.message }],
-        isError: true,
-      };
+      return toolError(error.message, { nextStep: ATTENDEE_NEXT_STEP });
     }
     patch.attendees = buildAttendees(entries);
     // Graph emails every attendee on the new list, so check them all.
@@ -283,9 +281,10 @@ async function handleUpdateEvent(args, { signal } = {}) {
   }
 
   if (Object.keys(patch).length === 0) {
-    return toolError(
-      'No fields to update — provide at least one updatable field (subject, start, end, attendees, body, location, isOnlineMeeting, sensitivity, showAs, importance, categories, reminderMinutesBeforeStart).'
-    );
+    return toolError('No fields to update.', {
+      nextStep:
+        'Pass at least one field to change, such as subject, start, end or location.',
+    });
   }
 
   const limited =

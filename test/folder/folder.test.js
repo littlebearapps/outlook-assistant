@@ -319,7 +319,9 @@ describe('handleCreateFolder', () => {
   it('should require folder name', async () => {
     const result = await handleCreateFolder({});
 
-    expect(result.content[0].text).toBe('Folder name is required.');
+    expect(result.content[0].text).toMatch(
+      /^Folder name is required\.\n\nNext step: .*`name`/
+    );
   });
 
   it('should handle auth error', async () => {

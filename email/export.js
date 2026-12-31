@@ -94,7 +94,9 @@ async function handleExportEmail(args) {
   if (refusal) return refusal;
 
   if (!emailId) {
-    return toolError('Email ID is required.');
+    return toolError('Email ID is required.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
   }
 
   // Where to write, checked before anything is fetched. F-27: `outputDir`
@@ -324,7 +326,10 @@ async function handleBatchExportEmails(args) {
   if (refusal) return refusal;
 
   if (!args.outputDir) {
-    return toolError('Output directory is required.');
+    return toolError('Output directory is required.', {
+      nextStep:
+        'Pass an allowed folder as `outputDir`, for example `~/Downloads`.',
+    });
   }
 
   // Refused before the directory is created or anyone signs in (#288)

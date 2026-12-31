@@ -216,7 +216,9 @@ describe('handleBatchExportEmails with CSV format', () => {
       format: 'csv',
     });
 
-    expect(result.content[0].text).toBe('Output directory is required.');
+    expect(result.content[0].text).toMatch(
+      /^Output directory is required\.\n\nNext step: .*outputDir/
+    );
   });
 
   it('should create output directory if it does not exist', async () => {

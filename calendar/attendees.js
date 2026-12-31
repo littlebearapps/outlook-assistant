@@ -9,9 +9,15 @@
  * new address. An explicit type always wins.
  */
 
-const { findBlockedRecipients } = require('../utils/safety');
+const { inlineText } = require('../utils/response-formatter');
+const {
+  ALLOWLIST_NEXT_STEP,
+  findBlockedRecipients,
+} = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 
+const ATTENDEE_NEXT_STEP =
+  'Give each attendee a non-empty email address, as a string or the email field of an object.';
 const ATTENDEE_TYPES = ['required', 'optional', 'resource'];
 const ATTENDEE_FIELDS = new Set(['email', 'type']);
 
@@ -145,15 +151,13 @@ function checkAttendeeAllowlist(
     : `${subject} refused`;
   const outcome = operation === 'update' ? 'changed' : 'created';
   return toolError(
-    `${lead}: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee ${result.blocked.join(', ')} (allowed recipients/domains: ${result.allowed.join(', ')}). Graph emails every attendee, so nothing was ${outcome}; the call is refused whole rather than sent without them.`,
-    {
-      nextStep:
-        'Remove those attendees and retry, or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS in the server configuration and restart the server.',
-    }
+    `${lead}: OUTLOOK_ALLOWED_RECIPIENTS does not allow attendee ${inlineText(result.blocked.join(', '))} (allowed recipients/domains: ${inlineText(result.allowed.join(', '))}). Graph emails every attendee, so nothing was ${outcome}; the call is refused whole rather than sent without them.`,
+    { nextStep: ALLOWLIST_NEXT_STEP }
   );
 }
 
 module.exports = {
+  ATTENDEE_NEXT_STEP,
   ATTENDEE_TYPES,
   checkAttendeeAllowlist,
   normaliseAttendeeInput,

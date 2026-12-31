@@ -164,7 +164,9 @@ describe('handleSearchContacts', () => {
   it('should require query parameter', async () => {
     const result = await handleSearchContacts({});
 
-    expect(result.content[0].text).toBe('Search query is required.');
+    expect(result.content[0].text).toMatch(
+      /^Search query is required\.\n\nNext step: .*query/
+    );
     expect(callGraphAPI).not.toHaveBeenCalled();
   });
 
@@ -209,7 +211,9 @@ describe('handleGetContact', () => {
   it('should require contact ID', async () => {
     const result = await handleGetContact({});
 
-    expect(result.content[0].text).toBe('Contact ID is required.');
+    expect(result.content[0].text).toMatch(
+      /^Contact ID is required\.\n\nNext step: .*manage-contact action=list/
+    );
   });
 
   it('should handle auth error', async () => {
@@ -362,7 +366,9 @@ describe('handleUpdateContact', () => {
   it('should require contact ID', async () => {
     const result = await handleUpdateContact({ displayName: 'Test' });
 
-    expect(result.content[0].text).toBe('Contact ID is required.');
+    expect(result.content[0].text).toMatch(
+      /^Contact ID is required\.\n\nNext step: .*manage-contact action=list/
+    );
   });
 
   it('should handle auth error', async () => {
@@ -756,7 +762,9 @@ describe('handleDeleteContact', () => {
   it('should require contact ID', async () => {
     const result = await handleDeleteContact({});
 
-    expect(result.content[0].text).toBe('Contact ID is required.');
+    expect(result.content[0].text).toMatch(
+      /^Contact ID is required\.\n\nNext step: .*manage-contact action=list/
+    );
   });
 
   it('should handle auth error', async () => {

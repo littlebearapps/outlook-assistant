@@ -494,9 +494,10 @@ function buildAutomaticReplies(args) {
   // announced "Automatic replies updated!" with no actual state change.
   if (Object.keys(settings).length === 0) {
     return {
-      error: toolError(
-        'No automatic-reply settings were provided. To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.'
-      ),
+      error: toolError('No automatic-reply settings were provided.', {
+        nextStep:
+          'To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.',
+      }),
     };
   }
 
@@ -669,21 +670,25 @@ async function handleSetWorkingHours(args) {
   // Validate inputs
   if (!startTime && !endTime && !daysOfWeek && !timeZone) {
     return toolError(
-      'At least one of startTime, endTime, daysOfWeek, or timeZone is required.'
+      'At least one of startTime, endTime, daysOfWeek, or timeZone is required.',
+      {
+        nextStep:
+          'Pass the working hours you want to change, for example `startTime: "09:00"`.',
+      }
     );
   }
 
   // Validate time format (HH:MM or HH:MM:SS)
   const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/;
   if (startTime && !timeRegex.test(startTime)) {
-    return toolError(
-      "startTime must be in HH:MM or HH:MM:SS format (e.g., '09:00' or '09:00:00')."
-    );
+    return toolError('startTime must be in HH:MM or HH:MM:SS format.', {
+      nextStep: 'Pass a 24-hour startTime such as 09:00.',
+    });
   }
   if (endTime && !timeRegex.test(endTime)) {
-    return toolError(
-      "endTime must be in HH:MM or HH:MM:SS format (e.g., '17:00' or '17:00:00')."
-    );
+    return toolError('endTime must be in HH:MM or HH:MM:SS format.', {
+      nextStep: 'Pass a 24-hour endTime such as 17:00.',
+    });
   }
 
   // Validate days of week
@@ -692,9 +697,9 @@ async function handleSetWorkingHours(args) {
       (d) => !DAYS_OF_WEEK.includes(d.toLowerCase())
     );
     if (invalidDays.length > 0) {
-      return toolError(
-        `Invalid days: ${invalidDays.join(', ')}. Valid days: ${DAYS_OF_WEEK.join(', ')}`
-      );
+      return toolError(`Invalid days: ${codeSpan(invalidDays.join(', '))}.`, {
+        nextStep: `Use these names in daysOfWeek: ${DAYS_OF_WEEK.join(', ')}.`,
+      });
     }
   }
 

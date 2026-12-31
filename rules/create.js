@@ -53,12 +53,18 @@ async function handleCreateRule(args) {
   if (sequenceError) return sequenceError;
 
   if (!name) {
-    return toolError('Rule name is required.');
+    return toolError('Rule name is required.', {
+      nextStep: 'Pass the new rule name as `name`.',
+    });
   }
 
   if (!hasAnyCondition(args)) {
     return toolError(
-      'At least one condition is required. Available conditions: fromAddresses, containsSubject, bodyContains, bodyOrSubjectContains, senderContains, recipientContains, sentToAddresses, hasAttachments, importance, sensitivity, sentToMe, sentOnlyToMe, sentCcMe, isAutomaticReply.'
+      'At least one condition is required. Available conditions: fromAddresses, containsSubject, bodyContains, bodyOrSubjectContains, senderContains, recipientContains, sentToAddresses, hasAttachments, importance, sensitivity, sentToMe, sentOnlyToMe, sentCcMe, isAutomaticReply.',
+      {
+        nextStep:
+          'Specify which messages the rule should match, for example with containsSubject.',
+      }
     );
   }
 
@@ -70,7 +76,11 @@ async function handleCreateRule(args) {
 
   if (!hasAnyAction(args)) {
     return toolError(
-      'At least one action is required. Available actions: moveToFolder, copyToFolder, markAsRead, markImportance, forwardTo, redirectTo, assignCategories, stopProcessingRules, deleteMessage.'
+      'At least one action is required. Available actions: moveToFolder, copyToFolder, markAsRead, markImportance, forwardTo, redirectTo, assignCategories, stopProcessingRules, deleteMessage.',
+      {
+        nextStep:
+          'Specify what the rule should do with matching messages, for example with moveToFolder.',
+      }
     );
   }
 

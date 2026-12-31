@@ -267,7 +267,11 @@ const calendarTools = [
       }
       if (!normalised.eventId) {
         return toolError(
-          'Required parameter `eventId` (or alias `id`) is missing.'
+          'Required parameter `eventId` (or alias `id`) is missing.',
+          {
+            nextStep:
+              'Find the event with `list-events` and pass its ID as `eventId`.',
+          }
         );
       }
       args = normalised;

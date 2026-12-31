@@ -543,3 +543,18 @@ test.each([
     }
   }
 );
+
+test.each([400, 403, 504])(
+  'a failed override delete names the removal (%i, #608)',
+  async (status) => {
+    writeError = failure(status);
+    const text = await run('manage-focused-inbox', {
+      ...override,
+      action: 'delete',
+    });
+    expect(text).toMatch(
+      /removing Focused Inbox override|Focused Inbox override removal/i
+    );
+    expect(text).not.toMatch(/setting Focused Inbox override/);
+  }
+);

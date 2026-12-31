@@ -31,7 +31,9 @@ async function handleCreateFolder(args) {
   const sharedMailbox = namedMailbox(args);
 
   if (!folderName) {
-    return toolError('Folder name is required.');
+    return toolError('Folder name is required.', {
+      nextStep: 'Pass the new folder name as `name`.',
+    });
   }
 
   let uncertainNextStep;

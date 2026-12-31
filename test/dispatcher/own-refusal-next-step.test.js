@@ -3,12 +3,13 @@
  *
  * `ownError` and `DraftGuardError` carry text we wrote, shown to the caller
  * as it is (#408). The v3.14.3 live test found "is not a draft, so draft
- * action=send refused it" with no `Next step:` line. Two guards:
+ * action=send refused it" with no `Next step:` line. Three guards:
  * - every `ownError(...)` and `new DraftGuardError(...)` in the server source
  *   passes a next step;
  * - through the dispatcher, against a Graph that answers but holds no draft
  *   and no folder, every tool result that shows an `ownError` (or a draft
- *   refusal) carries that refusal's own next step.
+ *   refusal) carries that refusal's own next step;
+ * - missing arguments and recipient refusals also give a next step (#608).
  */
 const fs = require('fs');
 const path = require('path');
@@ -65,7 +66,12 @@ jest.mock('../../utils/graph-api', () => {
   };
 });
 
+// The bare auth actions must never read or finish a real sign-in (#608).
+jest.mock('../../auth/pending-code');
+jest.mock('../../auth/device-code');
+
 const { createRequestHandler } = require('../../request-handler');
+const { callGraphAPI } = require('../../utils/graph-api');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
 const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
@@ -252,6 +258,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
+  jest.spyOn(tokenStorage, 'getTokens').mockResolvedValue(null);
   mockMade.length = 0;
 });
 
@@ -374,4 +381,206 @@ test('draft update/send/delete on a received message say what to do instead', as
       'Next step: To send a new message, use `send-email`.'
     );
   }
+});
+
+// #608: exercise required fields checked in handlers as well as in schemas.
+// An action alone is valid for some tools (e.g. draft create).
+const run = (name, args) =>
+  call({ method: 'tools/call', params: { name, arguments: args } });
+
+const bareCalls = TOOLS.flatMap(({ name, inputSchema }) => {
+  const { properties, required = [] } = inputSchema;
+  const key = properties.target ? 'target' : 'action';
+  const calls = [
+    {},
+    ...(properties[key]?.enum || []).map((value) => ({ [key]: value })),
+  ];
+  const empty = Object.fromEntries(
+    required.map((field) => [
+      field,
+      properties[field].type === 'array' ? [] : '',
+    ])
+  );
+  return calls.flatMap((args) => {
+    const variants = [[name, args]];
+    if (required.some((field) => !(field in args))) {
+      variants.push([name, { ...empty, ...args }]);
+    }
+    return variants;
+  });
+});
+
+test.each(bareCalls)(
+  '%s %j with missing or empty arguments',
+  async (name, args) => {
+    const result = await run(name, args);
+    if (result.isError) {
+      expect(result.content[0].text).toMatch(/^Next step: \S/m);
+    }
+  }
+);
+
+const event = {
+  subject: 'Plans',
+  start: '2027-01-01T10:00:00',
+  end: '2027-01-01T11:00:00',
+};
+const hours = { action: 'set-working-hours' };
+
+// Give earlier checks enough to reach the next required field.
+test.each([
+  ...['update', 'send', 'delete', 'reply', 'reply-all', 'forward'].map(
+    (action) => ['draft', { action, id: '' }, /ID \(id\) is required/]
+  ),
+  ['draft', { action: 'forward', id: 'm', to: '' }, /recipient/i],
+  ['draft', { action: 'update', id: 'd' }, /nothing to change/],
+  ...['update', 'cancel', 'decline', 'delete'].map((action) => [
+    'manage-event',
+    { action, eventId: '' },
+    /eventId/,
+  ]),
+  ['manage-event', { action: 'update', id: 'e' }, /No fields/],
+  ['manage-event', { action: 'update', id: 'e', attendees: [''] }, /attendee/],
+  ['create-event', { ...event, attendees: [{ email: '' }] }, /attendee/],
+  ...['update', 'set', 'delete'].map((action) => [
+    'manage-category',
+    { action, id: '' },
+    /Category ID/,
+  ]),
+  ['manage-category', { action: 'update', id: 'c' }, /displayName/],
+  ['manage-category', { action: 'create', displayName: '' }, /displayName/],
+  ...['set', 'add', 'remove'].map((action) => [
+    'apply-category',
+    { action, categories: ['Red'] },
+    /messageId/,
+  ]),
+  ...['add', 'remove'].map((action) => [
+    'apply-category',
+    { action, categories: [], messageId: 'm' },
+    /empty/,
+  ]),
+  ['mailbox-settings', hours, /startTime/],
+  ['mailbox-settings', { ...hours, startTime: '25:01' }, /startTime/],
+  ['mailbox-settings', { ...hours, endTime: 'late' }, /endTime/],
+  [
+    'mailbox-settings',
+    { ...hours, daysOfWeek: ['someday'] },
+    /daysOfWeek\[0\]/,
+  ],
+  ['folders', { action: 'move', emailIds: 'm' }, /Target folder/],
+  [
+    'folders',
+    { action: 'move', emailIds: ' , ', targetFolder: 'Inbox' },
+    /IDs/,
+  ],
+  ['manage-rules', { action: 'create', name: 'Plans' }, /condition/],
+  [
+    'manage-rules',
+    { action: 'create', name: 'Plans', sentToMe: true },
+    /action/,
+  ],
+  ['manage-rules', { action: 'reorder', ruleId: 'r' }, /sequence/],
+  ['manage-rules', { action: 'update', ruleId: 'r' }, /No changes/],
+  ['manage-contact', { action: 'update', id: 'c' }, /Nothing to update/],
+  [
+    'manage-contact',
+    { action: 'create', displayName: '  ', lastName: '\t' },
+    /displayName/,
+  ],
+  ...['view', 'download'].map((action) => [
+    'attachments',
+    { action, messageId: 'm', attachmentId: '' },
+    /attachmentId/,
+  ]),
+])('%s %j explains the refusal', async (name, args, reason) => {
+  if (args.ruleId === 'r' && args.action === 'update') {
+    callGraphAPI.mockResolvedValueOnce({
+      value: [{ id: 'r', displayName: 'Plans' }],
+    });
+  }
+  const result = await run(name, args);
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toMatch(reason);
+  expect(result.content[0].text).toMatch(/^Next step: \S/m);
+});
+
+describe('recipient allowlist refusals are final (#608)', () => {
+  const to = 'a@example.com';
+  const saved = process.env.OUTLOOK_ALLOWED_RECIPIENTS;
+  beforeEach(() => {
+    process.env.OUTLOOK_ALLOWED_RECIPIENTS = 'elsewhere.test';
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.OUTLOOK_ALLOWED_RECIPIENTS;
+    else process.env.OUTLOOK_ALLOWED_RECIPIENTS = saved;
+  });
+
+  function expectUserDecision(text) {
+    expect(text).toMatch(/^Next step: .*tell the user.*do not .*around/im);
+    expect(text).toMatch(/let them decide/i);
+    expect(text).toMatch(
+      /Only (the user|they) can change OUTLOOK_ALLOWED_RECIPIENTS in the server configuration/i
+    );
+    expect(text).toMatch(/restart/i);
+    expect(text).toMatch(/another way to reach these recipients/i);
+    expect(text).not.toMatch(
+      /add .* to OUTLOOK_ALLOWED_RECIPIENTS|configure via/i
+    );
+  }
+
+  test('an unreadable reply recipient list also stops the call', async () => {
+    callGraphAPI
+      .mockResolvedValueOnce({ id: 'r' })
+      .mockRejectedValueOnce(new Error('offline'));
+    const result = await run('draft', { action: 'reply', id: 'm' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/could not be checked/);
+    expectUserDecision(result.content[0].text);
+    expect(result.content[0].text).toMatch(/recipient check failed/i);
+    expect(result.content[0].text).not.toMatch(/recipients were refused/i);
+  });
+
+  const previews = [
+    ['send-email', { to, subject: 'Plans', body: 'Hello' }],
+    ['draft', { action: 'create', to }],
+    ['create-event', { ...event, attendees: [to] }],
+    ['manage-event', { action: 'update', id: 'e', attendees: [to] }],
+    [
+      'manage-rules',
+      { action: 'create', name: 'Plans', sentToMe: true, forwardTo: to },
+    ],
+    ['manage-rules', { action: 'update', ruleId: 'r', redirectTo: to }],
+  ];
+
+  test.each([
+    ...previews,
+    ...previews.map(([name, args]) => [name, { ...args, dryRun: true }]),
+    ['draft', { action: 'update', id: 'd', to }],
+    ['draft', { action: 'forward', id: 'm', to }],
+    ['draft', { action: 'reply', id: 'm', cc: to }],
+    ['draft', { action: 'reply', id: 'm' }],
+    ['draft', { action: 'reply-all', id: 'm' }],
+    ['draft', { action: 'send', id: 'd' }],
+  ])('%s %j', async (name, args) => {
+    if (args.action === 'send') {
+      callGraphAPI.mockResolvedValueOnce({
+        ...MOCK_OK,
+        isDraft: true,
+        from: null,
+      });
+    }
+    const result = await run(name, args);
+    expect(result.isError).toBe(true);
+    const text = result.content[0].text;
+    expect(text).toContain('OUTLOOK_ALLOWED_RECIPIENTS');
+    expect(text).toContain(to);
+    expectUserDecision(text);
+    expect(text).toMatch(/which recipients were refused/i);
+    if (args.action === 'send') {
+      expect(text).toMatch(/the user can choose to remove/i);
+    }
+    if (args.action === 'reply' || args.action === 'reply-all') {
+      expect(text).toMatch(/the user can choose.*sender/i);
+    }
+  });
 });

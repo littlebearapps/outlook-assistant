@@ -203,7 +203,9 @@ async function handleCreateCategory(args) {
   const { displayName, color } = args;
 
   if (!displayName) {
-    return toolError('Category name (displayName) is required.');
+    return toolError('Category name (displayName) is required.', {
+      nextStep: 'Pass the new category name as `displayName`.',
+    });
   }
 
   // Validate color if provided
@@ -277,13 +279,15 @@ async function handleUpdateCategory(args) {
   const { displayName, color } = args;
 
   if (!id) {
-    return toolError(
-      'Category ID is required. Use manage-category with action=list to find category IDs.'
-    );
+    return toolError('Category ID is required.', {
+      nextStep: CATEGORY_NEXT_STEP,
+    });
   }
 
   if (!displayName && !color) {
-    return toolError('At least one of displayName or color must be provided.');
+    return toolError('At least one of displayName or color must be provided.', {
+      nextStep: 'Pass the new `displayName`, a `color` preset or both.',
+    });
   }
 
   // Validate color if provided
@@ -392,9 +396,9 @@ async function handleDeleteCategory(args) {
   const id = args.id || args.categoryId;
 
   if (!id) {
-    return toolError(
-      'Category ID is required. Use manage-category with action=list to find category IDs.'
-    );
+    return toolError('Category ID is required.', {
+      nextStep: CATEGORY_NEXT_STEP,
+    });
   }
 
   let uncertainNextStep;
@@ -639,7 +643,9 @@ async function handleApplyCategory(args) {
   const ids = messageIds || (messageId ? [messageId] : []);
 
   if (ids.length === 0) {
-    return toolError('Message ID (messageId) or IDs (messageIds) required.');
+    return toolError('Message ID (messageId) or IDs (messageIds) required.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
   }
 
   const applyAction = action || 'set'; // 'set', 'add', 'remove'
@@ -652,9 +658,10 @@ async function handleApplyCategory(args) {
 
   // Empty array is only valid for action=set (clears all categories)
   if (categories.length === 0 && applyAction !== 'set') {
-    return toolError(
-      'Categories array cannot be empty for add/remove. Use action=set with an empty array to clear all categories.'
-    );
+    return toolError('Categories array cannot be empty for add/remove.', {
+      nextStep:
+        'Pass the category names in `categories`. To clear all categories, use action=set with an empty array.',
+    });
   }
 
   try {
@@ -1079,11 +1086,19 @@ async function handleSetFocusedInboxOverride(args) {
       },
     };
   } catch (error) {
-    return graphFailureError(error, 'Error setting Focused Inbox override', {
-      safeToRepeat: overrideAction === 'set',
-      uncertainNextStep,
-      refused: 'Focused Inbox update',
-    });
+    const removing = overrideAction === 'delete';
+    const operation = removing ? 'removing' : 'setting';
+    return graphFailureError(
+      error,
+      `Error ${operation} Focused Inbox override`,
+      {
+        safeToRepeat: overrideAction === 'set',
+        uncertainNextStep,
+        refused: removing
+          ? 'Focused Inbox override removal'
+          : 'Focused Inbox update',
+      }
+    );
   }
 }
 

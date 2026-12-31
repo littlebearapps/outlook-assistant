@@ -1147,7 +1147,9 @@ describe('handleGetMimeContent', () => {
 
   it('should require email ID', async () => {
     const result = await handleGetMimeContent({});
-    expect(result.content[0].text).toBe('Email ID is required.');
+    expect(result.content[0].text).toMatch(
+      /^Email ID is required\.\n\nNext step: .*search-emails/
+    );
   });
 
   it('should handle auth error', async () => {

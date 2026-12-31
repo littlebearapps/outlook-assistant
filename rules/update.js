@@ -18,7 +18,7 @@ const {
   warningLines,
 } = require('./format');
 const { getInboxRules, ruleCheck } = require('./list');
-const { findRule, duplicateNameWarning } = require('./lookup');
+const { LIST_RULES_STEP, findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
 const {
   alreadySo,
@@ -66,7 +66,8 @@ async function handleUpdateRule(args) {
 
   if (!ruleName && !ruleId) {
     return toolError(
-      'Either ruleName or ruleId is required to identify the rule to update.'
+      'Either ruleName or ruleId is required to identify the rule to update.',
+      { nextStep: LIST_RULES_STEP }
     );
   }
 
@@ -183,9 +184,10 @@ async function handleUpdateRule(args) {
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
       if (already.length === 0) {
-        return toolError(
-          `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
-        );
+        return toolError(`No changes specified for rule ${currentName}.`, {
+          nextStep:
+            'Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions or exceptions).',
+        });
       }
       if (!dryRun) return nothingToSend(currentRule, already);
       allWarnings.push(

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **The user decides what to do about blocked recipients** (#608).
+  The next step tells the assistant to name the refused recipients and
+  never look for a way round the allowlist. It explains where the user
+  can change the list and when to restart the server.
 - **Check what changed before trying again** (#570). After a timeout, lost
   connection or server error, the next step tells you how to check for a new
   rule or contact, a calendar change or a move. If Graph returns no ID for
@@ -37,6 +41,15 @@ Safety
 
 Tool arguments
 
+- **Missing arguments now come with a next step** (#608). For example,
+  `draft`, `manage-event` and `manage-category` say where to find the ID.
+  Working hours errors show how to enter a time. If removing a Focused
+  Inbox override fails, the error used to say it failed to set one.
+- **Extra spaces in a new contact's name stay out of the surname** (#608).
+  `Ann  Example` keeps both spaces in the display name and stores `Example`
+  as the surname. Tabs and other whitespace separate words too.
+  Contact creation and updates skip blank email addresses. With no name,
+  the first non-blank address supplies the new contact's display name.
 - **Text such as `[2026]` works in subjects, messages, searches and folder
   names** (#545). It also works as a rule keyword. The advice to separate
   values with commas now appears only for fields that take such a list.
@@ -48,6 +61,10 @@ Tool arguments
 
 ### Upgrade notes
 
+- **Blank contact names and addresses** (#608). Creating a contact needs
+  a non-blank name or email address. An update with only blank entries in
+  `emails` and no primary address is refused. To remove every address,
+  pass `emails: []`.
 - **An object containing only nulls is now refused in a field that doesn't
   take an object** (#545). Leave unused fields out or pass `null`. To preview
   a send, pass `dryRun: true`.

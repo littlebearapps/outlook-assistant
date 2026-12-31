@@ -557,17 +557,29 @@ describe('Junk Email and Deleted Items, which an all-folders `$search` leaves ou
     expect(text).not.toContain('Junk Email');
   });
 
-  test.each([
-    [401, 'InvalidAuthenticationToken'],
-    [403, 'ErrorAccessDenied'],
-  ])('a %i stops the search with an error', async (status, code) => {
+  test('a 401 stops the search with an error', async () => {
     const { result } = await run(
       { query: 'zebra' },
-      failIn('deleteditems', graphError(status, code)),
+      failIn('deleteditems', graphError(401, 'InvalidAuthenticationToken')),
       box
     );
 
     expect(result.isError).toBe(true);
+  });
+
+  test('a 403 leaves the search incomplete and keeps matches', async () => {
+    const { result, ids, text, meta } = await run(
+      { query: 'zebra' },
+      failIn('deleteditems', graphError(403, 'ErrorAccessDenied')),
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d2030', 'd2010']);
+    expect(meta.incomplete).toBe(true);
+    expect(meta.partialCoverage).toBe(true);
+    expect(text).toContain('403 ErrorAccessDenied');
+    expect(text).toContain('Deleted Items could not be searched');
   });
 
   test('a cancelled call is reported as one', async () => {

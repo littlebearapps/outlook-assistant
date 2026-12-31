@@ -134,6 +134,99 @@ test('a folder failure keeps the subject match and the other folder’s hits', a
   expect(text).not.toContain('private detail');
 });
 
+const deny = (folder) => ({
+  fail: (_n, _p, path) => path.includes(folder) && failure(403),
+});
+
+test('a Junk Email 403 keeps subject matches and Deleted Items hits', async () => {
+  const { ids, info, text } = await search(
+    [offer, deleted],
+    {},
+    deny('junkemail')
+  );
+  expect(ids).toEqual(['d7', 'd5']);
+  expect(info).toMatchObject({ incomplete: true, partialCoverage: true });
+  expect(text).toContain('403 Forbidden');
+  expect(text).toContain('Junk Email');
+  expect(text).not.toContain('private detail');
+});
+
+test('a Deleted Items 403 still lets the scan find a preview', async () => {
+  const local = mail(2, undefined, { bodyPreview: 'zebra' });
+  const { ids, info, text } = await search(
+    [...busy, junk, local],
+    { unreadOnly: true },
+    deny('deleteditems')
+  );
+  expect(ids).toEqual(['d3', 'd2']);
+  expect(info.finalStrategy).toBe('client-side-query');
+  expect(info.incomplete).toBe(true);
+  expect(text).toContain('403 Forbidden');
+});
+
+test('a folder 403 with no matches names the folder and advises checking access', async () => {
+  const { text, meta, info } = await search([], {}, deny('junkemail'));
+  expect(meta.returned).toBe(0);
+  expect(info).toMatchObject({ incomplete: true, partialCoverage: true });
+  expect(text).toMatch(/^Search incomplete: .*403 Forbidden/);
+  expect(text).toMatch(/Junk Email could not be searched/i);
+  expect(text).toMatch(/check folder access/i);
+  expect(text).not.toMatch(/all folders were searched|run the search again/i);
+});
+
+test('a folder denial keeps the other folder’s throttle and wait', async () => {
+  const { text } = await search(
+    [],
+    {},
+    {
+      fail: (_n, _p, path) => {
+        if (path.includes('junkemail')) {
+          return Object.assign(failure(403), {
+            graphCode: 'ErrorAccessDenied',
+          });
+        }
+        if (path.includes('deleteditems')) {
+          return Object.assign(failure(429), { retryAfter: 120 });
+        }
+      },
+    }
+  );
+  expect(text).toContain('403 ErrorAccessDenied');
+  expect(text).toContain('429 TooManyRequests');
+  expect(text).toContain('120 seconds');
+  expect(text).not.toContain('private detail');
+});
+
+test('a 403 on a later folder page keeps the first page', async () => {
+  const box = busy.map((m) => ({ ...m, folder: 'junkemail' }));
+  const { ids, info, text } = await search(
+    [mail(600, 'junkemail'), ...box],
+    { unreadOnly: true },
+    deny('https:')
+  );
+  expect(ids).toEqual(['d600']);
+  expect(info.incomplete).toBe(true);
+  expect(text).toContain('403 Forbidden');
+  expect(text).toContain('Junk Email');
+});
+
+test.each([
+  ['junkemail', failure(401), /sign in/i],
+  ['deleteditems', { cancelled: true }, /cancelled/i],
+  ['me/messages', failure(403), /403 Forbidden/],
+])('%s still stops the search on %j', async (path, error, expected) => {
+  callGraphAPIPaginated.mockImplementation(
+    makeGraph([offer], { fail: (_n, _p, p) => p.includes(path) && error })
+  );
+  const { text, isError } = await run('search-emails', {
+    query: 'zebra',
+    searchAllFolders: true,
+  });
+  expect(isError).toBe(true);
+  expect(text).toMatch(expected);
+  expect(text).toContain('Next step:');
+});
+
 test('no claim of full scope when a folder failed and the main read was capped', async () => {
   const { text, info } = await search(
     busy,

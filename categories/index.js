@@ -454,7 +454,8 @@ async function findNonMasterCategories(accessToken, prefix, names) {
   try {
     master = await readFullList(
       accessToken,
-      `${prefix}/outlook/masterCategories`
+      `${prefix}/outlook/masterCategories`,
+      { requireValue: true }
     );
   } catch {
     return [];

@@ -70,6 +70,8 @@ async function call(name, args) {
 }
 
 const mail = (n) => msg({ id: `m${n}`, conv: `t${n}`, date: day(300 - n) });
+const freshLinks = (...rows) =>
+  rows.map((value, i) => ({ value, '@odata.nextLink': `${link}/${i}` }));
 const grouped = () => call('search-emails', { groupByConversation: true });
 const lookup = () => call('search-emails', { internetMessageId: '<a@b.test>' });
 const batch = (format = 'json') =>
@@ -125,6 +127,60 @@ test('Message-ID stops at ten and says when more may match', async () => {
   expect(result._meta.emailIds).not.toContain('m10');
   expect(result.text).toMatch(/more may match/i);
   expect(requests).toHaveLength(2);
+});
+
+test('a new message resets the count after nine empty pages', async () => {
+  const empty = Array(9).fill([]);
+  pages = [...freshLinks(...empty, [mail(1)], ...empty), { value: [mail(2)] }];
+  const result = await lookup();
+  expect(result._meta.emailIds).toEqual(['m1', 'm2']);
+  expect(result._meta.partialCoverage).toBeUndefined();
+});
+
+test('export saves each message once across overlapping pages', async () => {
+  pages = [linked([mail(1), mail(2)]), { value: [mail(2), mail(3)] }];
+  const result = await batch();
+  expect(result._meta.manifest.map((row) => row.emailId)).toEqual([
+    'm1',
+    'm2',
+    'm3',
+  ]);
+  expect(result.text).not.toContain('maxResults');
+});
+
+test('a repeated Message-ID hit leaves room for a later copy', async () => {
+  const first = Array.from({ length: 9 }, (_, i) => mail(i + 1));
+  pages = [...freshLinks(first, [mail(9)]), { value: [mail(10)] }];
+  const result = await lookup();
+  expect(result._meta.matchCount).toBe(10);
+  expect(result._meta.emailIds).toEqual([...first.map((m) => m.id), 'm10']);
+  expect(result._meta.hasMore).toBeFalsy();
+});
+
+test('a structured query stops on repeated rows under fresh links', async () => {
+  const rows = [mail(1)];
+  pages = freshLinks(...Array(12).fill(rows));
+  const result = await call('search-emails', {
+    query: 'hello',
+    from: 'alice@example.com',
+  });
+  expect(requests).toHaveLength(11);
+  expect(result._meta).toMatchObject({
+    returned: 1,
+    hasMore: true,
+    searchMetadata: { partialCoverage: true, narrowedCandidates: 1 },
+  });
+});
+
+test('Message-ID keeps earlier matches when new links keep giving empty pages', async () => {
+  pages = freshLinks([mail(1)], ...Array(11).fill([]));
+  const result = await lookup();
+  expect(requests).toHaveLength(11);
+  expect(result._meta).toMatchObject({
+    emailIds: ['m1'],
+    partialCoverage: true,
+  });
+  expect(result.text).toMatch(/no new/i);
 });
 
 test.each([3, 4])('export limit 3 with %i matches', async (count) => {
@@ -206,6 +262,16 @@ test.each(['json', 'csv'])(
 
 const rule = { id: 'r1', displayName: 'Copy', sequence: 1, isEnabled: true };
 const category = { id: 'c', displayName: 'Team', color: 'preset0' };
+
+test('a full list stops when new links keep repeating the same rows', async () => {
+  const rows = [category];
+  pages = freshLinks(...Array(12).fill(rows));
+  const result = await call('manage-category', { action: 'list' });
+  expect(requests).toHaveLength(11);
+  expect(result.isError).toBe(true);
+  expect(result.text).toMatch(/incomplete|no new/i);
+  expect(result.text).toContain('Next step:');
+});
 const emailAddress = 'a@example.com';
 const override = {
   id: 'o',
@@ -228,6 +294,13 @@ describe.each([
   ['manage-category', category, 'Team'],
   ['manage-focused-inbox', override, emailAddress],
 ])('%s list', (name, row, expected) => {
+  test('a missing value still gives an empty list', async () => {
+    pages = [{}];
+    const result = await call(name, { action: 'list' });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toMatch(/^No /);
+  });
+
   test('finds an entry on page two', async () => {
     pages = [linked([]), { value: [row] }];
     expect((await call(name, { action: 'list' })).text).toContain(expected);
@@ -240,6 +313,35 @@ describe.each([
     expect(result.text).toMatch(/incomplete|repeated/i);
     expect(result.text).toContain('Next step:');
   });
+});
+
+test('a repeated rule ID does not make its name ambiguous', async () => {
+  pages = [linked([rule]), { value: [rule] }];
+  const result = await change('delete');
+  expect(result.isError).toBeUndefined();
+  expect(writes()).toMatchObject([{ method: 'DELETE' }]);
+});
+
+test('a repeated override ID is not another override', async () => {
+  pages = [linked([override]), { value: [override] }];
+  const result = await focus('delete');
+  expect(writes()).toMatchObject([{ method: 'DELETE' }]);
+  expect(result.text).not.toMatch(/another override/i);
+});
+
+test('categories keep the first row for an ID and all rows without IDs', async () => {
+  pages = [
+    linked([category, { displayName: 'First' }]),
+    {
+      value: [{ ...category, displayName: 'Repeat' }, { displayName: 'Last' }],
+    },
+  ];
+  const result = await call('manage-category', { action: 'list' });
+  expect(result.text).toContain('Master Categories (3)');
+  expect(result.text).toMatch(/Team/);
+  expect(result.text).toContain('First');
+  expect(result.text).toContain('Last');
+  expect(result.text).not.toContain('Repeat');
 });
 
 test('duplicate rule names across pages prevent deletion', async () => {
@@ -291,7 +393,23 @@ test.each(['set', 'delete'])(
 );
 
 test.each([
+  [{}, undefined],
+  [{ value: null }, undefined],
+  [{ value: [] }, ['Team']],
+])('apply-category only warns for a real list (%j)', async (page, missing) => {
+  pages = [page];
+  const result = await call('apply-category', {
+    messageId: 'm1',
+    categories: ['Team'],
+  });
+  expect(result._meta.successful).toBe(1);
+  expect(result._meta.notInMasterList).toEqual(missing);
+  expect(result.text.includes('master category list')).toBe(Boolean(missing));
+});
+
+test.each([
   ['found', { value: [category] }],
+  ['missing value', {}],
   ['failed', failed],
   ['repeated', linked([])],
 ])(
@@ -315,6 +433,37 @@ const create = {
   sentToMe: true,
   markAsRead: true,
 };
+
+test.each(['create', 'update', 'reorder'])(
+  '%s needs the changed rule in the list to confirm its sequence',
+  async (action) => {
+    written = { id: action === 'create' ? 'new' : rule.id, sequence: 2 };
+    pages = [{ value: [rule] }, { value: [] }];
+    const result = await rules(
+      action === 'create' ? create : { action, ruleName: 'Copy', sequence: 2 }
+    );
+    expect(writes()).toHaveLength(1);
+    expect(result.isError).toBeUndefined();
+    expect(result._meta?.confirmed).toBe(false);
+    expect(result.text).toMatch(/confirm/i);
+    expect(result.text).not.toMatch(
+      /No other rule|Renumbered by Exchange|Rule order now/
+    );
+  }
+);
+
+test('a listed rule without a sequence cannot confirm the new order', async () => {
+  const other = { ...rule, id: 'r2', displayName: 'Sort', sequence: 2 };
+  pages = [
+    { value: [rule, other] },
+    { value: [{ id: rule.id }, { ...other, sequence: 1 }] },
+  ];
+  const result = await change('reorder');
+  expect(result.isError).toBeUndefined();
+  expect(result._meta.confirmed).toBe(false);
+  expect(result.text).toContain("couldn't confirm the stored number");
+  expect(result.text).not.toMatch(/Renumbered by Exchange|Rule order now/);
+});
 
 test.each([401, 403])(
   'a later %i still stops deletion by ID',

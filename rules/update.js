@@ -248,12 +248,12 @@ async function handleUpdateRule(args) {
     if (patch.sequence) {
       const after = await readBackRules(accessToken);
       const stored = pickStoredSequence(after, resolvedId, updated);
-      if (after) {
-        sequenceReport = describeSequence(stored, patch.sequence);
+      confirmed = stored.source === 'listing';
+      sequenceReport = after
+        ? describeSequence(stored, patch.sequence)
+        : describeUnlistedSequence(stored, patch.sequence);
+      if (confirmed) {
         sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
-      } else {
-        confirmed = false;
-        sequenceReport = describeUnlistedSequence(stored, patch.sequence);
       }
     }
 

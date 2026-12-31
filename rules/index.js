@@ -172,8 +172,10 @@ async function handleEditRuleSequence(args) {
     // The listing is read after the PATCH, so its number for this rule is
     // the one to report; the PATCH response is the fallback (#372).
     const after = await readBackRules(accessToken);
+    const stored = pickStoredSequence(after, rule.id, patched);
+    const confirmed = stored.source === 'listing';
     let order = '';
-    if (after) {
+    if (confirmed) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${exact(r.displayName)}`);
@@ -183,7 +185,6 @@ async function handleEditRuleSequence(args) {
     // Report what Exchange stored, never the number we asked for (#372).
     // The reorder succeeded either way; a failed listing says so plainly in
     // one note rather than dropping the renumbering check (#323, #410).
-    const stored = pickStoredSequence(after, rule.id, patched);
     const { number, note } = after
       ? describeSequence(stored, sequence)
       : describeUnlistedSequence(stored, sequence);
@@ -198,7 +199,7 @@ async function handleEditRuleSequence(args) {
           text: `${summary}${order}`,
         },
       ],
-      ...(!after && { _meta: { confirmed: false } }),
+      ...(!confirmed && { _meta: { confirmed } }),
     };
   } catch (error) {
     return graphFailureError(error, 'Error updating rule sequence', {

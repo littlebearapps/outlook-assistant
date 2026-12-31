@@ -39,6 +39,90 @@ const hidden = (folder) => ({
 });
 
 test.each([
+  ['(zebra)', {}, day(50)],
+  ['invoice', { noReceived: true }, day(199)],
+])(
+  'a subject page cannot skip unread bodies for %s',
+  async (query, options, before) => {
+    const box = [
+      ...recent.map((m) => ({ ...m, body: query })),
+      { ...hidden(), body: query, receivedDateTime: day(40) },
+      ...[30, 20, 10].map((n) => old({ subject: query, date: day(n) })),
+    ];
+    const { text, info, next, returned } = await search(
+      { query, receivedBefore: before, unreadOnly: true, count: 2 },
+      box,
+      options
+    );
+    expect(info.finalStrategy).toBe('single-term-query');
+    expect(info.searchResultsRead).toBe(250);
+    expect(returned).toBe(2);
+    expect(next).toBeUndefined();
+    expect(text).not.toContain('receivedBefore: "');
+    expect(text).not.toContain('narrow the date range');
+    expect(text).not.toMatch(/older messages matching|older ones there/i);
+    expect(text).toContain('searchExpression');
+    expect(text).toContain('received<=');
+  }
+);
+
+test('a missing body match can be newer than the preview found locally', async () => {
+  const { text, info } = await search(
+    { query: 'invoice', receivedBefore: day(50) },
+    [...recent, { ...hidden(), receivedDateTime: day(40) }, preview],
+    { noReceived: true }
+  );
+  expect(info.finalStrategy).toBe('client-side-query');
+  expect(text).toMatch(/messages matching only in the body may be missing/i);
+  expect(text).not.toMatch(/older messages matching/i);
+});
+
+test('a complete body search still permits paging through subject matches', async () => {
+  const box = [30, 20, 10].map((n) =>
+    old({ subject: '(invoice)', date: day(n) })
+  );
+  const { info, next } = await search(
+    { query: '(invoice)', receivedBefore: day(50), count: 2 },
+    box,
+    { search: () => [] }
+  );
+  expect(info.finalStrategy).toBe('single-term-query');
+  expect(Date.parse(next)).toBe(Date.parse(day(20)));
+});
+
+test.each(['inbox', 'junkemail'])(
+  'a capped body read in %s without dates points to the expression',
+  async (folder) => {
+    const location = folder === 'inbox' ? undefined : folder;
+    const box = [
+      ...recent.map((m) => ({ ...m, folder: location })),
+      old({
+        folder: location,
+        subject: 'invoice',
+        date: day(location ? 10 : 200),
+      }),
+    ];
+    const { text, info, next, returned } = await search(
+      {
+        query: 'invoice',
+        receivedBefore: day(300),
+        unreadOnly: true,
+        searchAllFolders: true,
+      },
+      box,
+      { noReceived: true }
+    );
+    expect(returned).toBe(1);
+    expect(info.partialCoverage).toBe(true);
+    expect(next).toBeUndefined();
+    expect(text).toContain('searchExpression');
+    expect(text).toContain('received<=');
+    if (location) expect(text).toContain('name the `folder`');
+    expect(text).not.toContain('set `receivedAfter` or `receivedBefore`');
+  }
+);
+
+test.each([
   ['refused dates', 'invoice', { noReceived: true }],
   ['a quote', 'invoice"', { search: () => [...recent].reverse() }],
 ])(

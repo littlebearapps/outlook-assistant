@@ -251,7 +251,7 @@ params:
   sequence: 1
 ```
 
-The result lists every rule in its new order and names any other rule Exchange renumbered, with its old and new number (or says none was). If it can't read the rules back afterwards, it says other rules may have been renumbered; list the rules to check. Deleting a rule later doesn't shift them back, so note the order if you might want to restore it.
+When the rule list confirms the stored sequence, the result shows the new order and names any other rule Exchange renumbered, with its old and new number (or says none was). If the list is unavailable or omits the changed rule or its sequence, list the rules again to check the order. Deleting a rule later doesn't shift them back, so note the order if you might want to restore it.
 
 ## Delete a Rule
 
@@ -264,7 +264,7 @@ params:
 
 ## Rules That Share a Name
 
-The server checks all pages before deleting a rule by name. Updates and reordering also need the stored rule, even with `ruleId`. If a page fails or Graph repeats a page link, these changes stop. Deleting by `ruleId` can proceed unless sign-in or access fails.
+The server checks all pages before deleting a rule by name. A rule with the same ID on two pages counts once. Updates and reordering also need the stored rule, even with `ruleId`. These changes stop if a page fails, Graph repeats a page link or ten consecutive pages add no new IDs and still link onwards. Deleting by `ruleId` can proceed unless sign-in or access fails.
 
 Creation can proceed with the default sequence of 100 if the list is incomplete and you omitted `sequence`. A preview warns when it couldn't check for a duplicate name. If the order check fails after a change (`_meta.confirmed: false`), list the rules again before repeating it.
 

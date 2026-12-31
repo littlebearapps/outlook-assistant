@@ -13,6 +13,7 @@ const {
 const config = require('../config');
 const { createServer } = require('../server');
 const { serverInstructions } = require('../utils/server-instructions');
+const { mockSinglePage } = require('./helpers/graph-pages');
 
 jest.mock('../utils/graph-api');
 
@@ -178,6 +179,7 @@ describe('instructions match session limits (#546)', () => {
     });
     jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('stub');
     jest.spyOn(tokenStorage, 'getTokens').mockResolvedValue(null);
+    mockSinglePage();
     require('../utils/graph-api').callGraphAPI.mockResolvedValue({
       isDraft: true,
       value: [],

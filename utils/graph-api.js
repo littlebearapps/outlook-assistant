@@ -824,14 +824,18 @@ async function callGraphAPI(
   throw httpFailure(response, 'API call failed');
 }
 
+// Filtered reads can have several empty pages before a match (#566).
+const MAX_STALLED_PAGES = 10;
+
 /**
  * Calls Graph API with pagination support to retrieve all results up to maxCount
  *
  * Reports truncation (#279): `hasMore` is true when it stopped with more
  * available (at maxCount with items trimmed or a further page, or because
- * Graph repeated a nextLink). `@odata.count` is set only when every item was
- * returned, so a page size is never presented as a total. `@odata.nextLink`
- * is kept only when it continues exactly after the returned items.
+ * Graph repeated a nextLink or stopped making progress). `@odata.count` is
+ * set only when every item was returned, so a page size is never presented
+ * as a total. `@odata.nextLink` is kept only when it continues exactly after
+ * the returned items.
  *
  * `hasMore` means there may be more: Graph links on from any exactly full
  * page, and the page behind that link can be empty (#486). `moreSeen` is set
@@ -844,7 +848,8 @@ async function callGraphAPI(
  * @param {object} [options]
  * @param {boolean} [options.onePage] - Return one whole page with its link.
  *   A narrowing read decides how many pages it needs after filtering (#566).
- * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
+ * @param {boolean} [options.distinctById] - Count overlapping IDs once (#558).
+ * @returns {Promise<{value: Array<object>, hasMore: boolean, missingValue?: boolean, stalled?: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
  *   later page fails, the error carries `partial: {value, pages, nextLink}`:
@@ -857,7 +862,7 @@ async function callGraphAPIPaginated(
   path,
   queryParams = {},
   maxCount = 0,
-  { onePage = false } = {}
+  { onePage = false, distinctById = false } = {}
 ) {
   if (method !== 'GET') {
     throw new Error('Pagination only supports GET requests');
@@ -866,6 +871,9 @@ async function callGraphAPIPaginated(
   const allItems = [];
   let pagesRead = 0;
   const seenLinks = new Set();
+  const seenIds = new Set();
+  let stalledPages = 0;
+  let missingValue = false;
   let currentUrl = path;
   let currentParams = { ...queryParams };
   let nextLink;
@@ -882,8 +890,15 @@ async function callGraphAPIPaginated(
       );
 
       pagesRead++;
-      if (response.value && Array.isArray(response.value)) {
-        allItems.push(...response.value);
+      // An absent list cannot prove a category is missing (#558).
+      const valid = Array.isArray(response.value);
+      if (!valid) missingValue = true;
+      const rows = valid ? response.value : [];
+      const before = seenIds.size;
+      for (const row of rows) {
+        if (distinctById && row?.id && seenIds.has(row.id)) continue;
+        if (!maxCount || distinctById) seenIds.add(row?.id);
+        allItems.push(row);
       }
       nextLink = response['@odata.nextLink'];
       if (onePage) {
@@ -899,8 +914,11 @@ async function callGraphAPIPaginated(
         break;
       }
       if (!nextLink) break;
+      const added =
+        maxCount && !distinctById ? rows.length : seenIds.size - before;
+      stalledPages = added ? 0 : stalledPages + 1;
       // A repeated link would loop forever; stop and say there is more.
-      if (seenLinks.has(nextLink)) {
+      if (seenLinks.has(nextLink) || stalledPages === MAX_STALLED_PAGES) {
         hasMore = true;
         nextLink = undefined;
         break;
@@ -915,6 +933,8 @@ async function callGraphAPIPaginated(
     return {
       value: finalItems,
       hasMore,
+      ...(missingValue && { missingValue: true }),
+      ...(stalledPages === MAX_STALLED_PAGES && { stalled: true }),
       ...(allItems.length > finalItems.length && { moreSeen: true }),
       ...(!hasMore && { '@odata.count': finalItems.length }),
       ...(hasMore && nextLink && { '@odata.nextLink': nextLink }),
@@ -1237,4 +1257,5 @@ module.exports = {
   callGraphAPIBatch,
   callGraphAPIRaw,
   MAX_BATCH_REQUESTS,
+  MAX_STALLED_PAGES,
 };

@@ -24,6 +24,7 @@ const handleGetFolderStats = require('../../folder/stats');
 const { handleAbout } = require('../../auth/tools');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
+const { mockSinglePage } = require('../helpers/graph-pages');
 const {
   rowCells,
   shownText,
@@ -62,6 +63,7 @@ const email = (value) => ({
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('test_token');
 });

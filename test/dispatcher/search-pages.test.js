@@ -215,3 +215,52 @@ test('a repeated link with no passing row keeps the distinct coverage count', as
   expect(info.partialCoverage).toBe(true);
   expect(text).not.toMatch(/raise `count`/i);
 });
+
+test.each(['inbox', 'junkemail'])(
+  'fresh links with no new messages in %s stop after ten stalled pages',
+  async (folder) => {
+    const { pages, meta, info, text } = await search(
+      Array(12).fill(5),
+      [1],
+      folder,
+      { starts: Array(12).fill(0) }
+    );
+    expect(pages).toBe(11);
+    expect(meta).toMatchObject({ returned: 1, hasMore: true });
+    expect(info).toMatchObject({
+      narrowedCandidates: 5,
+      partialCoverage: true,
+    });
+    expect(text).toContain('Partial coverage');
+    expect(text).toMatch(/no new messages/i);
+    expect(text).not.toMatch(/repeated a page link|raise `count`/i);
+  }
+);
+
+test('ten empty pages with fresh links leave an empty search partial', async () => {
+  const { pages, meta, info, text } = await search(
+    [...Array(10).fill(0), 5],
+    [1]
+  );
+  expect(pages).toBe(10);
+  expect(meta).toMatchObject({ returned: 0, hasMore: true });
+  expect(info).toMatchObject({ narrowedCandidates: 0, partialCoverage: true });
+  expect(text).toMatch(/no new messages/i);
+});
+
+test('a new row resets the stop after an empty or overlapping page', async () => {
+  const { pages, meta, text } = await search([5, 0, 5, 5, 1], [11], 'inbox', {
+    starts: [0, 5, 5, 5, 10],
+  });
+  expect(pages).toBe(5);
+  expect(text).toContain('row11');
+  expect(meta.hasMore).toBe(false);
+});
+
+test('a new message resets the count after nine empty search pages', async () => {
+  const empty = Array(9).fill(0);
+  const { pages, meta, text } = await search([...empty, 1, ...empty, 1], [2]);
+  expect(pages).toBe(20);
+  expect(text).toContain('row2');
+  expect(meta.hasMore).toBe(false);
+});

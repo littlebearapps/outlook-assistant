@@ -175,7 +175,7 @@ ${rows.map((row) => `| ${row} |`).join('\n')}`;
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, bodySearchWithoutDates?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
  *   moreSeen: an email past those shown was read, so more certainly exist.
@@ -197,6 +197,7 @@ function formatEmailList(
   {
     countAtMax = false,
     readCapped = false,
+    bodySearchWithoutDates = false,
     moreSeen = false,
     older = null,
     sentItems = false,
@@ -252,8 +253,11 @@ function formatEmailList(
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && older?.raiseOnly) {
     output += `\n\n---\n_${more} To see ${them}, ${older.advice}._`;
-  } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
-    // A `query` answered by `$search`. When its dates don't go to Graph (a
+  } else if (
+    meta.hasMore &&
+    (meta.searchMetadata?.orderedWithinPage || bodySearchWithoutDates)
+  ) {
+    // A `query` or its fallback. When its dates don't go to Graph (a
     // quote or bracket in it), an earlier `receivedBefore` would re-read the
     // same messages, so it isn't suggested. (#261 follow-up, #339)
     const dated = back ? `${back}, or ` : '';

@@ -120,33 +120,42 @@ Sign-in
 Reading and searching
 
 - **Message-ID lookups and batch exports follow later pages** (#558).
-  Even an empty page can lead to matches. If a later page fails, the
-  result explains what happened and keeps the matches found so far.
+  Even an empty page can lead to matches. Overlapping pages count each
+  message ID once towards the limit. If a later page fails, the result
+  explains what happened and keeps the matches found so far.
   An export saves those messages and reports that the search stopped
   early. A search interrupted before its first match returns an error.
 - **Rules, categories and Focused Inbox overrides use the whole list**
   (#558). A second rule with the same name on another page now stops a
   change by name. An existing override on a later page can be updated or
-  deleted. A category on that page no longer looks missing.
+  deleted. A repeated ID counts only once. `apply-category` only warns
+  about missing names when every page returned a category list.
+  A rule change stays unconfirmed if the list omits the changed rule
+  or its sequence. Check the order before repeating the change.
 - **Search results name the filters left out** (#568). With or without
   matches, `search-emails` lists the parameters a `searchExpression`
   replaced. A partial search now says which fields it checked and mentions
   a date window only when you gave one. It counts results within your
-  dates even when Graph refused them and keeps a usable `receivedBefore`
-  for older mail. The docs explain which modes return search metadata
+  dates even when Graph refused them. If the body search ran without
+  those dates and stopped early, a missing match can be newer than the
+  results shown. The note shows how to put the dates in `searchExpression`
+  and leaves out a `receivedBefore` that could skip matches.
+  The docs explain which modes return search metadata
   and when a zero count gives 20 threads.
 - **An all-folders search finds more mail in Junk Email and Deleted Items**
   (#566, #607). When Graph answers a `query` but nothing passes the filters,
   `search-emails` now checks both folders even after 250 messages or a
   subject match. The newest matches appear once each, up to `count`.
   The folder note identifies only the messages confirmed in each folder.
+  If Graph denies access to either extra search, the result names the
+  folder, marks coverage incomplete and keeps matches from other steps.
 - **A short page no longer cuts a filtered search short** (#566).
   If Graph returned 25 messages and then 26, the search used to lose
   message 51 and the link to the next page. It now checks up to 250
   distinct messages per search. Overlapping pages no longer repeat
-  messages. If Graph repeats a page link, the search stops and reports
-  partial coverage. The date for finding older mail comes from the
-  messages it checked.
+  messages. If Graph repeats a page link or ten consecutive pages add
+  no new messages and still link to another page, the search stops that
+  read and reports partial coverage.
 - **A space in a date works like `T`** (#569). In searches, conversation
   lists and batch exports, a space could turn the year `0001` into `2001`
   or let an impossible time zone offset move the search by days.
@@ -169,7 +178,8 @@ Reading and searching
 ### Upgrade notes
 
 - **Incomplete rule and Focused Inbox lists** (#558). A failed later
-  page or repeated link stops rule updates, reordering, deletion by name
+  page, a repeated link or ten consecutive pages that add no new IDs
+  and still link onwards stop rule updates, reordering, deletion by name
   and Focused Inbox override changes. Rule creation and deletion by ID
   can still proceed. A sign-in or access error still stops deletion.
   If the order check fails after a change (`_meta.confirmed: false`),

@@ -207,8 +207,9 @@ async function handleCreateRule(args) {
     // Report what Exchange stored, read back from the rule list, never
     // the number we asked for (#372). An automatic number isn't quoted.
     const after = await readBackRules(accessToken);
+    const stored = pickStoredSequence(after, response.id, response);
     const { number, note } = describeSequence(
-      pickStoredSequence(after, response.id, response),
+      stored,
       sequence ? ruleSequence : undefined
     );
     const created = number
@@ -232,7 +233,10 @@ async function handleCreateRule(args) {
     }
     return {
       content: [{ type: 'text', text }],
-      _meta: { ruleId: response.id, ...(!after && { confirmed: false }) },
+      _meta: {
+        ruleId: response.id,
+        ...(stored.source !== 'listing' && { confirmed: false }),
+      },
     };
   } catch (error) {
     // Status and code only: a 400 body is not echoed (#408).

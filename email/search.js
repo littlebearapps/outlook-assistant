@@ -4,7 +4,10 @@
  * Token-efficient implementation with outputVerbosity support and Markdown formatting.
  */
 const _config = require('../config'); // Reserved for future use
-const { callGraphAPIPaginated } = require('../utils/graph-api');
+const {
+  callGraphAPIPaginated,
+  MAX_STALLED_PAGES,
+} = require('../utils/graph-api');
 const { readMatches } = require('../utils/graph-lists');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolderPath } = require('./folder-utils');
@@ -104,7 +107,7 @@ function searchShapeNextStep(used) {
  * an error, not "No emails found" (#413).
  * `outright` lists the outright failures before any success (#419).
  * `pageFailure` is a later page that failed after earlier ones answered.
- * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>, pageFailure?: Error}>}
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>, pageFailure?: Error, deniedFolders?: Map<string, string>}>}
  */
 const graphTally = new AsyncLocalStorage();
 
@@ -404,6 +407,15 @@ async function handleSearchEmails(args) {
       }
     }
 
+    // Keep folder refusals even if another step or spelling answered (#607).
+    if (tally.deniedFolders && info) {
+      info.incomplete = true;
+      info.deniedFolders = [...tally.deniedFolders.keys()];
+      const labels = new Set(tally.deniedFolders.values());
+      if (info.failure) labels.add(info.failure);
+      info.failure = [...labels].join(', ');
+    }
+
     // A long 429 cut the search short: the note says how long to wait (N3).
     if (tally.retryAfter && response?._searchInfo?.incomplete) {
       response._searchInfo.retryAfter = tally.retryAfter;
@@ -569,6 +581,7 @@ function noteBothSearches(found, both) {
     }),
   });
   const other = both.find((response) => response !== result);
+  info.bodySearchWithoutDates ||= other._searchInfo.bodySearchWithoutDates;
   if (leftUnchecked(other)) {
     const spans = both.filter(leftUnchecked).map(uncheckedFrom);
     // Where no date reaches what one of them left, none is given for the two.
@@ -806,10 +819,10 @@ async function progressiveSearch(
     }
   }
   // A later fallback can find matches, but cannot finish this read (#566).
-  if (scanState.repeatedLink) {
+  if (scanState.pagingStopped) {
     result.hasMore = true;
-    result._searchInfo.repeatedLink = true;
-    result._partialNarrowing ||= scanState.repeatedLink;
+    result._searchInfo.pagingStopped = scanState.pagingStopped.reason;
+    result._partialNarrowing ||= scanState.pagingStopped;
   }
   // `$search` was read to its paging limit without reaching the date window,
   // and a later step answered: say so on whatever that step returned. (#261)
@@ -821,8 +834,10 @@ async function progressiveSearch(
     result._searchInfo.searchWindowPartlyRead =
       scanState.searchWindowPartlyRead;
   }
-  // Matches in a body, older than that read's end, are in no later step: the
-  // date to go on from is there (#530).
+  // A fallback's date can skip bodies the first read never reached (#568).
+  if (scanState.bodySearchWithoutDates) {
+    result._searchInfo.bodySearchWithoutDates = true;
+  }
   if (scanState.partlyReadSpan && result?._searchInfo) {
     result._searchInfo.partlyReadSpan = scanState.partlyReadSpan;
   }
@@ -1243,8 +1258,9 @@ async function runSearchLadder(
         // Whether dates given with these words reach Graph: an earlier
         // `receivedBefore` then finds older mail (#339).
         datesReachGraph:
-          !UNSAFE_BESIDE_CLAUSE.test(searchTerms.query || '') &&
-          Boolean(windowSent || !windowed),
+          !params.$search ||
+          (!UNSAFE_BESIDE_CLAUSE.test(searchTerms.query || '') &&
+            Boolean(windowSent || !windowed)),
       };
       // A narrowing read a failed page cut short below `count` is held, as
       // a single-term read is: the later steps run and are merged (#413).
@@ -2336,6 +2352,7 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   let crossed;
   let more;
   let page = first;
+  let stalledPages = 0;
   const seenLinks = new Set();
   const seenIds = new Set();
   const pastWindow = (rows) =>
@@ -2365,10 +2382,17 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     failed = Boolean(page?._pageFailure);
     const nextLink = page?.['@odata.nextLink'];
     more = trimmed || hadMore(page);
-    // As in the paginator, never follow the same link twice (#566).
-    if (seenLinks.has(nextLink)) {
-      ctx.scanState.repeatedLink ??= { examined: 0 };
-      ctx.scanState.repeatedLink.examined += read.length;
+    // Fresh links can repeat rows too (#566).
+    stalledPages = rows.length ? 0 : stalledPages + 1;
+    const repeated = seenLinks.has(nextLink);
+    if (repeated || (nextLink && stalledPages === MAX_STALLED_PAGES)) {
+      ctx.scanState.pagingStopped ??= {
+        examined: 0,
+        reason: repeated
+          ? 'Graph repeated a page link'
+          : 'Several pages in a row returned no new messages',
+      };
+      ctx.scanState.pagingStopped.examined += read.length;
       crossed = false;
       break;
     }
@@ -2394,7 +2418,7 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
       );
     } catch (error) {
       // The read stopped early: that is a failure, not the end of the stream.
-      noteFailure(ctx.scanState, error);
+      noteFailure(ctx.scanState, error, ctx.extraFolder);
       // A later page, as graphPage records one cut short inside a read, so
       // the advice is the same: a 4xx won't pass on a rerun (eighth live
       // pass, R3).
@@ -2411,6 +2435,10 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   const scanned = read.length;
   const cutOff = crossed && more;
   if (crossed) more = false;
+  // A null span alone would let a later read supply a date (#568).
+  if (!ctx.datesReachGraph && (more || cutOff || failed)) {
+    ctx.scanState.bodySearchWithoutDates = true;
+  }
   // Without the rows the widened window let in (windowedSearch): one received
   // just after `receivedBefore` would give that same date again (#530).
   const { receivedAfter, receivedBefore } = ctx.filterTerms;
@@ -2481,16 +2509,24 @@ class SearchAbort extends Error {
 
 /**
  * Record what a failed step means. A refusal is an answer and is ignored. A
- * 401 or 403 stops the search. Anything else marks the search incomplete, so
+ * 401 or main search 403 stops the search. Anything else marks it incomplete, so
  * a search that then finds nothing isn't reported as a search of the mailbox.
  */
-function noteFailure(scanState, error) {
+function noteFailure(scanState, error, extraFolder) {
   if (error instanceof SearchAbort) throw error;
   const kind = classifyFailure(error);
+  // A 403 here only rules out this extra folder, even mid-read (#566, #607).
+  if (kind === 'forbidden' && extraFolder) {
+    const tally = graphTally.getStore();
+    tally.deniedFolders ??= new Map();
+    tally.deniedFolders.set(extraFolder, failureLabel(error));
+    return;
+  }
   if (kind === 'auth' || kind === 'forbidden') {
     throw new SearchAbort(kind, error);
   }
-  if (kind === 'failure' && scanState) {
+  // Even a refused request leaves an extra folder unchecked (#566).
+  if ((kind === 'failure' || extraFolder) && scanState) {
     scanState.incomplete = true;
     scanState.failure = failureLabel(error);
   }
@@ -2767,7 +2803,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
   const narrow = (rows) => applyBooleanDateFilters(rows, filterTerms);
   // Settled, not raced: neither is left running once the search has ended.
   const reads = await Promise.allSettled(
-    LEFT_OUT_FOLDERS.map(async ({ path }) => {
+    LEFT_OUT_FOLDERS.map(async ({ path, name }) => {
       const first = await graphPage(
         ctx.accessToken,
         'GET',
@@ -2779,7 +2815,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
       return collectNarrowed(
         first,
         narrow,
-        ctx,
+        { ...ctx, extraFolder: name },
         Number.isNaN(after) ? undefined : after
       );
     })
@@ -2793,10 +2829,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
     const { name } = LEFT_OUT_FOLDERS[i];
     if (reason) {
       if (failureDetails(reason).status === 404) return;
-      noteFailure(scanState, reason);
-      // A refusal too: this folder was not searched.
-      scanState.incomplete = true;
-      scanState.failure = failureLabel(reason);
+      noteFailure(scanState, reason, name);
       return;
     }
     scanState.leftOutSearched.push(name);
@@ -3565,6 +3598,13 @@ function incompleteLead(searchInfo) {
  * @returns {string} - A sentence without its full stop
  */
 function rerunAdvice(searchInfo) {
+  if (searchInfo.deniedFolders) {
+    const folders = searchInfo.deniedFolders.join(' and ');
+    const wait = searchInfo.retryAfter
+      ? `. Wait at least ${throttleWait(searchInfo.retryAfter)} before retrying`
+      : '';
+    return `${folders} could not be searched in full. Check folder access in Outlook${wait}`;
+  }
   if (searchInfo.pageRefused) {
     return "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
   }
@@ -3658,7 +3698,7 @@ function endOfRead(response) {
  */
 function olderThanRead(response, hasMore, countAtMax) {
   const info = response._searchInfo || {};
-  if (info.undated) return null;
+  if (info.undated || info.bodySearchWithoutDates) return null;
   let span;
   if (info.noResults) {
     span = info.unreadSpan;
@@ -3671,7 +3711,7 @@ function olderThanRead(response, hasMore, countAtMax) {
   span = nearerSpan(span, info.partlyReadSpan);
   return olderMail(
     span,
-    countAtMax || span?.capped || info.repeatedLink ? { raise: '' } : undefined
+    countAtMax || span?.capped || info.pagingStopped ? { raise: '' } : undefined
   );
 }
 
@@ -3707,7 +3747,9 @@ function searchWindowNote(searchInfo, older, strategy) {
         ? `${inWindow} of the ${scanned} newest results from Graph \`$search\` fell inside the date window`
         : `Graph \`$search\` returned its ${scanned} newest results${dated ? ' in the date window' : ''}`;
     found = `${read} and none ${passed} ${listParams(booleans)}.`;
-    if (dated) found += ' The older ones there were not read.';
+    if (dated && !searchInfo.bodySearchWithoutDates) {
+      found += ' The older ones there were not read.';
+    }
   } else {
     const miss = booleans.length
       ? `${passed} ${listParams(booleans)} inside`
@@ -3718,17 +3760,6 @@ function searchWindowNote(searchInfo, older, strategy) {
   if (searchInfo.partlyReadSpan && older) {
     found += ` If you want to reach older ones, ${olderAdvice(older)}.`;
   }
-  const day = (value) => new Date(value).toISOString().slice(0, 10);
-  const bounds = [
-    window.receivedAfter && `received>=${day(window.receivedAfter)}`,
-    window.receivedBefore && `received<=${day(window.receivedBefore)}`,
-    window.unreadOnly === true && 'isread:false',
-    window.hasAttachments === true && 'hasattachment:true',
-  ].filter(Boolean);
-  const example =
-    bounds.length > 0
-      ? ` To search bodies there, put the condition in a \`searchExpression\`, e.g. \`<words> AND ${bounds.join(' AND ')}\`.`
-      : '';
   // Separate folder hits can accompany either fallback (#568).
   let fallback = '';
   if (strategy === 'single-term-query') {
@@ -3741,7 +3772,31 @@ function searchWindowNote(searchInfo, older, strategy) {
     fallback =
       'The fallback checks `query` against the subject, preview and sender. ';
   }
-  return `${found} ${fallback}Older messages matching only in the body may be missing.${example}`;
+  return `${found} ${fallback}${bodySearchAdvice(searchInfo)}`;
+}
+
+/** A date applied locally cannot reach the rest of a body search (#568). */
+function bodySearchAdvice(searchInfo) {
+  const window = searchInfo.filterTerms || {};
+  const day = (value) => new Date(value).toISOString().slice(0, 10);
+  const bounds = [
+    window.receivedAfter && `received>=${day(window.receivedAfter)}`,
+    window.receivedBefore && `received<=${day(window.receivedBefore)}`,
+    window.unreadOnly === true && 'isread:false',
+    window.hasAttachments === true && 'hasattachment:true',
+  ].filter(Boolean);
+  const example =
+    bounds.length > 0
+      ? ` To search bodies, put the condition in a \`searchExpression\`, e.g. \`<words> AND ${bounds.join(' AND ')}\`.`
+      : '';
+  // An all-folders expression skips both extra folders (#607).
+  const folder =
+    example &&
+    !searchInfo.deniedFolders &&
+    searchInfo.strategies?.includes('junk-and-deleted-search')
+      ? ' For Junk Email or Deleted Items, name the `folder` as well.'
+      : '';
+  return `Messages matching only in the body may be missing.${example}${folder}`;
 }
 
 /**
@@ -3817,7 +3872,7 @@ function buildNoResultsSuggestions(
   // line of its own.
   const partialCoverage = Boolean(
     searchInfo.truncated ||
-    searchInfo.repeatedLink ||
+    searchInfo.pagingStopped ||
     searchInfo.narrowedCandidates ||
     searchInfo.scanCutShort
   );
@@ -3941,9 +3996,9 @@ function buildNoResultsSuggestions(
     suggestions.push(note);
   }
 
-  if (searchInfo.repeatedLink) {
+  if (searchInfo.pagingStopped) {
     suggestions.push(
-      'Graph repeated a page link, so the search stopped before it could check all results'
+      `${searchInfo.pagingStopped}, so the search stopped before it could check all results`
     );
   }
 
@@ -3956,7 +4011,7 @@ function buildNoResultsSuggestions(
     // has its own next step, so no `count` advice beside it (#413 O2).
     const raise =
       countAtMax ||
-      searchInfo.repeatedLink ||
+      searchInfo.pagingStopped ||
       searchInfo.narrowedCapped ||
       searchInfo.scanStopped ||
       searchInfo.scanCutShort
@@ -3993,6 +4048,8 @@ function buildNoResultsSuggestions(
 
   if (searchInfo.searchWindowUnreached || searchInfo.searchWindowPartlyRead) {
     suggestions.push(searchWindowNote(searchInfo, older, 'no-results'));
+  } else if (searchInfo.bodySearchWithoutDates) {
+    suggestions.push(bodySearchAdvice(searchInfo));
   }
 
   if (searchInfo.kqlTranslatedTo) {
@@ -4276,14 +4333,16 @@ function formatSearchResults(
     if (response._partialNarrowing) {
       const examined = response._partialNarrowing.examined;
       let next = 'Raise `count` (up to 50) to read further.';
-      if (response._partialNarrowing.capped) {
+      if (response._searchInfo.bodySearchWithoutDates) {
+        next = 'Narrow the search with more specific words.';
+      } else if (response._partialNarrowing.capped) {
         next = `A filtered search reads at most ${NARROW_SCAN_LIMIT} messages, so narrow it: add words to \`query\` or set \`receivedAfter\` or \`receivedBefore\`.`;
       } else if (countAtMax) {
         next =
           '`count` is already at its maximum of 50, so narrow the search: add a filter.';
       }
-      if (response._searchInfo.repeatedLink) {
-        searchNote += `\n\n> **Partial coverage**: Graph repeated a page link. The search checked ${examined} distinct message${examined === 1 ? '' : 's'} and may have missed other matches.`;
+      if (response._searchInfo.pagingStopped) {
+        searchNote += `\n\n> **Partial coverage**: ${response._searchInfo.pagingStopped}. The search checked ${examined} distinct message${examined === 1 ? '' : 's'} and may have missed other matches.`;
       } else if (response._partialNarrowing.folders) {
         searchNote += `\n\n> **Partial coverage**: the separate searches in Junk Email and Deleted Items checked ${examined} messages between them. Other matches may exist. ${next}`;
       } else if (response._partialNarrowing.bothEnds) {
@@ -4291,6 +4350,15 @@ function formatSearchResults(
       } else {
         searchNote += `\n\n> **Partial coverage**: these were filtered locally from the first ${examined} message${examined === 1 ? '' : 's'} Graph returned, and there may be more beyond them, so other matches may exist. ${next}`;
       }
+    }
+    // Keep the advice with the note for the read that stopped (#568).
+    if (
+      response._searchInfo.bodySearchWithoutDates &&
+      !response._searchInfo.searchWindowUnreached &&
+      !response._searchInfo.searchWindowPartlyRead &&
+      (response._searchInfo.incomplete || response._partialNarrowing)
+    ) {
+      searchNote += ` ${bodySearchAdvice(response._searchInfo)}`;
     }
     const checked = response._searchInfo.foundIn
       ? 'the local scan checked the'
@@ -4327,10 +4395,12 @@ function formatSearchResults(
     {
       countAtMax,
       readCapped: Boolean(
-        response._partialNarrowing?.capped || response._searchInfo?.repeatedLink
+        response._partialNarrowing?.capped ||
+        response._searchInfo?.pagingStopped
       ),
       moreSeen: Boolean(response.moreSeen),
       older: pagesBackByDate(response) ? older : null,
+      bodySearchWithoutDates: response._searchInfo?.bodySearchWithoutDates,
       sentItems,
       inUse,
     }

@@ -38,10 +38,10 @@ const {
 } = require('../utils/graph-failure');
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { MAX_COUNT } = require('./count');
-const { searchCopied } = require('./copied-text');
+const { searchCopied, trimSearchTerms } = require('./copied-text');
 const { log } = require('../utils/logger');
 const {
-  parseDateFilter,
+  readDateFilter,
   readReceivedWindow,
   receivedBeforeBound,
 } = require('../utils/date-filter');
@@ -280,9 +280,7 @@ async function handleSearchEmails(args) {
     args.count ?? args.maxResults ?? DEFAULT_LIMITS.searchEmails;
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   const query = (args.query || '').trim();
-  const from = args.from || '';
-  const to = args.to || '';
-  const subject = args.subject || '';
+  const { from, to, subject } = trimSearchTerms(args);
   const hasAttachments = args.hasAttachments;
   const unreadOnly = args.unreadOnly;
   // Invalid boundaries must not silently turn a narrow search into a broad one.
@@ -3279,10 +3277,11 @@ function receivedFirstClauses(window = {}) {
  */
 function validDateOrEmpty(value, label) {
   if (value == null || value === '') return '';
-  if (Number.isNaN(parseDateFilter(value))) {
+  const date = readDateFilter(value);
+  if (!date) {
     throw new TypeError(`${label} must be a valid date.`);
   }
-  return value;
+  return date.text;
 }
 
 /**

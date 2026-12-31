@@ -8,6 +8,8 @@ tags: [outlook-assistant, email, how-to]
 
 Search and filter your emails to find exactly what you need. With no search terms, Outlook Assistant lists your most recent messages.
 
+Searches and conversation lists ignore spaces around `from`, `to` and `subject`. Blank values count as omitted. Spaces inside a name or subject still matter.
+
 ## List Recent Emails
 
 Ask your AI assistant to show your latest emails:
@@ -88,7 +90,7 @@ params:
   receivedBefore: "2026-02-01"
 ```
 
-Dates use ISO 8601 format (`YYYY-MM-DD` or full `YYYY-MM-DDTHH:MM:SSZ`, optionally with an offset such as `+10:00`). An invalid date, or a day that doesn't exist such as `2026-02-30`, is refused with an error rather than ignored, and nothing is searched.
+A date alone means midnight UTC. A time without a zone uses the server's local time. You can use a space or `T` before the time. For example, `2026-01-01 10:00+1000` and `2026-01-01T10:00+10:00` both mean midnight UTC on 1 January. An impossible date such as `2026-02-30` or offset such as `+99:00` stops the search before it starts.
 
 ## Find Unread Emails Only
 

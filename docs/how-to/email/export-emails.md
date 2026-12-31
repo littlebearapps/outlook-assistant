@@ -95,7 +95,7 @@ params:
   outputDir: "~/Downloads/batch-export/"
 ```
 
-Or export emails matching a search query (or pass `query: "budget"` as a shortcut for a subject search):
+Or export emails matching a search query (or pass `query: "budget"` as a shortcut for a subject search). Spaces around the sender and the subject are ignored:
 
 ```
 tool: export

@@ -42,7 +42,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── delta.js            # Delta sync (remembers whether each continuation token belongs to an initial or incremental sync)
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
-  ├── copied-text.js      # Searches for a subject or name copied from a result: as given first, then with the characters a result writes read back
+  ├── copied-text.js      # Trims search terms, then searches for a subject or name copied from a result: as given first, then with the characters a result writes read back
   ├── count.js            # `count` for search-emails, contact list/search and search-people: refused below 1, cut to the maximum and the result says so
   ├── unapplied-filters.js # The note naming the filters a conversationId, internetMessageId or deltaMode call didn't apply
   ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then shortens recipient lists, then leaves out the oldest messages (#526)

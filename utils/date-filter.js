@@ -28,25 +28,32 @@ function isCalendarDay(year, month, day) {
   return day <= (month === 2 && leap ? 29 : DAYS_IN_MONTH[month - 1]);
 }
 
-/**
- * Parse a received-date filter value.
- * @param {*} value
- * @returns {number} epoch milliseconds, or NaN when it isn't a valid one
- */
-function parseDateFilter(value) {
-  if (typeof value !== 'string') return NaN;
+/** The checked text for later comparisons and its instant, or null. */
+function readDateFilter(value) {
+  if (typeof value !== 'string') return null;
   const m = DATE_FILTER.exec(value);
-  if (!m) return NaN;
+  if (!m) return null;
   const [year, month = 1, day = 1] = m
     .slice(1, 4)
     .map((x) => (x === undefined ? undefined : Number(x)));
-  if (!isCalendarDay(year, month, day)) return NaN;
+  if (!isCalendarDay(year, month, day)) return null;
   if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59)) {
-    return NaN;
+    return null;
   }
-  if (m[6] !== undefined && Number(m[6]) > 59) return NaN;
-  // Date checks the rest (an offset beyond ±23:59, for one).
-  return Date.parse(value);
+  if (m[6] !== undefined && Number(m[6]) > 59) return null;
+  // With a space, Date accepts impossible offsets and reads 0001 as 2001.
+  // Keep the strict spelling wherever the window is parsed again (#569).
+  const text = value
+    .toUpperCase()
+    .replace(' ', 'T')
+    .replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const time = Date.parse(text);
+  return Number.isNaN(time) ? null : { text, time };
+}
+
+/** Epoch milliseconds, or NaN for an invalid date. */
+function parseDateFilter(value) {
+  return readDateFilter(value)?.time ?? NaN;
 }
 
 /**
@@ -56,7 +63,7 @@ function parseDateFilter(value) {
  * @param {string} [prefix] - Prefix for the parameter names in the error,
  *   e.g. `searchQuery.`
  * @returns {{window: {receivedAfter: string, receivedBefore: string}} | {error: object}}
- *   The window, each value trimmed or '' when not given; or the tool error
+ *   The window, each value normalised or '' when not given; or the tool error
  *   for the first invalid one.
  */
 function readReceivedWindow(source = {}, prefix = '') {
@@ -67,8 +74,8 @@ function readReceivedWindow(source = {}, prefix = '') {
       window[key] = '';
       continue;
     }
-    const value = typeof raw === 'string' ? raw.trim() : raw;
-    if (Number.isNaN(parseDateFilter(value))) {
+    const date = readDateFilter(typeof raw === 'string' ? raw.trim() : raw);
+    if (!date) {
       const name = `${prefix}${key}`;
       const shown = clipText(String(raw), { units: 40 });
       return {
@@ -77,7 +84,7 @@ function readReceivedWindow(source = {}, prefix = '') {
         }),
       };
     }
-    window[key] = value;
+    window[key] = date.text;
   }
   return { window };
 }
@@ -101,6 +108,7 @@ function receivedBeforeBound(value) {
 
 module.exports = {
   DATE_FILTER_FORMAT,
+  readDateFilter,
   parseDateFilter,
   readReceivedWindow,
   receivedBeforeBound,

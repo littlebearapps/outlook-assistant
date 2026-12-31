@@ -117,8 +117,22 @@ Sign-in
   `~/.outlook-assistant-tokens.json`, the server could sign you back in
   to another account. It now leaves `~/.outlook-mcp-tokens.json` untouched.
 
+Reading and searching
+
+- **A space in a date works like `T`** (#569). In searches, conversation
+  lists and batch exports, a space could turn the year `0001` into `2001`
+  or let an impossible time zone offset move the search by days.
+- **Copied search terms keep their meaning** (#569). `search-emails` now
+  ignores spaces around `from`, `to` and `subject`, including when grouping
+  by conversation. Batch exports also trim sender and subject searches.
+  Spaces between words stay as entered.
+
 ### Upgrade notes
 
+- **Invalid offsets in mail searches** (#569). `search-emails` and `export`
+  now refuse `receivedAfter` or `receivedBefore` with an impossible offset
+  such as `2026-01-01 10:00+99:00`. Give the correct offset, for example
+  `+10:00`, or use `Z` for UTC.
 - **Overlapping sign-ins** (#550). `auth action=device-code-complete` now
   returns an error if the saved sign-in started after the code was issued
   or finished after this process dropped the code with `force=true`.

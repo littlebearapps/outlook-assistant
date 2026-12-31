@@ -4,6 +4,15 @@
  */
 const { asStored } = require('../utils/response-formatter');
 
+/** Use the same terms for Graph, local matches and filter notes (#569). */
+function trimSearchTerms({ from, to, subject }) {
+  return {
+    from: (from || '').trim(),
+    to: (to || '').trim(),
+    subject: (subject || '').trim(),
+  };
+}
+
 /**
  * Search for the text as given and, only if that finds nothing, for the text
  * behind what a result shows. A subject can really hold `&lt;`, so the text
@@ -38,4 +47,4 @@ async function searchCopied(
   return noteBoth(found(second) ? second : first, [first, second]);
 }
 
-module.exports = { searchCopied };
+module.exports = { searchCopied, trimSearchTerms };

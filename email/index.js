@@ -238,14 +238,13 @@ const emailTools = [
         };
         return withCount(handleListConversations, grouped, countNames);
       }
-      // If any search params provided, use search handler
+      // Blank terms alone keep list mode and its default count (#569).
       if (
-        args.query ||
+        [args.query, args.from, args.to, args.subject].some(
+          (term) => term && /\S/.test(term)
+        ) ||
         args.searchExpression ||
         args.kqlQuery ||
-        args.from ||
-        args.to ||
-        args.subject ||
         args.hasAttachments ||
         args.unreadOnly ||
         args.receivedAfter ||

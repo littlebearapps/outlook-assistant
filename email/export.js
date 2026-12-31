@@ -30,7 +30,7 @@ const {
 } = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
 const { exportInOrder } = require('./export-in-order');
-const { searchCopied } = require('./copied-text');
+const { searchCopied, trimSearchTerms } = require('./copied-text');
 const {
   writeClaimedFile,
   writeExplicitFile,
@@ -301,19 +301,23 @@ async function handleBatchExportEmails(args) {
   // A repeated ID is exported, and counted, once (#458).
   const emailIds = [...new Set(args.emailIds || [])];
   const repeated = (args.emailIds || []).length - emailIds.length;
-  // F-28: accept `query` as a top-level string alias for
-  // `searchQuery: { subject }`. Lets callers use the same `query`
-  // word they already know from search-emails.
   const searchQuery = { ...(args.searchQuery || {}) };
-  if (args.query && !searchQuery.subject) {
-    searchQuery.subject = args.query;
-  }
   // An invalid date is refused before anything is created, signed in or
   // requested, with the same error as search-emails. (#402)
   const dates = readReceivedWindow(searchQuery, 'searchQuery.');
   if (dates.error) return dates.error;
-  for (const key of ['receivedAfter', 'receivedBefore']) {
-    if (dates.window[key]) searchQuery[key] = dates.window[key];
+  const { receivedAfter, receivedBefore } = dates.window;
+  const terms = trimSearchTerms(searchQuery);
+  const subject = terms.subject || args.query?.trim();
+  const folder = searchQuery.folder?.trim();
+  // Keep literal blanks when dropping them would export unfiltered mail,
+  // including the top-level alias for subject (#569, pending #559).
+  const filtered = terms.from || subject || receivedAfter || receivedBefore;
+  if (filtered || folder) searchQuery.folder = folder;
+  if (filtered) {
+    Object.assign(searchQuery, dates.window, { from: terms.from, subject });
+  } else if (args.query && !searchQuery.subject) {
+    searchQuery.subject = args.query;
   }
   const format = (args.format || EXPORT_FORMATS.MARKDOWN).toLowerCase();
   const includeAttachments = args.includeAttachments === true; // Default false for batch

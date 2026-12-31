@@ -101,7 +101,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/logger.js` | Stderr logger: `log.info`/`log.debug`, per-call notes, `redact()`, `isDebugEnabled()` (`OUTLOOK_DEBUG`) |
 | `utils/tool-error.js` | `toolError(message, { nextStep })` and `authRequiredError()`: every handler error returns `isError: true` |
 | `utils/graph-failure.js` | What a failed Graph call means (`classifyFailure`, `failureLabel`: status + code, or a status name when Graph sent no code), `accessError()` for a 401 or 403, and `graphFailureError()` (#408): the tool error for any caught Graph failure, never the response body; `ownError(message, { nextStep })` marks our own text so it is still shown, guidance in its next step (#416) |
-| `utils/date-filter.js` | `receivedAfter`/`receivedBefore` validator (#402): ISO 8601 only, rolled-over days refused, before sign-in or any request (search, conversations, export) |
+| `utils/date-filter.js` | Normalises `receivedAfter`/`receivedBefore` to ISO 8601 before parsing and returns that text for search, conversations and export. Refuses impossible dates and offsets before sign-in (#402, #569) |
 | `config.js` | API endpoint, auth settings, defaults |
 | `utils/without-nulls.js` | Drops null fields at any depth (#494). Only parameters that take an object can drop one emptied this way (#545). The plugin hook uses the same rules |
 | `utils/validate-args.js` | Checks arguments against the published schema with Ajv, and turns each problem into a line naming the field (#288) |
@@ -145,7 +145,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `email/sender.js` | Who a draft goes out as: From and Sender against the signed-in account's addresses (#476) |
 | `utils/action-fields.js` | Refusal and read note for misplaced fields. `DISPATCH_FIELDS` (#605) loads `rules/action-fields.js`, `contacts/action-fields.js`, `folder/action-fields.js`, `categories/category-fields.js`, `categories/focused-inbox-fields.js`, `email/attachment-fields.js` and `email/update-email-fields.js`. Handler tables (#505, #536) live in `email/draft-fields.js`, `calendar/event-fields.js` and `settings/action-fields.js` |
 | `email/quoted-thread.js` | Keeps the quoted thread when a draft's body is updated, or refuses (#507); its patterns run on received HTML, so they must stay linear |
-| `email/copied-text.js` | Searches for a subject or name as given, then with the characters `inlineText` writes read back (`asStored`) |
+| `email/copied-text.js` | Trims surrounding spaces from search terms (#569). Searches for the trimmed text first, then with the characters `inlineText` writes read back (`asStored`) |
 | `email/unapplied-filters.js` | The note naming the filters a `conversationId`, `internetMessageId` or `deltaMode` call didn't apply |
 | `email/thread-fit.js` | Fits a thread read in its limit: cuts the longest bodies, then recipient and header lists, then the oldest messages (#526) |
 | `utils/older-mail.js` | The one advice for reaching older mail: an exact `receivedBefore`, ties included (#530) |

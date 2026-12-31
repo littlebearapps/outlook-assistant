@@ -53,7 +53,7 @@ const {
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { unappliedNote } = require('./unapplied-filters');
 const { MAX_COUNT } = require('./count');
-const { searchCopied } = require('./copied-text');
+const { searchCopied, trimSearchTerms } = require('./copied-text');
 const {
   readForGrouping,
   activeWindowFilters,
@@ -197,11 +197,7 @@ async function handleListConversations(args) {
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
   const sharedMailbox = namedMailbox(args);
-  const searchTerms = {
-    from: args.from || '',
-    to: args.to || '',
-    subject: args.subject || '',
-  };
+  const searchTerms = trimSearchTerms(args);
   const filterTerms = {
     hasAttachments: args.hasAttachments,
     unreadOnly: args.unreadOnly,

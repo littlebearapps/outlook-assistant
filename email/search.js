@@ -29,6 +29,7 @@ const {
   isLongThrottle,
   isCancelled,
   throttleWait,
+  retryNextStep,
   forbiddenError,
   graphFailureError,
   isUnknownMailbox,
@@ -160,8 +161,7 @@ function isOutage(tally, error, shape) {
 }
 
 /**
- * A later page Graph refused with a 4xx (not a 408 or 429, which may pass):
- * the first page passed with the same parameters, so a rerun won't help.
+ * A page Graph refused with a 4xx. A 408 or 429 may pass on a retry.
  */
 function isRefusedPage(error) {
   const { status } = failureDetails(error);
@@ -592,18 +592,25 @@ const SENT_ITEMS_FROM_HINT =
  * them did not succeed. Listing recent mail without them would present
  * unfiltered mail as a filtered result, so say what happened.
  */
-function unfilterableError(abort) {
-  const filters = listParams(abort.filters);
-  const why =
-    abort.cause && classifyFailure(abort.cause) === 'refusal'
-      ? `Microsoft Graph refused the request (${failureLabel(abort.cause)})`
-      : `the request to Microsoft Graph failed (${abort.cause ? failureLabel(abort.cause) : 'no response'})`;
+function unfilterableError({ cause, filters }) {
+  const refused = classifyFailure(cause) === 'refusal';
+  const why = refused
+    ? 'Microsoft Graph refused the request'
+    : 'the request to Microsoft Graph failed';
+  // Only a temporary failure calls for waiting and trying again (#567).
+  let nextStep;
+  if (refused) {
+    nextStep = 'Add `from` or `subject` to use a different request.';
+  } else if (failureDetails(cause).status === 404) {
+    nextStep = STALE_ID_NEXT_STEP;
+  } else if (isRefusedPage(cause)) {
+    nextStep = SEARCH_REFUSED_NEXT_STEP;
+  } else {
+    nextStep = retryNextStep(cause);
+  }
   return toolError(
-    `The search could not be completed: ${why}, so ${filters} could not be applied. No results are shown, because recent mail without ${abort.filters.length === 1 ? 'that filter' : 'those filters'} would not be what was asked for.`,
-    {
-      nextStep:
-        'Run the search again. If it keeps failing, add `from` or `subject`, which use a different request.',
-    }
+    `The search could not be completed: ${why} (${failureLabel(cause)}), so ${listParams(filters)} could not be applied. No results are shown, because recent mail without ${filters.length === 1 ? 'that filter' : 'those filters'} would not be what was asked for.`,
+    { nextStep }
   );
 }
 
@@ -1241,6 +1248,11 @@ async function runSearchLadder(
         holdBack(scanState, narrowed, searchAttempts, maxCount);
         return null;
       };
+      // Without a term the date or recent-mail step repeats this sorted
+      // read with the same window, fields and count. Boolean filters skip
+      // the combined step, so a complete listing settles even a miss (#567).
+      const completeListing =
+        !hasSearchTerms && !response._pageFailure && !hadMore(response);
       if (params.$search) {
         const fromSearch = await narrowSearchPage(response, narrowCtx);
         // Only an answered all-folders search with no passing row needs
@@ -1254,7 +1266,10 @@ async function runSearchLadder(
         const fromFilter = await narrowStructuredPage(response, narrowCtx);
         const done = fromFilter && finishOrHold(fromFilter);
         if (done) return done;
-      } else if (response.value && response.value.length > 0) {
+      } else if (
+        response.value &&
+        (response.value.length > 0 || completeListing)
+      ) {
         if (nextStepRepeatsCombined(searchTerms)) {
           response = await finishRead(accessToken, response, maxCount);
         }

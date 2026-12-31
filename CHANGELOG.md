@@ -144,6 +144,11 @@ Reading and searching
   the limit and says when it left some out. Combining a `to` scan with a
   subject match could also show two results out of one. The heading now
   leaves out the total when it combines matches from different searches.
+- **Empty date searches and all-folders listings ask Graph once** (#567).
+  When Graph found nothing, a second identical request could turn that
+  answer into an error. Searches using only dates, `unreadOnly` or
+  `hasAttachments` now also say how long Graph asked you to wait after
+  a 429 and what to change after a refusal.
 
 ### Upgrade notes
 

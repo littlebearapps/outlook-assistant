@@ -84,7 +84,7 @@ const emailTools = [
   {
     name: 'search-emails',
     description:
-      'Search, list, delta-sync or thread-group emails (read-only); parameters set the mode. No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state plus a `deltaToken` to pass back next time for changes only. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. `_meta.searchMetadata` names the strategy that answered. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
+      'Search, list, sync or group emails by thread (read-only). No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state and a `deltaToken` for later changes. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. Only search mode returns `_meta.searchMetadata`, which names the strategy that answered, with or without matches. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
     ...toolMetadata('search-emails', 'Search Emails'),
     inputSchema: {
       type: 'object',
@@ -119,7 +119,7 @@ const emailTools = [
         searchExpression: {
           type: 'string',
           description:
-            'Raw Microsoft Graph `$search` expression (KQL), e.g. `subject:"quarterly report" AND received>=2026-01-01`, `invoice OR receipt`. It takes the place of the other search params. It is sent to Graph as one double-quoted string, the form Graph reads as KQL (as written when it already is one, otherwise wrapped with its `"` and `\\` escaped); `receivedAfter`/`receivedBefore`/`hasAttachments`/`unreadOnly` are then not applied (they come back in `droppedFilters`), so dates go in the expression. Operators are upper-case (`AND`, `OR`, `NOT`). Terms match whole words or their beginnings; results are newest first; with `searchAllFolders: true` Graph leaves out Deleted Items and Junk Email. Exception: an expression made only of `from:`/`to:`/`subject:` terms is sent as written, and when Graph rejects it (personal accounts do) or finds nothing it is run as OData filters: substring match, date and boolean params applied, strategy `raw-kql-translated`. Any other expression that finds nothing ends with no results.',
+            'Raw Microsoft Graph `$search` expression (KQL), e.g. `subject:"quarterly report" AND received>=2026-01-01`, `invoice OR receipt`. It replaces `from`, `to`, `subject` and `query`. It is sent to Graph as one double-quoted string, the form Graph reads as KQL (as written when it already is one, otherwise wrapped with its `"` and `\\` escaped); `receivedAfter`/`receivedBefore`/`hasAttachments`/`unreadOnly` are then not applied (they come back in `droppedFilters`), so dates go in the expression. Operators are upper-case (`AND`, `OR`, `NOT`). Terms match whole words or their beginnings; results are newest first; with `searchAllFolders: true` Graph leaves out Deleted Items and Junk Email. Exception: an expression made only of `from:`/`to:`/`subject:` terms is sent as written, and when Graph rejects it (personal accounts do) or finds nothing it is run as OData filters: substring match, date and boolean params applied, strategy `raw-kql-translated`. Any other expression that finds nothing ends with no results.',
         },
         kqlQuery: {
           type: 'string',
@@ -182,7 +182,7 @@ const emailTools = [
         count: {
           type: 'number',
           description:
-            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). With `groupByConversation`, 0 also means 20. A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
         },
         outputVerbosity: {
           type: 'string',

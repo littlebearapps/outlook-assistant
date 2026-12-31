@@ -11,6 +11,7 @@ const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   codeSpan,
   formatEmailList,
+  inlineText,
   VERBOSITY,
   DEFAULT_LIMITS,
 } = require('../utils/response-formatter');
@@ -414,7 +415,8 @@ async function handleSearchEmails(args) {
       requestedCount,
       // Not when `to` is already given: the caller has the recipient filter.
       {
-        sentItemsFrom: Boolean(from) && !to && isSentItemsEndpoint(endpoint),
+        sentItemsFrom:
+          !kqlQuery && Boolean(from) && !to && isSentItemsEndpoint(endpoint),
         sentItems: isSentItemsEndpoint(endpoint),
         // Filters already narrowing the search, left out of the advice. (#368)
         inUse: {
@@ -1232,7 +1234,6 @@ async function runSearchLadder(
         filterTerms,
         searchAttempts,
         scanState,
-        windowSent,
         // Whether dates given with these words reach Graph: an earlier
         // `receivedBefore` then finds older mail (#339).
         datesReachGraph:
@@ -2605,13 +2606,22 @@ function listParams(keys) {
 }
 
 /**
- * Say which filters an untranslated `searchExpression` left out. (#329)
+ * Use the same names as droppedFilters, including after translation (#568).
  * @param {string[]} keys - The ignored filter keys
  * @returns {string}
  */
 function ignoredFiltersNote(keys) {
   const verb = keys.length === 1 ? 'was' : 'were';
-  return `${listParams(keys)} ${verb} not applied: \`searchExpression\` goes to Graph \`$search\`, which takes no date or boolean filters. To limit by date, put it in the expression, e.g. \`invoice AND received>=2026-01-01\``;
+  const conditions = [
+    keys.includes('receivedAfter') && 'received>=2026-01-01',
+    keys.includes('receivedBefore') && 'received<=2026-01-31',
+    keys.includes('unreadOnly') && 'isread:false',
+    keys.includes('hasAttachments') && 'hasattachment:true',
+  ].filter(Boolean);
+  const example = conditions.length
+    ? ` (e.g. \`invoice AND ${conditions.join(' AND ')}\`)`
+    : '';
+  return `${listParams(keys)} ${verb} not applied. Put all terms in \`searchExpression\`${example} or leave out \`searchExpression\` and use separate filters`;
 }
 
 /**
@@ -2633,20 +2643,11 @@ async function narrowSearchPage(response, ctx) {
     (t) => t !== 'query' && searchTerms[t]
   );
   const { receivedAfter, receivedBefore } = filterTerms;
-  // Whether the window sent to Graph took effect: a tenant that ignored it
-  // (Microsoft 365 is untested) would return the newest mail instead. (#339)
-  let readInWindow = false;
-  const narrow = (rows) => {
-    readInWindow =
-      readInWindow ||
-      (ctx.windowSent &&
-        applyBooleanDateFilters(rows, { receivedAfter, receivedBefore })
-          .length > 0);
-    return applyBooleanDateFilters(
+  const narrow = (rows) =>
+    applyBooleanDateFilters(
       applySecondarySearchTerms(rows, searchTerms, 'query').matched,
       filterTerms
     );
-  };
   const after = filterTerms.receivedAfter
     ? Date.parse(filterTerms.receivedAfter)
     : NaN;
@@ -2659,7 +2660,9 @@ async function narrowSearchPage(response, ctx) {
     ctx,
     Number.isNaN(after) ? undefined : after
   );
-  // An earlier `receivedBefore` would read the same rows again (#530).
+  // Count rows inside the exact dates even if Graph refused or ignored
+  // them (#568). An earlier date may still read the same rows (#530).
+  const inWindow = collected.span?.dated || 0;
   if (!ctx.datesReachGraph) collected.span = null;
   if (collected.kept.length === 0) {
     if (collected.scanned > 0) {
@@ -2685,15 +2688,17 @@ async function narrowSearchPage(response, ctx) {
     // about where the window is.
     if (
       scanState &&
+      collected.scanned > 0 &&
       activeWindowFilters(filterTerms).length > 0 &&
       !collected.failed &&
       unreadBeyond(collected)
     ) {
-      const read =
-        readInWindow || (!receivedAfter && !receivedBefore)
-          ? 'searchWindowPartlyRead'
-          : 'searchWindowUnreached';
-      scanState[read] = collected.scanned;
+      const { scanned } = collected;
+      if ((receivedAfter || receivedBefore) && !inWindow) {
+        scanState.searchWindowUnreached = scanned;
+      } else {
+        scanState.searchWindowPartlyRead = { scanned, inWindow };
+      }
       scanState.partlyReadSpan = collected.span;
     }
     log.debug(
@@ -3673,24 +3678,39 @@ function noteNextDate(meta, older, text) {
 
 /**
  * What to say when `$search` was read to its paging limit and none of it
- * passed the filters. Later steps may still have found matches (#566):
- * either no row fell in the date window (#261), or the rows did and mail
- * older than them, still in the window, is unread (#339).
+ * passed the filters. Later steps may still have found matches (#566).
  * @param {object} searchInfo - `_searchInfo` with `searchWindowUnreached` or
- *   `searchWindowPartlyRead` (rows read)
+ *   `searchWindowPartlyRead` (rows read and how many fell inside the dates)
  * @param {object|null} older - From `olderMail`
+ * @param {string} strategy - The step that answered
  * @returns {string}
  */
-function searchWindowNote(searchInfo, older) {
+function searchWindowNote(searchInfo, older, strategy) {
   const partlyRead = searchInfo.searchWindowPartlyRead;
   const window = searchInfo.filterTerms || {};
+  const booleans = ['unreadOnly', 'hasAttachments'].filter(
+    (k) => window[k] === true
+  );
+  const passed = booleans.length === 2 ? 'passed both' : 'passed';
   let found;
-  if (!window.receivedAfter && !window.receivedBefore) {
-    found = `Graph \`$search\` returned its ${partlyRead} newest results and none passed the other filters. If you want to reach older ones, ${olderAdvice(older)}.`;
-  } else if (partlyRead) {
-    found = `Graph \`$search\` returned its ${partlyRead} newest results in the date window and none passed the other filters. The older ones there were not read. To reach them, ${olderAdvice(older)}.`;
+  if (partlyRead) {
+    const { scanned, inWindow } = partlyRead;
+    const dated = window.receivedAfter || window.receivedBefore;
+    const read =
+      dated && inWindow < scanned
+        ? `${inWindow} of the ${scanned} newest results from Graph \`$search\` fell inside the date window`
+        : `Graph \`$search\` returned its ${scanned} newest results${dated ? ' in the date window' : ''}`;
+    found = `${read} and none ${passed} ${listParams(booleans)}.`;
+    if (dated) found += ' The older ones there were not read.';
   } else {
-    found = `Graph \`$search\` returned its ${searchInfo.searchWindowUnreached} newest results and none fell inside the date window or passed the other filters, so the window may lie beyond what \`$search\` paging can reach${searchInfo.partlyReadSpan && older ? `; to reach older ones, ${olderAdvice(older)}` : ''}.`;
+    const miss = booleans.length
+      ? `${passed} ${listParams(booleans)} inside`
+      : 'fell inside';
+    found = `Graph \`$search\` returned its ${searchInfo.searchWindowUnreached} newest results and none ${miss} the date window, so the window may lie beyond what \`$search\` paging can reach.`;
+  }
+  // A second spelling of copied text can also supply this span (#530).
+  if (searchInfo.partlyReadSpan && older) {
+    found += ` If you want to reach older ones, ${olderAdvice(older)}.`;
   }
   const day = (value) => new Date(value).toISOString().slice(0, 10);
   const bounds = [
@@ -3703,11 +3723,19 @@ function searchWindowNote(searchInfo, older) {
     bounds.length > 0
       ? ` To search bodies there, put the condition in a \`searchExpression\`, e.g. \`<words> AND ${bounds.join(' AND ')}\`.`
       : '';
-  const fallback =
-    searchInfo.foundIn || searchInfo.noResults
-      ? 'Older messages matching only in the body may be missing.'
-      : 'The subject step checks `query` against the subject, newest first. It can miss a match only in the body.';
-  return `${found} ${fallback}${example}`;
+  // Separate folder hits can accompany either fallback (#568).
+  let fallback = '';
+  if (strategy === 'single-term-query') {
+    fallback =
+      'The subject step checks `query` against the subject, newest first. ';
+  } else if (
+    strategy === 'client-side-query' ||
+    strategy === 'boolean-filters-only'
+  ) {
+    fallback =
+      'The fallback checks `query` against the subject, preview and sender. ';
+  }
+  return `${found} ${fallback}Older messages matching only in the body may be missing.${example}`;
 }
 
 /**
@@ -3763,17 +3791,14 @@ function searchedTooNote(names) {
  * something false about itself.
  *
  * @param {object} searchInfo - The _searchInfo block from progressiveSearch
- * @param {boolean} searchAllFolders - Whether the search already spanned all folders
+ * @param {object} options - Applied and dropped filters, scope and paging
  * @returns {string[]} - Ordered suggestion lines, without the leading bullet
  */
 function buildNoResultsSuggestions(
   searchInfo,
-  searchAllFolders,
-  folder = '',
-  countAtMax = false,
-  older = null
+  { activeFilters, droppedFilters, searchAllFolders, folder, countAtMax, older }
 ) {
-  const filters = searchInfo.originalTerms || {};
+  const filters = searchInfo.kqlTranslatedTo || searchInfo.originalTerms || {};
   const strategies = searchInfo.strategies || [];
   const suggestions = [];
 
@@ -3807,7 +3832,7 @@ function buildNoResultsSuggestions(
   if (searchInfo.kqlRejected !== undefined) {
     // Graph refused the expression itself, so no mail was searched at all.
     // Graph's reason may end its own sentence: no second full stop (#417).
-    const reason = searchInfo.kqlRejected;
+    const reason = inlineText(searchInfo.kqlRejected);
     const end = /[.!?]$/.test(reason) ? '' : '.';
     suggestions.push(
       `Microsoft Graph rejected the \`searchExpression\`, so nothing was searched${reason ? `: ${reason}` : ''}${end} Check the KQL (operators are upper-case, phrases need their own quotes) and try again`
@@ -3896,7 +3921,8 @@ function buildNoResultsSuggestions(
       note +=
         ' — Graph stopped returning pages before any message was read, so a match may still exist';
     } else if (searchInfo.candidatesScanned) {
-      note += ` — ${searchInfo.candidatesScanned} recent messages examined`;
+      const checked = queryScanned ? ' (subject, preview and sender)' : '';
+      note += ` — ${searchInfo.candidatesScanned} recent messages examined${checked}`;
       if (searchInfo.scanCutShort) {
         note +=
           ', where Graph stopped returning pages, so older matches were not seen';
@@ -3955,36 +3981,37 @@ function buildNoResultsSuggestions(
   // to do about it (I6).
   if (incompleteLead(searchInfo)) suggestions.push(rerunAdvice(searchInfo));
 
-  if (searchInfo.ignoredFilters?.length > 0) {
-    suggestions.push(ignoredFiltersNote(searchInfo.ignoredFilters));
+  if (droppedFilters.length) {
+    suggestions.push(ignoredFiltersNote(droppedFilters));
   }
 
   if (searchInfo.searchWindowUnreached || searchInfo.searchWindowPartlyRead) {
-    suggestions.push(searchWindowNote(searchInfo, older));
+    suggestions.push(searchWindowNote(searchInfo, older, 'no-results'));
   }
 
-  if (filters.kqlQuery) {
+  if (searchInfo.kqlTranslatedTo) {
+    suggestions.push(
+      '`searchExpression` was translated into filters that match substrings'
+    );
+  } else if (filters.kqlQuery) {
     suggestions.push(
       '`searchExpression` is a Graph `$search`: it matches whole words or their beginnings. The structured filters (`from`, `to`, `subject`) match substrings'
     );
   }
 
-  if (filters.query) {
+  if (activeFilters.includes('query')) {
     suggestions.push(queryNote(searchInfo));
   }
 
-  if (filters.subject) {
+  if (activeFilters.includes('subject')) {
     suggestions.push(
       '`subject` is a substring match — try a shorter, more distinctive fragment'
     );
   }
 
-  const applied = ['from', 'to', 'subject', 'query', 'kqlQuery'].filter(
-    (k) => filters[k]
-  );
-  if (applied.length > 1) {
+  if (activeFilters.length > 1) {
     suggestions.push(
-      `All ${applied.length} filters must match the same message — try removing one`
+      `All ${activeFilters.length} filters must match the same message — try removing one`
     );
   }
 
@@ -4097,7 +4124,7 @@ function formatSearchResults(
       // It was read inside the window, but not to its end (#339).
       ...(response._searchInfo.searchWindowPartlyRead && {
         partialCoverage: true,
-        searchResultsRead: response._searchInfo.searchWindowPartlyRead,
+        searchResultsRead: response._searchInfo.searchWindowPartlyRead.scanned,
       }),
       // Junk Email or Deleted Items wasn't read to its end (#371).
       ...(response._searchInfo.leftOutUnread && { partialCoverage: true }),
@@ -4124,22 +4151,28 @@ function formatSearchResults(
   if (!response.value || response.value.length === 0) {
     // Actionable guidance when filters were specified but matched nothing
     if (response._searchInfo?.noResults) {
-      const filters = response._searchInfo.originalTerms || {};
-      const activeFilters = Object.entries(filters)
-        .filter(([, v]) => v)
-        .map(([k]) => FILTER_LABELS[k] || k);
+      // The heading and advice must describe the same filters (#568).
+      const { originalTerms, filterTerms } = response._searchInfo;
+      const { droppedFilters } = meta.searchMetadata;
+      const activeFilters = [
+        ...Object.keys(originalTerms).filter((k) => originalTerms[k]),
+        ...activeWindowFilters(filterTerms),
+      ]
+        .map((k) => FILTER_LABELS[k] || k)
+        .filter((k) => !droppedFilters.includes(k));
       const filterDesc =
         activeFilters.length > 0
           ? ` (filters: ${activeFilters.join(', ')})`
           : '';
 
-      const suggestions = buildNoResultsSuggestions(
-        response._searchInfo,
+      const suggestions = buildNoResultsSuggestions(response._searchInfo, {
+        activeFilters,
+        droppedFilters,
         searchAllFolders,
         folder,
         countAtMax,
-        older
-      );
+        older,
+      });
       if (sentItemsFrom) suggestions.unshift(SENT_ITEMS_FROM_HINT);
 
       const bullets = suggestions.map((line) => `- ${line}`).join('\n');
@@ -4177,6 +4210,10 @@ function formatSearchResults(
     if (strategy === 'recent-emails') {
       searchNote =
         '\n\n**Note**: No search filters were applied — showing recent emails.';
+    } else if (strategy === 'raw-kql-translated') {
+      searchNote = `\n\n_Search strategy: ${strategy} (\`searchExpression\` translated into filters)_`;
+    } else if (strategy === 'client-side-query') {
+      searchNote = `\n\n_Search strategy: ${strategy} (matched locally)_`;
     } else if (strategy.startsWith('client-side-')) {
       searchNote = `\n\n_Search strategy: ${strategy} (filtered locally due to personal account API limitations)_`;
     } else if (response._searchInfo.orderedWithinPage) {
@@ -4190,12 +4227,17 @@ function formatSearchResults(
       const span = pages > 1 ? `across ${pages} pages` : 'within that page';
       searchNote = `\n\n_Search strategy: ${strategy} (Graph \`$search\` over subject, body and sender: ${page} message${page === 1 ? '' : 's'} returned${filtered}, sorted newest first ${span})_`;
     } else if (response._searchInfo.queryMatchedLocally) {
-      searchNote = `\n\n_Search strategy: ${strategy} (\`from\`/\`to\`/\`subject\` and dates applied by Graph; \`query\` matched locally against subject, preview and sender)_`;
+      const { originalTerms, filterTerms } = response._searchInfo;
+      const applied = [
+        ...SEARCH_TERM_KEYS.filter((k) => k !== 'query' && originalTerms[k]),
+        ...activeWindowFilters(filterTerms),
+      ];
+      searchNote = `\n\n_Search strategy: ${strategy} (${listParams(applied)} applied by Graph, \`query\` matched locally against subject, preview and sender)_`;
     } else {
       searchNote = `\n\n_Search strategy: ${strategy}_`;
     }
 
-    const ignored = response._searchInfo.ignoredFilters || [];
+    const ignored = meta.searchMetadata.droppedFilters;
     if (ignored.length > 0) {
       searchNote += `\n\n> **Not applied**: ${ignoredFiltersNote(ignored)}.`;
     }
@@ -4217,7 +4259,7 @@ function formatSearchResults(
       response._searchInfo.searchWindowUnreached ||
       response._searchInfo.searchWindowPartlyRead
     ) {
-      searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo, older)}`;
+      searchNote += `\n\n> **Partial coverage**: ${searchWindowNote(response._searchInfo, older, strategy)}`;
     }
     if (response._searchInfo.otherUnchecked) {
       searchNote += `\n\n> **Partial coverage**: these match the text as an email holds it. A search for it exactly as given didn't reach all mail, so other matches may exist; to look for them, ${older ? olderAdvice(older) : 'set `receivedAfter` and `receivedBefore` around the dates you expect'}.`;
@@ -4229,10 +4271,10 @@ function formatSearchResults(
       const examined = response._partialNarrowing.examined;
       let next = 'Raise `count` (up to 50) to read further.';
       if (response._partialNarrowing.capped) {
-        next = `A filtered search reads at most ${NARROW_SCAN_LIMIT} messages, so narrow it: add words to \`query\` or a date window.`;
+        next = `A filtered search reads at most ${NARROW_SCAN_LIMIT} messages, so narrow it: add words to \`query\` or set \`receivedAfter\` or \`receivedBefore\`.`;
       } else if (countAtMax) {
         next =
-          '`count` is already at its maximum of 50, so narrow the search: add a filter or a date window.';
+          '`count` is already at its maximum of 50, so narrow the search: add a filter.';
       }
       if (response._searchInfo.repeatedLink) {
         searchNote += `\n\n> **Partial coverage**: Graph repeated a page link. The search checked ${examined} distinct message${examined === 1 ? '' : 's'} and may have missed other matches.`;

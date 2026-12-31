@@ -3742,8 +3742,8 @@ describe('handleSearchEmails — whole-quoted searchExpression (#333)', () => {
     expect(meta.filterApplied).toBe(false);
     const text = result.content[0].text;
     expect(text).toContain('`receivedBefore` was not applied');
-    // The advice no longer asks the caller to quote anything.
-    expect(text).toContain('`invoice AND received>=2026-01-01`');
+    // Keep the upper bound when moving receivedBefore into KQL (#568).
+    expect(text).toContain('`invoice AND received<=2026-01-31`');
     expect(text).not.toContain('quoted as a whole');
   });
 

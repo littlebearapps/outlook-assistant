@@ -68,16 +68,16 @@ params:
   query: "budget approval"
 ```
 
-The `query` parameter goes to Graph `$search`, which matches subject, body and sender on both work/school Microsoft 365 and personal Outlook.com accounts. It matches whole words or their beginnings: `inv` finds "invoice", while `voice` finds it only in a subject, which is also searched for any part of a word. Results are sorted newest first (`_meta.searchMetadata.orderedWithinPage`).
+The `query` parameter goes to Graph `$search`, which matches subject, body and sender on both work/school Microsoft 365 and personal Outlook.com accounts. It matches whole words or their beginnings: `inv` finds "invoice", while `voice` can find it through a subject match or a local scan, which both match parts of words. Results are sorted newest first (`_meta.searchMetadata.orderedWithinPage`).
 
 A date window goes to Graph inside the `$search` (v3.14.6), so `query` with `receivedBefore` reaches mail from years ago, bodies included. Two limits:
 
-- If `query` contains a quote, a bracket or a backslash, or Graph refuses the dates, the window is applied to the newest 250 results instead, and the result says when that may not reach far enough. Sending the dates this way has been tested on personal accounts only, not yet on Microsoft 365.
+- If `query` contains a quote, a bracket or a backslash, or Graph refuses the dates, the server checks the dates against up to 250 of the newest results. If only some fall within your dates and none pass the other filters, the note says how many fell within the window. An earlier `receivedBefore` would read the same results from Graph. Sending the dates this way has been tested on personal accounts only, not yet on Microsoft 365.
 - `unreadOnly` and `hasAttachments` are always applied to the results, checking up to 250 messages per search. `partialCoverage` says when more remained.
 
 With `from`, `to` or `subject`, those go to Graph as a filter instead and `query` is matched against each result's subject, preview and sender. A message with the words only in its body isn't found that way; when nothing matches, the result says bodies weren't searched. To search bodies, use `query` without them.
 
-> **Personal accounts**: Microsoft's `$search` API takes no other filters. Outlook Assistant handles this automatically — if `$search` finds nothing it looks for the words in subjects, and unless `$search` already read every match it also scans your most recent messages (500, or `OUTLOOK_SEARCH_SCAN_LIMIT`). For the most direct results on personal accounts, use the structured filter parameters below. See [Account Compatibility](../../../README.md#account-compatibility) for details.
+> **Personal accounts**: Microsoft's `$search` API takes no other filters. Outlook Assistant handles this automatically — if `$search` finds nothing it looks for the words in subjects, and unless `$search` already read every match a local scan can also check the subject, preview and sender of recent messages (500, or `OUTLOOK_SEARCH_SCAN_LIMIT`). For the most direct results on personal accounts, use the structured filter parameters below. See [Account Compatibility](../../../README.md#account-compatibility) for details.
 
 ## Filter by Date Range
 
@@ -193,7 +193,9 @@ params:
   receivedAfter: "2026-02-24"
 ```
 
-Every filter you supply is honoured. If Microsoft Graph rejects a combined filter, Outlook Assistant applies the remaining terms locally rather than returning the broader single-filter result set, and reports anything it could not honour in `_meta.searchMetadata.droppedFilters` (v3.10.0). That field should be empty — if it isn't, the results are wider than what you asked for. The one expected case is a date or boolean filter passed with a raw `searchExpression` (#329).
+If Graph rejects a combined filter, Outlook Assistant checks the remaining terms locally.
+
+`searchExpression` replaces `from`, `to`, `subject` and `query`. Only the translated retry (`raw-kql-translated`) applies separate dates, `unreadOnly` and `hasAttachments`. The text and `_meta.searchMetadata.droppedFilters` name the filters left out, even when nothing matched. Put all terms in the expression or leave out `searchExpression` to combine the separate filters.
 
 ## Control the Number of Results
 
@@ -209,7 +211,7 @@ params:
 | Search | 10 | 50 |
 | Threads (`groupByConversation`) | 20 | 50 |
 
-A higher `count` is cut to 50 and the result says so; a negative number is refused, and so is 0, except with `groupByConversation`, where 0 means the default.
+A higher `count` is cut to 50 and the result says so. Plain lists and searches refuse zero. With `groupByConversation: true`, `count: 0` uses the default of 20 threads. All three modes refuse negative numbers.
 
 There is no page cursor. When there may be more, the result says so: raise `count` (up to 50) or, for older mail, repeat the search with the `receivedBefore` it gives, for example `receivedBefore: "2026-03-01T10:00:31Z"`. Copy that value rather than a `Date:` from the list, which has no seconds or time zone; it is also in `_meta.nextReceivedBefore`. `receivedBefore` includes the whole second it names, so the last email may appear again. With a `query`, Microsoft describes its search results as sorted by the date sent; on the personal accounts we tested they came by the date received. If yours come by the date sent, going back by date could skip an email that arrived long after it was sent, so when you need every match, search one date range at a time with `receivedAfter` and `receivedBefore`. If a full page arrived in one second, the result says so, and how to go on. Once `count` is 50, or when a locally filtered search stopped at its 250-message read limit, a higher `count` can't help, so the result says to narrow the search instead: that date, a folder or a sender. Sometimes only the newest and the oldest matches were read; the result then asks for both `receivedAfter` and `receivedBefore` around the dates you expect. A raw `searchExpression` ignores those two parameters (the response lists them in `droppedFilters`), so put the date in the expression instead: `invoice AND received>=2026-01-01`.
 
@@ -254,7 +256,7 @@ Delta sync is useful for inbox monitoring workflows, audit trails, and notificat
 | `receivedAfter` | Received after this date (ISO 8601) | `"2026-01-01"` |
 | `receivedBefore` | Received before this date | `"2026-02-01"` |
 | `searchAllFolders` | Search every folder | `true` |
-| `count` | Number of results to return, 1 to 50 | `10` |
+| `count` | Number of results to return, 1 to 50. With `groupByConversation`, 0 uses the default of 20 threads | `10` |
 | `searchExpression` | Raw Graph `$search` expression for advanced queries (formerly `kqlQuery`) — see the [KQL Search Reference](../advanced/kql-search-reference.md) for personal-account support | `"subject:\"quarterly report\""` |
 | `outputVerbosity` | Detail level: minimal, standard, full | `"minimal"` |
 | `sharedMailbox` | Search a shared mailbox instead of your own (alias `email`; opt-in, work/school only) | `"support@company.com"` |

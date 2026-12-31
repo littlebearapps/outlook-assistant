@@ -106,7 +106,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/without-nulls.js` | Drops null fields at any depth (#494). Only parameters that take an object can drop one emptied this way (#545). The plugin hook uses the same rules |
 | `utils/validate-args.js` | Checks arguments against the published schema with Ajv, and turns each problem into a line naming the field (#288) |
 | `utils/arg-checks.js` | Per-tool checks a schema can't carry, such as real calendar dates (#288), run before sign-in |
-| `email/count.js` | `count` for `search-emails` (#437), contact list/search and `search-people` (#582): refuses below 1, cuts to the maximum and says so |
+| `email/count.js` | `count` for `search-emails` (#437), contact list/search and `search-people` (#582): refuses below 1, cuts to the maximum and says so. For grouped mail, `email/index.js` treats 0 as omitted (default 20 threads) |
 | `utils/schema-coerce.js` | MCP-boundary param coercion + validation (string→array/boolean/number, `additionalProperties: false`, required, enums) |
 | `auth/client-config.js` | Runtime client ID: GUID validation, `~/.outlook-assistant-config.json` read/save, env → saved resolution (must not require `config.js`) |
 | `auth/token-storage.js` | Token storage with auto-refresh at `~/.outlook-assistant-tokens.json` (includes `auth_method` field); follows changes other processes make to the file |
@@ -188,7 +188,7 @@ OUTLOOK_CONFIRM_LEVEL=outward              # Plugin hook only, not read by the s
 
 **Defaults**:
 - Timezone: `Australia/Melbourne`
-- `search-emails`: 25 when listing, 10 when searching, at most 50
+- `search-emails`: 25 when listing, 10 when searching, 20 when grouping by conversation, at most 50
 
 ## Adding New Tools
 

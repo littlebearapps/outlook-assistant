@@ -18,7 +18,7 @@ params:
   searchExpression: "from:sarah@company.com AND subject:quarterly"
 ```
 
-A `searchExpression` takes the place of the other search parameters (`from`, `subject`, `query`) and goes to Graph `$search`.
+A `searchExpression` takes the place of the separate text parameters (`from`, `to`, `subject`, `query`) and goes to Graph `$search`.
 
 ### How it is sent (v3.14.2)
 
@@ -148,7 +148,7 @@ Field names are case-insensitive (`hasAttachment:true` and `hasattachments:true`
 
 > **Important**: Microsoft's `$search` takes no `$filter` or `$orderby`. Since v3.14.2 `query` sends `$search` on its own, with a date window inside it (v3.14.6), and applies boolean filters to its results (reading at most 250; `partialCoverage` says when more remained), or with `from`, `to` or `subject` sends those as the filter and matches `query` locally; if nothing passes, it falls back to a subject match, then to a client-side scan unless `$search` already read every match. `searchExpression` falls back only for the expressions it can reproduce as filters (`from:`, `to:`, `subject:` — see below); anything else ends with an explicit "no results", never a broader search you didn't ask for.
 >
-> Whatever runs, `_meta.searchMetadata` tells you which strategy answered (`raw-kql` for `$search`, `raw-kql-translated` for the filter retry) and `droppedFilters` lists any filter that could not be honoured. Anything in `droppedFilters` means the result set is broader than your query (#229); the expected case is a date or boolean parameter passed with a `searchExpression` (#329).
+> In search mode, `_meta.searchMetadata` names the strategy that answered (`raw-kql` for `$search`, `raw-kql-translated` for the filter retry). Both the text and `droppedFilters` name any separate filters left out, even when nothing matched. A separate `from`, `to`, `subject` or `query` never applies alongside an expression, even on the filter retry.
 >
 > **Unscoped expressions and `query` both reach `$search`.** `searchExpression: "invoice"` and `query: "invoice"` send the same `$search` (before v3.14.2, `query` always fell back to a subject substring match on personal accounts, #261). With `receivedAfter`/`receivedBefore`, `query` becomes `(invoice) AND received>=…` for you (v3.14.6); with `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched locally instead. Use `query` when you also want those filters; use `searchExpression` for KQL the filters can't express.
 

@@ -61,7 +61,7 @@ Two personal-account behaviours worth knowing when a search surprises you. First
 
 Automatic replies (`mailbox-settings` action=`set-auto-replies`) are saved on personal accounts, but in live tests Outlook.com didn't send them when they were set through Microsoft Graph, whether scheduled or always on ([#305](https://github.com/littlebearapps/outlook-assistant/issues/305)). The tool says so after every change. To be sure replies go out, switch them on in Outlook on the web (**Settings > Mail > Automatic replies**) or the Outlook app.
 
-When a search returns nothing, `_meta.searchMetadata.droppedFilters` tells you whether every filter you supplied was actually honoured. Anything listed there means the response is broader than your query (#229); the one expected case is a date or boolean filter passed with a raw `searchExpression` (#329).
+In search mode, the result text and `_meta.searchMetadata.droppedFilters` name any filters left out, even when nothing matched. A `searchExpression` replaces `from`, `to`, `subject` and `query`. Only the translated retry applies separate dates and boolean filters. To combine filters, put all terms in the expression or leave out `searchExpression`.
 
 ## How do I access custom subfolders of a shared mailbox?
 

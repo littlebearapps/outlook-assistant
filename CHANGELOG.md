@@ -119,6 +119,13 @@ Sign-in
 
 Reading and searching
 
+- **Search results name the filters left out** (#568). With or without
+  matches, `search-emails` lists the parameters a `searchExpression`
+  replaced. A partial search now says which fields it checked and mentions
+  a date window only when you gave one. It counts results within your
+  dates even when Graph refused them and keeps a usable `receivedBefore`
+  for older mail. The docs explain which modes return search metadata
+  and when a zero count gives 20 threads.
 - **An all-folders search finds more mail in Junk Email and Deleted Items**
   (#566, #607). When Graph answers a `query` but nothing passes the filters,
   `search-emails` now checks both folders even after 250 messages or a

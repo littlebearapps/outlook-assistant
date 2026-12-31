@@ -73,7 +73,7 @@ The `query` parameter goes to Graph `$search`, which matches subject, body and s
 A date window goes to Graph inside the `$search` (v3.14.6), so `query` with `receivedBefore` reaches mail from years ago, bodies included. Two limits:
 
 - If `query` contains a quote, a bracket or a backslash, or Graph refuses the dates, the window is applied to the newest 250 results instead, and the result says when that may not reach far enough. Sending the dates this way has been tested on personal accounts only, not yet on Microsoft 365.
-- `unreadOnly` and `hasAttachments` are always applied to the results, reading at most 250 messages; `partialCoverage` says when more remained.
+- `unreadOnly` and `hasAttachments` are always applied to the results, checking up to 250 messages per search. `partialCoverage` says when more remained.
 
 With `from`, `to` or `subject`, those go to Graph as a filter instead and `query` is matched against each result's subject, preview and sender. A message with the words only in its body isn't found that way; when nothing matches, the result says bodies weren't searched. To search bodies, use `query` without them.
 
@@ -176,7 +176,7 @@ params:
 
 Cross-folder search covers every folder, the inbox included. When a filter such as `to` is matched locally, it reads the 500 newest messages across all of them, so it can miss an older one that an inbox search finds; the result says when it stopped early. Multi-word queries also match when the words aren't adjacent in the subject, and if nothing turns up the result explicitly reports that it searched **all folders**.
 
-> **`$search` and all folders**: a `query` or `searchExpression` answered by Graph `$search` across all folders leaves out Deleted Items and Junk Email (measured on a personal mailbox). From v3.14.6 a `query` that finds nothing anywhere else is then run in those two as well, bodies included, and the result says which one each match is in. When a `query` did find something elsewhere, or for a `searchExpression`, name the folder to search inside one of them. Whether that covers sub-folders of Deleted Items hasn't been tested. The structured filters (`from`, `to`, `subject`, dates) do cover every folder. Since v3.14.2 a boolean `searchExpression` (`invoice OR receipt`, `subject:… AND received>=…`) works on personal accounts; one made only of `from:`/`to:`/`subject:` terms is answered by filters there, as before.
+> **`$search` and all folders**: a `query` or `searchExpression` answered by Graph `$search` across all folders leaves out Deleted Items and Junk Email (measured on a personal mailbox). For `query`, if `$search` answers but no result passes the filters, Outlook Assistant searches both folders separately, bodies included. This also happens after 250 messages or a subject match. The newest matches appear once each, up to `count`. The note and `_meta.searchMetadata.foundIn` identify confirmed locations only. Other results may also be in those folders. If the first `$search` found a match, or for a `searchExpression`, name the folder to search inside it. Whether that covers sub-folders of Deleted Items hasn't been tested. The structured filters (`from`, `to`, `subject`, dates) do cover every folder. Since v3.14.2 a boolean `searchExpression` (`invoice OR receipt`, `subject:… AND received>=…`) works on personal accounts; one made only of `from:`/`to:`/`subject:` terms is answered by filters there, as before.
 
 ## Combine Filters
 

@@ -841,6 +841,9 @@ async function callGraphAPI(
  * @param {string} path - API endpoint path
  * @param {object} queryParams - Initial query parameters
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
+ * @param {object} [options]
+ * @param {boolean} [options.onePage] - Return one whole page with its link.
+ *   A narrowing read decides how many pages it needs after filtering (#566).
  * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
@@ -853,7 +856,8 @@ async function callGraphAPIPaginated(
   method,
   path,
   queryParams = {},
-  maxCount = 0
+  maxCount = 0,
+  { onePage = false } = {}
 ) {
   if (method !== 'GET') {
     throw new Error('Pagination only supports GET requests');
@@ -882,6 +886,10 @@ async function callGraphAPIPaginated(
         allItems.push(...response.value);
       }
       nextLink = response['@odata.nextLink'];
+      if (onePage) {
+        hasMore = Boolean(nextLink);
+        break;
+      }
 
       // Stop at the desired count; more remain if items were trimmed, and
       // may if there is another page.
@@ -902,7 +910,8 @@ async function callGraphAPIPaginated(
       currentParams = {};
     }
 
-    const finalItems = maxCount > 0 ? allItems.slice(0, maxCount) : allItems;
+    const finalItems =
+      !onePage && maxCount > 0 ? allItems.slice(0, maxCount) : allItems;
     return {
       value: finalItems,
       hasMore,

@@ -119,6 +119,18 @@ Sign-in
 
 Reading and searching
 
+- **An all-folders search finds more mail in Junk Email and Deleted Items**
+  (#566, #607). When Graph answers a `query` but nothing passes the filters,
+  `search-emails` now checks both folders even after 250 messages or a
+  subject match. The newest matches appear once each, up to `count`.
+  The folder note identifies only the messages confirmed in each folder.
+- **A short page no longer cuts a filtered search short** (#566).
+  If Graph returned 25 messages and then 26, the search used to lose
+  message 51 and the link to the next page. It now checks up to 250
+  distinct messages per search. Overlapping pages no longer repeat
+  messages. If Graph repeats a page link, the search stops and reports
+  partial coverage. The date for finding older mail comes from the
+  messages it checked.
 - **A space in a date works like `T`** (#569). In searches, conversation
   lists and batch exports, a space could turn the year `0001` into `2001`
   or let an impossible time zone offset move the search by days.

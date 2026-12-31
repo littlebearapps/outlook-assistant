@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+Safety
+
+- **The plugin's reminder that content is data now follows three more tools**
+  (#544, PR #610 by @sambstudio). `send-email` with `checkRecipients` shows
+  recipients' automatic replies, `manage-event` previews show the organiser's
+  subject and name, and `manage-contact` shows notes from contact cards, but
+  the hook added no note after them. `manage-contact` is now marked
+  `openWorldHint: true`, so some clients may ask about it more often.
+
 ## [3.14.7] - 2026-12-30
 
 Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24

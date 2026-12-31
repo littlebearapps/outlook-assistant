@@ -194,12 +194,34 @@ const writeTokens = (filePath, tokens) =>
   writePrivateFile(filePath, JSON.stringify(tokens, null, 2));
 
 /**
- * Save a new sign-in, replacing whatever session the file holds.
+ * A fallback continues an earlier sign-in but can still finish over a
+ * session started before the fallback code itself was issued (#427, #550).
  * @param {string} filePath
  * @param {object} tokens
+ * @param {object} [pending] - The device-code poll, if any
+ * @returns {Promise<object|null>} The session kept instead, or null if saved
  */
-function saveSignIn(filePath, tokens) {
-  return withTokenFileLock(filePath, () => writeTokens(filePath, tokens));
+function saveSignIn(filePath, tokens, pending) {
+  return withTokenFileLock(filePath, async () => {
+    if (pending) {
+      const file = await readTokenFile(filePath);
+      const current = file.tokens;
+      if (
+        current &&
+        current.sign_in_id !== tokens.sign_in_id &&
+        (current.sign_in_started_at > pending.issuedAt ||
+          (pending.droppedAt !== undefined &&
+            current.sign_in_completed_at > pending.droppedAt))
+      ) {
+        return file;
+      }
+    }
+    if (Number.isFinite(tokens.sign_in_started_at)) {
+      tokens.sign_in_completed_at = Date.now();
+    }
+    writeTokens(filePath, tokens);
+    return null;
+  });
 }
 
 /**

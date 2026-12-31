@@ -22,6 +22,8 @@ node index.js --version  # Print version and exit (also -v); --help for usage
 2. Visit the URL on any device, enter the code, and sign in
 3. Call `auth` tool with `action=device-code-complete` → tokens saved
 
+**Overlapping sign-ins** (#550). The token file records `sign_in_started_at` (when the first device code was issued or the browser state was created) and `sign_in_completed_at` (save time), both in Unix milliseconds. Refresh keeps both. A fallback code carries the original sign-in start through a restart. Under the save lock, each device code uses its own issue time for comparison. It keeps a session that started after that code was issued or completed after this process dropped that code with `force=true`. A newer code that's only waiting doesn't block a save (#427). Browser sign-ins always save. Files without the times keep the old behaviour.
+
 **Browser redirect flow (alternative, localhost only):**
 1. Start the auth server: `npm run auth-server`. It reads `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` from its own shell or a `.env` file, never from the MCP client's `env` block. The client ID must match the MCP server's, or it refuses the link (#513), and the Azure app needs the **Web** redirect URI `http://localhost:3333/auth/callback`. The MCP server needs the same secret in its `env` block, to renew the session (#528)
 2. Call `auth` tool with `action=authenticate, method=browser` → returns a URL

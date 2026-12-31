@@ -667,6 +667,8 @@ async function initiateDeviceCode(
     interval: response.interval,
     expiresIn: response.expiresIn,
     expiresAt: Date.now() + response.expiresIn * 1000,
+    // A fallback continues the original sign-in, even after restart (#550).
+    signInStartedAt: replaces?.signInStartedAt ?? replaces?.issuedAt,
     scopesUsed,
     clientId,
     previousClientId,
@@ -940,12 +942,28 @@ async function handleDeviceCodeComplete() {
       auth_method: 'device-code',
       client_id: clientId,
       sign_in_id: signInId(pending),
+      sign_in_started_at: pending.signInStartedAt ?? pending.issuedAt,
     };
     // First: the code has been used, so these are the only tokens it gives.
-    await tokenStorage._saveTokensToFile();
+    const saved = await tokenStorage._saveTokensToFile({ pending });
     await clearPendingCode(pending);
-    // The next tool call uses the new session, not the one in memory (#424).
+    // The next tool call uses whichever session the file kept (#424, #550).
     forgetSharedSession();
+
+    if (saved === false) {
+      const method =
+        tokenStorage.tokens.auth_method === 'device-code'
+          ? 'device-code'
+          : 'browser';
+      return deviceCodeFailure(
+        `This older device code was discarded. The newer ${method} sign-in was kept and is in use.`,
+        pending,
+        {
+          hints:
+            'To switch accounts, call `auth action=authenticate force=true` and finish only that new code.',
+        }
+      );
+    }
 
     log.debug('[AUTH] Device code flow completed successfully.');
 
@@ -1089,7 +1107,7 @@ const authTools = [
         force: {
           type: 'boolean',
           description:
-            'Sign in again even if a session already works, e.g. to switch accounts or pick up new permissions (action=authenticate only). The old session stays until sign-in finishes. It can only be renewed with its original client ID.',
+            'Start over and drop the pending device code (action=authenticate only). The current session stays until a sign-in finishes and can only renew with its original client ID. A poll already running can still sign you in while a newer code is waiting, but cannot replace a newer completed sign-in. To switch accounts, finish only the new code.',
         },
         clientId: {
           type: 'string',

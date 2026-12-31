@@ -1,8 +1,13 @@
 // Exercise the browser server's own log lines without opening a port (#546).
+const fs = require('fs');
 const http = require('http');
+const os = require('os');
+const path = require('path');
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
 
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-redirect-'));
+afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
 afterEach(() => jest.restoreAllMocks());
 
 test.each([
@@ -57,12 +62,12 @@ test.each([
   ['Mail.Read', ['Mail.Read']],
   [undefined, expect.arrayContaining(['User.Read', 'offline_access'])],
 ])(
-  'browser sign-in records the grants for refresh (scope %s, #547)',
+  'browser sign-in saves its times and grants for refresh (scope %s, #547, #550)',
   async (scope, expected) => {
     const { EventEmitter } = require('events');
     const https = require('https');
     jest.replaceProperty(process, 'env', {
-      HOME: '/home/user',
+      HOME: home,
       OUTLOOK_CLIENT_ID: 'test-app',
       OUTLOOK_CLIENT_SECRET: 'stub',
     });
@@ -85,25 +90,39 @@ test.each([
         res.emit('end');
       },
     }));
-    let save;
-    jest.isolateModules(() => {
-      save = jest
-        .spyOn(require('../../auth/token-file'), 'saveSignIn')
-        .mockResolvedValue();
-      require('../../outlook-auth-server');
-    });
+    jest.isolateModules(() => require('../../outlook-auth-server'));
     const handle = server.mock.calls[0][0];
     const response = { writeHead: jest.fn(), end() {} };
+    const started = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
     handle({ url: '/auth' }, response);
     const state = new URL(
       response.writeHead.mock.calls[0][1].Location
     ).searchParams.get('state');
+    // Completing a browser sign-in always wins, even over a later code.
+    const file = path.join(home, '.outlook-assistant-tokens.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        access_token: 'device',
+        auth_method: 'device-code',
+        sign_in_started_at: started + 1000,
+        sign_in_completed_at: started + 2000,
+      })
+    );
+    clock.mockReturnValue(started + 5000);
     await new Promise((end) => {
       handle(
         { url: `/auth/callback?code=stub&state=${state}` },
         { ...response, end }
       );
     });
-    expect(save.mock.calls[0][1].granted_scopes).toEqual(expected);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(saved.granted_scopes).toEqual(expected);
+    expect(saved).toMatchObject({
+      access_token: 'stub',
+      sign_in_started_at: started,
+      sign_in_completed_at: started + 5000,
+    });
   }
 );

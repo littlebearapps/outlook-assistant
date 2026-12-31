@@ -31,6 +31,9 @@ const DEFAULT_LIFETIME_SECONDS = 900;
 let own = null;
 /** The same code, remembered after its sign-in has ended. */
 let lastIssued = null;
+// Each completion can outlive a force request, even after a restart when
+// the code came from the file and isn't in `own` (#550).
+const polling = new Set();
 
 const withLock = (fn) => withTokenFileLock(PENDING_PATH, fn);
 
@@ -133,7 +136,12 @@ async function getPendingCode() {
     if (!code) continue;
     const isOver =
       isExpired(code) && code !== own && code.previousClientId === undefined;
-    if (!isOver && !(await hasSignedIn(code))) return code;
+    if (!isOver) {
+      const poll = { ...code, issuedAt: issuedAt(code), droppedAt: undefined };
+      polling.add(poll);
+      if (!(await hasSignedIn(code))) return poll;
+      polling.delete(poll);
+    }
     log.debug('[AUTH] The device code has expired or was used, cleaning up');
     await clearPendingCode(code);
   }
@@ -168,6 +176,7 @@ function hasNewerCode(code) {
  */
 function savePendingCode(code, replaces) {
   return withLock(() => {
+    if (replaces) polling.delete(replaces);
     if (replaces && !isPending(replaces)) return 'replaced';
     own = code;
     lastIssued = code;
@@ -188,6 +197,7 @@ function savePendingCode(code, replaces) {
  * @param {object} code
  */
 async function clearPendingCode(code) {
+  polling.delete(code);
   if (isSameCode(own, code)) own = null;
   await withLock(() => {
     if (isSameCode(readFile().code, code)) deleteFile();
@@ -196,9 +206,18 @@ async function clearPendingCode(code) {
 
 /** Forget whichever code is pending: the user is starting over. */
 async function dropPendingCode() {
-  own = null;
-  lastIssued = null;
-  await withLock(deleteFile);
+  await withLock(() => {
+    const inFile = readFile().code;
+    const now = Date.now();
+    for (const poll of polling) {
+      if (isSameCode(poll, own) || isSameCode(poll, inFile)) {
+        poll.droppedAt ??= now;
+      }
+    }
+    own = null;
+    lastIssued = null;
+    deleteFile();
+  });
 }
 
 module.exports = {

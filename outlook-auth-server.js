@@ -33,11 +33,13 @@ const TOKEN_REQUEST_TIMEOUT_MS = 15000;
 const pendingStates = new Map();
 const STATE_LIFETIME_MS = 10 * 60 * 1000;
 
-/** Use a state up: true when it was issued here and hasn't expired. */
+/** Use a state up and return its issue time only while valid (#550). */
 function consumeState(state) {
   const issuedAt = pendingStates.get(state);
   pendingStates.delete(state);
-  return issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS;
+  if (issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS) {
+    return issuedAt;
+  }
 }
 
 // Load environment variables from .env file
@@ -139,7 +141,8 @@ const server = http.createServer((req, res) => {
 
     if (query.code) {
       // Validate OAuth state parameter for CSRF protection
-      if (!consumeState(query.state)) {
+      const startedAt = consumeState(query.state);
+      if (startedAt === undefined) {
         console.error('Invalid or missing OAuth state parameter');
         res.writeHead(403, SECURITY_HEADERS);
         res.end(`
@@ -166,7 +169,7 @@ const server = http.createServer((req, res) => {
       console.log('Authorization code received, exchanging for tokens...');
 
       // Exchange code for tokens
-      exchangeCodeForTokens(query.code)
+      exchangeCodeForTokens(query.code, startedAt)
         .then((_tokens) => {
           console.log('Token exchange successful');
           res.writeHead(200, SECURITY_HEADERS);
@@ -378,7 +381,7 @@ const server = http.createServer((req, res) => {
   }
 });
 
-function exchangeCodeForTokens(code) {
+function exchangeCodeForTokens(code, startedAt) {
   return new Promise((resolve, reject) => {
     const postData = querystring.stringify({
       client_id: AUTH_CONFIG.clientId,
@@ -435,6 +438,7 @@ function exchangeCodeForTokens(code) {
             expires_at: Date.now() + reply.expires_in * 1000,
             // The only app that can renew them (#484)
             client_id: AUTH_CONFIG.clientId,
+            sign_in_started_at: startedAt,
           };
           await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
           console.log(`Tokens saved to ${redact(AUTH_CONFIG.tokenStorePath)}`);

@@ -115,7 +115,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 ## Tips
 
 - Tokens auto-refresh in the background — you rarely need to manually re-authenticate
-- If you switch Microsoft accounts, use `force: true` to authenticate with the new account. Without it, a session that already works is kept and no sign-in starts. The old account stays signed in until you complete the new sign-in
+- To switch Microsoft accounts, use `force: true` and finish only the new code. Without it, a session that already works is kept and no sign-in starts. The current account stays signed in until a sign-in finishes. A call already waiting on the old code can still finish first. If it finishes after the new sign-in, it reports which sign-in it kept. Check the mailbox with `auth action=about`.
 - After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a refresh only requests the original grants plus `offline_access`. `about` shows the latest list Microsoft returned
 - The token file at `~/.outlook-assistant-tokens.json` contains sensitive credentials — don't share or commit it
 

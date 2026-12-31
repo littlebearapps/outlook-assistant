@@ -511,6 +511,8 @@ No auth server needed. Works everywhere, including remote/headless environments.
 4. Tell your AI assistant to complete authentication (calls `auth` with `action=device-code-complete`)
 5. Tokens are saved to `~/.outlook-assistant-tokens.json` and **refresh automatically**
 
+To switch accounts, run `auth action=authenticate force=true` and finish only the new code. A call already waiting on an older code can still sign you in while the new code is waiting. Once the new sign-in succeeds, the older call reports which sign-in it kept. Check the active mailbox with `auth action=about`.
+
 > **Prerequisite**: Enable "Allow public client flows" in Azure Portal > your app > Authentication > Advanced settings.
 >
 > The server saves the code to `~/.outlook-assistant-pending-auth.json` so you can finish signing in after a restart. If it says the code only works in this session, finish before the server restarts.

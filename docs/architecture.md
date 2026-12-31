@@ -14,7 +14,7 @@ outlook-auth-server.js # OAuth server for the browser flow (port 3333)
 
 auth/                 # 1 tool: auth (action: status|authenticate|device-code-complete|about)
   ├── token-manager.js    # Legacy token cache (deprecated)
-  ├── token-file.js       # The shared token file: change stamp, save lock, refresh-never-overwrites-a-newer-session check
+  ├── token-file.js       # Shared token file and save lock. Refreshes and older device codes keep newer sign-ins
   ├── token-storage.js    # Refresh with the sign-in grants + offline_access, display the latest reply's scopes
   ├── graph-refusal.js    # Graph 401s and the one-minute wait after a temporary renewal failure
   ├── device-code.js      # Device code flow (headless/remote auth), .Shared scope fallback detection

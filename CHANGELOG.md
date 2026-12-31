@@ -76,6 +76,11 @@ Tool arguments
 
 Sign-in
 
+- **An older device code can no longer switch you back to another
+  account** (#550). If you start over with `force=true`, a call already
+  waiting on the old code can still sign you in while the new code is
+  waiting. Once the new sign-in succeeds, the older call tells you which
+  sign-in it kept, even across server processes.
 - **Device-code errors say how to recover** (#548). If you entered the
   wrong client ID, the error shows how to restore the earlier ID. Once
   your saved session can renew again, the server says so. Both steps
@@ -108,6 +113,11 @@ Sign-in
 
 ### Upgrade notes
 
+- **Overlapping sign-ins** (#550). `auth action=device-code-complete` now
+  returns an error if the older code would replace a newer sign-in.
+  To switch accounts, run `auth action=authenticate force=true` and finish
+  only the new code. Restart all server processes after updating. Sessions
+  saved by older versions have no sign-in times to compare.
 - **Unreadable sign-in file** (#547). Without a cached session,
   `auth action=authenticate` now stops before issuing a code or browser
   link if it can't read `~/.outlook-assistant-tokens.json`, even with

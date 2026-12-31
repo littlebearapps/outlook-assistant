@@ -24,6 +24,7 @@ jest.mock('../../auth/device-code', () => ({
 }));
 
 const { withTokenFileLock } = require('../../auth/token-file');
+const { createRequestHandler } = require('../../request-handler');
 
 const PENDING_PATH = path.join(HOME, '.outlook-assistant-pending-auth.json');
 const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
@@ -35,10 +36,18 @@ function newServer() {
     tools = require('../../auth/tools');
   });
   const text = async (promise) => (await promise).content[0].text;
+  const dispatch = createRequestHandler(tools.authTools);
+  const call = (args) =>
+    dispatch({
+      method: 'tools/call',
+      params: { name: 'auth', arguments: args },
+      id: 1,
+    });
   return {
     authenticate: (args = {}) =>
-      text(tools.handleAuthenticate({ force: true, ...args })),
-    complete: () => text(tools.handleDeviceCodeComplete()),
+      text(call({ action: 'authenticate', force: true, ...args })),
+    complete: () => text(call({ action: 'device-code-complete' })),
+    call,
   };
 }
 
@@ -46,8 +55,8 @@ const pendingCode = () =>
   fs.existsSync(PENDING_PATH)
     ? JSON.parse(fs.readFileSync(PENDING_PATH, 'utf8')).deviceCode
     : null;
-const savedToken = () =>
-  JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')).access_token;
+const savedSession = () => JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'));
+const savedToken = () => savedSession().access_token;
 
 /** Polls by device code: { resolve, reject }. */
 let polls;
@@ -169,12 +178,31 @@ describe.each([
   });
 
   test('when it succeeds, its tokens are saved and the newer code stays', async () => {
+    const issuedSecond = now;
+    now += 5000; // Both codes were issued before either finished (#550).
     old.resolve();
     const text = await old.result;
     expect(text).toMatch(/Authentication successful/);
     expect(text).toMatch(/newer/);
     expect(savedToken()).toBe('access-code-1');
+    now += 1000;
     await newerStillWorks(second);
+    expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'))).toMatchObject({
+      sign_in_started_at: issuedSecond,
+      sign_in_completed_at: now,
+    });
+  });
+
+  test('a later sign-in and a third code both survive the old poll (#550)', async () => {
+    await finish(second, 'code-2');
+    await second.authenticate();
+    old.resolve();
+    const text = await old.result;
+    expect(text).toMatch(/newer device-code sign-in/i);
+    expect(text).toMatch(/newer device code is waiting/);
+    expect(text).toMatch(/auth action=authenticate force=true/);
+    expect(savedToken()).toBe('access-code-2');
+    await finish(first, 'code-3');
   });
 });
 
@@ -200,6 +228,32 @@ test('nor does it cost either of two processes its sign-in', async () => {
   await finish(first, 'code-3');
   expect(pendingCode()).toBe('code-2');
   await finish(second, 'code-2');
+});
+
+test('the fallback can finish after the other process signs in (#550)', async () => {
+  const [first, second] = [newServer(), newServer()];
+  await first.authenticate();
+  const started = now;
+  const old = await startPoll(first, 'code-1');
+  await second.authenticate();
+  old.reject(scopeError());
+  expect(await old.result).toContain('USER3');
+  await finish(second, 'code-2');
+  await finish(first, 'code-3');
+  expect(savedSession().sign_in_started_at).toBe(started);
+});
+
+test('a fallback read after restart keeps the original sign-in start (#550)', async () => {
+  const first = newServer();
+  await first.authenticate();
+  const started = now;
+  const old = await startPoll(first, 'code-1');
+  old.reject(scopeError());
+  expect(await old.result).toContain('USER2');
+  expect(pendingCode()).toBe('code-2');
+  await finish(newServer(), 'code-2');
+  expect(savedSession().sign_in_started_at).toBe(started);
+  expect(pendingCode()).toBe(null);
 });
 
 test.each([
@@ -265,10 +319,15 @@ describe('two processes that each show a code', () => {
     expect(pendingCode()).toBe(null);
   });
 
-  test('each finishes its own, the second one first', async () => {
+  test('the second finishes first and keeps its session (#550)', async () => {
     await finish(second, 'code-2');
     expect(pendingCode()).toBe(null);
-    await finish(first, 'code-1');
+    mockPoll.mockResolvedValueOnce(tokensFor('code-1'));
+    const result = await first.call({ action: 'device-code-complete' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/newer device-code sign-in/i);
+    expect(savedToken()).toBe('access-code-2');
+    expect(await first.complete()).toMatch(/No pending device code flow/);
   });
 
   test.each([

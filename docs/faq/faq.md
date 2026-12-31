@@ -106,6 +106,8 @@ Access and refresh tokens are stored at **`~/.outlook-assistant-tokens.json`** w
 
 From v3.12.0, a refresh asks Microsoft only for the scopes you were granted at sign-in, plus `offline_access` so that a new refresh token keeps being issued (#241). The upside is that a refresh can't fail by asking for a scope you never consented to. The flip side: a refresh never *adds* scopes, so after adding a permission in Azure or turning on `OUTLOOK_SHARED_MAILBOX`, run `auth action=authenticate force=true` once. Use `force=true` to switch to another account too: from v3.14.4, `authenticate` without it reports and keeps a session that still works.
 
+When switching accounts, finish only the new code. `force=true` drops the pending code, but a call already waiting on it can still sign you in while the new code is waiting. If you finish the new sign-in first, the older call reports an error and tells you which sign-in is still in use. Check the mailbox with `auth action=about`.
+
 If a tool says **Authentication required**, try `auth action=status`. After Microsoft Graph refuses a token, the server tries to renew it. If Graph refuses the replacement too, try `auth action=about` to check the mailbox. Some features can return a 401 on a personal account even when the mailbox works. If the problem persists, use `auth action=authenticate force=true`.
 
 If the server **couldn't read the saved sign-in**, check the owner and permissions of `~/.outlook-assistant-tokens.json` before replacing it. This can happen after running the server as another user. If Microsoft's sign-in service is temporarily unavailable, wait a minute and retry.
@@ -152,7 +154,9 @@ If you repeat `device-code-complete` after the code was used, the server checks 
 
 They also need different credentials. Device code is a public-client flow, so it needs only your Application (client) ID, which you can set with `OUTLOOK_CLIENT_ID` or pass at sign-in as `auth action=authenticate clientId=<id>`. The browser flow is a confidential-client flow, so it also needs `OUTLOOK_CLIENT_SECRET`, in two places: the auth server reads both values from its own environment to sign you in, and the MCP server needs the same secret in your MCP client's `env` block to renew the session about once an hour. Without it there, tools stop working after about an hour. Both values must belong to the same Azure app the MCP server uses (from v3.14.6 the auth server refuses a sign-in link for a different one), and that app needs a **Web** redirect URI, `http://localhost:3333/auth/callback`.
 
-Most users should pick device code unless they have a specific reason to use the redirect flow. Both write to the same token file and the resulting MCP server behaviour is identical. One difference matters if you turn on `OUTLOOK_SHARED_MAILBOX`: when an account can't be granted the shared-mailbox scopes (a personal account, for example), the device code flow retries once with the standard scopes, while the browser flow has no fallback. Use device code if you enable that setting.
+Both methods write to the same token file. Completing a browser sign-in always saves that session. An older device code can't replace a newer sign-in that has already succeeded.
+
+Most users should pick device code unless they have a specific reason to use the redirect flow. One difference matters if you turn on `OUTLOOK_SHARED_MAILBOX`: when an account can't be granted the shared-mailbox scopes (a personal account, for example), the device code flow retries once with the standard scopes, while the browser flow has no fallback. Use device code if you enable that setting.
 
 ## How do I update Outlook Assistant?
 

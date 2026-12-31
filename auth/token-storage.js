@@ -332,8 +332,8 @@ class TokenStorage {
   }
 
   /**
-   * Save a session and use it from then on. A sign-in replaces whatever the
-   * file holds. A refresh passes the sessions it replaces: if the file
+   * Save a session and use it from then on. A device code keeps a newer
+   * sign-in (#550). A refresh passes the sessions it replaces: if the file
    * holds another by now (a new sign-in, or another process's refresh), that
    * one is adopted instead, and if the file is gone the user has signed out
    * (#424). Until the save is done, `this.tokens` stays as it was: it may
@@ -341,9 +341,10 @@ class TokenStorage {
    * @param {object} [options]
    * @param {object} [options.tokens] - Default: the current session
    * @param {object[]} [options.replaces]
+   * @param {object} [options.pending] - The device-code poll
    * @returns {Promise<boolean>} false when `tokens` was not saved
    */
-  async _saveTokensToFile({ tokens = this.tokens, replaces } = {}) {
+  async _saveTokensToFile({ tokens = this.tokens, replaces, pending } = {}) {
     if (!tokens) {
       return false;
     }
@@ -352,7 +353,7 @@ class TokenStorage {
     try {
       const other = replaces
         ? await saveRefresh(filePath, replaces, tokens)
-        : await saveSignIn(filePath, tokens);
+        : await saveSignIn(filePath, tokens, pending);
       if (other) {
         this._follow(other);
         return false;
@@ -727,6 +728,7 @@ class TokenStorage {
   }
 
   async exchangeCodeForTokens(authCode) {
+    const startedAt = Date.now();
     const clientId = this.getClientId();
     if (!clientId || !this.config.clientSecret) {
       throw new Error(
@@ -786,6 +788,7 @@ class TokenStorage {
       granted_scopes: signInScopes(responseBody.scope, requestedScopes),
       token_type: responseBody.token_type,
       client_id: clientId,
+      sign_in_started_at: startedAt,
     };
     try {
       await this._saveTokensToFile();

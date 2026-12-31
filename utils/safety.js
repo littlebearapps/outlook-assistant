@@ -76,8 +76,8 @@ function describeSessionLimits() {
 }
 
 /**
- * Rate-limited tools the current settings block outright (cap 0 or
- * unreadable), for the server instructions.
+ * Tools whose counted actions are blocked (cap 0 or unreadable), for
+ * the server instructions (#546).
  * @returns {string[]}
  */
 function blockedTools() {
@@ -88,7 +88,7 @@ function blockedTools() {
 
 /**
  * Check rate limit for a tool. Returns null if OK, or an error response if
- * the tool is blocked (cap 0) or its cap is used up. OK takes a slot, in the
+ * the action is blocked (cap 0) or its cap is used up. OK takes a slot, in the
  * same step as the check, so overlapping calls can't exceed the cap: call it
  * right before the write, and run the write through `writeWithSlot`.
  * @param {string} toolName - The tool name to rate-limit
@@ -108,17 +108,15 @@ function checkRateLimit(toolName, limit) {
     `Tell the user it was refused by their session limit. Do not retry, and do not use another tool or action to get around it. To allow it, the user can ${change} and restart the server.`;
 
   if (resolved.limit === 0) {
+    const actions = RATE_LIMITED_TOOLS[toolName] || toolName;
     const why = resolved.invalid
-      ? `${envKey} is set to "${resolved.raw}", which is not a whole number, so ${toolName} is blocked (an unreadable limit fails closed)`
-      : `${envKey}=0 turns off ${RATE_LIMITED_TOOLS[toolName] || toolName}`;
-    return toolError(
-      `${toolName} is blocked: ${why}. Nothing was sent or changed.`,
-      {
-        nextStep: nextStep(
-          `set ${envKey} to a whole number above 0, or unset it for no limit,`
-        ),
-      }
-    );
+      ? `${envKey} is set to "${resolved.raw}", which is not a whole number. An unreadable limit fails closed and turns off ${actions}`
+      : `${toolName} is blocked: ${envKey}=0 turns off ${actions}`;
+    return toolError(`${why}. Nothing was sent or changed.`, {
+      nextStep: nextStep(
+        `set ${envKey} to a whole number above 0, or unset it for no limit,`
+      ),
+    });
   }
 
   if (!sessionCounters[toolName]) sessionCounters[toolName] = 0;
@@ -135,8 +133,8 @@ function checkRateLimit(toolName, limit) {
 }
 
 /**
- * The refusal checkRateLimit would give, without taking a slot: for a tool
- * that is blocked (cap 0) or has used up its cap. Lets a handler refuse
+ * The refusal checkRateLimit would give, without taking a slot, for an
+ * action blocked by a zero or exhausted cap. Lets a handler refuse
  * before it reads anything from Graph, and still count only real writes
  * (#376).
  * @param {string} toolName

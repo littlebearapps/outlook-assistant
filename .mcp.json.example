@@ -6,7 +6,7 @@
       "env": {
         "OUTLOOK_CLIENT_ID": "your-azure-app-client-id",
         "OUTLOOK_CLIENT_SECRET": "your-azure-app-client-secret-VALUE",
-        "_comment_safety_belts": "STRONGLY recommended for AI-assisted use. The two settings below cap how many emails the AI can send per session and restrict where it can send them. Both are off by default; without them every send-email/draft-send call goes through unchecked. Leave a cap out for no limit; 0 blocks that tool entirely.",
+        "_comment_safety_belts": "Strongly recommended for AI-assisted use. The settings below set separate session caps for sending mail, drafting, event invitations and rule changes, and restrict recipients. Both are off by default. Leave a cap out for no limit. 0 blocks only the actions counted towards that cap. Dry runs, deleting drafts and listing rules never count. Sending a draft counts as send-email.",
         "OUTLOOK_MAX_EMAILS_PER_SESSION": "10",
         "OUTLOOK_ALLOWED_RECIPIENTS": "your-domain.com,trusted@example.com",
         "_comment_optional": "Optional knobs:",

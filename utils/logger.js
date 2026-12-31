@@ -48,11 +48,11 @@ const SECRET_KEY_RE = new RegExp(
 const QUERY_CODE_RE = /([?&]code=)[^&\s"']+/gi;
 const BEARER_RE = /\bBearer\s+[^\s"',]+/gi;
 const JWT_RE = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
-// Include apostrophes in both classes so a failed match never restarts
-// inside a long name (#546). Only keep a quote if it has a closing one.
+// Treat inspect's \' as one character. A failed match must not restart
+// at the quote or anywhere else inside a long name (#546).
 // Leave / out so users/<addr>/… keeps its path.
 const EMAIL_RE =
-  /(?<![\p{L}\p{N}\p{M}.!#$%&'’*+=?^_{|}~-])[\p{L}\p{N}\p{M}.!#$%&'’*+=?^_{|}~-]+(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+/gu;
+  /(?<![\p{L}\p{N}\p{M}.!#$%&'’*+=?^_{|}~-])(?:[\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-]|\\'|(?<!\\)')+(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+/gu;
 // Graph IDs, GUIDs, trace IDs, hashes: 32+ URL-safe chars mixing letters and
 // digits. Plain kebab-case words have no digits, so they are left alone.
 const OPAQUE_RE = /[A-Za-z0-9=_-]{32,}/g;
@@ -72,13 +72,10 @@ function redact(value) {
     .replace(QUERY_CODE_RE, '$1<redacted>')
     .replace(BEARER_RE, 'Bearer <redacted-token>')
     .replace(JWT_RE, '<redacted-token>')
-    .replace(EMAIL_RE, (address, offset, text) => {
-      // Both 'address' and key='address' can be a single match.
-      if (text[offset + address.length] === "'") {
-        const prefix = /^(?:[\w.-]+=)?'/.exec(address);
-        if (prefix) return `${prefix[0]}<redacted-email>`;
-      }
-      return '<redacted-email>';
+    .replace(EMAIL_RE, (address) => {
+      // The closing quote can follow more addresses or other text (#546).
+      const prefix = /^(?:[\w.$&-]+=)?'/.exec(address);
+      return prefix ? `${prefix[0]}<redacted-email>` : '<redacted-email>';
     })
     .replace(OPAQUE_RE, (run) =>
       /\d/.test(run) && /[A-Za-z]/.test(run) ? '<id>' : run

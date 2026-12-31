@@ -39,7 +39,7 @@
     "max_emails_per_session": {
       "type": "string",
       "title": "Send limit per session",
-      "description": "Maximum sends, draft writes, invitations and rule changes per session (each counted separately). Adding attendees to an event counts as an invitation. Leave empty for no limit. 0 BLOCKS them all. Cancellations, declines and updates to people already invited aren't limited.",
+      "description": "Separate caps on sending mail, creating or editing drafts, creating events or adding attendees, and changing rules. Leave empty for no limit. 0 blocks these actions. Dry runs, deleting drafts, listing rules, cancellations, declines and updates to people already invited are exempt.",
       "default": "10"
     },
     "allowed_recipients": {

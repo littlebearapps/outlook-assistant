@@ -192,6 +192,48 @@ describe('instructions match session limits (#546)', () => {
     env.restore();
   });
 
+  test.each([
+    [
+      'draft',
+      { action: 'create' },
+      'draft create, update, reply, reply-all and forward',
+    ],
+    [
+      'manage-rules',
+      { action: 'create', name: 'Plans', sentToMe: true, markAsRead: true },
+      'manage-rules create, update, reorder and delete',
+    ],
+    [
+      'send-email',
+      { to: 'a@example.com', subject: 'Plans', body: 'Hi' },
+      'send-email and draft send',
+    ],
+    [
+      'create-event',
+      { subject: 'Plans', start: '2027-01-01T10:00', end: '2027-01-01T11:00' },
+      'create-event and manage-event updates that add attendees',
+    ],
+  ])(
+    'an unreadable %s limit names the same actions as zero',
+    async (tool, args, actions) => {
+      await initialize();
+      const key = `OUTLOOK_MAX_${tool.toUpperCase().replace(/-/g, '_')}_PER_SESSION`;
+      for (const value of ['abc', '0']) {
+        process.env[key] = value;
+        const result = await call(tool, args);
+        expect(result.isError).toBe(true);
+        const text = result.content[0].text;
+        expect(text).toContain(key);
+        if (value === 'abc') {
+          expect(text).not.toContain(`${tool} is blocked`);
+          expect(text).toMatch(/not a whole number.*fails closed/);
+        }
+        expect(text).toContain(actions);
+        expect(text).toContain('Next step:');
+      }
+    }
+  );
+
   test('the draft limit leaves send, delete and previews alone', async () => {
     const { instructions } = (await initialize()).result;
     expect((await call('draft', { action: 'create' })).isError).toBe(true);

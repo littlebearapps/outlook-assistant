@@ -73,7 +73,9 @@ The preview starts with `DRY RUN — nothing was changed.` and lists each attend
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every attendee, rooms included, must be on it. One address that isn't allowed refuses the whole event: nothing is created and nobody is invited, and the error lists the blocked addresses. A `dryRun` reports the same refusal. Each attendee must be a single plain email address. The same check applies to the attendee list you set with `manage-event` action=`update`. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist) for what the allowlist does and doesn't cover.
 
-`create-event` also counts towards the session rate limit when one is set (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`); previews don't count, and neither does a call that is refused, fails at sign-in or is rejected by Microsoft Graph. A timeout or server error does count, because the event may have been created. A limit of `0` blocks `create-event` entirely (unset means no limit). Adding attendees to an existing event with `manage-event` action=`update` counts towards the same limit; see [Manage Event Responses](manage-event-responses.md).
+Creating an event and [adding attendees to an existing event](manage-event-responses.md) share a session limit. The server uses `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. If both are unset, there is no limit. A limit of `0` blocks creating events and adding attendees. Dry runs still show previews.
+
+Previews, sign-in failures and clear refusals don't count towards the limit. A timeout or server error counts because the event may have been created.
 
 ### If a create fails partway
 

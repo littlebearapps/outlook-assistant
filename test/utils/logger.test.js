@@ -44,6 +44,7 @@ describe('redact', () => {
     ['a long run with no @', 'a'.repeat(200000)],
     ['a long non-ASCII run with no @', 'é'.repeat(200000)],
     ['a long run of dotted words', 'ab.'.repeat(70000)],
+    ['escaped apostrophes with no domain dot', `${"a\\'".repeat(50000)}@nodot`],
     ['many %40 with no domain dot', 'a%40'.repeat(50000)],
     ['an @ before a long dotless domain', `a@${'b'.repeat(200000)}`],
   ])('stays fast on %s', (_label, input) => {
@@ -58,15 +59,21 @@ describe('redact', () => {
     );
   });
 
-  test('keeps paired quotes after an equals sign but masks a leading apostrophe (#546)', () => {
-    expect(redact("from='o'brien@example.org'")).toBe(
-      "from='<redacted-email>'"
-    );
-    expect(redact("'name@example.org")).toBe('<redacted-email>');
+  test.each([
+    ["from='o'brien@example.org'", "from='<redacted-email>'"],
+    ["'name@example.org", "'<redacted-email>"],
+    ["'a@b.com, c@d.com'", "'<redacted-email>, <redacted-email>'"],
+    ["$filter='a@b.com'", "$filter='<redacted-email>'"],
+    ["x&to='a@b.com'", "x&to='<redacted-email>'"],
+    ["from='mary'@example.org invoice'", "from='<redacted-email> invoice'"],
+  ])('keeps the opening quote in %s (#546)', (input, expected) => {
+    expect(redact(input)).toBe(expected);
   });
 
   test.each([
     "mary.o'brien@example.org",
+    "mary.o\\'brien@example.org",
+    "mary\\'@example.org",
     "mary'@example.org",
     "o'neil'd'arcy'@example.org",
     "o''neil%40example.org",
@@ -250,6 +257,18 @@ describe('log', () => {
     expect(lines()).toHaveLength(1);
     expect(lines()[0]).toMatch(/^\[debug\] search from <redacted-email>/);
     expect(lines()[0]).not.toContain('at-secret');
+  });
+
+  test('debug keeps inspect quotes around lists and masks escaped names (#546)', () => {
+    process.env.OUTLOOK_DEBUG = 'true';
+    log.debug({ to: 'a@b.com, c@d.com' });
+    log.debug({ query: 'a@b.com invoice' });
+    log.debug({ subject: 're `x` "y" from mary.o\'brien@example.org' });
+    expect(lines()).toEqual([
+      "[debug] { to: '<redacted-email>, <redacted-email>' }",
+      "[debug] { query: '<redacted-email> invoice' }",
+      '[debug] { subject: \'re `x` "y" from <redacted-email>\' }',
+    ]);
   });
 
   test('debug formats errors with redacted message and stack', () => {

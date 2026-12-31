@@ -44,7 +44,7 @@ function consumeState(state) {
 require('dotenv').config();
 
 // Import scopes and token path from central config to stay in sync
-const { AUTH_CONFIG: centralAuth, TENANT_GUID_RE } = require('./config');
+const { AUTH_CONFIG: centralAuth, TENANT_GUID_CHARS } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
@@ -336,8 +336,8 @@ const server = http.createServer((req, res) => {
     // Use the audience from config (defaults to "common"; configurable via
     // OUTLOOK_AUTH_AUDIENCE for personal-only / single-tenant Azure apps).
     const authUrl = `${AUTH_CONFIG.authorizeEndpoint}?${querystring.stringify(authParams)}`;
-    // Keep a valid tenant GUID usable. Only the log copy changes (#546).
-    const endpoint = TENANT_GUID_RE.test(centralAuth.audience)
+    // Keep even a mistyped tenant GUID visible in the log (#546).
+    const endpoint = TENANT_GUID_CHARS.test(centralAuth.audience)
       ? AUTH_CONFIG.authorizeEndpoint
       : redact(AUTH_CONFIG.authorizeEndpoint);
     console.log(`Redirecting to Microsoft sign-in: ${endpoint}`);

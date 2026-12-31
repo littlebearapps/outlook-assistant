@@ -130,9 +130,9 @@ No milestone yet.
   Outlook.com account only; the Microsoft 365 check (#334) is still open.
 - **v3.14.1** (Oct 2026) — **Live-test fixes** (milestone #9), from the
   2026-10-05 live test of all 22 tools on v3.14.0:
-  - **A session limit of `0` now blocks the tool** instead of meaning "no
-    limit" (#302); so does any value that isn't a whole number. Unset still
-    means no limit. Blocked tools are named in the server `instructions`,
+  - **A session limit of `0` now blocks only the actions it counts** (#302).
+    The same applies to any value that isn't a whole number. Unset still
+    means no limit. The server lists the limits in its `instructions`,
     `auth action=about` and the startup log. This is the one upgrade note.
   - `manage-rules` uses Graph's `hasAttachments` rule property, so rules
     with "has attachments" conditions no longer fail with a 400 (#300); an

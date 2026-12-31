@@ -121,6 +121,17 @@ describe('OUTLOOK_AUTH_AUDIENCE', () => {
       }
     });
 
+    test.each([
+      '72f988bf-86f1-41af-91ab-2d7cd011db4',
+      '72F988BF86F141AF91AB2D7CD011DB47',
+    ])('shows the malformed tenant ID %s in the warning (#546)', (id) => {
+      process.env.OUTLOOK_AUTH_AUDIENCE = id;
+      require('../../config');
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`OUTLOOK_AUTH_AUDIENCE="${id}"`)
+      );
+    });
+
     test('warns on malformed GUID', () => {
       // Missing one hex char in the last group — looks GUID-shaped but isn't.
       process.env.OUTLOOK_AUTH_AUDIENCE = '11111111-2222-3333-4444-55555555555';

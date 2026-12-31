@@ -57,12 +57,17 @@ const VALID_AUDIENCE_LITERALS = new Set([
 ]);
 const TENANT_GUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Keep typos visible in both logs without relaxing validation (#546).
+const TENANT_GUID_CHARS = /^[0-9a-f-]+$/i;
 if (
   !VALID_AUDIENCE_LITERALS.has(AUTH_AUDIENCE) &&
   !TENANT_GUID_RE.test(AUTH_AUDIENCE)
 ) {
+  const shown = TENANT_GUID_CHARS.test(AUTH_AUDIENCE)
+    ? AUTH_AUDIENCE
+    : redact(AUTH_AUDIENCE);
   console.warn(
-    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${redact(AUTH_AUDIENCE)}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${shown}" is not a recognised value. ` +
       `Expected one of: common, consumers, organizations, or a tenant GUID. ` +
       `Proceeding anyway — Microsoft's identity platform will reject it at runtime if invalid.`
   );
@@ -206,6 +211,7 @@ module.exports = {
 
   // Authentication configuration
   TENANT_GUID_RE,
+  TENANT_GUID_CHARS,
   AUTH_CONFIG: {
     // Getter, resolved on every read: OUTLOOK_CLIENT_ID → MS_CLIENT_ID →
     // ~/.outlook-assistant-config.json (saved via `auth action=authenticate

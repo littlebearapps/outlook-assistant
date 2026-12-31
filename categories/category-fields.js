@@ -13,7 +13,7 @@ const CATEGORY_ACTION_FIELDS = {
     set: UPDATE,
     delete: IDS,
   },
-  defaults: { outputVerbosity: 'standard' },
+  defaults: { outputVerbosity: 'standard', color: 'preset0' },
   hint: (action, stray) => {
     if (action === 'delete' && stray.includes('displayName')) {
       return 'Use action=list to check which category the user means before deleting by `id` alone.';

@@ -17,6 +17,12 @@
  */
 jest.mock('../../utils/graph-api');
 
+jest.mock('../../utils/action-fields', () => {
+  const actual = jest.requireActual('../../utils/action-fields');
+  return { ...actual, checkActionFields: jest.fn(actual.checkActionFields) };
+});
+
+const { checkActionFields } = require('../../utils/action-fields');
 const fs = require('fs');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
@@ -236,6 +242,23 @@ describe.each(cases)('%s with dryRun: true', (key, name, action) => {
       expect(text).toMatch(/dryRun is not supported for .*nothing was changed/);
     }
   });
+
+  if (supportsDryRun(name, action)) {
+    test('a field note follows the single preview label (#605)', async () => {
+      // Exercise both handler-labelled and dispatcher-labelled previews.
+      const note = '> A field was not applied.';
+      checkActionFields.mockReturnValueOnce({ note, stray: ['extra'] });
+      const result = await run(name, argsFor(key, action, { dryRun: true }));
+      const text = result.content[0].text;
+      expect(text.split(DRY_RUN_LABEL)).toHaveLength(2);
+      expect(text.startsWith(`${DRY_RUN_LABEL}\n\n${note}\n\n`)).toBe(true);
+      expect(result._meta).toMatchObject({
+        dryRun: true,
+        unappliedFields: ['extra'],
+      });
+      expect(writes).toEqual([]);
+    });
+  }
 
   if (classify(name, action) !== 'read') {
     test('control: without dryRun the same arguments write', async () => {

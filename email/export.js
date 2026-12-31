@@ -147,7 +147,9 @@ async function handleExportEmail(args) {
     );
 
     if (!email) {
-      return toolError(`Email with ID ${emailId} not found.`);
+      return toolError(`Email with ID ${emailId} not found.`, {
+        nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+      });
     }
 
     // Generate filename based on email metadata. The time matters: a

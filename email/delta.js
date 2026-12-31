@@ -158,8 +158,11 @@ function deltaTokenRefusal(token, prefix) {
   const tokenPrefix = buildMailboxPrefix(mailbox.address);
   if (tokenPrefix.toLowerCase() === prefix.toLowerCase()) return null;
   return toolError(
-    `Delta token mailbox mismatch: the token belongs to \`${tokenPrefix}\` but this call targets \`${prefix}\`.\n\n` +
-      'A delta token is bound to the mailbox and folder it was issued for. Use the token from that same mailbox/folder, or omit `deltaToken` to start a fresh initial sync here.'
+    `Delta token mailbox mismatch: the token belongs to \`${tokenPrefix}\` but this call targets \`${prefix}\`.`,
+    {
+      nextStep:
+        'Use the token from that same mailbox and folder, or omit `deltaToken` to start a fresh initial sync here.',
+    }
   );
 }
 

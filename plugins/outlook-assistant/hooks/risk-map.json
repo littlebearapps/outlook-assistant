@@ -490,7 +490,7 @@
           "set": ["id", "categoryId", "displayName", "color"],
           "delete": ["id", "categoryId"]
         },
-        "defaults": { "outputVerbosity": "standard" }
+        "defaults": { "outputVerbosity": "standard", "color": "preset0" }
       },
       "objects": [],
       "text": ["displayName", "id", "categoryId"]

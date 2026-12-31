@@ -137,8 +137,14 @@ function unusedBodyFormat(reason, nextStep) {
   );
 }
 
-/** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
-function refuseFormatWithoutText({ body, comment, bodyFormat }) {
+/** Replies and forwards take one source of text to format (#608). */
+function refuseReplyText({ body, comment, bodyFormat }) {
+  if (comment && body) {
+    return toolError('Cannot use both comment and body.', {
+      nextStep:
+        'Use comment for a short prepended note, or body for full HTML/text content.',
+    });
+  }
   if (!bodyFormat || body || comment) return null;
   return unusedBodyFormat(
     'body or comment, and this call has neither',
@@ -919,14 +925,8 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const emptyList = refuseEmptyLists(args);
   if (emptyList) return emptyList;
 
-  if (comment && body) {
-    return toolError(
-      'Cannot use both comment and body. Use comment for a short prepended note, or body for full HTML/text content.'
-    );
-  }
-
-  const formatError = refuseFormatWithoutText(args);
-  if (formatError) return formatError;
+  const textError = refuseReplyText(args);
+  if (textError) return textError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
@@ -1310,14 +1310,8 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   const emptyList = refuseEmptyLists(args);
   if (emptyList) return emptyList;
 
-  if (comment && body) {
-    return toolError(
-      'Cannot use both comment and body. Use comment for a short prepended note, or body for full HTML/text content.'
-    );
-  }
-
-  const formatError = refuseFormatWithoutText(args);
-  if (formatError) return formatError;
+  const textError = refuseReplyText(args);
+  if (textError) return textError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 

@@ -170,6 +170,34 @@ test('no tool or action reaches the network or the real files', async () => {
   expectRealFilesUnchanged();
 }, 30000);
 
+test.each([
+  ['folders', { action: 'create', name: 'New' }],
+  ['folders', { action: 'create', name: 'New', parentFolder: 'Inbox' }],
+  [
+    'manage-rules',
+    { action: 'create', name: 'New', sentToMe: true, markAsRead: true },
+  ],
+  ['manage-contact', { action: 'create', displayName: 'Jo' }],
+  ['manage-category', { action: 'create', displayName: 'Plans' }],
+  ['manage-focused-inbox', { action: 'set', emailAddress: 'jo@example.com' }],
+  [
+    'create-event',
+    { subject: 'Plans', start: '2027-01-01T10:00', end: '2027-01-01T11:00' },
+  ],
+  ['draft', { action: 'create', subject: 'Plans' }],
+  ['draft', { action: 'reply', id: 'm' }],
+  ['draft', { action: 'reply-all', id: 'm' }],
+  ['draft', { action: 'forward', id: 'm', to: 'jo@example.com' }],
+])('%s %j gets an ID in test mode (#570)', async (name, args) => {
+  watch();
+  const { call } = dispatcher();
+  await call('auth', { action: 'authenticate' });
+  const result = await call(name, args);
+  expectIsolated();
+  expect(JSON.stringify(result)).toContain('simulated-item-id');
+  expect(result.isError).toBeFalsy();
+});
+
 test('$batch, paging, MIME and full URLs use mock data whatever the token', async () => {
   watch();
   const graph = require('../utils/graph-api');

@@ -204,7 +204,8 @@ async function handleGetMimeContent(args) {
 
       if (!raw?.length) {
         return toolError(
-          `Failed to retrieve MIME content for email ${emailId}.`
+          `Failed to retrieve MIME content for email ${emailId}.`,
+          { nextStep: FRESH_MESSAGE_ID_NEXT_STEP }
         );
       }
 
@@ -244,17 +245,16 @@ async function handleGetMimeContent(args) {
         }
 
         return {
-          content: [
+          ...toolError(
+            `# MIME Content Too Large\n\n` +
+              `**Size**: ${stats.formattedSize}\n` +
+              `**Limit**: ${(maxSize / 1024).toFixed(0)} KB`,
             {
-              type: 'text',
-              text:
-                `# MIME Content Too Large\n\n` +
-                `**Size**: ${stats.formattedSize}\n` +
-                `**Limit**: ${(maxSize / 1024).toFixed(0)} KB\n\n` +
-                `Use \`headersOnly: true\` to get just headers, or increase \`maxSize\` parameter.\n\n` +
+              nextStep:
+                'Use `headersOnly: true` to get just headers, or increase `maxSize`.\n\n' +
                 `## MIME Headers Preview\n\n${codeBlock(clipWithMark(parsed.headerSection, 2000, '\n...'))}`,
-            },
-          ],
+            }
+          ),
           _meta: {
             emailId,
             bytes: stats.bytes,
@@ -262,7 +262,6 @@ async function handleGetMimeContent(args) {
             truncated: true,
             maxSizeExceeded: true,
           },
-          isError: true,
         };
       }
 

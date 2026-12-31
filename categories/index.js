@@ -22,7 +22,9 @@ const {
 } = require('../utils/response-formatter');
 const {
   failureDetails,
+  shortLabel,
   failureReason,
+  uncertainWriteStep,
   batchNextSteps,
   itemLabel,
   failedItem,
@@ -163,7 +165,9 @@ async function handleListCategories(args) {
     output.push(`# Master Categories (${categories.length})\n`);
 
     if (outputVerbosity === 'minimal') {
-      output.push(categories.map((c) => `- ${c.displayName}`).join('\n'));
+      output.push(
+        categories.map((c) => `- ${itemText(c.displayName)}`).join('\n')
+      );
     } else {
       output.push('| Category | Color | ID |');
       output.push('|----------|-------|-----|');
@@ -550,15 +554,19 @@ function secondFailure(first, second) {
       ),
     };
   }
-  // A later failure can't settle the first write. In particular, set
-  // doesn't read the categories between attempts (#570).
-  if (isConflict(second) || first.unconfirmed) {
+  // Only add/remove can see the change is still needed. Another 412
+  // means the message changed again after that read (#570).
+  const stillNeeded = second.alreadyRight === false;
+  if (isConflict(second) || (first.unconfirmed && !stillNeeded)) {
+    const label = shortLabel(error);
     return {
       error: ownError(
-        'the change may or may not have been made on the first attempt',
+        `${label ? `${label}: ` : ''}the change may or may not have been made on the first attempt`,
         {
-          nextStep:
-            'Check whether the change was made before repeating the call.',
+          nextStep: uncertainWriteStep(
+            error,
+            'Check whether the change was made before repeating the call.'
+          ),
         }
       ),
       unconfirmed: true,

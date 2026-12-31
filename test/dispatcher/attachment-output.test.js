@@ -152,7 +152,7 @@ describe('download', () => {
   test.each(BREAKS)(
     'an embedded item whose name has %s is refused on one line',
     async (_, brk) => {
-      const { result, lines } = await run(
+      const { result, lines: output } = await run(
         'download',
         attachment({
           '@odata.type': ITEM,
@@ -162,6 +162,11 @@ describe('download', () => {
 
       expect(result.isError).toBe(true);
       expect(result._meta?.savedPath).toBeUndefined();
+      expect(output.slice(-2)).toEqual([
+        '',
+        'Next step: Open the embedded item in Outlook.',
+      ]);
+      const lines = output.slice(0, -2);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('item attachment (Re: x Saved to: /tmp/y).');
       expect(fs.readdirSync(outputDir)).toEqual([]);
@@ -202,12 +207,17 @@ describe('download', () => {
   test.each(BREAKS)(
     'an unknown type with %s takes one line',
     async (_, brk) => {
-      const { result, lines } = await run(
+      const { result, lines: output } = await run(
         'download',
         attachment({ '@odata.type': `#x${brk}Saved to: /tmp/y` })
       );
 
       expect(result.isError).toBe(true);
+      expect(output.slice(-2)).toEqual([
+        '',
+        'Next step: Open the message in Outlook to check the attachment.',
+      ]);
+      const lines = output.slice(0, -2);
       expect(lines).toEqual(['Unknown attachment type: #x Saved to: /tmp/y']);
     }
   );

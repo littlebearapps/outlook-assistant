@@ -134,6 +134,7 @@ test.each([
     'list',
   ]),
   ['manage-category', 'delete', { id: 'b' }, 'displayName', 'Red', 'update'],
+  ['manage-category', 'delete', { id: 'b' }, 'color', 'preset1', 'update'],
   ['manage-focused-inbox', 'set', SENDER, 'outputVerbosity', 'minimal', 'list'],
   ['manage-focused-inbox', 'delete', SENDER, 'name', 'Ann', 'set'],
   ['manage-focused-inbox', 'delete', SENDER, 'classifyAs', 'other', 'set'],
@@ -191,6 +192,7 @@ test.each([
   ['folders', { action: 'stats' }, { includeChildren: true }],
   ['manage-rules', {}, { isEnabled: false }],
   ['manage-category', {}, { categoryId: 'b' }],
+  ['manage-category', {}, { color: 'preset1' }],
   ['manage-focused-inbox', {}, SENDER],
   [
     'attachments',
@@ -230,6 +232,7 @@ test.each([
     expect(result.isError).toBeFalsy();
     if (args.dryRun) {
       expect(result.text).toMatch(/^DRY RUN — nothing was changed/);
+      expect(result.text.match(/^DRY RUN/gm)).toHaveLength(1);
     }
     expect(result.text).toContain(`\`${field}\` was not applied`);
     expect(result._meta.unappliedFields).toEqual([field]);
@@ -316,11 +319,14 @@ test.each([
     'update-email',
     { action: 'flag', id: 'm1', ids: ['m1'], dueDateTime: DATE },
   ],
+  ['manage-category', { action: 'delete', id: 'b', color: 'preset0' }],
+  ['manage-category', { action: 'list', color: 'preset0' }],
   ['attachments', { action: 'view', ...VIEW, savePath: ' ', outputDir: null }],
 ])('%s still takes aliases, defaults and fillers %j', async (tool, args) => {
   const result = await run(tool, args);
   expect(result.isError).toBeFalsy();
   expect(result.text).not.toContain('not applied');
+  expect(result._meta?.unappliedFields).toBeUndefined();
 });
 
 test.each(['savePath', 'outputDir'])(

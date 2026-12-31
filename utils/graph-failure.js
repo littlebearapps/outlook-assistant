@@ -513,6 +513,13 @@ function beforeChecking(error) {
     : '';
 }
 
+/** A 403 still needs its advice after the caller checks the write (#570). */
+function uncertainWriteStep(error, check) {
+  const after =
+    classifyFailure(error) === 'forbidden' ? ` ${FORBIDDEN_NEXT_STEP}` : '';
+  return `${beforeChecking(error)}${check}${after}`;
+}
+
 /**
  * The result of a write Graph accepted when reading it back then failed
  * (#583): a success with a warning. Reported as an error, a change that was
@@ -597,14 +604,11 @@ function failureParts(
       ? refusedOnRetry(status, error)
       : mayHaveHappened(status, error))
   ) {
-    // The check needs no more than reading, so a 403's advice comes after it.
-    const after =
-      classifyFailure(error) === 'forbidden' ? ` ${FORBIDDEN_NEXT_STEP}` : '';
     return {
       message: error?.afterServerError
         ? `${failed} That was the retry. The first attempt returned a server error and may have worked.`
         : failed,
-      nextStep: `${beforeChecking(error)}${uncertainNextStep}${after}`,
+      nextStep: uncertainWriteStep(error, uncertainNextStep),
     };
   }
 
@@ -828,6 +832,7 @@ module.exports = {
   accessError,
   isUnknownMailbox,
   graphFailureError,
+  uncertainWriteStep,
   acceptedUnconfirmed,
   missingIdError,
   batchNextSteps,

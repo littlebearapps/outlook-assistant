@@ -270,6 +270,9 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
       'createForward',
       'events',
       'contacts',
+      'mailFolders',
+      'childFolders',
+      'messageRules',
       'masterCategories',
       'overrides',
     ].includes(path.split('/').pop())

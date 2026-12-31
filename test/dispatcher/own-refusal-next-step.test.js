@@ -71,7 +71,7 @@ jest.mock('../../auth/pending-code');
 jest.mock('../../auth/device-code');
 
 const { createRequestHandler } = require('../../request-handler');
-const { callGraphAPI } = require('../../utils/graph-api');
+const { callGraphAPI, callGraphAPIRaw } = require('../../utils/graph-api');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
 const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
@@ -433,6 +433,29 @@ test.each([
     (action) => ['draft', { action, id: '' }, /ID \(id\) is required/]
   ),
   ['draft', { action: 'forward', id: 'm', to: '' }, /recipient/i],
+  ...['reply', 'reply-all', 'forward'].map((action) => [
+    'draft',
+    { action, id: 'm', to: 'a@example.com', comment: 'Hi', body: 'Hello' },
+    /Cannot use both comment and body/,
+  ]),
+  ['access-shared-mailbox', { sharedMailbox: 'me' }, /another mailbox/],
+  ...['dueDateTime', 'startDateTime'].map((field) => [
+    'update-email',
+    { action: 'flag', id: 'm', [field]: '2027-01-01' },
+    new RegExp(`Invalid ${field}`),
+  ]),
+  [
+    'manage-event',
+    { action: 'update', id: 'e', reminderMinutesBeforeStart: -1 },
+    /Invalid reminderMinutesBeforeStart/,
+  ],
+  ['search-emails', { conversationId: 'c' }, /No messages found/],
+  [
+    'export',
+    { target: 'conversation', conversationId: 'c' },
+    /No messages found/,
+  ],
+  ['export', { target: 'mime', id: 'm', maxSize: 1 }, /MIME Content Too Large/],
   ['draft', { action: 'update', id: 'd' }, /nothing to change/],
   ...['update', 'cancel', 'decline', 'delete'].map((action) => [
     'manage-event',
@@ -503,6 +526,85 @@ test.each([
   expect(result.content[0].text).toMatch(reason);
   expect(result.content[0].text).toMatch(/^Next step: \S/m);
 });
+
+test('a delta token for a different mailbox', async () => {
+  jest.replaceProperty(require('../../config'), 'SHARED_MAILBOX_MODE', 'read');
+  const result = await run('search-emails', {
+    deltaMode: true,
+    deltaToken:
+      'https://graph.microsoft.com/v1.0/users/a@example.com/messages/delta?$deltatoken=a',
+  });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toMatch(/mailbox mismatch/);
+  expect(result.content[0].text).toMatch(/^Next step: .*deltaToken/m);
+});
+
+test.each([
+  ['fileAttachment', /No content/],
+  ['itemAttachment', /embedded item/],
+  ['unknown', /Unknown attachment type/],
+])('cannot download a %s', async (type, reason) => {
+  callGraphAPI.mockResolvedValueOnce({
+    '@odata.type': `#microsoft.graph.${type}`,
+  });
+  const result = await run('attachments', {
+    action: 'download',
+    messageId: 'm',
+    attachmentId: 'a',
+  });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toMatch(reason);
+  expect(result.content[0].text).toMatch(/^Next step: .*Outlook/m);
+});
+
+test.each([
+  ['attachments', { action: 'view', messageId: 'm', attachmentId: 'a' }],
+  ['attachments', { action: 'download', messageId: 'm', attachmentId: 'a' }],
+  ['read-email', { id: 'm', headersMode: true }],
+  ['export', { target: 'message', id: 'm' }],
+  ['export', { target: 'mime', id: 'm' }],
+])('%s %j when the requested item is missing', async (name, args) => {
+  if (args.target === 'mime') {
+    callGraphAPIRaw.mockResolvedValueOnce(Buffer.alloc(0));
+  } else {
+    callGraphAPI.mockResolvedValueOnce(null);
+  }
+  const result = await run(name, args);
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toMatch(/not found|Failed to retrieve/);
+  expect(result.content[0].text).toMatch(/^Next step: .*search-emails/m);
+});
+
+const client = '11111111-2222-3333-4444-555555555555';
+test.each([
+  ['bad', '', /not a valid Azure/],
+  [client, 'configured', /takes precedence/],
+  [client, '', /could not save/],
+  [undefined, '', /not configured/],
+  [undefined, 'configured', /Device Code Authentication Failed/],
+])(
+  'auth refuses clientId %s with env %s',
+  async (clientId, configured, reason) => {
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      HOME: path.join(require('os').tmpdir(), 'missing'),
+      OUTLOOK_CLIENT_ID: configured,
+      MS_CLIENT_ID: '',
+    });
+    require('../../auth/device-code').initiateDeviceCodeFlow.mockRejectedValue(
+      new Error('offline')
+    );
+    const result = await run('auth', {
+      action: 'authenticate',
+      method: 'device-code',
+      force: true,
+      clientId,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(reason);
+    expect(result.content[0].text).toMatch(/^Next step: \S/m);
+  }
+);
 
 describe('recipient allowlist refusals are final (#608)', () => {
   const to = 'a@example.com';

@@ -270,6 +270,17 @@ describe('text from others stays on one line', () => {
   describe('categories and Focused Inbox', () => {
     const name = `Jo\n- Message 2: [Paid] ${IMAGE}`;
 
+    test('minimal category names stay on one line as list items', async () => {
+      const displayName = '[Team]: Sales\n- Extra';
+      serve({ displayName, id: 'c', color: 'preset0' });
+      const { text, meta } = await run('manage-category', {
+        action: 'list',
+        outputVerbosity: 'minimal',
+      });
+      expect(linesLike(text, /^- /)).toEqual(['- [Team]\\: Sales - Extra']);
+      expect(meta.categories[0].displayName).toBe(displayName);
+    });
+
     test('the categories a message already had', async () => {
       const read = { id: 'm1', '@odata.etag': 'W/"1"', categories: [name] };
       graph.callGraphAPIBatch.mockImplementation((_t, requests) =>

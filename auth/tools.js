@@ -60,24 +60,19 @@ const SAVED_CONFIG_DISPLAY_PATH = `~/${CONFIG_FILE_NAME}`;
  * @returns {object} - MCP response ({ content, isError: true })
  */
 function buildMissingClientIdResponse() {
-  return {
-    content: [
-      {
-        type: 'text',
-        text: [
-          'Error: OUTLOOK_CLIENT_ID is not configured, so sign-in cannot start.',
-          '',
-          '1. Ask the user for the **Application (client) ID** of their Azure app registration (Azure portal → App registrations → their app → Overview). It is a GUID such as `00000000-0000-0000-0000-000000000000`.',
-          `2. Call \`auth action=authenticate clientId=<id>\`. The ID is saved to \`${SAVED_CONFIG_DISPLAY_PATH}\` (it is not a secret) and device-code sign-in starts.`,
-          '',
-          'The client secret is not needed for device-code sign-in (the default); only the browser flow uses it.',
-          `No app registration yet? Follow the setup guide: ${SETUP_GUIDE_URL}`,
-          'Alternatively, set OUTLOOK_CLIENT_ID in the MCP server environment and restart it.',
-        ].join('\n'),
-      },
-    ],
-    isError: true,
-  };
+  return toolError(
+    'Error: OUTLOOK_CLIENT_ID is not configured, so sign-in cannot start.',
+    {
+      nextStep: [
+        '1. Ask the user for the **Application (client) ID** of their Azure app registration (Azure portal → App registrations → their app → Overview). It is a GUID such as `00000000-0000-0000-0000-000000000000`.',
+        `2. Call \`auth action=authenticate clientId=<id>\`. The ID is saved to \`${SAVED_CONFIG_DISPLAY_PATH}\` (it is not a secret) and device-code sign-in starts.`,
+        '',
+        'The client secret is not needed for device-code sign-in (the default); only the browser flow uses it.',
+        `No app registration yet? Follow the setup guide: ${SETUP_GUIDE_URL}`,
+        'Alternatively, set OUTLOOK_CLIENT_ID in the MCP server environment and restart it.',
+      ].join('\n'),
+    }
+  );
 }
 
 /**
@@ -88,39 +83,27 @@ function buildMissingClientIdResponse() {
 function applyClientIdArg(clientId) {
   if (!isValidClientId(clientId)) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: [
-              'Error: `clientId` is not a valid Azure Application (client) ID.',
-              '',
-              'It must be the GUID shown as **Application (client) ID** on the app registration Overview page in the Azure portal, e.g. `00000000-0000-0000-0000-000000000000`. Do not use the Directory (tenant) ID, the Object ID or a client secret.',
-              `Setup guide: ${SETUP_GUIDE_URL}`,
-            ].join('\n'),
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        'Error: `clientId` is not a valid Azure Application (client) ID.',
+        {
+          nextStep: [
+            'Use the GUID shown as **Application (client) ID** on the app registration Overview page in the Azure portal, e.g. `00000000-0000-0000-0000-000000000000`. Do not use the Directory (tenant) ID, the Object ID or a client secret.',
+            `Setup guide: ${SETUP_GUIDE_URL}`,
+          ].join('\n'),
+        }
+      ),
     };
   }
 
   const env = getEnvClientId();
   if (env && !isSameClientId(env.value, clientId)) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: [
-              `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored.`,
-              '',
-              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`. Nothing was saved.`,
-            ].join('\n'),
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored. Nothing was saved.`,
+        {
+          nextStep: `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`.`,
+        }
+      ),
     };
   }
 
@@ -128,15 +111,13 @@ function applyClientIdArg(clientId) {
     return { saved: saveClientId(clientId) };
   } catch (error) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: `Error: could not save the client ID to ${SAVED_CONFIG_DISPLAY_PATH}: ${error.message}`,
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        `Error: could not save the client ID to ${SAVED_CONFIG_DISPLAY_PATH}: ${error.message}`,
+        {
+          nextStep:
+            'Check that the server can write to its home directory, then try again.',
+        }
+      ),
     };
   }
 }
@@ -698,10 +679,10 @@ function buildDeviceCodeErrorResponse(error) {
   log.note('auth', authErrorLogLabel('device-code-failed', error));
   log.debug(`[AUTH] Device code initiation failed: ${msg}`);
 
-  return {
-    content: [{ type: 'text', text: lines.join('\n') }],
-    isError: true,
-  };
+  return toolError(lines.join('\n'), {
+    nextStep:
+      'Check the sign-in error with the user before starting `auth action=authenticate` again.',
+  });
 }
 
 /** Make the session the tools share read the token file at its next use. */

@@ -379,6 +379,78 @@ test('apply-category: a retried GET alongside an uncertain PATCH', async () => {
   expect(text).toMatch(/current message ID/);
 });
 
+describe.each(['add', 'remove', 'set'])(
+  'apply-category %s after a 5xx then 412',
+  (action) => {
+    const args = { action, messageId: 'm', categories: ['X'] };
+    const current = { value: { categories: action === 'remove' ? ['X'] : [] } };
+
+    beforeEach(() => {
+      // No PATCH requests when the second read fails.
+      callGraphAPIBatch.mockResolvedValue([]);
+      if (action !== 'set') callGraphAPIBatch.mockResolvedValueOnce([current]);
+      callGraphAPIBatch.mockResolvedValueOnce([
+        { error: failure(412, 'Conflict', true), unconfirmed: true },
+      ]);
+    });
+
+    const refusals = [
+      [403, 'ErrorAccessDenied', /auth.*action=about/],
+      [404, 'ErrorItemNotFound', /current message ID/],
+      [429, 'TooManyRequests', /900 seconds/],
+    ];
+
+    async function refused(status, code, advice, settled) {
+      const error = failure(status, code);
+      if (status === 429) error.retryAfter = 900;
+      callGraphAPIBatch.mockResolvedValueOnce([{ error }]);
+      const result = await call('apply-category', args);
+      const text = result.content[0].text;
+      const [item] = result._meta.errors;
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain('private response');
+      expect(text).toContain(`${status} ${code}`);
+      expect(item.error).toContain(`${status} ${code}`);
+      if (settled || status !== 404) expect(text).toMatch(advice);
+      if (settled) {
+        expect(item).not.toHaveProperty('unconfirmed');
+        expect(text).not.toMatch(/first attempt|may have been/);
+      } else {
+        expect(item.unconfirmed).toBe(true);
+        expect(text).toContain('first attempt');
+        expect(text).toMatch(/Check whether the change was made/);
+      }
+    }
+
+    test.each(refusals)('second PATCH fails with %i', async (...refusal) => {
+      if (action !== 'set') callGraphAPIBatch.mockResolvedValueOnce([current]);
+      await refused(...refusal, action !== 'set');
+    });
+
+    if (action !== 'set') {
+      test.each(refusals)('second GET fails with %i', async (...refusal) => {
+        await refused(...refusal, false);
+      });
+
+      test('a second read showing the change needs no more writes', async () => {
+        const categories = action === 'add' ? ['X'] : [];
+        callGraphAPIBatch.mockImplementation((_, requests) =>
+          requests.map(() => ({ value: { categories } }))
+        );
+        const result = await call('apply-category', args);
+        expect(result._meta.results).toEqual([
+          { id: 'm', success: true, categories },
+        ]);
+        expect(
+          callGraphAPIBatch.mock.calls.flatMap(([, batch]) =>
+            batch.map((r) => r.method)
+          )
+        ).toEqual(['GET', 'PATCH', 'GET']);
+      });
+    }
+  }
+);
+
 test('a second refusal cannot rule out the first category write (#570)', async () => {
   callGraphAPIBatch
     .mockResolvedValueOnce([

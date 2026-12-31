@@ -226,7 +226,9 @@ async function handleDownloadAttachment(args) {
     );
 
     if (!metadata) {
-      return toolError('Error: Attachment not found');
+      return toolError('Error: Attachment not found', {
+        nextStep: ATTACHMENT_ID_NEXT_STEP,
+      });
     }
 
     // For file attachments, the content is base64 encoded in contentBytes
@@ -234,7 +236,9 @@ async function handleDownloadAttachment(args) {
       const buffer = attachmentBytes(metadata);
 
       if (!buffer) {
-        return toolError('Error: No content found in attachment');
+        return toolError('Error: No content found in attachment', {
+          nextStep: 'Open the message in Outlook to check the attachment.',
+        });
       }
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
@@ -265,7 +269,8 @@ async function handleDownloadAttachment(args) {
     } else if (metadata['@odata.type'] === '#microsoft.graph.itemAttachment') {
       // Item attachments (embedded emails, calendar items) need different handling
       return toolError(
-        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
+        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`,
+        { nextStep: 'Open the embedded item in Outlook.' }
       );
     } else if (
       metadata['@odata.type'] === '#microsoft.graph.referenceAttachment'
@@ -281,7 +286,8 @@ async function handleDownloadAttachment(args) {
       };
     } else {
       return toolError(
-        `Unknown attachment type: ${oneLine(metadata['@odata.type'])}`
+        `Unknown attachment type: ${inlineText(metadata['@odata.type'])}`,
+        { nextStep: 'Open the message in Outlook to check the attachment.' }
       );
     }
   } catch (error) {
@@ -318,7 +324,9 @@ async function handleGetAttachmentContent(args) {
     const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {});
 
     if (!response) {
-      return toolError('Error: Attachment not found');
+      return toolError('Error: Attachment not found', {
+        nextStep: ATTACHMENT_ID_NEXT_STEP,
+      });
     }
 
     const contentType = response.contentType || 'application/octet-stream';

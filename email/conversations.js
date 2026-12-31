@@ -511,7 +511,8 @@ async function handleGetConversation(args) {
 
     if (messages.length === 0) {
       return toolError(
-        `No messages found for conversation ID: ${conversationId}`
+        `No messages found for conversation ID: ${conversationId}`,
+        { nextStep: CONVERSATION_ID_NEXT_STEP }
       );
     }
 
@@ -979,7 +980,8 @@ async function handleExportConversation(args) {
 
     if (messages.length === 0) {
       return toolError(
-        `No messages found for conversation ID: ${conversationId}`
+        `No messages found for conversation ID: ${conversationId}`,
+        { nextStep: CONVERSATION_ID_NEXT_STEP }
       );
     }
 

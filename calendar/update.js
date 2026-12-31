@@ -274,7 +274,11 @@ async function handleUpdateEvent(args, { signal } = {}) {
     const reminder = Number(reminderMinutesBeforeStart);
     if (!Number.isFinite(reminder) || reminder < 0) {
       return toolError(
-        `Invalid reminderMinutesBeforeStart: '${reminderMinutesBeforeStart}'. Must be a non-negative number.`
+        `Invalid reminderMinutesBeforeStart: '${reminderMinutesBeforeStart}'.`,
+        {
+          nextStep:
+            'Pass a non-negative number of minutes or leave the reminder out.',
+        }
       );
     }
     patch.reminderMinutesBeforeStart = reminder;

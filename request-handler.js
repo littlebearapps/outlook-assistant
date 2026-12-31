@@ -91,19 +91,29 @@ function dryRunRefusal(toolName, args) {
 }
 
 /**
- * Mark a supported dry run's result as a preview: `_meta.dryRun` and the
- * DRY_RUN_LABEL first line, for handlers that don't set them themselves
- * (send-email, draft create, manage-rules create/update).
- * @param {object} result
+ * Keep the preview label ahead of a field note, even when the handler
+ * already labelled the result (#605).
  */
-function labelDryRun(result) {
-  if (!result || result.isError) return result;
+function labelResult(result, dryRun, { note, stray }) {
+  if (!result || result.isError || (!dryRun && !note)) return result;
   const content = Array.isArray(result.content) ? [...result.content] : [];
   const first = content[0];
-  if (first?.type === 'text' && !first.text.startsWith(DRY_RUN_LABEL)) {
-    content[0] = { ...first, text: `${DRY_RUN_LABEL}\n\n${first.text}` };
+  if (first?.type === 'text') {
+    const parts = [];
+    let body = first.text;
+    if (dryRun) {
+      parts.push(DRY_RUN_LABEL);
+      if (body.startsWith(DRY_RUN_LABEL)) {
+        body = body.slice(DRY_RUN_LABEL.length).replace(/^\n\n?/, '');
+      }
+    }
+    if (note) parts.push(note);
+    content[0] = { ...first, text: [...parts, body].join('\n\n') };
   }
-  return { ...result, content, _meta: { ...result._meta, dryRun: true } };
+  const meta = { ...result._meta };
+  if (dryRun) meta.dryRun = true;
+  if (note) meta.unappliedFields = stray;
+  return { ...result, content, _meta: meta };
 }
 
 /**
@@ -131,11 +141,7 @@ async function runTool(tool, args, signal) {
   const result = await runCancellable(signal, () =>
     tool.handler(args, { signal })
   );
-  if (fields.note && !result.isError) {
-    result.content[0].text = `${fields.note}\n\n${result.content[0].text}`;
-    result._meta = { ...result._meta, unappliedFields: fields.stray };
-  }
-  return args.dryRun === true ? labelDryRun(result) : result;
+  return labelResult(result, args.dryRun === true, fields);
 }
 
 /**

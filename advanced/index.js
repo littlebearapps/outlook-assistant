@@ -181,9 +181,10 @@ async function handleAccessSharedMailbox(args) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
   if (mailboxPrefix === 'me') {
-    return toolError(
-      'access-shared-mailbox reads another mailbox — pass its email address. To read your own mailbox, use `search-emails`.'
-    );
+    return toolError('access-shared-mailbox reads another mailbox.', {
+      nextStep:
+        'Pass its email address as `sharedMailbox`. To read your own mailbox, use `search-emails`.',
+    });
   }
 
   // listFolders mode: enumerate the shared mailbox's folder tree so callers
@@ -596,10 +597,9 @@ async function handleSetMessageFlag(args) {
     }
   } catch (error) {
     if (error instanceof InvalidDateTimeError) {
-      return {
-        content: [{ type: 'text', text: error.message }],
-        isError: true,
-      };
+      return toolError(error.message, {
+        nextStep: 'Include a time with each flag date, then retry.',
+      });
     }
     throw error;
   }

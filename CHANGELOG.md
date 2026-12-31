@@ -31,8 +31,8 @@ Safety
   the same flag or category again after a timeout is still safe. With
   `saveToSentItems: false`, a missing copy tells you nothing about whether
   the email went out. A draft refused for a bad address now points to the
-  recipients.
-
+  recipients. Test mode now returns IDs for new folders, subfolders and
+  inbox rules, so creating them succeeds in the mock mailbox.
 - **The plugin's reminder that content is data now follows three more tools**
   (#544, PR #610 by @sambstudio). `send-email` with `checkRecipients` shows
   recipients' automatic replies, `manage-event` previews show the organiser's
@@ -54,6 +54,8 @@ Tool arguments
   A contact list with `query` is unfiltered, and an attachment viewed
   with `savePath` was never saved. A move still accepts `sourceFolder`
   and a contact change accepts `count`, with a note that neither applies.
+  In a minimal `manage-category` list, a line break in a category name
+  could make it look like two entries. Each name now takes one line.
 - **Missing arguments now come with a next step** (#608). For example,
   `draft`, `manage-event` and `manage-category` say where to find the ID.
   Working hours errors show how to enter a time. If removing a Focused

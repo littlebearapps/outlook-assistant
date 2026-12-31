@@ -40,9 +40,9 @@ beforeEach(() => {
     end() {
       const body = replies.shift();
       cb({
-        statusCode: body.error ? 400 : 200,
+        statusCode: body.status ?? (body.error ? 400 : 200),
         on(event, fn) {
-          if (event === 'data') fn(JSON.stringify(body));
+          if (event === 'data') fn(body.raw ?? JSON.stringify(body));
           if (event === 'end') fn();
         },
       });
@@ -72,6 +72,7 @@ function expectRecovery(text) {
   expect(text).toMatch(/can.t be renewed|cannot be renewed/i);
   expect(text).toContain(`auth action=authenticate clientId=${earlier}`);
   expect(text).toMatch(/renew.*again.*without (?:finishing|completing)/i);
+  expect(text).toMatch(/if it hasn.t ended.*auth action=status/is);
 }
 
 describe('changing the saved client ID', () => {
@@ -122,7 +123,10 @@ describe('changing the saved client ID', () => {
         outcome === 'request failure' ? restore : finish,
         true
       );
-      expect(text).toMatch(/saved session.*still in place.*can renew/i);
+      expect(text).toMatch(
+        /saved session.*still in place.*if it hasn.t ended/i
+      );
+      expect(text).toContain('auth action=status');
       expect(text).not.toMatch(/go back|can.t be renewed|clientId=/i);
       expect(text).not.toContain(supplied);
       replies.push({ access_token: 'renewed', expires_in: 3600 });
@@ -132,30 +136,52 @@ describe('changing the saved client ID', () => {
     }
   );
 
-  test.each(['missing', 'legacy', 'unrelated'])(
-    'no renewal advice when the session is %s',
+  test.each([false, true])(
+    'uses the session ID after two changes (repeat: %s)',
+    async (repeat) => {
+      const third = {
+        ...start,
+        clientId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      };
+      replies.push(refused, refused, refused);
+      await auth(start, true);
+      if (repeat) await auth(third, true);
+      const text = await auth(third, true);
+      expect(text).toContain(`auth action=authenticate clientId=${earlier}`);
+      expect(text).not.toContain(`clientId=${supplied}`);
+      if (repeat) expect(text).not.toMatch(/Saved your Azure/);
+    }
+  );
+
+  test.each(['missing', 'legacy'])(
+    'reports the replaced ID neutrally when the session is %s',
     async (kind) => {
       const file = path.join(home, '.outlook-assistant-tokens.json');
       if (kind === 'missing') fs.unlinkSync(file);
-      else {
-        fs.writeFileSync(
-          file,
-          JSON.stringify({
-            refresh_token: 'renew',
-            client_id:
-              kind === 'legacy'
-                ? undefined
-                : 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-          })
-        );
-      }
+      else fs.writeFileSync(file, JSON.stringify({ refresh_token: 'renew' }));
       replies.push(refused);
       const text = await auth(start, true);
       expect(text).toMatch(/Saved your Azure Application/);
-      expect(text).toContain(`auth action=authenticate clientId=${earlier}`);
-      expect(text).not.toMatch(/session|renew/i);
+      expect(text).toContain(earlier);
+      expect(text).toContain('auth action=authenticate clientId=<id>');
+      expect(text).not.toContain(`clientId=${earlier}`);
+      expect(text).not.toMatch(/go back|session|renew/i);
     }
   );
+
+  test('the session ID takes precedence over an unrelated saved ID', async () => {
+    const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    fs.writeFileSync(
+      path.join(home, '.outlook-assistant-tokens.json'),
+      JSON.stringify({ refresh_token: 'renew', client_id: id })
+    );
+    replies.push(refused);
+    const text = await auth(start, true);
+    expect(text).toMatch(/Saved your Azure Application/);
+    expect(text).toContain(`auth action=authenticate clientId=${id}`);
+    expect(text).not.toContain(`clientId=${earlier}`);
+    expect(text).not.toMatch(/renew/i);
+  });
 
   test.each([
     ['a refresh token', { access_token: 'access', auth_method: 'device-code' }],
@@ -227,6 +253,15 @@ describe('changing the saved client ID', () => {
     expect(text).toMatch(/earlier ID.*already in (effect|use)/i);
   });
 
+  test('the session ID remains recoverable under a different environment ID', async () => {
+    process.env.OUTLOOK_CLIENT_ID = supplied;
+    replies.push(refused);
+    const text = await auth(start, true);
+    expect(text).toContain(earlier);
+    expect(text).toContain('OUTLOOK_CLIENT_ID');
+    expect(text).not.toContain(supplied);
+  });
+
   test('expiry after a restart still explains the change', async () => {
     replies.push(code);
     await auth(start);
@@ -269,6 +304,82 @@ test('first ID saved gives a way to supply another', async () => {
   expect(text).toMatch(/Saved your Azure Application/);
   expect(text).toContain('auth action=authenticate clientId=<id>');
   expect(text).not.toMatch(/earlier session/i);
+});
+
+// Advance the polling clock without waiting for real backoff intervals (#547).
+function pollClock() {
+  let now = Date.now();
+  const waits = [];
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  const schedule = setTimeout;
+  jest.spyOn(global, 'setTimeout').mockImplementation((fn, ms) => {
+    if (ms === 15000) return schedule(fn, ms); // HTTPS timeout
+    waits.push(ms);
+    now += ms;
+    return schedule(fn, 0);
+  });
+  return waits;
+}
+
+test.each([{ action: 'authenticate', force: true }, start])(
+  'a temporary code request failure says to repeat %j unchanged (#547)',
+  async (args) => {
+    process.env.OUTLOOK_CLIENT_ID = supplied;
+    fs.writeFileSync(
+      path.join(home, '.outlook-assistant-tokens.json'),
+      JSON.stringify({
+        access_token: 'working',
+        expires_at: Date.now() + 3600000,
+      })
+    );
+    replies.push({ status: 503 }, code);
+    const text = await auth(args, true);
+    expect(text).toMatch(/wait a minute.*same call/i);
+    expect(text).not.toContain('auth action=authenticate`');
+    expect(await auth(args)).toContain('TESTCODE');
+  }
+);
+
+describe.each([
+  { status: 400, error: 'temporarily_unavailable' },
+  { status: 200, error: 'temporarily_unavailable' },
+  { status: 503, raw: '<html>Unavailable</html>' },
+  { status: 500, error: 'invalid_scope' },
+  { status: 429 },
+  { status: 408 },
+])('temporary device-code reply $status (#547)', (reply) => {
+  test('a code request gives retry advice', async () => {
+    replies.push(reply);
+    const text = await auth(start, true);
+    expect(text).toMatch(/Microsoft.s sign-in service is having problems/i);
+    expect(text).toMatch(/Next step: .*wait a minute.*try again/i);
+    expect(text).not.toMatch(/check the sign-in error|failed with status/i);
+  });
+
+  test('completion keeps polling the same code five seconds slower', async () => {
+    replies.push({ ...code, interval: 1 }, reply, reply, {
+      access_token: 'ok',
+      expires_in: 3600,
+    });
+    await auth(start);
+    const waits = pollClock();
+    expect(await auth(finish)).toMatch(/Authentication successful/);
+    expect(waits).toEqual([1000, 6000, 11000]);
+    expect(requestIds).toEqual(Array(4).fill(supplied));
+  });
+});
+
+test('a temporary failure cannot extend polling beyond code expiry (#547)', async () => {
+  replies.push(
+    { ...code, interval: 1, expires_in: 5 },
+    { status: 503 },
+    { access_token: 'late', expires_in: 3600 }
+  );
+  await auth(start);
+  pollClock();
+  expect(await auth(finish, true)).toMatch(/code expired/i);
+  expect(https.request).toHaveBeenCalledTimes(2);
+  expect(await auth(finish, true)).toMatch(/no pending/i);
 });
 
 describe.each(['request', 'poll'])('at the code %s', (step) => {
@@ -457,8 +568,9 @@ test.each([true, false])(
     expect(text).toContain('OUTLOOK_CLIENT_ID');
     if (session) expectRecovery(text);
     else {
-      expect(text).toContain(`auth action=authenticate clientId=${earlier}`);
-      expect(text).not.toMatch(/renew|session/i);
+      expect(text).toContain(earlier);
+      expect(text).toContain('auth action=authenticate clientId=<id>');
+      expect(text).not.toMatch(/go back|renew|session/i);
     }
   }
 );

@@ -235,7 +235,8 @@ describe('with force', () => {
       expect(isError).toBe(true);
       expect(text).toMatch(/older device code/i);
       expect(text).toMatch(/newer browser sign-in/i);
-      expect(text).toMatch(/kept.*in use/i);
+      expect(text).toMatch(/kept.*auth action=status/i);
+      expect(text).not.toMatch(/in use/i);
       expect(text).toMatch(/auth action=authenticate force=true.*finish only/i);
       expect(text + JSON.stringify(console.error.mock.calls)).not.toContain(
         'discarded-'
@@ -245,6 +246,25 @@ describe('with force', () => {
       expect(fs.existsSync(PENDING_PATH)).toBe(false);
       await auth({ action: 'about' });
       expect(callGraphAPI.mock.calls.at(-1)[0]).toBe('browser');
+    });
+
+    test.each([
+      ['future start', 300, -10],
+      ['future completion', -100, 300],
+      ['both in the future', 300, 400],
+      ['older session', -100, -10],
+    ])('ignores unreliable sign-in times (%s)', async (_kind, began, ended) => {
+      signedIn({
+        sign_in_started_at: start + began,
+        sign_in_completed_at: start + ended,
+      });
+      finish();
+      const { text, isError } = await result;
+      expect(isError).toBe(false);
+      expect(text).not.toMatch(/replaced|action=about/i);
+      expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')).access_token).toBe(
+        'discarded-access'
+      );
     });
 
     test('checks the session saved while waiting for the lock (#550)', async () => {
@@ -322,8 +342,8 @@ describe('with force', () => {
     let posts;
 
     /** Session A is refreshed to A2, which the full disk can't take. */
-    async function unsavedSession() {
-      signedIn({ expires_at: Date.now() - 1000 });
+    async function unsavedSession(times) {
+      signedIn({ expires_at: Date.now() - 1000, ...times });
       posts = 0;
       jest.spyOn(https, 'request').mockImplementation((_url, _options, cb) => ({
         on() {},
@@ -347,6 +367,38 @@ describe('with force', () => {
       expect(await ensureAuthenticated()).toBe('access-A2');
       return () => full.mockRestore();
     }
+
+    test('discarding an older code keeps the unsaved refresh (#550)', async () => {
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      await auth(force);
+      let finish;
+      let result;
+      await new Promise((polling) => {
+        pollForToken.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({ access_token: 'late', expires_in: 3600 });
+              polling();
+            })
+        );
+        result = auth({ action: 'device-code-complete' });
+      });
+      clock.mockReturnValue(now + 100);
+      await auth({ ...force, method: 'browser' });
+      clock.mockReturnValue(now + 200);
+      const restore = await unsavedSession({
+        sign_in_started_at: now + 100,
+        sign_in_completed_at: now + 200,
+      });
+      finish();
+      expect((await result).text).toMatch(/discarded/);
+      restore();
+      await auth({ action: 'about' });
+      expect(callGraphAPI.mock.calls.at(-1)?.[0]).toBe('access-A2');
+      expect(posts).toBe(1);
+    });
 
     test('it works until the new sign-in is completed, and not after', async () => {
       const restore = await unsavedSession();

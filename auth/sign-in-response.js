@@ -5,6 +5,10 @@
  */
 const querystring = require('querystring');
 
+/** Statuses that say "try again later", not "sign in again". */
+const isServiceProblem = (statusCode) =>
+  statusCode >= 500 || statusCode === 429 || statusCode === 408;
+
 /** Form fields of a sign-in request that must not be logged or shown. */
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
@@ -145,6 +149,7 @@ function signInScopes(scope, requested) {
 }
 
 module.exports = {
+  isServiceProblem,
   maskSecrets,
   readReply,
   parseReply,

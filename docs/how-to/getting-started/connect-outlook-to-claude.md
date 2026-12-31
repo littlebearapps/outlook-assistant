@@ -252,7 +252,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate, method: 
 - With **device code flow** (default), you only need the MCP server — no auth server needed at all.
 - The **auth server** is only required for the browser redirect flow. It runs on port 3333 to receive the OAuth callback.
 - After a **browser** sign-in, the MCP server renews the session, not the auth server, so both need `OUTLOOK_CLIENT_SECRET`. Device code sign-ins need no secret.
-- **Tokens auto-refresh** in the background. You rarely need to re-authenticate (only after ~90 days of inactivity).
+- **Tokens refresh automatically** on the next tool call once the access token is within five minutes of expiry or has expired. After about 90 days of inactivity you may need to sign in again.
 
 ## Verify It's Working
 

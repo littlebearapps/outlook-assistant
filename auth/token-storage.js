@@ -9,12 +9,18 @@ const {
   describeSecretProblem,
 } = require('./auth-errors');
 const {
+  isServiceProblem,
   readReply,
   parseReply,
   requireAccessToken,
   signInScopes,
 } = require('./sign-in-response');
-const { wasRefused, renewalFor, noteRenewal } = require('./graph-refusal');
+const {
+  wasRefused,
+  shouldWait,
+  noteRenewal,
+  noteFailure,
+} = require('./graph-refusal');
 const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { getHomeDir } = require('../utils/home-dir');
@@ -144,10 +150,6 @@ function unreachableError(cause) {
   error.code = code;
   return error;
 }
-
-/** Statuses that say "try again later", not "sign in again". */
-const isServiceProblem = (statusCode) =>
-  statusCode >= 500 || statusCode === 429 || statusCode === 408;
 
 /** It answered a refresh, but neither renewed nor rejected the session. */
 function serviceProblemError(statusCode) {
@@ -457,11 +459,13 @@ class TokenStorage {
     }
 
     const session = this.tokens;
-    const refused = wasRefused(accessToken) && Date.now() < session.expires_at;
-    if (refused && (!refreshToken || renewalFor(accessToken))) {
+    const unexpired = accessToken && Date.now() < session.expires_at;
+    const refused = unexpired && wasRefused(accessToken);
+    const due = this.isTokenExpired();
+    if (unexpired && (shouldWait(session, due) || (refused && !refreshToken))) {
       return accessToken;
     }
-    if (refused || !accessToken || this.isTokenExpired()) {
+    if (refused || !accessToken || due) {
       // It can't be renewed early, so use up what is left of it (#484).
       if (
         accessToken &&
@@ -481,18 +485,20 @@ class TokenStorage {
           if (
             refused &&
             this.tokens === session &&
-            refreshError.oauthError !== 'invalid_grant'
+            Date.now() < session.expires_at
           ) {
-            // Only a missing or unusable reply warrants a timed retry (#547).
-            const temporary =
+            let problem;
+            if (refreshError.oauthError === 'invalid_grant') {
+              // This can be a passing policy decision. Never show its body.
+              problem = 'invalid_grant';
+            } else if (
               isOwnError(refreshError) &&
               refreshError.code !== CLIENT_ID_CHANGED &&
-              refreshError.code !== CLIENT_SECRET_REFUSED;
-            noteRenewal(
-              accessToken,
-              accessToken,
-              temporary ? refreshError : undefined
-            );
+              refreshError.code !== CLIENT_SECRET_REFUSED
+            ) {
+              problem = refreshError;
+            }
+            noteFailure(session, problem);
             return accessToken;
           }
           // No answer says nothing about the session, so it is kept (#428).
@@ -560,9 +566,12 @@ class TokenStorage {
       const replaces =
         this._stamp === undefined ? undefined : [session, ...this._supersedes];
       try {
+        // A late Graph success can clear the refusal during renewal (#547).
+        const early =
+          wasRefused(session.access_token) && !this.isTokenExpired();
         const refreshed = await this._requestRefresh(session);
         if (await this._saveRefreshed(refreshed, session, replaces)) {
-          noteRenewal(session.access_token, refreshed.access_token);
+          if (early) noteRenewal(session, refreshed.access_token);
           return refreshed;
         }
         log.debug('The token file changed during the refresh; following it.');

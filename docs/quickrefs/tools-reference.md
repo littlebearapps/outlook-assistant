@@ -19,9 +19,9 @@ Leave unused fields out or pass `null`. Blank text, empty lists, false, zero and
 |------|---------|--------|----------------|
 | `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force` (`authenticate` reports a session that already works and starts no sign-in; `force=true`, or passing `clientId`, starts a new one. The old session can only renew with its original client ID), `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). A saved client ID takes effect even if sign-in fails. Device codes survive a restart unless the reply says to finish in this session. |
 
-`force=true` drops the pending code. A call already waiting on it can still sign you in while a newer code is waiting. If a newer sign-in has succeeded, the older call returns an error naming the sign-in still in use. To switch accounts, finish only the new code.
+`force=true` drops the pending code. A call already waiting on it can still sign you in while a newer code is waiting. If a code is discarded, check the sign-in the server kept with `auth action=status`. If a code replaces a sign-in completed meanwhile, check the mailbox with `auth action=about`. To switch accounts, finish only the new code.
 
-After Graph refuses an access token, the next call tries to renew it. If the sign-in service is temporarily unavailable, retry after a minute. `status` checks the local session without calling Graph. `about` checks the mailbox and shows the latest grants. If the saved sign-in is unreadable and there is no cached session, `authenticate` needs `force=true` even with `clientId`.
+After Graph refuses an access token, the next call can renew it early, at most once every ten minutes per server process for that sign-in. If Microsoft also refuses renewal, sign in again. If the sign-in service is temporarily unavailable, retry after a minute. `status` checks the local session without calling Graph. `about` checks the mailbox and shows the latest grants. If the saved sign-in is unreadable and there is no cached session, `authenticate` needs `force=true` even with `clientId`.
 
 ## Email (8 tools)
 

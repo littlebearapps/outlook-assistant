@@ -76,29 +76,35 @@ Tool arguments
 
 Sign-in
 
-- **An older device code can no longer switch you back to another
-  account** (#550). If you start over with `force=true`, a call already
-  waiting on the old code can still sign you in while the new code is
-  waiting. Once the new sign-in succeeds, the older call tells you which
-  sign-in it kept, even across server processes.
+- **Device codes report overlapping sign-ins** (#550). A device
+  code keeps a saved sign-in that started after the code was issued, even
+  across server processes. Check it with `auth action=status`. If the code
+  replaces a sign-in completed while it was waiting, the reply names the
+  sign-in method and points to `auth action=about` to check the mailbox.
+  A clock correction no longer blocks sign-in.
 - **Device-code errors say how to recover** (#548). If you entered the
-  wrong client ID, the error shows how to restore the earlier ID. Once
-  your saved session can renew again, the server says so. Both steps
+  wrong client ID, the error shows how to restore the ID recorded with
+  the saved session, if known. If that session hasn't ended, it can renew
+  again. Check with `auth action=status`. Both steps
   explain consent and Azure app settings. A second code for standard
   permissions stays with the original app and no longer blames shared
   mailboxes, and a refusal of personal accounts no longer suggests
   `consumers`. If the server can't save the code, it tells you to finish
   signing in before it restarts.
 - **`auth action=status` remembers when Graph refused a token** (#547).
-  The next call tries to renew it. If the sign-in service is temporarily
-  unavailable, another call can try again after a minute. If Graph refuses
-  the replacement too, `status` and `device-code-complete` give the same
-  advice. A used code no longer promises access after the session ends.
+  Each server process can renew a sign-in early at most once every ten
+  minutes, even when another process changes the token. This limit leaves
+  normal renewal within five minutes of expiry alone. After a temporary
+  failure or `invalid_grant`, the server waits a minute before retrying,
+  even near expiry. The unexpired token can still work.
+  A used code no longer promises access after the session ends.
   An unreadable sign-in file comes with advice on ownership and permissions.
 - **`auth action=about` shows the latest grants** (#547). A shorter list
   from Microsoft no longer goes unnoticed and doesn't narrow the next
-  renewal. A `temporarily_unavailable` reply gives retry advice even with
-  HTTP 400.
+  renewal. A temporary service failure, including `temporarily_unavailable`
+  with HTTP 400, gives retry advice at renewal. If requesting a code fails
+  this way, wait a minute and repeat the same call. While waiting for
+  sign-in, the server keeps polling more slowly until the code expires.
 - **A typo in `OUTLOOK_AUTH_METHOD` no longer gives you a localhost link**
   (#549). The server warns at startup and uses a device code. It ignores
   case and surrounding spaces. A blank setting uses the default quietly.
@@ -114,7 +120,9 @@ Sign-in
 ### Upgrade notes
 
 - **Overlapping sign-ins** (#550). `auth action=device-code-complete` now
-  returns an error if the older code would replace a newer sign-in.
+  returns an error if the saved sign-in started after the code was issued
+  or finished after this process dropped the code with `force=true`.
+  An earlier call can still finish while a newer code is waiting.
   To switch accounts, run `auth action=authenticate force=true` and finish
   only the new code. Restart all server processes after updating. Sessions
   saved by older versions have no sign-in times to compare.

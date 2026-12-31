@@ -198,7 +198,7 @@ const writeTokens = (filePath, tokens) =>
  * session started before the fallback code itself was issued (#427, #550).
  * @param {string} filePath
  * @param {object} tokens
- * @param {object} [pending] - The device-code poll, if any
+ * @param {object} [pending] - The poll, marked with replacedMethod on overlap
  * @returns {Promise<object|null>} The session kept instead, or null if saved
  */
 function saveSignIn(filePath, tokens, pending) {
@@ -206,14 +206,24 @@ function saveSignIn(filePath, tokens, pending) {
     if (pending) {
       const file = await readTokenFile(filePath);
       const current = file.tokens;
-      if (
-        current &&
-        current.sign_in_id !== tokens.sign_in_id &&
-        (current.sign_in_started_at > pending.issuedAt ||
+      const now = Date.now();
+      // A corrected clock can put either saved time in the future (#550).
+      const after = (time, since) =>
+        Number.isFinite(time) && time <= now && time > since;
+      pending.replacedMethod = undefined;
+      if (current && current.sign_in_id !== tokens.sign_in_id) {
+        if (
+          after(current.sign_in_started_at, pending.issuedAt) ||
           (pending.droppedAt !== undefined &&
-            current.sign_in_completed_at > pending.droppedAt))
-      ) {
-        return file;
+            after(current.sign_in_completed_at, pending.droppedAt))
+        ) {
+          return file;
+        }
+        // Another process may have dropped the code. Report the overlap.
+        if (after(current.sign_in_completed_at, pending.issuedAt)) {
+          pending.replacedMethod =
+            current.auth_method === 'device-code' ? 'device-code' : 'browser';
+        }
       }
     }
     if (Number.isFinite(tokens.sign_in_started_at)) {

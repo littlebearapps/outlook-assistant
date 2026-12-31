@@ -206,6 +206,57 @@ describe.each([
   });
 });
 
+test.each(['browser', 'device-code'])(
+  'reports replacing a %s sign-in completed during the poll (#550)',
+  async (method) => {
+    const first = newServer();
+    const second = newServer();
+    if (method === 'device-code') await first.authenticate();
+    const started = now;
+    await second.authenticate();
+    const pending = await startPoll(second, `code-${issued}`);
+    now += 1000;
+    if (method === 'browser') {
+      await first.authenticate({ method: 'browser' });
+      fs.writeFileSync(
+        TOKEN_PATH,
+        JSON.stringify({
+          access_token: 'browser',
+          sign_in_started_at: started,
+          sign_in_completed_at: now,
+        })
+      );
+    } else {
+      await finish(first, 'code-1');
+    }
+    pending.resolve();
+    const text = await pending.result;
+    expect(text).toMatch(/Authentication successful/);
+    expect(savedToken()).toBe(`access-code-${issued}`);
+    expect(text).toContain(`replaced a ${method} sign-in`);
+    expect(text).toMatch(/completed.*auth action=about.*mailbox/i);
+  }
+);
+
+test('saving the same sign-in again gives no replacement warning (#550)', async () => {
+  const first = newServer();
+  await first.authenticate();
+  const pending = await startPoll(first, 'code-1');
+  now += 1000;
+  const { signInId } = require('../../auth/pending-code');
+  fs.writeFileSync(
+    TOKEN_PATH,
+    JSON.stringify({
+      ...tokensFor('code-1'),
+      sign_in_id: signInId({ deviceCode: 'code-1' }),
+      sign_in_started_at: now - 1000,
+      sign_in_completed_at: now,
+    })
+  );
+  pending.resolve();
+  expect(await pending.result).not.toMatch(/replaced|action=about/i);
+});
+
 test('a rejected shared scope does not replace a newer code of this process', async () => {
   const server = newServer();
   await server.authenticate();

@@ -4,7 +4,7 @@
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
 const tokenManager = require('./token-manager');
-const { wasRefused, renewalFor } = require('./graph-refusal');
+const { wasRefused, renewalProblem } = require('./graph-refusal');
 const { signInScopes } = require('./sign-in-response');
 const { readTokenFile, TOKEN_FILE_UNREADABLE } = require('./token-file');
 const { CLIENT_ID_CHANGED, CLIENT_SECRET_REFUSED } = require('./token-storage');
@@ -156,7 +156,6 @@ function savedIdNotice(previousClientId) {
  */
 async function savedIdAdvice(previousClientId) {
   const saved = savedIdNotice(previousClientId);
-  if (!saved) return '';
 
   const { tokens } = await readTokenFile(config.AUTH_CONFIG.tokenStorePath);
   const current = config.AUTH_CONFIG.clientId;
@@ -167,25 +166,35 @@ async function savedIdAdvice(previousClientId) {
   const notice = restored
     ? `${saved} The earlier ID is already in effect.`
     : saved;
+
+  // A replaced ID might itself be a typo. Only the session knows its app (#548).
+  if (!isValidClientId(issuedTo)) {
+    if (!saved || restored) return notice;
+    const replaced = isValidClientId(previousClientId)
+      ? ` It replaced \`${previousClientId.trim()}\`.`
+      : '';
+    return `${saved}${replaced} To supply another ID, call \`auth action=authenticate clientId=<id>\`.`;
+  }
+
   // Browser sessions have no auth_method and need this server's secret (#528).
-  const canRenew =
-    isValidClientId(issuedTo) &&
+  const canTry =
     tokens.refresh_token &&
     (tokens.auth_method === 'device-code' || config.AUTH_CONFIG.clientSecret);
-  if (isValidClientId(issuedTo) && isSameClientId(issuedTo, current)) {
-    return canRenew
-      ? `${notice} The saved session is still in place and can renew.`
+  const check = 'Check with `auth action=status`.';
+  if (isSameClientId(issuedTo, current)) {
+    return saved && canTry
+      ? `${notice} The saved session is still in place and can renew if it hasn't ended. ${check}`
       : notice;
   }
-  if (restored) return notice;
-  if (!isValidClientId(previousClientId)) {
-    return `${saved} To supply another ID, call \`auth action=authenticate clientId=<id>\`.`;
-  }
-  const restore = `To go back, call \`auth action=authenticate clientId=${previousClientId.trim()}\`.`;
-  if (!canRenew || !isSameClientId(issuedTo, previousClientId)) {
-    return `${saved} ${restore}`;
-  }
-  return `${saved} The saved session can't be renewed with the new ID. ${restore} This makes the earlier session renewable again without finishing that sign-in.`;
+
+  const env = getEnvClientId();
+  const restore = env
+    ? `To go back, set ${env.name} to \`${issuedTo.trim()}\` and restart the server.`
+    : `To go back, call \`auth action=authenticate clientId=${issuedTo.trim()}\`.`;
+  const advice = canTry
+    ? `The saved session can't be renewed with the new ID. ${restore} If it hasn't ended, it can renew again without finishing another sign-in. ${check}`
+    : restore;
+  return notice ? `${notice} ${advice}` : advice;
 }
 
 /**
@@ -762,6 +771,9 @@ function buildDeviceCodeErrorResponse(error, flow) {
   log.note('auth', authErrorLogLabel(`${step}-failed`, error));
   log.debug(`[AUTH] ${step} failed: ${msg}`);
 
+  if (isOwnError(error)) {
+    return deviceCodeFailure(msg, flow, { nextStep: error.nextStep });
+  }
   if (isConsentRequiredError(error)) {
     return deviceCodeFailure(
       'Authentication failed: consent was not granted (AADSTS65001).',
@@ -808,9 +820,13 @@ function forgetSharedSession() {
  * The answer once the sign-in with `code` is saved. A newer code is kept: it
  * may be for another account or client ID, or already entered (#427).
  * @param {object} code
+ * @param {string} [replacedMethod] - A sign-in completed meanwhile (#550)
  * @returns {object} - MCP response
  */
-function deviceCodeSuccess(code) {
+function deviceCodeSuccess(code, replacedMethod) {
+  const overlap = replacedMethod
+    ? ` This replaced a ${replacedMethod} sign-in completed while the code was pending. Run \`auth action=about\` to see which mailbox is in use now.`
+    : '';
   const newerNote = hasNewerCode(code)
     ? ' This was an earlier device code: a newer one is still waiting. Ignore it, unless it was meant for a different account or client ID; then finish it with `auth` action=device-code-complete.'
     : '';
@@ -818,7 +834,7 @@ function deviceCodeSuccess(code) {
     content: [
       {
         type: 'text',
-        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${newerNote}`,
+        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${overlap}${newerNote}`,
       },
     ],
   };
@@ -913,7 +929,7 @@ async function handleDeviceCodeComplete() {
       clientId,
       pending.deviceCode,
       pending.interval,
-      Math.ceil((pending.expiresAt - Date.now()) / 1000)
+      (pending.expiresAt - Date.now()) / 1000
     );
 
     // Save tokens using TokenStorage — mark as device-code auth
@@ -947,8 +963,6 @@ async function handleDeviceCodeComplete() {
     // First: the code has been used, so these are the only tokens it gives.
     const saved = await tokenStorage._saveTokensToFile({ pending });
     await clearPendingCode(pending);
-    // The next tool call uses whichever session the file kept (#424, #550).
-    forgetSharedSession();
 
     if (saved === false) {
       const method =
@@ -956,7 +970,7 @@ async function handleDeviceCodeComplete() {
           ? 'device-code'
           : 'browser';
       return deviceCodeFailure(
-        `This older device code was discarded. The newer ${method} sign-in was kept and is in use.`,
+        `This older device code was discarded. The newer ${method} sign-in was kept. Check it with \`auth action=status\`.`,
         pending,
         {
           hints:
@@ -965,9 +979,11 @@ async function handleDeviceCodeComplete() {
       );
     }
 
+    // A discarded code must leave an unsaved refresh in memory (#430, #550).
+    forgetSharedSession();
     log.debug('[AUTH] Device code flow completed successfully.');
 
-    return deviceCodeSuccess(pending);
+    return deviceCodeSuccess(pending, pending.replacedMethod);
   } catch (error) {
     // Another call polled the same code and was given the tokens (#490).
     if (await hasSignedInElsewhere(pending, error)) {
@@ -1023,8 +1039,13 @@ async function handleDeviceCodeComplete() {
 
 // A 401 alone cannot tell us whether the session has ended (#547).
 function refusedTokenError(token, storage) {
-  const problem = renewalFor(token)?.problem;
+  const problem = renewalProblem(token);
   const message = 'Microsoft Graph refused the access token on the last call.';
+  if (problem === 'invalid_grant') {
+    return toolError(`${message} Microsoft refused to renew the session.`, {
+      nextStep: 'Sign in again with `auth action=authenticate`.',
+    });
+  }
   const retry = problem ? 'Wait a minute and retry' : 'Try again';
   const advice = storage.isClientIdChanged()
     ? CLIENT_ID_CHANGED_NOTE
@@ -1107,7 +1128,7 @@ const authTools = [
         force: {
           type: 'boolean',
           description:
-            'Start over and drop the pending device code (action=authenticate only). The current session stays until a sign-in finishes and can only renew with its original client ID. A poll already running can still sign you in while a newer code is waiting, but cannot replace a newer completed sign-in. To switch accounts, finish only the new code.',
+            'Start over and drop the pending device code (action=authenticate only). The current session stays until a sign-in finishes and can only renew with its original client ID. A poll already running can still sign you in while a newer code is waiting. It reports any overlapping sign-in it keeps or replaces. To switch accounts, finish only the new code.',
         },
         clientId: {
           type: 'string',

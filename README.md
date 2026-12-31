@@ -511,13 +511,13 @@ No auth server needed. Works everywhere, including remote/headless environments.
 4. Tell your AI assistant to complete authentication (calls `auth` with `action=device-code-complete`)
 5. Tokens are saved to `~/.outlook-assistant-tokens.json` and **refresh automatically**
 
-To switch accounts, run `auth action=authenticate force=true` and finish only the new code. A call already waiting on an older code can still sign you in while the new code is waiting. Once the new sign-in succeeds, the older call reports which sign-in it kept. Check the active mailbox with `auth action=about`.
+To switch accounts, run `auth action=authenticate force=true` and finish only the new code. A call already waiting on an older code can still sign you in while the new code is waiting. If the server discards a code, check the sign-in it kept with `auth action=status`. If it reports replacing a sign-in completed while the code was pending, check the active mailbox with `auth action=about`.
 
 > **Prerequisite**: Enable "Allow public client flows" in Azure Portal > your app > Authentication > Advanced settings.
 >
 > The server saves the code to `~/.outlook-assistant-pending-auth.json` so you can finish signing in after a restart. If it says the code only works in this session, finish before the server restarts.
 >
-> The server saves `clientId` before Microsoft checks it. If you entered the wrong ID, use the recovery command in the error to restore the earlier one. If it matches your saved session, you don't need to finish that sign-in for renewal to work.
+> The server saves `clientId` before Microsoft checks it. If you entered the wrong ID, the error shows how to restore the ID recorded with your saved session, when known. If that session hasn't ended, it can renew again without finishing another sign-in. Check with `auth action=status`.
 
 ### Browser Redirect Flow (Alternative)
 
@@ -623,7 +623,7 @@ Fixed in v3.7.2. Earlier versions sent `client_secret` in token refresh requests
 
 ### "Authentication required."
 
-Run `auth action=status`. If Microsoft Graph refused the access token, the next call tries to renew it. If the sign-in service is temporarily unavailable, wait a minute and retry. If `status` still reports a refusal, try `auth action=about` to check the mailbox. Some features can return a 401 on a personal account even when the mailbox works.
+Run `auth action=status`. After Microsoft Graph refuses a token, the next call can renew it early, at most once every ten minutes per server process for that sign-in. If Microsoft also refuses renewal, sign in again with `auth action=authenticate`. If the sign-in service is temporarily unavailable, wait a minute and retry. If `status` still reports a refusal, try `auth action=about` to check the mailbox. Some features can return a 401 on a personal account even when the mailbox works.
 
 If you're signed out, run `auth action=authenticate`. Add `force=true` to replace a session if the refusal persists. If the server couldn't read the saved sign-in, check the owner and permissions of `~/.outlook-assistant-tokens.json` first.
 

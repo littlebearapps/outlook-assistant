@@ -16,6 +16,7 @@ const {
 } = require('./sign-in-response');
 const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
+const { getHomeDir } = require('../utils/home-dir');
 const { log } = require('../utils/logger');
 const { restrictToOwner } = require('../utils/private-file');
 const {
@@ -197,11 +198,9 @@ function clientSecretError(problem) {
 
 class TokenStorage {
   constructor(config) {
+    const homeDir = getHomeDir();
     this.config = {
-      tokenStorePath: path.join(
-        process.env.HOME || process.env.USERPROFILE,
-        stateFileName('tokens')
-      ),
+      tokenStorePath: path.join(homeDir, stateFileName('tokens')),
       // No default clientId: when none is passed, getClientId() resolves it on
       // every use (env → saved ~/.outlook-assistant-config.json), so an ID
       // saved at runtime via the auth tool takes effect without a restart.
@@ -236,8 +235,7 @@ class TokenStorage {
 
     // Migrate tokens from old path (.outlook-mcp-tokens.json) if present.
     // Never in test mode: they are real tokens (#425).
-    const homeDir = process.env.HOME || process.env.USERPROFILE;
-    if (homeDir && !isTestMode()) {
+    if (!isTestMode()) {
       const oldTokenPath = path.join(homeDir, '.outlook-mcp-tokens.json');
       if (
         oldTokenPath !== this.config.tokenStorePath &&

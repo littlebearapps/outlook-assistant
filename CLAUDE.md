@@ -119,7 +119,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `email/conversation-html.js` | Sandboxed HTML conversation export (#453) |
 | `auth/device-code.js` | Device code flow for headless/remote authentication |
 | `auth/auth-errors.js` | AADSTS error → remediation hint table (shared by token-storage and the device-code path), and what a refused client secret means (#528) |
-| `auth/tools.js` | Auth tool handlers; `about` diagnostics (granted scopes, shared-mailbox status) |
+| `auth/tools.js` | Auth tool handlers; `about` diagnostics (audience, granted scopes, shared-mailbox status) |
 | `auth/pending-code.js` | The pending device code (`~/.outlook-assistant-pending-auth.json`): a process finishes the code it was issued, else the one in the shared file, and clears only that one (#427); `sign_in_id` in the token file marks a used code (#490) |
 | `utils/graph-api.js` | All Graph API calls go through here (includes $batch); dot-segment, slash and Graph-host guards; retries 429 (POST only for waits ≤ 10 s, ≤ 20 s total) and 503/504 (not POST) honouring `Retry-After` (seconds or an HTTP date; under 1 s waits 1 s), per-attempt inactivity timeout, slow-response limit (4 KB/s, at most 2 × the timeout in hand, #506), max 4 requests in flight (a `$batch` counts as one) |
 | `utils/cancellation.js` | Per-call cancel state in an AsyncLocalStorage, read by the Graph client and file writer (#506) |
@@ -165,7 +165,7 @@ OUTLOOK_MAX_EMAILS_PER_SESSION=10          # Optional: default per-session cap f
 OUTLOOK_ALLOWED_RECIPIENTS=example.com     # Optional: restrict recipients and event attendees (scope: Safety Controls)
 OUTLOOK_READ_ONLY=true                     # Optional: refuse every non-read tool call (true|1|yes|on; unrecognised = on)
 OUTLOOK_IMMUTABLE_IDS=true                 # Optional: IDs persist through folder moves
-OUTLOOK_AUTH_METHOD=device-code            # Optional: default auth method (device-code|browser)
+OUTLOOK_AUTH_METHOD=device-code            # Optional default sign-in method (device-code or browser). Unknown values warn and use device-code (#549)
 OUTLOOK_AUTH_AUDIENCE=common               # Optional: common|consumers|organizations|<tenant-guid> (consumers fixes AADSTS9002331 for personal-only Azure apps)
 OUTLOOK_DEFAULT_TIMEZONE=Australia/Melbourne  # Optional: this is the default
 OUTLOOK_SHARED_MAILBOX=read                # Optional, opt-in: read|true|send (work/school only; re-auth with force=true after enabling)

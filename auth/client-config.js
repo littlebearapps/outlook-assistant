@@ -12,8 +12,8 @@
  * Deliberately does NOT require ../config (config.js requires this module).
  */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { getHomeDir } = require('../utils/home-dir');
 const { stateFileName } = require('../utils/test-mode');
 
 const CONFIG_FILE_NAME = stateFileName('config', false);
@@ -28,8 +28,7 @@ const CLIENT_ID_RE =
  * @returns {string}
  */
 function getConfigPath() {
-  const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-  return path.join(homeDir, stateFileName('config'));
+  return path.join(getHomeDir(), stateFileName('config'));
 }
 
 /**

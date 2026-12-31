@@ -53,7 +53,7 @@ Search details are in [search-and-reading](search-and-reading.md); automatic rep
 | `organizations`    | Work/school only                                              |
 | a tenant GUID      | One organisation only                                         |
 
-This is server configuration. If sign-in fails with an audience error, tell the user which value the error points to and that they change it in the MCP server's settings, then restart. Don't edit their configuration yourself unless they ask.
+Check the **Audience** row in `auth action=about` for the current setting. If sign-in fails with an audience error, tell the user which value the error points to and that they change it in the MCP server's settings, then restart. Don't edit their configuration yourself unless they ask.
 
 ## Signing in
 

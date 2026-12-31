@@ -22,11 +22,54 @@ function startupLines(extraEnv) {
       killSignal: 'SIGKILL',
     });
     expect(run.status).toBe(0);
+    expect(run.stdout).toBe('');
     return run.stderr;
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
+
+test.each([
+  [['-e', 'require("./auth")'], ''],
+  [['index.js', '--version'], require('../package.json').version],
+])('starts without HOME or USERPROFILE with %j', (args, expected) => {
+  const run = spawnSync(process.execPath, args, {
+    cwd: path.dirname(ENTRY),
+    // Skip migration and supply the ID so no sign-in file is read (#549).
+    env: {
+      PATH: process.env.PATH,
+      USE_TEST_MODE: 'true',
+      OUTLOOK_CLIENT_ID: 'test',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  if (run.error) throw run.error;
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
+  expect(run.stdout.trim()).toBe(expected);
+});
+
+test('a missing system account explains how to set a home directory', () => {
+  jest.replaceProperty(process, 'env', { USE_TEST_MODE: 'true' });
+  jest.spyOn(os, 'homedir').mockImplementation(() => {
+    throw new Error('uv_os_homedir failed');
+  });
+  try {
+    expect(() => jest.isolateModules(() => require('../config'))).toThrow(
+      /Cannot determine home directory.*HOME or USERPROFILE/
+    );
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+test('an unknown sign-in method warns once on stderr and names the fallback', () => {
+  const stderr = startupLines({ OUTLOOK_AUTH_METHOD: 'device_code' });
+  expect(stderr.match(/OUTLOOK_AUTH_METHOD/g)).toHaveLength(1);
+  expect(stderr).toMatch(/OUTLOOK_AUTH_METHOD="device_code".*device-code/);
+});
 
 const NO_BELTS = 'Safety belts not configured';
 const EMPTY_LIST =
@@ -34,6 +77,7 @@ const EMPTY_LIST =
 
 test.each([
   ['OUTLOOK_AUTH_AUDIENCE', 'person@example.com'],
+  ['OUTLOOK_AUTH_METHOD', 'person@example.com'],
   ['OUTLOOK_REQUEST_TIMEOUT_MS', "o'brien@example.com"],
   ['OUTLOOK_READ_ONLY', `${'long'.repeat(12)}@example.com`],
   ['OUTLOOK_SHARED_MAILBOX', "mary'@example.com"],

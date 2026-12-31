@@ -13,14 +13,12 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const { readTokenFile, withTokenFileLock } = require('./token-file');
+const { getHomeDir } = require('../utils/home-dir');
 const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
 const { stateFileName } = require('../utils/test-mode');
 
-const PENDING_PATH = path.join(
-  process.env.HOME || process.env.USERPROFILE,
-  stateFileName('pending-auth')
-);
+const PENDING_PATH = path.join(getHomeDir(), stateFileName('pending-auth'));
 
 /** Microsoft's usual lifetime, for a file that doesn't record it. */
 const DEFAULT_LIFETIME_SECONDS = 900;

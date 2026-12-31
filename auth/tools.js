@@ -356,6 +356,7 @@ async function handleAbout() {
     `|---------|-------|`,
     `| Mailbox | ${tableCell(identity)} |`,
     `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
+    `| Audience | ${tableCell(config.AUTH_CONFIG.shownAudience)} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
     `| Timezone | ${tableCell(config.DEFAULT_TIMEZONE)} |`,

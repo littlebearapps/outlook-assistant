@@ -74,6 +74,17 @@ Tool arguments
   also change which mailbox was read in the Inbox and other well-known folders.
   The server now sends the address unchanged.
 
+Sign-in
+
+- **A typo in `OUTLOOK_AUTH_METHOD` no longer gives you a localhost link**
+  (#549). The server warns at startup and uses a device code. It ignores
+  case and surrounding spaces. A blank setting uses the default quietly.
+- **`auth action=about` shows the sign-in audience** (#549), including
+  the default `common`. It shows a tenant GUID in full and masks an email
+  address entered by mistake.
+- **The server starts without `HOME` or `USERPROFILE`** (#549) when the
+  operating system can supply the account's home directory.
+
 ### Upgrade notes
 
 - **Fields that belong to another action** (#605). Changes through

@@ -117,7 +117,7 @@ Outlook Assistant needs permission to access your mailbox data. These are **dele
 | `Mail.Send.Shared` | Send as a shared mailbox (`send-email` and `draft` with `sharedMailbox`). Requested only with `OUTLOOK_SHARED_MAILBOX=send`; also needs Full Access plus "Send As" or "Send on Behalf" on the mailbox in Exchange |
 | `Place.Read.All` | Full meeting room list for `find-meeting-rooms` (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337)) |
 
-> **Tip**: You can add all permissions now, or start with the required ones and add optional ones later. You'll need to re-authenticate (`auth action=authenticate force=true`) after adding new permissions — a token refresh keeps the scopes you were originally granted. See [Access Shared Mailboxes](../how-to/advanced/access-shared-mailboxes.md) for turning on the `.Shared` scopes.
+> **Tip**: You can add all permissions now, or start with the required ones and add optional ones later. You'll need to re-authenticate (`auth action=authenticate force=true`) after adding new permissions — a token refresh requests the scopes you were originally granted. See [Access Shared Mailboxes](../how-to/advanced/access-shared-mailboxes.md) for turning on the `.Shared` scopes.
 
 ### For Work/School Accounts: Admin Consent
 

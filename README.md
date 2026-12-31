@@ -619,7 +619,9 @@ Fixed in v3.7.2. Earlier versions sent `client_secret` in token refresh requests
 
 ### "Authentication required."
 
-You're signed out, or Microsoft refused to renew the saved session. The error says what to do next: sign in with the `auth` tool with `action=authenticate` (add `force=true` to replace an existing session), then retry the call. `auth action=status` shows the current state.
+Run `auth action=status`. If Microsoft Graph refused the access token, the next call tries to renew it. If the sign-in service is temporarily unavailable, wait a minute and retry. If `status` still reports a refusal, try `auth action=about` to check the mailbox. Some features can return a 401 on a personal account even when the mailbox works.
+
+If you're signed out, run `auth action=authenticate`. Add `force=true` to replace a session if the refusal persists. If the server couldn't read the saved sign-in, check the owner and permissions of `~/.outlook-assistant-tokens.json` first.
 
 ## Development
 

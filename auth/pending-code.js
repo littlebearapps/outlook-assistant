@@ -12,7 +12,11 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
-const { readTokenFile, withTokenFileLock } = require('./token-file');
+const {
+  readTokenFile,
+  unreadableSignIn,
+  withTokenFileLock,
+} = require('./token-file');
 const { getHomeDir } = require('../utils/home-dir');
 const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
@@ -80,10 +84,16 @@ function signInId(code) {
  * Whether the saved session came from `code`, here or in another process. A
  * device code works once, so it is then finished with.
  * @param {object} code
+ * @param {boolean} [checkRead] - Report a file error for a finished code
  * @returns {Promise<boolean>}
  */
-async function hasSignedIn(code) {
-  const { tokens } = await readTokenFile(config.AUTH_CONFIG.tokenStorePath);
+async function hasSignedIn(code, checkRead = false) {
+  const { tokens, unreadable } = await readTokenFile(
+    config.AUTH_CONFIG.tokenStorePath
+  );
+  // Only a finished code needs proof. A fresh forced sign-in can replace
+  // an unreadable file (#547).
+  if (checkRead && unreadable) throw unreadableSignIn(unreadable.code);
   return tokens?.sign_in_id === signInId(code);
 }
 
@@ -135,7 +145,7 @@ async function getPendingCode() {
  * @returns {Promise<boolean>}
  */
 function hasFinishedSignIn() {
-  return lastIssued ? hasSignedIn(lastIssued) : Promise.resolve(false);
+  return lastIssued ? hasSignedIn(lastIssued, true) : Promise.resolve(false);
 }
 
 /** Whether `code` is still the one this process would finish. */

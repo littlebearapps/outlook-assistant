@@ -52,3 +52,58 @@ test.each([
     expect(log.mock.calls.flat().join('\n')).not.toMatch(/example\.(com|org)/);
   }
 );
+
+test.each([
+  ['Mail.Read', ['Mail.Read']],
+  [undefined, expect.arrayContaining(['User.Read', 'offline_access'])],
+])(
+  'browser sign-in records the grants for refresh (scope %s, #547)',
+  async (scope, expected) => {
+    const { EventEmitter } = require('events');
+    const https = require('https');
+    jest.replaceProperty(process, 'env', {
+      HOME: '/home/user',
+      OUTLOOK_CLIENT_ID: 'test-app',
+      OUTLOOK_CLIENT_SECRET: 'stub',
+    });
+    jest.spyOn(process, 'on').mockReturnValue(process);
+    jest.spyOn(console, 'log').mockImplementation();
+    const server = jest
+      .spyOn(http, 'createServer')
+      .mockReturnValue({ listen() {} });
+    jest.spyOn(https, 'request').mockImplementation((_options, callback) => ({
+      on() {},
+      write() {},
+      end() {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        callback(res);
+        res.emit(
+          'data',
+          JSON.stringify({ access_token: 'stub', expires_in: 3600, scope })
+        );
+        res.emit('end');
+      },
+    }));
+    let save;
+    jest.isolateModules(() => {
+      save = jest
+        .spyOn(require('../../auth/token-file'), 'saveSignIn')
+        .mockResolvedValue();
+      require('../../outlook-auth-server');
+    });
+    const handle = server.mock.calls[0][0];
+    const response = { writeHead: jest.fn(), end() {} };
+    handle({ url: '/auth' }, response);
+    const state = new URL(
+      response.writeHead.mock.calls[0][1].Location
+    ).searchParams.get('state');
+    await new Promise((end) => {
+      handle(
+        { url: `/auth/callback?code=stub&state=${state}` },
+        { ...response, end }
+      );
+    });
+    expect(save.mock.calls[0][1].granted_scopes).toEqual(expected);
+  }
+);

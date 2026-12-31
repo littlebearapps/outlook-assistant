@@ -115,7 +115,7 @@ When a write says the first attempt may have worked, follow its check before act
 
 | Error | Cause | Recovery |
 |-------|-------|----------|
-| `Authentication required.` | Not signed in, or Microsoft refused to renew the session | Follow the "Next step" in the message: sign in with the `auth` tool with `action: authenticate`, then retry the call |
+| `Authentication required.` | Signed out, renewal refused or Graph returned a 401 | Run `auth action=authenticate`. This checks the session first and can renew it after a 401. Check whether a write happened before retrying it |
 | `Microsoft Graph refused this … (403 …)` or `Access denied to shared mailbox …` | Missing permission, or a policy block | Report it to the user; `auth action=about` lists what was granted. Don't retry through another tool |
 | `… (404 …)`, for example `(404 ErrorItemNotFound)` | The ID is wrong, or the item was moved or deleted | Search for the item again |
 | `… (429 …)` | Graph throttling, still failing after the automatic retries | Wait as long as the "Next step" says, then retry with a smaller batch |

@@ -22,6 +22,8 @@ params:
   action: status
 ```
 
+`status` checks the local session without contacting Graph. After a 401 the server tries to renew the token. If the sign-in service is temporarily unavailable, wait a minute and retry. If Graph refuses the replacement too, try `auth action=about` to check the mailbox. If the refusal persists, use `auth action=authenticate force=true`.
+
 A healthy response reads "Authenticated and ready" with roughly how many minutes the current access token has left. If the access token has expired but the refresh token is still valid, it's refreshed automatically. If Microsoft refuses to renew it, the tool says "Not authenticated": sign in again. If Microsoft's sign-in service can't be reached or is having problems, the tool says you're still signed in: wait a minute and retry instead of signing in again.
 
 To see **which account** is connected and **which permissions** were granted, use `action: about` (below).
@@ -30,7 +32,7 @@ To see **which account** is connected and **which permissions** were granted, us
 
 ## Re-authenticate After Token Expiry
 
-Tokens auto-refresh in the background (proactive refresh with a 5-minute buffer before expiry). You rarely need to manually re-authenticate. If a tool says "Authentication required" or "Not authenticated", re-authenticate (if it says you're still signed in, wait and retry; if it names `OUTLOOK_CLIENT_SECRET`, fix that setting instead):
+Tool calls renew tokens within five minutes of expiry. You rarely need to manually re-authenticate. If a tool says "Authentication required" or "Not authenticated", re-authenticate (if it says you're still signed in, wait and retry; if it names `OUTLOOK_CLIENT_SECRET`, fix that setting instead):
 
 1. Ask your AI assistant:
 
@@ -93,13 +95,14 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `auth action=status` says "Not authenticated" | No saved tokens, or they can't be refreshed | Run through the [initial setup](connect-outlook-to-claude.md), or re-authenticate with `force: true` |
-| A tool returns "Authentication required." | Signed out, or Microsoft refused to renew the session (refresh token revoked or expired). Or `USE_TEST_MODE=true` is set: test mode has its own sign-in and never reaches your real mailbox, so remove the setting and restart | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
+| A tool returns "Authentication required." | Signed out, renewal refused or Graph returned a 401. Or `USE_TEST_MODE=true` is set: test mode has its own sign-in and never reaches your real mailbox, so remove the setting and restart | Follow the "Next step" in the message: sign in with `auth` `action: authenticate` (add `force: true` if a session exists), then retry |
 | Auth succeeds but API calls fail with 403 | Insufficient permissions | Add missing permissions in [Azure Portal](https://portal.azure.com), then re-authenticate with `force: true` to pick up new scopes. `auth action=about` lists what was granted |
 | "Shared-mailbox support is turned off" | `OUTLOOK_SHARED_MAILBOX` isn't set | Set it, restart, and re-authenticate with `force: true` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md) (work/school accounts only) |
 | "AADSTS700082" | Refresh token expired (>90 days inactive) | Re-authenticate with `force: true` |
 | A tool says `OUTLOOK_CLIENT_SECRET` is not set for this MCP server, wasn't accepted or has expired | Browser flow only: the MCP server renews the session with the client secret, about once an hour. The auth server's copy doesn't count. Before v3.14.7 this showed as "Authentication required." | Set the secret's **Value** in your MCP client's `env` block and restart the server. The session is kept, so you don't need to sign in again. Or sign in with a device code, which needs no secret |
 | "AADSTS7000215" or "AADSTS7000222" | Client secret is wrong (using Secret ID instead of Value) or has expired | Check [Azure Setup Guide — Client Secret](../../guides/azure-setup.md#4-create-a-client-secret) |
 | "Need admin approval" during OAuth | Organisation requires admin consent | Ask your IT admin to grant consent — see [Admin Consent](../../guides/azure-setup.md#for-workschool-accounts-admin-consent) |
+| The saved sign-in couldn't be read | File or permissions problem | Check the owner and permissions of `~/.outlook-assistant-tokens.json` for the server account. Only use `force: true` to replace the saved sign-in intentionally |
 | Token file exists but auth reports failure | Corrupted token file | Delete `~/.outlook-assistant-tokens.json` and re-authenticate |
 | Auth server says "Microsoft Graph API credentials are not set" (a "Configuration Error" page) | Auth server does not have env vars | Create a `.env` file in the directory you start it from, or export `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` in your shell — see [Connect guide](connect-outlook-to-claude.md#authenticate-for-the-first-time) |
 | Device code "invalid_client" | Public client flows not enabled | Enable "Allow public client flows" in Azure Portal > App registrations > Authentication > Advanced settings |
@@ -113,7 +116,7 @@ If you use a manual MCP configuration rather than the plugin, there's no hook; y
 
 - Tokens auto-refresh in the background — you rarely need to manually re-authenticate
 - If you switch Microsoft accounts, use `force: true` to authenticate with the new account. Without it, a session that already works is kept and no sign-in starts. The old account stays signed in until you complete the new sign-in
-- After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a token refresh keeps the scopes you were originally granted and never adds new ones
+- After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a refresh only requests the original grants plus `offline_access`. `about` shows the latest list Microsoft returned
 - The token file at `~/.outlook-assistant-tokens.json` contains sensitive credentials — don't share or commit it
 
 ## Frequently Asked Questions

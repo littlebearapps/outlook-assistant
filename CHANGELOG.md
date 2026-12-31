@@ -76,6 +76,16 @@ Tool arguments
 
 Sign-in
 
+- **`auth action=status` remembers when Graph refused a token** (#547).
+  The next call tries to renew it. If the sign-in service is temporarily
+  unavailable, another call can try again after a minute. If Graph refuses
+  the replacement too, `status` and `device-code-complete` give the same
+  advice. A used code no longer promises access after the session ends.
+  An unreadable sign-in file comes with advice on ownership and permissions.
+- **`auth action=about` shows the latest grants** (#547). A shorter list
+  from Microsoft no longer goes unnoticed and doesn't narrow the next
+  renewal. A `temporarily_unavailable` reply gives retry advice even with
+  HTTP 400.
 - **A typo in `OUTLOOK_AUTH_METHOD` no longer gives you a localhost link**
   (#549). The server warns at startup and uses a device code. It ignores
   case and surrounding spaces. A blank setting uses the default quietly.
@@ -90,6 +100,12 @@ Sign-in
 
 ### Upgrade notes
 
+- **Unreadable sign-in file** (#547). Without a cached session,
+  `auth action=authenticate` now stops before issuing a code or browser
+  link if it can't read `~/.outlook-assistant-tokens.json`, even with
+  `clientId`. Check the file's owner and permissions. Use `force=true`
+  if you intend to replace the saved sign-in. If a used device code now
+  reports that its session ended, start again with `action=authenticate`.
 - **Fields that belong to another action** (#605). Changes through
   `folders`, `manage-rules`, `manage-contact`, `manage-category`,
   `manage-focused-inbox` and `update-email` now refuse these fields

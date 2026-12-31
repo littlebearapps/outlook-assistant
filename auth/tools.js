@@ -4,6 +4,9 @@
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
 const tokenManager = require('./token-manager');
+const { wasRefused, renewalFor } = require('./graph-refusal');
+const { signInScopes } = require('./sign-in-response');
+const { TOKEN_FILE_UNREADABLE } = require('./token-file');
 const { CLIENT_ID_CHANGED, CLIENT_SECRET_REFUSED } = require('./token-storage');
 const {
   CONFIG_FILE_NAME,
@@ -41,7 +44,7 @@ const {
 } = require('../utils/safety');
 const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
-const { tableCell } = require('../utils/response-formatter');
+const { tableCell, inlineText } = require('../utils/response-formatter');
 const {
   classifyFailure,
   failureLabel,
@@ -78,9 +81,10 @@ function buildMissingClientIdResponse() {
 /**
  * Validate and save a client ID supplied via `auth action=authenticate`.
  * @param {unknown} clientId
- * @returns {{error: object}|{saved: string}} - An MCP error response, or the saved ID
+ * @param {boolean} [force]
+ * @returns {Promise<{error: object}|{saved: string}>} - An MCP error response, or the saved ID
  */
-function applyClientIdArg(clientId) {
+async function applyClientIdArg(clientId, force) {
   if (!isValidClientId(clientId)) {
     return {
       error: toolError(
@@ -107,6 +111,9 @@ function applyClientIdArg(clientId) {
     };
   }
 
+  // A new ID skips the mailbox check, but only force lets us replace
+  // a sign-in we couldn't read (#547).
+  if (!force) await require('./index').tokenStorage?.getTokens();
   try {
     return { saved: saveClientId(clientId) };
   } catch (error) {
@@ -144,21 +151,18 @@ function setToolCount(count) {
 }
 
 /**
- * Scopes recorded as granted in a stored token object. Prefers the
- * `granted_scopes` array; falls back to the token response's `scope` string
- * (token files written before granted_scopes existed). Full-URI forms such as
+ * Prefer the current token's scope over the refresh list (#547).
+ * Full-URI forms such as
  * `https://graph.microsoft.com/Mail.Read` are reduced to the bare scope name.
  * @param {object|null} tokens
  * @returns {string[]|null} - null when no token is stored
  */
 function grantedScopesOf(tokens) {
   if (!tokens) return null;
-  let raw = [];
-  if (Array.isArray(tokens.granted_scopes) && tokens.granted_scopes.length) {
-    raw = tokens.granted_scopes;
-  } else if (typeof tokens.scope === 'string') {
-    raw = tokens.scope.split(' ');
-  }
+  const raw = signInScopes(
+    tokens.scope,
+    Array.isArray(tokens.granted_scopes) ? tokens.granted_scopes : []
+  );
   return raw.map((scope) => String(scope).split('/').pop()).filter(Boolean);
 }
 
@@ -247,7 +251,12 @@ const CLIENT_ID_CHANGED_NOTE =
  */
 function describeMailboxFailure(error) {
   if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
-  if (needsSettingFixed(error)) return `${error.message} ${error.nextStep}`;
+  if (
+    needsSettingFixed(error) ||
+    (isOwnError(error) && error.code === TOKEN_FILE_UNREADABLE)
+  ) {
+    return `${error.message} ${error.nextStep}`;
+  }
   const kind = classifyFailure(error);
   if (kind === 'auth') return NOT_SIGNED_IN;
   log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
@@ -290,7 +299,10 @@ function describeGrantedScopes(granted) {
   }
   if (!granted) return 'not signed in';
   return (
-    granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded'
+    granted
+      .filter((s) => s !== 'offline_access')
+      .map((s) => inlineText(s))
+      .join(', ') || 'none recorded'
   );
 }
 
@@ -323,29 +335,30 @@ async function handleAbout() {
   // GET /me round-trip when a valid token is available; degrades
   // gracefully when not authenticated.
   let identity;
-  // Granted scopes come from the stored token file (scope names only — the
-  // tokens themselves are never surfaced). undefined: the store couldn't be
-  // read, which is not the same as signed out (#411).
-  let granted = null;
-  let clientIdNote = '';
-  try {
-    const { tokenStorage } = require('./index');
-    if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
-      granted = grantedScopesOf(await tokenStorage.getTokens());
-      if (tokenStorage.isClientIdChanged()) {
-        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
-      }
-    }
-  } catch (error) {
-    log.debug(`Reading the token store failed: ${redact(error?.message)}`);
-    granted = undefined;
-  }
+  let mailboxError;
   try {
     identity = await readMailboxIdentity();
   } catch (error) {
+    mailboxError = error;
     identity = describeMailboxFailure(error);
-    // That row already says so.
-    if (isClientIdChanged(error)) clientIdNote = '';
+  }
+
+  // The mailbox check may have just refreshed the scopes (#547).
+  let granted;
+  let clientIdNote = '';
+  const { tokenStorage } = require('./index');
+  if (mailboxError?.code !== TOKEN_FILE_UNREADABLE) {
+    try {
+      granted = grantedScopesOf(await tokenStorage?.getTokens());
+      if (
+        tokenStorage?.isClientIdChanged() &&
+        !isClientIdChanged(mailboxError)
+      ) {
+        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
+      }
+    } catch (error) {
+      log.debug(`Reading the token store failed: ${redact(error?.message)}`);
+    }
   }
 
   const lines = [
@@ -424,7 +437,7 @@ async function alreadySignedIn() {
   } catch (error) {
     if (isSecretRefused(error)) return { secretRefused: error.message };
     if (isClientIdChanged(error)) return {};
-    // The sign-in service didn't answer: a new sign-in needs it too.
+    // A read failure or outage needs attention before starting over (#547).
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return {};
   }
@@ -462,7 +475,7 @@ async function handleAuthenticate(args) {
     suppliedClientId !== null &&
     String(suppliedClientId).trim() !== ''
   ) {
-    const result = applyClientIdArg(suppliedClientId);
+    const result = await applyClientIdArg(suppliedClientId, args.force);
     if (result.error) {
       return result.error;
     }
@@ -738,6 +751,18 @@ function deviceCodeFailure(message, code, nextStep) {
 async function handleDeviceCodeComplete() {
   const pending = await getPendingCode();
   if (!pending && (await hasFinishedSignIn())) {
+    const { tokenStorage: shared } = require('./index');
+    // The code was used, but the session it gave may have ended (#547).
+    const token = await shared.getValidAccessToken();
+    if (wasRefused(token)) return refusedTokenError(token, shared);
+    if (!token) {
+      return toolError(
+        'This device code has been used and the session it gave has ended.',
+        {
+          nextStep: 'Sign in again with `auth action=authenticate`.',
+        }
+      );
+    }
     return {
       content: [
         {
@@ -799,9 +824,7 @@ async function handleDeviceCodeComplete() {
     // Persist the GRANTED scopes so token refresh re-requests exactly what was
     // granted (not the full configured set) — otherwise a base-only fallback
     // would re-request `.Shared` on refresh ~1h later and log the user out.
-    const grantedScopes = tokenResponse.scope
-      ? tokenResponse.scope.split(' ').filter(Boolean)
-      : attemptedScopes;
+    const grantedScopes = signInScopes(tokenResponse.scope, attemptedScopes);
 
     tokenStorage.tokens = {
       access_token: tokenResponse.access_token,
@@ -901,8 +924,21 @@ async function handleDeviceCodeComplete() {
   }
 }
 
+// A 401 alone cannot tell us whether the session has ended (#547).
+function refusedTokenError(token, storage) {
+  const problem = renewalFor(token)?.problem;
+  const message = 'Microsoft Graph refused the access token on the last call.';
+  const retry = problem ? 'Wait a minute and retry' : 'Try again';
+  const advice = storage.isClientIdChanged()
+    ? CLIENT_ID_CHANGED_NOTE
+    : 'If it keeps happening, sign in again with `auth action=authenticate force=true`.';
+  return toolError(problem ? `${message} ${problem.message}` : message, {
+    nextStep: `${retry} or run \`auth action=about\` to check the mailbox. ${advice}`,
+  });
+}
+
 /**
- * Check authentication status — attempts token refresh if expired.
+ * Check local status and renew if due, without calling Graph (#547).
  * @returns {object} - MCP response
  */
 async function handleCheckAuthStatus() {
@@ -922,6 +958,10 @@ async function handleCheckAuthStatus() {
     return {
       content: [{ type: 'text', text }],
     };
+  }
+
+  if (wasRefused(accessToken)) {
+    return refusedTokenError(accessToken, tokenStorage);
   }
 
   const expiresAt = tokenStorage.getExpiryTime();
@@ -951,7 +991,7 @@ const authTools = [
   {
     name: 'auth',
     description:
-      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). A session that already works is reported and kept; `force: true` drops any pending code and signs in again. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
+      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, renewing an expired access token or trying to renew one Graph refused; call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). A session that already works is reported and kept; `force: true` drops any pending code and signs in again. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
     ...toolMetadata('auth', 'Authentication'),
     inputSchema: {
       type: 'object',

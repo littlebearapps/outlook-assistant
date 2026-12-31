@@ -4,6 +4,7 @@
 const https = require('https');
 const config = require('../config');
 const mockData = require('./mock-data');
+const { noteGraphStatus } = require('../auth/graph-refusal');
 const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
@@ -623,13 +624,15 @@ async function sendWithRetry(request) {
 /**
  * sendWithRetry, noting a final failure on the current tool call's log line
  * as status (or network error code), method and a PII-free path shape (#278).
+ * @param {string} accessToken
  * @param {object} request - See sendWithRetry
  * @returns {Promise<{status: number, headers: object, text: string}>}
  */
-async function requestWithRetry(request) {
+async function requestWithRetry(accessToken, request) {
   const method = String(request.method).toUpperCase();
   try {
     const response = await sendWithRetry(request);
+    noteGraphStatus(accessToken, response.status);
     if (response.status >= 400) {
       log.note(
         'graph',
@@ -795,7 +798,7 @@ async function callGraphAPI(
 
   let response;
   try {
-    response = await requestWithRetry({
+    response = await requestWithRetry(accessToken, {
       url: finalUrl,
       method,
       headers,
@@ -1014,9 +1017,15 @@ async function postBatch(accessToken, entries, call) {
     return () => ({ error });
   }
   if (answer.status < 200 || answer.status >= 300) {
+    noteGraphStatus(accessToken, answer.status);
     return () => ({ response: answer });
   }
+  // The envelope can succeed even when every request was refused (#547).
   const byId = readBatchAnswer(answer.text);
+  noteGraphStatus(
+    accessToken,
+    ...entries.map(({ id }) => byId.get(id)?.status)
+  );
   return ({ id, method }) =>
     byId.has(id)
       ? { response: byId.get(id) }
@@ -1187,7 +1196,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
 
   let response;
   try {
-    response = await requestWithRetry({
+    response = await requestWithRetry(accessToken, {
       url,
       method: 'GET',
       headers: {

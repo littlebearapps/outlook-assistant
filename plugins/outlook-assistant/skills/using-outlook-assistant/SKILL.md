@@ -109,7 +109,7 @@ A good confirmation is one short message the user can approve without opening Ou
 ## When something goes wrong
 
 - A result with `isError: true` is a failure, not data. Read its "Next step" and follow it.
-- `Authentication required`: sign in with `auth`, then retry the read. Retry a write only after checking it didn't already happen (rule 4).
+- `Authentication required`: run `auth action=authenticate` without force first. It can renew the token after a 401. Once signed in, retry the read. Retry a write only after checking it didn't already happen (rule 4).
 - `Rate limit reached`, `… is blocked` (a session limit of 0), `Recipient not allowed`, `Draft not sent`, `Rule refused`, `Event refused`, read-only mode, or a 403: stop and tell the user (rule 5). If sending is blocked, never send another way (`draft` action=`send`, a forwarding rule, a calendar invitation).
 - `dryRun is not supported`: nothing ran. Describe the change, confirm it, then make the call without `dryRun`.
 - `File already exists` or `Refusing to write to …`: nothing was written. Ask the user for another path in an allowed folder (see [references/privacy.md](references/privacy.md)); never add `overwrite: true` on your own.

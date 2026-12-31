@@ -6,8 +6,23 @@
  * still holds the session it started from.
  */
 const fs = require('fs');
+const { ownError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
+
+const TOKEN_FILE_UNREADABLE = 'TOKEN_FILE_UNREADABLE';
+
+function unreadableSignIn(code) {
+  const error = ownError(
+    `The saved sign-in couldn't be read${code ? ` (${code})` : ''}.`,
+    {
+      nextStep:
+        'Check the owner and permissions of `~/.outlook-assistant-tokens.json` for the account running this server, then try again.',
+    }
+  );
+  error.code = TOKEN_FILE_UNREADABLE;
+  return error;
+}
 
 /** Tries to read a file that may be half-written, and the wait between. */
 const READ_ATTEMPTS = 3;
@@ -217,6 +232,8 @@ function saveRefresh(filePath, replaces, refreshed) {
 }
 
 module.exports = {
+  TOKEN_FILE_UNREADABLE,
+  unreadableSignIn,
   fileStamp,
   isSameSession,
   isOtherSession,

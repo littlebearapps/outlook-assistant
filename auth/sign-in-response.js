@@ -137,4 +137,17 @@ function requireAccessToken(body) {
   );
 }
 
-module.exports = { maskSecrets, readReply, parseReply, requireAccessToken };
+// A sign-in without a scope list keeps the request as its refresh list (#547).
+function signInScopes(scope, requested) {
+  return typeof scope === 'string' && scope.trim()
+    ? scope.split(' ').filter(Boolean)
+    : requested;
+}
+
+module.exports = {
+  maskSecrets,
+  readReply,
+  parseReply,
+  requireAccessToken,
+  signInScopes,
+};

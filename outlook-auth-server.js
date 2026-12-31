@@ -53,6 +53,7 @@ const {
   readReply,
   parseReply,
   requireAccessToken,
+  signInScopes,
 } = require('./auth/sign-in-response');
 const {
   clientSecretProblem,
@@ -429,6 +430,7 @@ function exchangeCodeForTokens(code) {
           }
           const tokens = {
             ...requireAccessToken(reply),
+            granted_scopes: signInScopes(reply.scope, AUTH_CONFIG.scopes),
             // Easier to check than expires_in
             expires_at: Date.now() + reply.expires_in * 1000,
             // The only app that can renew them (#484)

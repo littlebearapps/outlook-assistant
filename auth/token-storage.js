@@ -12,7 +12,9 @@ const {
   readReply,
   parseReply,
   requireAccessToken,
+  signInScopes,
 } = require('./sign-in-response');
+const { wasRefused, renewalFor, noteRenewal } = require('./graph-refusal');
 const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { getHomeDir } = require('../utils/home-dir');
@@ -24,6 +26,7 @@ const {
   refuseNetworkInTestMode,
 } = require('../utils/test-mode');
 const {
+  unreadableSignIn,
   fileStamp,
   isSameSession,
   isOtherSession,
@@ -31,6 +34,11 @@ const {
   saveSignIn,
   saveRefresh,
 } = require('./token-file');
+
+function storedGrants(tokens) {
+  const grants = tokens?.granted_scopes;
+  return Array.isArray(grants) && grants.length ? grants : null;
+}
 
 /**
  * Decide which scopes a refresh request should use. Prefer the scopes that were
@@ -49,14 +57,8 @@ const {
  * @returns {string[]} - Scopes to send in the refresh request
  */
 function resolveRefreshScopes(tokens, configScopes) {
-  let scopes = configScopes;
-  if (tokens) {
-    if (Array.isArray(tokens.granted_scopes) && tokens.granted_scopes.length) {
-      scopes = tokens.granted_scopes;
-    } else if (typeof tokens.scope === 'string' && tokens.scope.trim()) {
-      scopes = tokens.scope.split(' ').filter(Boolean);
-    }
-  }
+  const scopes =
+    storedGrants(tokens) || signInScopes(tokens?.scope, configScopes);
   return scopes.includes('offline_access')
     ? scopes
     : [...scopes, 'offline_access'];
@@ -316,7 +318,13 @@ class TokenStorage {
     } while (this.tokens !== before);
     if (file.problem) {
       log.note('auth', 'token-cache-unreadable');
-      log.debug('Error loading token cache:', file.problem);
+      log.debug(
+        'Error loading token cache:',
+        file.unreadable ? file.unreadable.code : file.problem
+      );
+      if (file.unreadable && !this.tokens) {
+        throw unreadableSignIn(file.unreadable.code);
+      }
     } else {
       this._follow(file);
     }
@@ -447,7 +455,12 @@ class TokenStorage {
       return null;
     }
 
-    if (!accessToken || this.isTokenExpired()) {
+    const session = this.tokens;
+    const refused = wasRefused(accessToken) && Date.now() < session.expires_at;
+    if (refused && (!refreshToken || renewalFor(accessToken))) {
+      return accessToken;
+    }
+    if (refused || !accessToken || this.isTokenExpired()) {
       // It can't be renewed early, so use up what is left of it (#484).
       if (
         accessToken &&
@@ -456,15 +469,31 @@ class TokenStorage {
       ) {
         return accessToken;
       }
-      log.debug(
-        'Access token expired or nearing expiration. Attempting refresh.'
-      );
+      log.debug('Access token due for renewal. Attempting refresh.');
       if (this.tokens.refresh_token) {
         try {
           return await this.refreshAccessToken();
         } catch (refreshError) {
           log.note('auth', authErrorLogLabel('refresh-failed', refreshError));
           log.debug('Failed to refresh access token:', refreshError);
+          // A stray 401 mustn't disable a token that can still work (#547).
+          if (
+            refused &&
+            this.tokens === session &&
+            refreshError.oauthError !== 'invalid_grant'
+          ) {
+            // Only a missing or unusable reply warrants a timed retry (#547).
+            const temporary =
+              isOwnError(refreshError) &&
+              refreshError.code !== CLIENT_ID_CHANGED &&
+              refreshError.code !== CLIENT_SECRET_REFUSED;
+            noteRenewal(
+              accessToken,
+              accessToken,
+              temporary ? refreshError : undefined
+            );
+            return accessToken;
+          }
           // No answer says nothing about the session, so it is kept (#428).
           if (isOwnError(refreshError)) throw refreshError;
           if (refreshError.secretProblem) {
@@ -532,6 +561,7 @@ class TokenStorage {
       try {
         const refreshed = await this._requestRefresh(session);
         if (await this._saveRefreshed(refreshed, session, replaces)) {
+          noteRenewal(session.access_token, refreshed.access_token);
           return refreshed;
         }
         log.debug('The token file changed during the refresh; following it.');
@@ -629,13 +659,14 @@ class TokenStorage {
     log.debug(
       `Attempting to refresh access token (auth_method: ${session.auth_method || 'browser'})...`
     );
+    const requestedScopes = resolveRefreshScopes(session, this.config.scopes);
     const refreshParams = {
       client_id: clientId,
       grant_type: 'refresh_token',
       refresh_token: session.refresh_token,
       // Use the GRANTED scopes, not the full configured set. After a base-only
       // fallback, re-requesting `.Shared` here would fail and log the user out.
-      scope: resolveRefreshScopes(session, this.config.scopes).join(' '),
+      scope: requestedScopes.join(' '),
     };
     if (!isDeviceCode) {
       refreshParams.client_secret = this.config.clientSecret;
@@ -658,6 +689,9 @@ class TokenStorage {
       log.debug('Unusable refresh reply:', error.message);
       throw serviceProblemError(statusCode);
     }
+    if (responseBody.error === 'temporarily_unavailable') {
+      throw serviceProblemError(statusCode);
+    }
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
       const text =
@@ -677,6 +711,12 @@ class TokenStorage {
     }
     return {
       ...session,
+      // Record what this token allows without narrowing future requests (#547).
+      scope:
+        typeof responseBody.scope === 'string' && responseBody.scope.trim()
+          ? responseBody.scope
+          : session.scope,
+      granted_scopes: storedGrants(session) || requestedScopes,
       access_token: responseBody.access_token,
       // Microsoft may or may not return a new refresh token.
       refresh_token: responseBody.refresh_token || session.refresh_token,
@@ -743,10 +783,7 @@ class TokenStorage {
       // Persist granted scopes so refresh re-requests exactly what was
       // granted (mirrors the device-code path). If the token response omits
       // `scope`, fall back to what we requested.
-      granted_scopes:
-        typeof responseBody.scope === 'string' && responseBody.scope.trim()
-          ? responseBody.scope.split(' ').filter(Boolean)
-          : requestedScopes,
+      granted_scopes: signInScopes(responseBody.scope, requestedScopes),
       token_type: responseBody.token_type,
       client_id: clientId,
     };

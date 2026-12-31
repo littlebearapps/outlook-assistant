@@ -1772,3 +1772,84 @@ describe('as a process', () => {
     expect(decision(JSON.parse(result.stdout))).toBe('ask');
   });
 });
+
+describe('objects in tool arguments (#545)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  const server = require('../utils/without-nulls');
+  const hook = require('../plugins/outlook-assistant/hooks/outlook-gate');
+
+  test.each([
+    ['dryRun', { value: null }],
+    ['dryRun', {}],
+    ['dryRun', { value: true }],
+    ['sharedMailbox', { address: null }],
+    ['subject', { value: 'text' }],
+  ])('asks about an object for %s, even on a preview', (field, value) => {
+    const input = { to: 'a@example.com', dryRun: true, [field]: value };
+    for (const args of [input, JSON.stringify(input)]) {
+      const out = pre('send-email', args);
+      expect(decision(out)).toBe('ask');
+      expect(reason(out)).toContain(field);
+      expect(reason(out)).toMatch(/refuse.*object/);
+    }
+  });
+
+  test.each([
+    { start: { timeZone: { value: null } } },
+    { attendees: [{ email: { address: null } }] },
+  ])('a preview with a nested object in a text field asks (%j)', (args) => {
+    expect(decision(pre('create-event', { dryRun: true, ...args }))).toBe(
+      'ask'
+    );
+  });
+
+  test('a preview with null fields in a time and an attendee stays silent', () => {
+    expect(
+      pre('create-event', {
+        dryRun: true,
+        start: { dateTime: '2026-03-01T09:00', timeZone: null },
+        attendees: [{ email: 'a@example.com', type: null }],
+      })
+    ).toBeNull();
+  });
+
+  test('an object cannot select a default read action', () => {
+    expect(decision(pre('folders', { action: { value: null } }))).toBe('ask');
+  });
+
+  test.each(TOOLS)(
+    '$name drops the same nulls as the server',
+    ({ name, inputSchema }) => {
+      const args = {};
+      const expected = {};
+      for (const [key, schema] of Object.entries(inputSchema.properties)) {
+        args[key] = { value: null };
+        if (!(schema.oneOf || [schema]).some((s) => s.type === 'object')) {
+          expected[key] = {};
+        }
+      }
+      const clean = server.withoutNulls(args, server.objectFields(inputSchema));
+      expect(clean).toEqual(expected);
+      expect(hook.withoutNulls(args, tools[name].objects)).toEqual(clean);
+    }
+  );
+
+  test('keeps list items, empty objects and wrongly typed nested fields', () => {
+    const input = {
+      start: { dateTime: null, timeZone: { value: null } },
+      end: {},
+      attendees: [null, { email: null }, { email: 'a@x.com', type: null }],
+      subject: null,
+    };
+    const schema = TOOLS.find((t) => t.name === 'manage-event').inputSchema;
+    const clean = server.withoutNulls(input, server.objectFields(schema));
+    expect(clean).toEqual({
+      start: { timeZone: {} },
+      end: {},
+      attendees: [null, {}, { email: 'a@x.com' }],
+    });
+    expect(hook.withoutNulls(input, tools['manage-event'].objects)).toEqual(
+      clean
+    );
+  });
+});

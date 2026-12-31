@@ -85,9 +85,9 @@ utils/
   ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in, read-only mode for changes, and address validation; one reading of `sharedMailbox` and `email`
-  ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation; 0 or false in a free-text field means left out
+  ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation, including checks for JSON lists in comma-separated strings. 0 or false in a free-text field means left out
   ├── validate-args.js    # Checks coerced arguments against the published schema with Ajv: nested fields, ranges, formats
-  ├── without-nulls.js    # A null argument means left out: dropped by the dispatcher before anything reads the arguments
+  ├── without-nulls.js    # Drops null fields. Only object parameters can disappear when emptied (#545)
   ├── arg-checks.js       # Per-tool argument checks a schema can't carry: event times, one address per attendee
   ├── odata-helpers.js    # OData filter building and escaping
   ├── datetime.js         # ISO 8601 parsing, Graph dateTimeTimeZone envelopes, IANA-zone conversion (no server-local time)
@@ -116,7 +116,7 @@ utils/
 
 scripts/
   ├── sync-version.js     # Copies the package version into server.json, the plugin manifests, SKILL.md and the Hermes guard's plugin.yaml (npm version hook; --check); a prerelease leaves the plugin files on the last stable version
-  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters) and the skill's risk table, and writes the Hermes guard's copies (--check)
+  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters, object parameters and lists of objects) and the skill's risk table, and writes the Hermes guard's copies (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
   ├── hermes-smoke.py     # Installs both plugins in a throwaway Hermes home and calls through Hermes, server in test mode
   ├── release-check.js    # Release workflow decisions: higher version, prerelease, and which release steps a re-run still needs (no deps)

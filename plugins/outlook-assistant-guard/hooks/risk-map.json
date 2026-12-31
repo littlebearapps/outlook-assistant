@@ -9,16 +9,20 @@
         "about": "read"
       },
       "defaultAction": "status",
+      "objects": [],
       "text": ["clientId"]
     },
     "list-events": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": ["startAfter", "startBefore", "subject"]
     },
     "create-event": {
       "default": "outward",
       "dryRun": true,
+      "objects": ["start", "end"],
+      "objectItems": ["attendees"],
       "text": ["subject", "start", "end", "body"]
     },
     "manage-event": {
@@ -52,9 +56,10 @@
           "cancel": ["comment"],
           "delete": []
         },
-        "defaults": { "sendResponse": true },
-        "objects": ["start", "end", "attendees"]
+        "defaults": { "sendResponse": true }
       },
+      "objects": ["start", "end"],
+      "objectItems": ["attendees"],
       "text": [
         "eventId",
         "id",
@@ -69,6 +74,7 @@
     "search-emails": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": [
         "internetMessageId",
         "conversationId",
@@ -89,12 +95,14 @@
     "read-email": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": ["id", "sharedMailbox", "email"]
     },
     "send-email": {
       "default": "outward",
       "untrustedContent": true,
       "dryRun": true,
+      "objects": [],
       "text": ["to", "cc", "bcc", "subject", "body"]
     },
     "draft": {
@@ -168,9 +176,9 @@
             "bodyFormat",
             "comment"
           ]
-        },
-        "objects": []
+        }
       },
+      "objects": [],
       "text": ["id", "to", "cc", "bcc", "subject", "body", "comment"]
     },
     "update-email": {
@@ -181,12 +189,14 @@
         "unflag": "reversible",
         "complete": "reversible"
       },
+      "objects": [],
       "text": ["id", "dueDateTime", "startDateTime", "sharedMailbox", "email"]
     },
     "attachments": {
       "actions": { "list": "read", "view": "read", "download": "reversible" },
       "defaultAction": "list",
       "untrustedContent": true,
+      "objects": [],
       "text": [
         "messageId",
         "attachmentId",
@@ -199,6 +209,7 @@
     "export": {
       "default": "destructive",
       "untrustedContent": true,
+      "objects": ["searchQuery"],
       "text": [
         "id",
         "savePath",
@@ -212,6 +223,7 @@
     "get-mail-tips": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": ["recipients", "tipTypes"]
     },
     "folders": {
@@ -224,6 +236,7 @@
       },
       "defaultAction": "list",
       "dryRun": ["delete"],
+      "objects": [],
       "text": [
         "sharedMailbox",
         "email",
@@ -249,6 +262,7 @@
       },
       "defaultAction": "list",
       "dryRun": ["create", "update"],
+      "objects": [],
       "text": [
         "name",
         "displayName",
@@ -285,6 +299,7 @@
       "defaultAction": "list",
       "untrustedContent": true,
       "dryRun": ["delete"],
+      "objects": [],
       "text": [
         "folder",
         "folderName",
@@ -303,6 +318,7 @@
     "search-people": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": ["query"]
     },
     "manage-category": {
@@ -314,6 +330,7 @@
         "delete": "destructive"
       },
       "defaultAction": "list",
+      "objects": [],
       "text": ["displayName", "id", "categoryId"]
     },
     "apply-category": {
@@ -323,6 +340,7 @@
         "remove": "reversible"
       },
       "defaultAction": "set",
+      "objects": [],
       "text": ["messageId", "sharedMailbox", "email"]
     },
     "manage-focused-inbox": {
@@ -332,6 +350,7 @@
         "delete": "destructive"
       },
       "defaultAction": "list",
+      "objects": [],
       "text": ["emailAddress", "name"]
     },
     "mailbox-settings": {
@@ -361,9 +380,9 @@
             "timeZone"
           ]
         },
-        "defaults": { "section": "all" },
-        "objects": []
+        "defaults": { "section": "all" }
       },
+      "objects": [],
       "text": [
         "startDateTime",
         "endDateTime",
@@ -377,8 +396,13 @@
     "access-shared-mailbox": {
       "default": "read",
       "untrustedContent": true,
+      "objects": [],
       "text": ["sharedMailbox", "email", "folder", "folderId"]
     },
-    "find-meeting-rooms": { "default": "read", "text": ["query", "building"] }
+    "find-meeting-rooms": {
+      "default": "read",
+      "objects": [],
+      "text": ["query", "building"]
+    }
   }
 }

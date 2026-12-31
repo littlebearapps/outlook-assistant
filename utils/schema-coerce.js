@@ -98,17 +98,57 @@ function takesFreeText(schema) {
  * dispatcher drops (#494). A field with fixed choices still refuses it, and
  * so does one that can't be blank (`minLength`).
  */
-function coerceField(value, schema, path) {
+function coerceField(value, schema, path, tool) {
   return (value === false || value === 0) && takesFreeText(schema)
     ? null
-    : coerceValue(value, schema, path);
+    : coerceValue(value, schema, path, tool);
 }
 
-/** The array a string such as `["a","b"]` spells out, or null. */
-function jsonArray(value) {
-  if (typeof value !== 'string' || !/^\s*\[[^]*\]\s*$/.test(value)) return null;
+// Only comma-separated strings need the #168 check. A search's `to` is
+// a single filter, even though a send's `to` is an address list (#545).
+const ADDRESS_OR_ID_LISTS = new Set([
+  'to',
+  'cc',
+  'bcc',
+  'emailIds',
+  'tipTypes',
+  'fromAddresses',
+  'sentToAddresses',
+  'forwardTo',
+  'redirectTo',
+  'exceptFromAddresses',
+]);
+const TEXT_LISTS = new Set([
+  'containsSubject',
+  'bodyContains',
+  'bodyOrSubjectContains',
+  'senderContains',
+  'recipientContains',
+  'assignCategories',
+  'exceptSubjectContains',
+  'exceptSenderContains',
+  'exceptBodyContains',
+]);
+
+function isCommaList(path, tool) {
+  if (tool === 'search-emails' && path === 'to') return false;
+  return ADDRESS_OR_ID_LISTS.has(path) || TEXT_LISTS.has(path);
+}
+
+/** For keywords, [2026] can be the word itself. Only flag lists with text. */
+function encodedList(value, path, tool) {
+  if (typeof value !== 'string' || !isCommaList(path, tool)) return null;
+  const text = value.trim();
+  if (!text.startsWith('[') || !text.endsWith(']')) return null;
   try {
-    return JSON.parse(value.trim());
+    const list = JSON.parse(text);
+    if (
+      TEXT_LISTS.has(path) &&
+      !list.some((item) => typeof item === 'string')
+    ) {
+      return null;
+    }
+    return list;
   } catch (_e) {
     return null;
   }
@@ -129,7 +169,7 @@ function matchEnumCase(value, schema) {
  * Coerce a single value against a JSON schema fragment. Mutates nothing.
  * Throws CoercionError on type mismatch that can't be resolved.
  */
-function coerceValue(value, schema, path) {
+function coerceValue(value, schema, path, tool) {
   if (value === undefined || value === null) return value;
   if (!schema) return value;
   if (Array.isArray(schema.oneOf)) {
@@ -215,25 +255,15 @@ function coerceValue(value, schema, path) {
   }
 
   if (type === 'string') {
-    // F-24: reject arrays passed to string-typed params with a clear
-    // hint. The chokepoint pattern coerces arrays *into* arrays
-    // (F-25/F-33/F-36) but quietly let arrays slip through to string
-    // params, where they got JSON-stringified and rejected by Graph
-    // with a confusing 400. Tools whose schema declares a comma-
-    // separated string for `to`/`cc`/etc. now surface a friendly
-    // MCP-layer error before the call ever leaves the process.
     if (Array.isArray(value)) {
+      if (!isCommaList(path, tool)) {
+        throw new CoercionError(`${path}: expected string, got array`);
+      }
       throw new CoercionError(
         `${path}: expected comma-separated string, got array — pass ${commaStringHint(value)}`
       );
     }
-    // F-24 part 2 (#168): some MCP clients JSON-stringify array literals
-    // before transmission when the schema declares type:string, so the
-    // array arrives here as the literal string '["a@x.com","b@x.com"]'
-    // (brackets and quotes intact). Array.isArray returns false; the
-    // value would otherwise pass through and Graph would reject the
-    // literal-bracket address with a confusing 400.
-    const parsed = jsonArray(value);
+    const parsed = encodedList(value, path, tool);
     if (parsed) {
       throw new CoercionError(
         `${path}: expected comma-separated string, got JSON-encoded array — pass ${commaStringHint(parsed)}`
@@ -260,7 +290,7 @@ function coerceValue(value, schema, path) {
  *   3. required (rejects missing required params)
  *   4. enum on top-level properties (rejects out-of-enum values)
  */
-function coerceArgsAgainstSchema(args, inputSchema) {
+function coerceArgsAgainstSchema(args, inputSchema, tool) {
   if (!inputSchema || !inputSchema.properties) return { args: args || {} };
   const safeArgs = args || {};
   const errors = [];
@@ -287,7 +317,7 @@ function coerceArgsAgainstSchema(args, inputSchema) {
   for (const [key, propSchema] of Object.entries(inputSchema.properties)) {
     if (!(key in safeArgs)) continue;
     try {
-      coerced[key] = coerceField(safeArgs[key], propSchema, key);
+      coerced[key] = coerceField(safeArgs[key], propSchema, key, tool);
     } catch (e) {
       if (e instanceof CoercionError) {
         errors.push(e.message);
@@ -347,7 +377,7 @@ module.exports = {
   coerceValue,
   CoercionError,
   describeType,
-  jsonArray,
+  encodedList,
   takesFreeText,
   truncate,
 };

@@ -17,6 +17,23 @@ Safety
   subject and name, and `manage-contact` shows notes from contact cards, but
   the hook added no note after them. `manage-contact` is now marked
   `openWorldHint: true`, so some clients may ask about it more often.
+- **An object in `dryRun` can no longer turn a preview into a send** (#545).
+  The server used to drop `dryRun: {"value": null}` and send the email.
+  It also dropped `sharedMailbox: {"address": null}` and sent from your own
+  mailbox. The server now refuses both before sign-in and the plugin asks
+  you to correct the call.
+
+Tool arguments
+
+- **Text such as `[2026]` works in subjects, messages, searches and folder
+  names** (#545). It also works as a rule keyword. The advice to separate
+  values with commas now appears only for fields that take such a list.
+
+### Upgrade notes
+
+- **An object containing only nulls is now refused in a field that doesn't
+  take an object** (#545). Leave unused fields out or pass `null`. To preview
+  a send, pass `dryRun: true`.
 
 ## [3.14.7] - 2026-12-30
 

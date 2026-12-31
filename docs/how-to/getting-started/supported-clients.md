@@ -32,7 +32,7 @@ The confirmation level sets how often the hook asks:
 - `off` never asks (not recommended).
 - `block` (Hermes guard only) refuses those calls instead of asking.
 
-The hook never asks before reads, or before `dryRun: true` previews on calls that support them. (Claude Code still asks before every `send-email` and `create-event` call, dry runs included, because of those tools' own flag.)
+Valid reads and supported `dryRun: true` previews pass the hook silently. With checks on, the hook asks if a field contains an unexpected object, even on a read or preview. (Claude Code still asks before every `send-email` and `create-event` call, dry runs included, because of those tools' own flag.)
 
 ## What Works in Every Client
 

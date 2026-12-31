@@ -21,7 +21,7 @@ const config = require('./config');
 const { coerceArgsAgainstSchema } = require('./utils/schema-coerce');
 const { schemaProblems, capProblems } = require('./utils/validate-args');
 const { argProblems } = require('./utils/arg-checks');
-const { withoutNulls } = require('./utils/without-nulls');
+const { objectFields, withoutNulls } = require('./utils/without-nulls');
 const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
@@ -228,15 +228,16 @@ async function runToolCall(tool, name, args, signal) {
     // whole schema, nested values included, and the checks a schema can't
     // carry (#288). A null argument is dropped first, so everything from
     // here on, the gates included, sees it as left out (#494).
-    const given = withoutNulls(args);
+    const objects = objectFields(tool.inputSchema);
+    const given = withoutNulls(args, objects);
     if (tool.inputSchema) {
-      const coerced = coerceArgsAgainstSchema(given, tool.inputSchema);
+      const coerced = coerceArgsAgainstSchema(given, tool.inputSchema, name);
       if (coerced.error) {
         return { result: invalidArguments(name, coerced.error) };
       }
       // Once more, for nulls inside an object that was sent as JSON text, and
       // for the fillers coercion turned into null.
-      const checked = withoutNulls(coerced.args);
+      const checked = withoutNulls(coerced.args, objects);
       let problems = schemaProblems(checked, tool.inputSchema);
       if (problems.length === 0) problems = argProblems(name, checked);
       if (problems.length > 0) {

@@ -62,10 +62,10 @@ The plugin adds two safety layers on top of the server's own checks.
 
 > Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
-- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. When a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action, it says the server should refuse it, and what the call does if an older server runs it.
+- **Silent calls:** valid reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. When a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action, it says the server should refuse it, and what the call does if an older server runs it.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
 - **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
-- **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
+- **Errors:** the hook asks if it can't classify a call or read its arguments. It also asks if a field contains an unexpected object, even on a read or preview. Use `dryRun: true` for a preview. An older server may drop `dryRun: {"value": null}` and send the email.
 - **How often it asks:** set this with the **Confirmation level** setting:
   - `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports;
   - `all-writes` also asks before flags, moves, drafts and other changes you can undo;

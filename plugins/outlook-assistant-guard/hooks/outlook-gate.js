@@ -26,7 +26,7 @@
  * `outward`.
  *
  * Fails closed at `outward` and `all-writes`: an unknown Outlook tool or
- * action, unreadable arguments or an internal error produces `ask`, never
+ * action, unreadable arguments, a misplaced object or an error gives `ask`, never
  * `allow`. At `off` the user has turned the checks off, so those calls pass
  * silently too; only an internal error or unreadable hook input still asks.
  *
@@ -878,7 +878,8 @@ function ruleEffects(input) {
       `marks matching mail as ${known ? importance : quoted(importance)} importance`
     );
   }
-  const categories = listItems(input.assignCategories);
+  // The brackets in a category such as [2026] are part of its name (#545).
+  const categories = listItems(String(input.assignCategories || '').split(','));
   if (categories.length) {
     const noun = categories.length === 1 ? 'category' : 'categories';
     effects.push(
@@ -1086,20 +1087,20 @@ function ask(reason, client = 'claude') {
   return output;
 }
 
-/**
- * A copy without null fields, or objects holding only nulls: a copy of
- * utils/without-nulls.js, which the hook can't require.
- */
-function withoutNulls(value) {
-  if (Array.isArray(value)) return value.map(withoutNulls);
-  if (value === null || typeof value !== 'object') return value;
+// Copy of utils/without-nulls.js, which the hook can't require (#545).
+const isObject = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function withoutNulls(value, objects = []) {
+  if (Array.isArray(value)) return value.map((item) => withoutNulls(item));
+  if (!isObject(value)) return value;
   const kept = [];
   for (const [name, field] of Object.entries(value)) {
     if (field === null) continue;
     const rest = withoutNulls(field);
     const emptied =
-      !Array.isArray(field) &&
-      typeof field === 'object' &&
+      isObject(field) &&
+      objects.includes(name) &&
       Object.keys(field).length > 0 &&
       Object.keys(rest).length === 0;
     if (!emptied) kept.push([name, rest]);
@@ -1113,8 +1114,7 @@ function withoutNulls(value) {
  * often a read, instead of the action the call runs. A JSON string is parsed
  * once (Cursor sends one). A missing, null or empty tool_input means no
  * arguments, as it does to the server (utils/schema-coerce.js), and is how a
- * client may report a plain read such as `folders` list. A null argument is
- * dropped, as the server drops it (utils/without-nulls.js).
+ * client may report a plain read such as `folders` list.
  * @param {*} toolInput
  * @returns {object|null}
  */
@@ -1129,7 +1129,7 @@ function readInput(toolInput) {
   }
   if (input == null) return {};
   if (typeof input !== 'object' || Array.isArray(input)) return null;
-  return withoutNulls(input);
+  return input;
 }
 
 /**
@@ -1192,7 +1192,7 @@ function isDefault(value, standard) {
  * refuses an unknown one too, but it could carry any text.
  */
 function strayFields(entry, action, input) {
-  const { common, actions, objects = [], defaults = {} } = entry.fields ?? {};
+  const { common, actions, defaults = {} } = entry.fields ?? {};
   if (!actions) return [];
   const taken = new Set([...common, ...actions[action]]);
   const known = new Set(Object.values(actions).flat());
@@ -1204,10 +1204,21 @@ function strayFields(entry, action, input) {
       !isDefault(input[name], defaults[name]) &&
       (asksForSomething(input[name], {
         text: text.has(name),
-        object: objects.includes(name),
+        object:
+          entry.objects.includes(name) || entry.objectItems?.includes(name),
       }) ||
         (defaults[name] === true && falsy(input[name])))
   );
+}
+
+// A time, search or attendee can have null fields, but none of those
+// fields takes another object (#545).
+function unexpectedObject(value, takesObject, takesObjectItems) {
+  if (Array.isArray(value)) {
+    return value.some((item) => unexpectedObject(item, takesObjectItems));
+  }
+  if (!isObject(value)) return false;
+  return !takesObject || Object.values(value).some((v) => unexpectedObject(v));
 }
 
 /**
@@ -1222,6 +1233,8 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (!tool) return null;
   const level = confirmLevel(env);
   if (level === 'off') return null;
+  const riskMap = loadRiskMap();
+  const entry = riskMap[tool];
   const args = readInput(payload.tool_input);
   if (!args) {
     return ask(
@@ -1230,9 +1243,31 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     );
   }
 
-  const riskMap = loadRiskMap();
-  const entry = riskMap[tool];
-  const input = withoutFiller(args, entry);
+  // Check before a default action or a dry run can silence the hook.
+  // Older servers can drop the whole field and really send (#545).
+  const wrong = Object.keys(args).find((key) =>
+    unexpectedObject(
+      args[key],
+      entry?.objects?.includes(key),
+      entry?.objectItems?.includes(key)
+    )
+  );
+  if (wrong !== undefined) {
+    // Even an older server refuses an explicit empty mailbox object.
+    if (
+      wrong === 'sharedMailbox' &&
+      SEND_TOOLS.has(tool) &&
+      isObject(args[wrong]) &&
+      !Object.keys(args[wrong]).length
+    ) {
+      return ask(describe(tool, args.action, args, env), client);
+    }
+    return ask(
+      `The server should refuse this call because ${quoted(wrong, 'a field')} contains an unexpected object. An older server may drop the field and run the call. Correct it before allowing.`,
+      client
+    );
+  }
+  const input = withoutFiller(withoutNulls(args, entry?.objects), entry);
   const riskClass = classify(riskMap, tool, input);
   const action = entry ? effectiveAction(entry, input) : input.action;
   if (riskClass === undefined) {
@@ -1499,4 +1534,5 @@ module.exports = {
   outlookTool,
   postToolUse,
   preToolUse,
+  withoutNulls,
 };

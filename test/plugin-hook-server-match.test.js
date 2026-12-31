@@ -570,6 +570,18 @@ describe('the hook says what a call changes', () => {
     );
   });
 
+  test.each(['[2026]', '[]'])(
+    'keeps the brackets in category %s (#545)',
+    async (category) => {
+      const args = { ...RULE, action: 'create', assignCategories: category };
+      const [{ body }] = (await serve('manage-rules', args)).writes;
+      expect(body.actions.assignCategories).toEqual([category]);
+      expect(hookText('manage-rules', args)).toContain(
+        `adds the category «${category}»`
+      );
+    }
+  );
+
   test.each(callsOf('manage-rules update'))('rule update %j', async (args) => {
     const [{ body }] = (await serve('manage-rules', args)).writes;
     const text = hookText('manage-rules', args);
@@ -981,10 +993,10 @@ describe('recipients after the tenth', () => {
 describe('null, blank and zero', () => {
   test.each(calls)('%s: %s %j reads them as left out', (_key, tool, args) => {
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
-    for (const filler of [null, { a: null, b: { c: null } }, 0, false]) {
+    for (const filler of [null, 0, false]) {
       // 0 and false are left out only where text is expected.
       const names = Object.keys(properties).filter(
-        (name) => typeof filler === 'object' || takesFreeText(properties[name])
+        (name) => filler === null || takesFreeText(properties[name])
       );
       const fillers = Object.fromEntries(names.map((name) => [name, filler]));
       expect(hookText(tool, { ...fillers, ...args })).toBe(
@@ -992,6 +1004,30 @@ describe('null, blank and zero', () => {
       );
     }
   });
+
+  test.each(calls)(
+    '%s: %s %j checks objects before dropping nulls (#545)',
+    async (_key, tool, args) => {
+      const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+      const fillers = {};
+      for (const [name, schema] of Object.entries(properties)) {
+        if (name in args) continue;
+        if ((schema.oneOf || [schema]).some((s) => s.type === 'object')) {
+          expect(hookText(tool, { ...args, [name]: { dateTime: null } })).toBe(
+            hookText(tool, args)
+          );
+        } else {
+          fillers[name] = { a: null, b: { c: null } };
+        }
+      }
+      if (!Object.keys(fillers).length) return;
+      const input = { ...fillers, ...args };
+      expect(hookText(tool, input)).toMatch(/refuse.*object/);
+      const { result, writes: made } = await serve(tool, input);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+    }
+  );
 
   // Read as left out, it would look like sending as yourself.
   test.each([0, false, true, 5, '', ' ', 'me', 'boss', [TEAM], {}])(

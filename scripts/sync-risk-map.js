@@ -5,8 +5,9 @@
  *   - plugins/outlook-assistant/hooks/risk-map.json, read by the hook
  *     (hooks/outlook-gate.js) to classify each call. `text` lists each tool's
  *     free-text parameters, from its schema: there the server takes 0 and
- *     false as left out, so the hook does too. `fields` lists what each action
- *     takes, for the tools that refuse a field of another action
+ *     false as left out, so the hook does too. `objects` lists the parameters
+ *     that can take an object and `objectItems` the lists of objects. `fields`
+ *     lists what each action takes for tools that refuse another action’s fields
  *   - the risk table in the skill's SKILL.md, between the
  *   `<!-- risk-table:start -->` and `<!-- risk-table:end -->` markers
  *   - the Hermes Agent guard plugin (plugins/outlook-assistant-guard), which
@@ -34,6 +35,7 @@ const { DRAFT_ACTION_FIELDS } = require('../email/draft-fields');
 const { EVENT_ACTION_FIELDS } = require('../calendar/event-fields');
 const { SETTINGS_ACTION_FIELDS } = require('../settings/action-fields');
 const { takesFreeText } = require('../utils/schema-coerce');
+const { objectFields } = require('../utils/without-nulls');
 
 const root = path.join(__dirname, '..');
 const PLUGIN = path.join(root, 'plugins', 'outlook-assistant');
@@ -66,7 +68,9 @@ const ACTION_FIELDS = Object.fromEntries(
 function riskMap() {
   const tools = {};
   for (const [name, entry] of Object.entries(TOOL_RISK)) {
-    const { properties } = TOOLS.find((t) => t.name === name).inputSchema;
+    const { inputSchema } = TOOLS.find((t) => t.name === name);
+    const { properties } = inputSchema;
+    const objectItems = objectFields(inputSchema, true);
     tools[name] = {
       ...(entry.actions
         ? { actions: entry.actions }
@@ -74,17 +78,9 @@ function riskMap() {
       ...(entry.defaultAction && { defaultAction: entry.defaultAction }),
       ...(entry.untrustedContent && { untrustedContent: true }),
       ...(DRY_RUN_ACTIONS[name] && { dryRun: DRY_RUN_ACTIONS[name] }),
-      ...(ACTION_FIELDS[name] && {
-        fields: {
-          ...ACTION_FIELDS[name],
-          // An object here may come as JSON text
-          objects: Object.keys(properties).filter((p) =>
-            (properties[p].items || properties[p]).oneOf?.some(
-              ({ type }) => type === 'object'
-            )
-          ),
-        },
-      }),
+      ...(ACTION_FIELDS[name] && { fields: ACTION_FIELDS[name] }),
+      objects: objectFields(inputSchema),
+      ...(objectItems.length && { objectItems }),
       text: Object.keys(properties).filter((p) => takesFreeText(properties[p])),
     };
   }

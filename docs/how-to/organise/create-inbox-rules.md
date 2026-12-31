@@ -62,6 +62,8 @@ params:
   moveToFolder: "Finance"
 ```
 
+For a literal keyword such as `[2026]`, pass `containsSubject: "[2026]"`. A JSON list containing text, such as `["invoice","receipt"]`, is refused. Pass `"invoice, receipt"` to match either word.
+
 ### Combined Conditions
 
 Combine multiple conditions — all must match (AND logic between different condition types):

@@ -19,6 +19,7 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 ## Inbox rules
 
 - Rules apply to the signed-in user's own inbox.
+- Separate keywords with commas in one string. A keyword such as `[2026]` works as written. A JSON list of words is refused.
 - Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview, and every `WARNING` and `Removed from the rule's …` line above it. A rule made in Outlook can already forward or permanently delete mail, so preview before turning one on. After the write, the result shows the rule as stored; tell the user if it differs from what they agreed to.
 - `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did. If it says it couldn't list the rules afterwards, run action=`list` and tell the user the order.
 - Several rules can share a name. `update`, `reorder` and `delete` refuse a `ruleName` that fits more than one and list each match's ID, sequence and state. Work out which one the user means (`list` with `includeDetails: true` shows what each ID does), ask if it's unclear, then pass its `ruleId`. Never pick one at random.

@@ -239,10 +239,17 @@ describe('the values a next step gives', () => {
       { subjectContains: ['x'], hasAttachments: true, importance: 'low' },
       { senderContains: ['shop'], sentToMe: true },
     ],
+    [
+      { hasAttachments: false },
+      'conditions',
+      { subjectContains: ['[2026]'] },
+      { hasAttachments: true },
+    ],
   ])('for %j keep the rest as it was', async (args, section, keep, going) => {
     const rule = { ...RULE, [section]: { ...keep, ...going } };
     const refused = await update(rule, args);
     expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('replaces them all:');
     const { sent } = await update(rule, argsIn(refused.text));
     const folder = keep.moveToFolder ? { moveToFolder: 'folder-id' } : {};
     expect(sent).toEqual({ [section]: { ...keep, ...folder } });

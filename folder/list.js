@@ -2,7 +2,7 @@
  * List folders functionality
  */
 const { ensureAuthenticated } = require('../auth');
-const { namedMailbox } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   listChildFolders,
   misread,
@@ -30,7 +30,8 @@ async function handleListFolders(args) {
   const sharedMailbox = namedMailbox(args);
 
   try {
-    // Get access token
+    // Waiting for the folder walk to check would allow a token refresh (#543).
+    buildMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders

@@ -26,7 +26,7 @@ Use the device-code flow (the default) to sign in. The browser flow (`npm run au
 
 If your organisation blocks user consent, an administrator has to grant consent for the shared scopes. If they won't, unset `OUTLOOK_SHARED_MAILBOX` and you'll sign in with the standard scopes again.
 
-While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made.
+While the setting is off, every tool that takes a shared mailbox, including `access-shared-mailbox`, gives these setup steps before sign-in, token refresh or any Graph request. This also applies when you use the `email` alias. The server checks for an invalid address or two different addresses in `sharedMailbox` and `email` before sign-in too.
 
 ### Read Mode
 

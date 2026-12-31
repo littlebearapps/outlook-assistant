@@ -273,6 +273,21 @@ const landsInPath = new Set();
 /** Requests a call made for its other arguments before refusing a slash. */
 const sentBeforeRefusal = new Set();
 
+test.each(['$$', '$&', "$'", '$`'])(
+  'a shared address containing %s reaches the Inbox unchanged (#543)',
+  async (pair) => {
+    config.SHARED_MAILBOX_MODE = 'read';
+    const sharedMailbox = `aa${pair}bb@example.com`;
+    const requests = await requestsFor(
+      { name: 'search-emails' },
+      { sharedMailbox }
+    );
+    expect(requests.map((r) => decodeURIComponent(r.path))).toEqual([
+      `/v1.0/users/${sharedMailbox}/mailFolders/inbox/messages`,
+    ]);
+  }
+);
+
 test.each(CASES)(
   '%s cannot leave its path',
   async (label, tool, action, name, wrap) => {

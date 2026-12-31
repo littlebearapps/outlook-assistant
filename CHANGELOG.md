@@ -28,6 +28,11 @@ Tool arguments
 - **Text such as `[2026]` works in subjects, messages, searches and folder
   names** (#545). It also works as a rule keyword. The advice to separate
   values with commas now appears only for fields that take such a list.
+- **Shared mailbox checks come before sign-in** (#543). When shared mailboxes
+  are off, `search-emails` and `folders` list now give the setup steps without
+  asking you to sign in or refreshing your token. A `$` in the address could
+  also change which mailbox was read in the Inbox and other well-known folders.
+  The server now sends the address unchanged.
 
 ### Upgrade notes
 

@@ -9,7 +9,7 @@ const {
   callGraphAPIPaginated,
 } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { namedMailbox } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { resolveFolderPath } = require('./folder-utils');
 const {
   formatEmailList,
@@ -66,7 +66,8 @@ async function handleListEmails(args) {
   const sharedMailbox = namedMailbox(args);
 
   try {
-    // Get access token
+    // Check before a possible token refresh, even for the default Inbox (#543).
+    buildMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Resolve the folder path

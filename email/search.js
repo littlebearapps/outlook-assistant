@@ -330,14 +330,15 @@ async function handleSearchEmails(args) {
   );
 
   try {
-    // Get access token
+    // Check both search paths before a possible token refresh (#543).
+    const prefix = buildMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Determine endpoint - search all folders or specific folder, scoped to
     // the signed-in account or a shared mailbox.
     let endpoint;
     if (searchAllFolders) {
-      endpoint = `${buildMailboxPrefix(sharedMailbox)}/messages`;
+      endpoint = `${prefix}/messages`;
       log.debug(
         `Searching across all mail folders${sharedMailbox ? ` in ${sharedMailbox}` : ''}`
       );

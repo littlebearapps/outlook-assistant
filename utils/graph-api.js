@@ -824,7 +824,7 @@ async function callGraphAPI(
   throw httpFailure(response, 'API call failed');
 }
 
-// Filtered reads can have several empty pages before a match (#566).
+// Reads that drop repeats can loop under fresh links (#558, #566).
 const MAX_STALLED_PAGES = 10;
 
 /**
@@ -832,7 +832,7 @@ const MAX_STALLED_PAGES = 10;
  *
  * Reports truncation (#279): `hasMore` is true when it stopped with more
  * available (at maxCount with items trimmed or a further page, or because
- * Graph repeated a nextLink or stopped making progress). `@odata.count` is
+ * Graph repeated a nextLink or a distinctById read stalled). `@odata.count` is
  * set only when every item was returned, so a page size is never presented
  * as a total. `@odata.nextLink` is kept only when it continues exactly after
  * the returned items.
@@ -871,7 +871,7 @@ async function callGraphAPIPaginated(
   const allItems = [];
   let pagesRead = 0;
   const seenLinks = new Set();
-  const seenIds = new Set();
+  const seenIds = distinctById ? new Set() : null;
   let stalledPages = 0;
   let missingValue = false;
   let currentUrl = path;
@@ -890,17 +890,23 @@ async function callGraphAPIPaginated(
       );
 
       pagesRead++;
-      // An absent list cannot prove a category is missing (#558).
-      const valid = Array.isArray(response.value);
-      if (!valid) missingValue = true;
-      const rows = valid ? response.value : [];
-      const before = seenIds.size;
-      for (const row of rows) {
-        if (distinctById && row?.id && seenIds.has(row.id)) continue;
-        if (!maxCount || distinctById) seenIds.add(row?.id);
-        allItems.push(row);
-      }
       nextLink = response['@odata.nextLink'];
+      const rows = Array.isArray(response.value) ? response.value : null;
+      if (distinctById) {
+        // An absent list cannot prove a category is missing (#558).
+        if (!rows) missingValue = true;
+        const before = seenIds.size;
+        for (const row of rows || []) {
+          if (row?.id && seenIds.has(row.id)) continue;
+          seenIds.add(row?.id);
+          allItems.push(row);
+        }
+        stalledPages =
+          nextLink && seenIds.size === before ? stalledPages + 1 : 0;
+      } else if (rows) {
+        // Ordinary filtered reads can have any number of empty pages (#566).
+        allItems.push(...rows);
+      }
       if (onePage) {
         hasMore = Boolean(nextLink);
         break;
@@ -914,9 +920,6 @@ async function callGraphAPIPaginated(
         break;
       }
       if (!nextLink) break;
-      const added =
-        maxCount && !distinctById ? rows.length : seenIds.size - before;
-      stalledPages = added ? 0 : stalledPages + 1;
       // A repeated link would loop forever; stop and say there is more.
       if (seenLinks.has(nextLink) || stalledPages === MAX_STALLED_PAGES) {
         hasMore = true;

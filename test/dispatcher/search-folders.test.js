@@ -194,6 +194,37 @@ test('a folder denial keeps the other folder’s throttle and wait', async () =>
   expect(text).toContain('403 ErrorAccessDenied');
   expect(text).toContain('429 TooManyRequests');
   expect(text).toContain('120 seconds');
+  expect(text).toContain(
+    'Junk Email could not be searched in full. Check folder access in Outlook'
+  );
+  expect(text).toContain(
+    'Deleted Items could not be searched in full. Microsoft Graph asked to wait 120 seconds'
+  );
+  expect(text).toContain('then run the search again');
+  expect(text).not.toContain('private detail');
+});
+
+test('a 500 alongside a 403 gives separate advice for both folders', async () => {
+  const { text, info, ids } = await search(
+    [offer],
+    {},
+    {
+      fail: (_n, _p, path) => {
+        if (path.includes('junkemail')) return failure(500);
+        if (path.includes('deleteditems')) return failure(403);
+      },
+    }
+  );
+  expect(ids).toEqual(['d5']);
+  expect(info.incomplete).toBe(true);
+  expect(text).toContain('403 Forbidden');
+  expect(text).toContain('500 InternalServerError');
+  expect(text).toContain(
+    'Deleted Items could not be searched in full. Check folder access in Outlook'
+  );
+  expect(text).toContain(
+    'Junk Email could not be searched in full. Run the search again'
+  );
   expect(text).not.toContain('private detail');
 });
 

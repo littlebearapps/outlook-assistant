@@ -137,9 +137,10 @@ Reading and searching
   replaced. A partial search now says which fields it checked and mentions
   a date window only when you gave one. It counts results within your
   dates even when Graph refused them. If the body search ran without
-  those dates and stopped early, a missing match can be newer than the
-  results shown. The note shows how to put the dates in `searchExpression`
-  and leaves out a `receivedBefore` that could skip matches.
+  those dates and left part of the window unchecked, a missing match
+  can be newer than the results shown. The note shows how to put dates
+  in `searchExpression`. Once the body search passes `receivedAfter`,
+  the result can still give a safe `receivedBefore` for more matches.
   The docs explain which modes return search metadata
   and when a zero count gives 20 threads.
 - **An all-folders search finds more mail in Junk Email and Deleted Items**
@@ -149,13 +150,16 @@ Reading and searching
   The folder note identifies only the messages confirmed in each folder.
   If Graph denies access to either extra search, the result names the
   folder, marks coverage incomplete and keeps matches from other steps.
+  If the other folder also fails temporarily, the result names it and
+  says when to retry.
 - **A short page no longer cuts a filtered search short** (#566).
   If Graph returned 25 messages and then 26, the search used to lose
   message 51 and the link to the next page. It now checks up to 250
-  distinct messages per search. Overlapping pages no longer repeat
-  messages. If Graph repeats a page link or ten consecutive pages add
-  no new messages and still link to another page, the search stops that
-  read and reports partial coverage.
+  distinct messages when filtering `query` results locally. This read
+  stops and reports partial coverage if Graph repeats a link or ten
+  consecutive pages add no new messages and still link onwards.
+  Ordinary lists and searches that count every row follow fresh links
+  through any number of empty pages.
 - **A space in a date works like `T`** (#569). In searches, conversation
   lists and batch exports, a space could turn the year `0001` into `2001`
   or let an impossible time zone offset move the search by days.

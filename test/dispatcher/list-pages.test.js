@@ -129,6 +129,20 @@ test('Message-ID stops at ten and says when more may match', async () => {
   expect(requests).toHaveLength(2);
 });
 
+test.each([
+  ['plain list', {}],
+  ['sender', { from: 'alice@example.com' }],
+  ['date only', { receivedAfter: day(1) }],
+  ['expression', { searchExpression: 'Hello' }],
+])('%s reaches a match after ten empty pages', async (_, args) => {
+  pages = [...freshLinks(...Array(10).fill([])), { value: [mail(1)] }];
+  const result = await call('search-emails', args);
+  expect(result.isError).toBeUndefined();
+  expect(result.text).toContain('m1');
+  expect(requests).toHaveLength(11);
+  expect(requests.at(-1).pathname).toBe('/v1.0/next/9');
+});
+
 test('a new message resets the count after nine empty pages', async () => {
   const empty = Array(9).fill([]);
   pages = [...freshLinks(...empty, [mail(1)], ...empty), { value: [mail(2)] }];

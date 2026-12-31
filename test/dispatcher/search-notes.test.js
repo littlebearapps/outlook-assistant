@@ -77,6 +77,30 @@ test('a missing body match can be newer than the preview found locally', async (
   expect(text).not.toMatch(/older messages matching/i);
 });
 
+test('reading past receivedAfter leaves a safe date for the remaining subjects', async () => {
+  const args = { query: '(voice)', receivedAfter: day(500), count: 50 };
+  const bodies = Array.from({ length: 60 }, (_, i) =>
+    msg({ date: day(159 - i), body: 'voice' })
+  );
+  const subjects = Array.from({ length: 62 }, (_, i) =>
+    msg({ id: `hit${i}`, date: day(1000 + i), subject: '(voice)' })
+  );
+  const box = [...bodies, ...subjects];
+  const options = { search: () => bodies };
+  const first = await search(args, box, options);
+  expect(first.returned).toBe(50);
+  expect(Date.parse(first.next)).toBe(Date.parse(day(1012)));
+  const rest = await search(
+    { ...args, receivedBefore: first.next },
+    box,
+    options
+  );
+  const ids = [...rest.text.matchAll(/ID: `?(hit\d+)/g)].map((m) => m[1]);
+  expect(ids).toEqual(
+    expect.arrayContaining(subjects.slice(0, 12).map((m) => m.id))
+  );
+});
+
 test('a complete body search still permits paging through subject matches', async () => {
   const box = [30, 20, 10].map((n) =>
     old({ subject: '(invoice)', date: day(n) })

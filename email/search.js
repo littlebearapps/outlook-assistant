@@ -107,7 +107,7 @@ function searchShapeNextStep(used) {
  * an error, not "No emails found" (#413).
  * `outright` lists the outright failures before any success (#419).
  * `pageFailure` is a later page that failed after earlier ones answered.
- * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>, pageFailure?: Error, deniedFolders?: Map<string, string>}>}
+ * @type {AsyncLocalStorage<{succeeded: number, failure: Error|null, refusal: Error|null, outright: Array<{shape: string, retried: boolean}>, pageFailure?: Error, deniedFolders?: Map<string, string>, retryFolders?: Set<string>}>}
  */
 const graphTally = new AsyncLocalStorage();
 
@@ -411,6 +411,9 @@ async function handleSearchEmails(args) {
     if (tally.deniedFolders && info) {
       info.incomplete = true;
       info.deniedFolders = [...tally.deniedFolders.keys()];
+      info.retryFolder = [...(tally.retryFolders || [])].find(
+        (name) => !tally.deniedFolders.has(name)
+      );
       const labels = new Set(tally.deniedFolders.values());
       if (info.failure) labels.add(info.failure);
       info.failure = [...labels].join(', ');
@@ -2435,8 +2438,8 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
   const scanned = read.length;
   const cutOff = crossed && more;
   if (crossed) more = false;
-  // A null span alone would let a later read supply a date (#568).
-  if (!ctx.datesReachGraph && (more || cutOff || failed)) {
+  // Past receivedAfter the window is covered, even with pages left (#568).
+  if (!ctx.datesReachGraph && (more || failed)) {
     ctx.scanState.bodySearchWithoutDates = true;
   }
   // Without the rows the widened window let in (windowedSearch): one received
@@ -2524,6 +2527,12 @@ function noteFailure(scanState, error, extraFolder) {
   }
   if (kind === 'auth' || kind === 'forbidden') {
     throw new SearchAbort(kind, error);
+  }
+  // The other folder may need a retry even when one denied access (#607).
+  if (extraFolder && isOutrightFailure(error)) {
+    const tally = graphTally.getStore();
+    tally.retryFolders ??= new Set();
+    tally.retryFolders.add(extraFolder);
   }
   // Even a refused request leaves an extra folder unchecked (#566).
   if ((kind === 'failure' || extraFolder) && scanState) {
@@ -3598,19 +3607,24 @@ function incompleteLead(searchInfo) {
  * @returns {string} - A sentence without its full stop
  */
 function rerunAdvice(searchInfo) {
+  const retry = searchInfo.retryAfter
+    ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
+    : 'Run the search again';
   if (searchInfo.deniedFolders) {
     const folders = searchInfo.deniedFolders.join(' and ');
+    const access = `${folders} could not be searched in full. Check folder access in Outlook`;
+    if (searchInfo.retryFolder) {
+      return `${access}. ${searchInfo.retryFolder} could not be searched in full. ${retry}`;
+    }
     const wait = searchInfo.retryAfter
       ? `. Wait at least ${throttleWait(searchInfo.retryAfter)} before retrying`
       : '';
-    return `${folders} could not be searched in full. Check folder access in Outlook${wait}`;
+    return access + wait;
   }
   if (searchInfo.pageRefused) {
     return "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
   }
-  return searchInfo.retryAfter
-    ? `Microsoft Graph asked to wait ${throttleWait(searchInfo.retryAfter)}, so wait at least that long, then run the search again`
-    : 'Run the search again';
+  return retry;
 }
 
 /**

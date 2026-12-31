@@ -20,6 +20,7 @@ const { McpError, ErrorCode } = require('@modelcontextprotocol/sdk/types.js');
 const config = require('./config');
 const { coerceArgsAgainstSchema } = require('./utils/schema-coerce');
 const { schemaProblems, capProblems } = require('./utils/validate-args');
+const { checkActionFields } = require('./utils/action-fields');
 const { argProblems } = require('./utils/arg-checks');
 const { objectFields, withoutNulls } = require('./utils/without-nulls');
 const { readOnlyRefusal } = require('./utils/read-only');
@@ -121,6 +122,8 @@ async function runTool(tool, args, signal) {
   }
   const refusal = dryRunRefusal(tool.name, args);
   if (refusal) return refusal;
+  const fields = checkActionFields(tool.name, args);
+  if (fields.refusal) return fields.refusal;
   // Once the client cancels, the Graph client sends nothing more for this call
   // and no file is written (#506). A write already sent runs on, so
   // create-event reads the signal to know that nobody saw its result (#483),
@@ -128,6 +131,10 @@ async function runTool(tool, args, signal) {
   const result = await runCancellable(signal, () =>
     tool.handler(args, { signal })
   );
+  if (fields.note && !result.isError) {
+    result.content[0].text = `${fields.note}\n\n${result.content[0].text}`;
+    result._meta = { ...result._meta, unappliedFields: fields.stray };
+  }
   return args.dryRun === true ? labelDryRun(result) : result;
 }
 

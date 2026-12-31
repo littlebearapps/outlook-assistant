@@ -32,6 +32,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── sender.js           # Who a draft goes out as: its From and Sender against the signed-in account's addresses (draft send)
   ├── mail-tips.js        # Pre-send recipient validation (out-of-office, mailbox full, etc.)
   ├── folder-utils.js     # Folder name → ID resolution (delegates to folder/resolve.js)
+  ├── attachment-fields.js, update-email-fields.js    # Fields each action takes
   ├── attachments.js      # List, download, view attachments
   ├── export.js           # Message, batch, conversation and MIME export (writes confined to allowed folders; savePath replaced only with overwrite)
   ├── export-formats.js   # Which formats each export target can write, their extensions, and the refusal for any other
@@ -56,9 +57,11 @@ calendar/             # 3 tools: list-events, create-event, manage-event
   ├── preview.js          # dryRun previews for create-event and manage-event update/cancel/decline/delete: who would be emailed, external count
   └── list.js             # list-events: which calendar-view windows to read (startAfter/startBefore/subject), series marking, UTC + local times
 folder/               # 1 tool: folders (action: list|create|move|stats|delete)
+  ├── action-fields.js    # Fields each action takes
   ├── list.js, create.js, move.js, stats.js, delete.js  # One file per action
   └── resolve.js          # Path-aware, mailbox-aware folder resolver (ID, alias, Parent/Child path, name); refuses a change when the name means two folders
 rules/                # 1 tool: manage-rules (action: list|create|update|reorder|delete)
+  ├── action-fields.js    # Fields each action takes
   ├── rule-builder.js     # Shared condition/action/exception builders
   ├── format.js           # What a rule holds, in words: the list, both previews and the replies after a write
   ├── removals.js         # Refuses an update that sets something the rule has to false or a blank, and says how to remove it
@@ -69,18 +72,20 @@ rules/                # 1 tool: manage-rules (action: list|create|update|reorder
   ├── sequence.js         # Checks a requested sequence; reads the stored one back from the rule list after a write (Exchange renumbers)
   └── list.js             # Rule listing with full condition/action/exception display
 contacts/             # 2 tools: manage-contact (full CRUD, list-folders), search-people
+  ├── action-fields.js    # Fields each action takes
   ├── format.js           # One table of contact fields for both $select and display; how much of the notes is shown
   ├── names.js            # What an update reads and sends back to keep the display name, and what the result says about the names
   ├── email-addresses.js  # Address list an update sends: `email` replaces the first, `emails` all of them
   └── folders.js          # Contact-folder walk (5 levels, 250 folders), folder ID check, folderName → ID
 categories/           # 3 tools: manage-category, apply-category, manage-focused-inbox
+  └── category-fields.js, focused-inbox-fields.js    # Fields each action takes
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
   ├── action-fields.js    # Which fields each mailbox-settings action takes; any other is refused by name
   └── schedule.js         # Automatic-reply schedule: validation, default zone, display
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
 utils/
-  ├── action-fields.js    # Refuses a field that belongs to another action (draft, manage-event, mailbox-settings), and says which one takes it
+  ├── action-fields.js    # Checks action fields, names misplaced ones in a refusal or a note above a read
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
@@ -175,7 +180,7 @@ plugins/outlook-assistant-guard/  # Hermes Agent native plugin (v3.14.5), instal
 `server.js` creates the SDK `Server` with `instructions` from `utils/server-instructions.js`; the SDK answers `initialize` and `ping` itself. Everything else goes to `request-handler.js`:
 
 - **`tools/list`**: each tool's public fields, plus `_meta` from `riskMeta()` (`anthropic/requiresUserInteraction` on `send-email` and `create-event`).
-- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → drop null arguments, at any depth (`utils/without-nulls.js`) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`, then `utils/validate-args.js` for nested values, ranges and formats, then `utils/arg-checks.js`; failure → `isError` that names the field) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
+- **`tools/call`**: look up the tool (unknown → JSON-RPC -32602) → drop null arguments, at any depth (`utils/without-nulls.js`) → coerce and validate arguments against `inputSchema` (`utils/schema-coerce.js`, then `utils/validate-args.js` for nested values, ranges and formats, then `utils/arg-checks.js`; failure → `isError` that names the field) → read-only gate when `OUTLOOK_READ_ONLY` is on (`utils/read-only.js`; refusal → `isError`, handler never runs) → `dryRun: true` gate (refused unless `supportsDryRun`, `utils/risk-classes.js` `DRY_RUN_ACTIONS`; supported previews get `_meta.dryRun`) → check action fields for the seven tools in `DISPATCH_FIELDS` (refuse changes, note unapplied fields on successful reads) → handler → one stderr line (`tool`, `action` if in the enum, `outcome` = ok/isError/thrown/unknown-tool, `ms`, plus notes such as a Graph status). A throwing handler becomes an `isError` result.
 
 ## Tool Consolidation Map (v1 → v3)
 

@@ -16,6 +16,7 @@ const { TOOL_RISK, supportsDryRun } = require('../utils/risk-classes');
 const { coerceArgsAgainstSchema } = require('../utils/schema-coerce');
 const {
   UNTRUSTED_NOTE,
+  describe: describeCall,
   handle,
   outlookTool,
   postToolUse,
@@ -59,6 +60,60 @@ describe('generated copies of the risk map', () => {
         '--check',
       ])
     ).resolves.toBeDefined();
+  });
+});
+
+describe('action fields (#605)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  test.each([
+    'manage-rules',
+    'manage-contact',
+    'manage-category',
+    'manage-focused-inbox',
+    'folders',
+    'attachments',
+    'update-email',
+  ])('%s covers every action and parameter', (tool) => {
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    const { fields } = tools[tool];
+    expect(fields).toBeDefined();
+    expect(Object.keys(fields.actions).sort()).toEqual(
+      [...properties.action.enum].sort()
+    );
+    const names = new Set([
+      ...fields.common,
+      ...Object.values(fields.actions).flat(),
+    ]);
+    expect([...names].sort()).toEqual(Object.keys(properties).sort());
+    for (const [action, risk] of Object.entries(tools[tool].actions)) {
+      if (risk === 'read') {
+        const input = Object.fromEntries([...names].map((name) => [name, 'x']));
+        expect(
+          pre(
+            tool,
+            { ...input, action },
+            { OUTLOOK_CONFIRM_LEVEL: 'all-writes' }
+          )
+        ).toBeNull();
+      }
+    }
+  });
+
+  test('the description also warns about a misplaced folder', () => {
+    const input = { action: 'create', name: 'New', targetFolder: 'Projects' };
+    expect(describeCall('folders', 'create', input, {})).toContain(
+      "action=create doesn't take targetFolder"
+    );
+  });
+
+  test('a reorder cannot turn a rule off', () => {
+    const args = { action: 'reorder', ruleId: 'r1', sequence: 1 };
+    expect(
+      reason(pre('manage-rules', { ...args, isEnabled: 'false' }))
+    ).toContain("action=reorder doesn't take isEnabled");
+    expect(pre('manage-rules', { ...args, isEnabled: true })).toEqual(
+      pre('manage-rules', args)
+    );
   });
 });
 
@@ -819,7 +874,7 @@ describe('reasons', () => {
       }
     });
 
-    test('category delete: id, not displayName', () => {
+    test('category delete refuses displayName and identifies the older server’s target', () => {
       expect(
         reason(
           pre('manage-category', {
@@ -829,7 +884,7 @@ describe('reasons', () => {
           })
         )
       ).toBe(
-        'Outlook Assistant: Deletes the category «C1» from your category list.'
+        "Outlook Assistant: The server should refuse this, because action=delete doesn't take displayName. If it runs anyway (an older server): Deletes the category «C1» from your category list."
       );
     });
 

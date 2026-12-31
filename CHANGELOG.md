@@ -41,6 +41,13 @@ Safety
 
 Tool arguments
 
+- **A field meant for another action no longer disappears** (#605).
+  For example, `folders` create with `targetFolder` used to create the
+  folder at the top level. It now asks for `parentFolder` or
+  `parentFolderId`. Reads still answer, with a note above the result.
+  A contact list with `query` is unfiltered, and an attachment viewed
+  with `savePath` was never saved. A move still accepts `sourceFolder`
+  and a contact change accepts `count`, with a note that neither applies.
 - **Missing arguments now come with a next step** (#608). For example,
   `draft`, `manage-event` and `manage-category` say where to find the ID.
   Working hours errors show how to enter a time. If removing a Focused
@@ -61,6 +68,14 @@ Tool arguments
 
 ### Upgrade notes
 
+- **Fields that belong to another action** (#605). Changes through
+  `folders`, `manage-rules`, `manage-contact`, `manage-category`,
+  `manage-focused-inbox` and `update-email` now refuse these fields
+  before sign-in, even in a preview. Leave unused fields out or pass
+  `null`. To turn a rule off and move it, pass `isEnabled: false` and
+  `sequence` to `update`. Only `flag` takes dates. Before deleting a
+  contact or category, check the intended entry and pass just its ID.
+  For `attachments`, only `download` saves a file.
 - **Blank contact names and addresses** (#608). Creating a contact needs
   a non-blank name or email address. An update with only blank entries in
   `emails` and no primary address is refused. To remove every address,

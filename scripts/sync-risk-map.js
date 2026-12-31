@@ -7,7 +7,7 @@
  *     free-text parameters, from its schema: there the server takes 0 and
  *     false as left out, so the hook does too. `objects` lists the parameters
  *     that can take an object and `objectItems` the lists of objects. `fields`
- *     lists what each action takes for tools that refuse another action’s fields
+ *     lists what each action takes for tools that flag another action’s fields
  *   - the risk table in the skill's SKILL.md, between the
  *   `<!-- risk-table:start -->` and `<!-- risk-table:end -->` markers
  *   - the Hermes Agent guard plugin (plugins/outlook-assistant-guard), which
@@ -31,6 +31,7 @@ const {
 } = require('../utils/risk-classes');
 const { HARD_RULES } = require('../utils/server-instructions');
 const { TOOLS } = require('../tools');
+const { DISPATCH_FIELDS } = require('../utils/action-fields');
 const { DRAFT_ACTION_FIELDS } = require('../email/draft-fields');
 const { EVENT_ACTION_FIELDS } = require('../calendar/event-fields');
 const { SETTINGS_ACTION_FIELDS } = require('../settings/action-fields');
@@ -56,12 +57,15 @@ const END = '<!-- risk-table:end -->';
 
 /** Which fields each action takes, for the tools whose stray ones the hook names. */
 const ACTION_FIELDS = Object.fromEntries(
-  [DRAFT_ACTION_FIELDS, EVENT_ACTION_FIELDS, SETTINGS_ACTION_FIELDS].map(
-    ({ tool, common, actions, defaults }) => [
-      tool,
-      { common, actions, ...(defaults && { defaults }) },
-    ]
-  )
+  [
+    DRAFT_ACTION_FIELDS,
+    EVENT_ACTION_FIELDS,
+    SETTINGS_ACTION_FIELDS,
+    ...DISPATCH_FIELDS,
+  ].map(({ tool, common, actions, defaults }) => [
+    tool,
+    { common, actions, ...(defaults && { defaults }) },
+  ])
 );
 
 /** The hook's copy of the map: only the fields the hook reads. */

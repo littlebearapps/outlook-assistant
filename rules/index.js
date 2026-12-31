@@ -253,12 +253,12 @@ const rulesTools = [
           description:
             'Enable/disable rule (action=create default: true, action=update)',
         },
-        // No `minimum`: list and delete ignore it, so a filler 0 is harmless
-        // there. sequenceRefusal checks it for the actions that use it (#446).
+        // No minimum here so unused 0 still works on list and delete (#605).
+        // sequenceRefusal checks the actions that use it (#446).
         sequence: {
           type: 'integer',
           description:
-            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=reorder required)',
+            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=update optional, action=reorder required)',
         },
 
         // --- Conditions (comma-separated strings become OR arrays) ---

@@ -189,6 +189,16 @@
         "unflag": "reversible",
         "complete": "reversible"
       },
+      "fields": {
+        "common": ["action", "id", "ids", "sharedMailbox", "email"],
+        "actions": {
+          "mark-read": [],
+          "mark-unread": [],
+          "flag": ["dueDateTime", "startDateTime"],
+          "unflag": [],
+          "complete": []
+        }
+      },
       "objects": [],
       "text": ["id", "dueDateTime", "startDateTime", "sharedMailbox", "email"]
     },
@@ -196,6 +206,14 @@
       "actions": { "list": "read", "view": "read", "download": "reversible" },
       "defaultAction": "list",
       "untrustedContent": true,
+      "fields": {
+        "common": ["action", "messageId", "sharedMailbox", "email"],
+        "actions": {
+          "list": [],
+          "view": ["attachmentId"],
+          "download": ["attachmentId", "outputDir", "savePath"]
+        }
+      },
       "objects": [],
       "text": [
         "messageId",
@@ -236,6 +254,22 @@
       },
       "defaultAction": "list",
       "dryRun": ["delete"],
+      "fields": {
+        "common": ["action", "sharedMailbox", "email"],
+        "actions": {
+          "list": ["includeItemCounts", "includeChildren"],
+          "create": ["name", "parentFolder", "parentFolderId"],
+          "move": [
+            "emailIds",
+            "targetFolder",
+            "targetFolderId",
+            "sourceFolder"
+          ],
+          "stats": ["folder", "folderId", "outputVerbosity"],
+          "delete": ["folderName", "folderId", "dryRun"]
+        },
+        "defaults": { "outputVerbosity": "standard" }
+      },
       "objects": [],
       "text": [
         "sharedMailbox",
@@ -262,6 +296,87 @@
       },
       "defaultAction": "list",
       "dryRun": ["create", "update"],
+      "fields": {
+        "common": ["action"],
+        "actions": {
+          "list": ["includeDetails"],
+          "create": [
+            "name",
+            "displayName",
+            "isEnabled",
+            "sequence",
+            "dryRun",
+            "fromAddresses",
+            "containsSubject",
+            "bodyContains",
+            "bodyOrSubjectContains",
+            "senderContains",
+            "recipientContains",
+            "sentToAddresses",
+            "hasAttachments",
+            "importance",
+            "sensitivity",
+            "sentToMe",
+            "sentOnlyToMe",
+            "sentCcMe",
+            "isAutomaticReply",
+            "moveToFolder",
+            "copyToFolder",
+            "markAsRead",
+            "markImportance",
+            "forwardTo",
+            "redirectTo",
+            "assignCategories",
+            "stopProcessingRules",
+            "deleteMessage",
+            "exceptFromAddresses",
+            "exceptSubjectContains",
+            "exceptSenderContains",
+            "exceptBodyContains",
+            "exceptHasAttachments"
+          ],
+          "update": [
+            "ruleId",
+            "ruleName",
+            "name",
+            "displayName",
+            "isEnabled",
+            "sequence",
+            "dryRun",
+            "fromAddresses",
+            "containsSubject",
+            "bodyContains",
+            "bodyOrSubjectContains",
+            "senderContains",
+            "recipientContains",
+            "sentToAddresses",
+            "hasAttachments",
+            "importance",
+            "sensitivity",
+            "sentToMe",
+            "sentOnlyToMe",
+            "sentCcMe",
+            "isAutomaticReply",
+            "moveToFolder",
+            "copyToFolder",
+            "markAsRead",
+            "markImportance",
+            "forwardTo",
+            "redirectTo",
+            "assignCategories",
+            "stopProcessingRules",
+            "deleteMessage",
+            "exceptFromAddresses",
+            "exceptSubjectContains",
+            "exceptSenderContains",
+            "exceptBodyContains",
+            "exceptHasAttachments"
+          ],
+          "reorder": ["ruleId", "ruleName", "sequence"],
+          "delete": ["ruleId", "ruleName"]
+        },
+        "defaults": { "isEnabled": true }
+      },
       "objects": [],
       "text": [
         "name",
@@ -299,6 +414,42 @@
       "defaultAction": "list",
       "untrustedContent": true,
       "dryRun": ["delete"],
+      "fields": {
+        "common": ["action"],
+        "actions": {
+          "list": ["count", "skip", "folder", "folderName", "outputVerbosity"],
+          "list-folders": [],
+          "search": ["query", "count", "outputVerbosity"],
+          "get": ["id"],
+          "create": [
+            "displayName",
+            "firstName",
+            "lastName",
+            "email",
+            "emails",
+            "mobilePhone",
+            "companyName",
+            "jobTitle",
+            "notes",
+            "count"
+          ],
+          "update": [
+            "id",
+            "displayName",
+            "firstName",
+            "lastName",
+            "email",
+            "emails",
+            "mobilePhone",
+            "companyName",
+            "jobTitle",
+            "notes",
+            "count"
+          ],
+          "delete": ["id", "dryRun", "count"]
+        },
+        "defaults": { "outputVerbosity": "standard", "count": -1, "skip": -1 }
+      },
       "objects": [],
       "text": [
         "folder",
@@ -330,6 +481,17 @@
         "delete": "destructive"
       },
       "defaultAction": "list",
+      "fields": {
+        "common": ["action"],
+        "actions": {
+          "list": ["outputVerbosity"],
+          "create": ["displayName", "color"],
+          "update": ["id", "categoryId", "displayName", "color"],
+          "set": ["id", "categoryId", "displayName", "color"],
+          "delete": ["id", "categoryId"]
+        },
+        "defaults": { "outputVerbosity": "standard" }
+      },
       "objects": [],
       "text": ["displayName", "id", "categoryId"]
     },
@@ -350,6 +512,15 @@
         "delete": "destructive"
       },
       "defaultAction": "list",
+      "fields": {
+        "common": ["action"],
+        "actions": {
+          "list": ["outputVerbosity"],
+          "set": ["emailAddress", "name", "classifyAs"],
+          "delete": ["emailAddress"]
+        },
+        "defaults": { "outputVerbosity": "standard", "classifyAs": "focused" }
+      },
       "objects": [],
       "text": ["emailAddress", "name"]
     },

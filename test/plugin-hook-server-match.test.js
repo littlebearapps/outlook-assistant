@@ -322,14 +322,10 @@ const CASES = {
     { folderId: 'f1', sharedMailbox: TEAM, email: ' ' },
     { folderId: 'f1', sharedMailbox: TEAM, email: TEAM.toUpperCase() },
   ],
-  'manage-contact delete': [{ id: 'c1' }, { id: 'c1', email: 'c@example.com' }],
-  'manage-category delete': [
-    ...IDS('id', 'categoryId'),
-    { id: 'e1', displayName: 'Harmless' },
-  ],
+  'manage-contact delete': [{ id: 'c1' }],
+  'manage-category delete': [...IDS('id', 'categoryId')],
   'manage-focused-inbox delete': [
     { emailAddress: 'news@example.com' },
-    { emailAddress: 'news@example.com', name: 'Ann', classifyAs: 'other' },
     { emailAddress: ' news@example.com' },
     { emailAddress: 'news@example.com  ' },
   ],
@@ -756,8 +752,19 @@ describe('dryRun: silent for a preview, and only for one', () => {
   });
 });
 
+// These calls used to delete by ID or address, ignoring the rest (#605).
+const REFUSED_DELETES = [
+  ['manage-contact', { id: 'c1' }, { email: 'c@example.com' }],
+  ['manage-category', { id: 'e1' }, { displayName: 'Harmless' }],
+  [
+    'manage-focused-inbox',
+    { emailAddress: 'news@example.com' },
+    { name: 'Ann', classifyAs: 'other' },
+  ],
+];
+
 /**
- * A field that belongs to another action is refused by the server (#505, #536), and
+ * Changes refuse fields that belong to another action (#505, #536, #605), and
  * the hook must say so for exactly those calls: "nothing changes" said of a
  * call that runs would hide it. Each field is sent with a value, and with what
  * clients send for a field they don't use.
@@ -766,7 +773,8 @@ describe('a field the action does not take: the hook says it is refused', () => 
   const VALUES = {
     string: ['x', '', ' ', 'false', '0', 0, false, '{}', '{"a":""}', '[]'],
     boolean: [true, 'true', 1, '1', false, 'false', 0, '0'],
-    number: [15, '15', 0, '0', '00', ' 0 '],
+    number: [15, '15', 0, '0', '00', ' 0 ', -1, '-1'],
+    integer: [1, '1', 0, '0', -1, '-1'],
     array: [['monday'], '["monday"]', [], '[]', [''], '[""]'],
   };
   const TIME = '2027-03-01T09:00:00';
@@ -808,6 +816,14 @@ describe('a field the action does not take: the hook says it is refused', () => 
     ['manage-event', 'delete', { id: 'e1' }],
     ['mailbox-settings', 'set-auto-replies', { enabled: true }],
     ['mailbox-settings', 'set-working-hours', { startTime: '08:00' }],
+    ['manage-rules', 'reorder', { ruleName: 'Tidy', sequence: 2 }],
+    ['manage-rules', 'delete', { ruleId: 'r1' }],
+    ['manage-contact', 'delete', { id: 'c1' }],
+    ['manage-category', 'delete', { id: 'e1' }],
+    ['manage-focused-inbox', 'delete', { emailAddress: 'news@example.com' }],
+    ['folders', 'create', { name: 'New' }],
+    ['folders', 'delete', { folderId: 'f1' }],
+    ['update-email', 'mark-read', { id: 'm1' }],
   ])('%s %s', async (tool, action, plain) => {
     const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
@@ -844,6 +860,23 @@ describe('a field the action does not take: the hook says it is refused', () => 
     expect(wrong).toEqual([]);
     expect(refusedFields.size).toBeGreaterThan(1);
   });
+
+  test.each(REFUSED_DELETES)(
+    '%s delete checks the target (#605)',
+    async (tool, target, extra) => {
+      const plain = { action: 'delete', ...target };
+      const args = { ...plain, ...extra };
+      const { result, text, writes: made } = await serve(tool, args);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+      const names = Object.keys(extra).join(' and ');
+      expect(text).toContain(`action=delete does not take ${names}`);
+      const effect = hookText(tool, plain).replace('Outlook Assistant: ', '');
+      expect(hookText(tool, args)).toContain(
+        `action=delete doesn't take ${names}. If it runs anyway (an older server): ${effect}`
+      );
+    }
+  );
 
   test('several fields are named together', () => {
     expect(
@@ -1134,6 +1167,9 @@ describe('coverage', () => {
     const known = new Set([
       'dryRun',
       ...used.flatMap(Object.keys),
+      ...REFUSED_DELETES.filter(([name]) => name === tool).flatMap(
+        ([, , extra]) => Object.keys(extra)
+      ),
       ...(NOT_SHOWN[tool] || []),
     ]);
     expect(Object.keys(properties).filter((p) => !known.has(p))).toEqual([]);

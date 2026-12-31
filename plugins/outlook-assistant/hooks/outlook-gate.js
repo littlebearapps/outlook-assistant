@@ -606,6 +606,21 @@ function mailbox(tool, input, as = 'in') {
  * @returns {string}
  */
 function describe(tool, action, input, env) {
+  const effect = describeEffect(tool, action, input, env);
+  const entry = loadRiskMap()[tool];
+  if (
+    !entry?.fields ||
+    !Object.hasOwn(entry.actions, action) ||
+    entry.actions[action] === 'read'
+  ) {
+    return effect;
+  }
+  // A server from before the field check may still make the change (#605).
+  const stray = strayFields(entry, action, input);
+  return stray.length ? strayReason(stray, action, effect) : effect;
+}
+
+function describeEffect(tool, action, input, env) {
   // Left unsaid, these would read as sending as yourself. The server refuses
   // them all, blank and `me` included (`resolveSendMailbox`).
   const { sharedMailbox } = input;
@@ -810,14 +825,14 @@ function refusal(why) {
 }
 const WILL_REFUSE = 'The server will refuse this and change nothing:';
 
-/** A refusal that servers before v3.14.7 don't make: they run the call. */
+/** An older server may run a call the current one refuses. */
 function orOlderServer(why, effect) {
   if (effect.startsWith(WILL_REFUSE)) return effect;
   return `The server should refuse this, because ${why}. If it runs anyway (an older server): ${effect}`;
 }
 
 /**
- * The reason for a call with fields of another action. Servers before v3.14.7
+ * The reason for a call with fields of another action. Older servers
  * ignore those on some tools and run the call, and the user may have set up
  * their own server, so what the call does is still said.
  */
@@ -1183,6 +1198,7 @@ function asksForSomething(value, { text = false, object = false } = {}) {
 
 /** Whether a value is the field's default, which some clients fill in. */
 function isDefault(value, standard) {
+  if (typeof standard === 'number') return Number(value) === standard;
   return standard === true ? truthy(value) : value === standard;
 }
 
@@ -1291,15 +1307,11 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
-  const effect = describe(tool, action, input, env);
   if (namesTwoMailboxes(tool, input)) {
+    const effect = describeEffect(tool, action, input, env);
     return ask(orOlderServer('sharedMailbox and email differ', effect), client);
   }
-  const stray = strayFields(entry, action, input);
-  return ask(
-    stray.length ? strayReason(stray, action, effect) : effect,
-    client
-  );
+  return ask(describe(tool, action, input, env), client);
 }
 
 /**

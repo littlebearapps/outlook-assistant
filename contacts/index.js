@@ -1096,13 +1096,12 @@ const contactsTools = [
           description: 'Action to perform (default: list)',
         },
         // list params
-        // No `minimum`, and `count` isn't an integer: most actions ignore
-        // these, and a client's filler 0 would be refused on them. list and
-        // search check what they use. (#582)
+        // List and search check the paging fields they use. Keep fillers
+        // valid for other actions (#582, #605).
         count: {
           type: 'number',
           description:
-            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions ignore it.',
+            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions accept it for compatibility and note when it was not applied.',
         },
         skip: {
           type: 'integer',

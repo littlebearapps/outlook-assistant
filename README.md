@@ -143,6 +143,8 @@ See [Supported Clients and Their Limits](docs/how-to/getting-started/supported-c
 
 **Dry-run previews** (`dryRun: true`) — See what a call would do without changing or sending anything: `send-email`, `draft` create, `create-event` (who would be invited, with a count of external addresses), `manage-event` update/decline/cancel/delete (who would be emailed), `mailbox-settings` set-auto-replies (who gets each reply, and when), `manage-rules` create/update, and `folders` delete and `manage-contact` delete (what would be lost). Any other call with `dryRun: true` is refused before it runs, so a preview can never send, delete or change anything for real.
 
+**Fields for another action** — A change with a misplaced field stops before sign-in, even in a preview. For example, `folders` create needs `parentFolder` to put the new folder inside another one. Passing `targetFolder` stops the call. A contact list with `query` still returns the list, with a note that the filter wasn't applied. See [which tools check action fields](docs/quickrefs/tools-reference.md#fields-for-another-action).
+
 **Send-email protections** — The `send-email` tool includes:
 - **Pre-send mail tips** (`checkRecipients: true`) — check recipients for out-of-office, mailbox full and delivery restrictions. If the tips show any of those, an external recipient, a group with external members or a recipient that couldn't be checked, the send is refused with the warnings listed; repeat it with `acknowledgeWarnings: true` once you've seen them. A failed check also stops the send. Mail tips are Microsoft 365 only: personal accounts return none
 - **Dry-run mode** (`dryRun: true`) — preview composed emails without sending

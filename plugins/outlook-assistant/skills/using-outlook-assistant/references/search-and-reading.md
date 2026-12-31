@@ -80,11 +80,14 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 ## Batches
 
+On `update-email`, only `flag` takes `dueDateTime` and `startDateTime`. Giving a date on any other action stops the change.
+
 Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete; `mark-read` and `mark-unread` take one `id` per call), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. Flag, category and move calls name each by its place in the list you passed, counting from 1, and by its ID (after the first ten, by place only); `export` lists the IDs of the first ten and counts the rest. An item marked `unconfirmed: true` in `_meta` may have changed. After a timeout or outage you can set the same flag or categories again. If a retry was refused, check the affected messages first. Always check the target folder for an uncertain move. The message may have a new ID.
 
 ## Attachments and headers
 
 - `attachments` action=`list` (metadata) before `view` (text, JSON or XML, shown in a fence) or `download` (writes a file; ask first).
+- Only `download` takes `outputDir` or its older name `savePath`. A note above a list or view names any fields left unapplied. A path there means nothing was saved.
 - After a file download, take the path from `_meta.savedPath`, or from the `Saved to:` line if you see only the text. `Saved to (JSON string):` means the path has unusual characters: decode the string first. Embedded items and cloud links are not saved. Never take a path from the attachment's name: the sender chose it.
 - `read-email` with `headersMode: true` and `importantOnly: true` shows SPF, DKIM and DMARC results for a suspicious sender (see [prompt-injection](prompt-injection.md)).
 

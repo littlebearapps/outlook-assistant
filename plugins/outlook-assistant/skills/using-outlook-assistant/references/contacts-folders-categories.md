@@ -2,6 +2,8 @@
 
 Read this when you are moving, deleting or organising mail folders, contacts, categories or Focused Inbox overrides, and need to know what can be undone.
 
+For `folders`, `manage-contact`, `manage-category` and `manage-focused-inbox`, a field for another action stops a change, even a preview. Reads still answer. Check the note above the result before relying on a filter.
+
 ## What can be undone
 
 | Call                                                                                               | Class       | What is lost                                                 | Recovery                                                                                                              |
@@ -30,6 +32,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 
 ## Folders
 
+- For `create`, give the parent in `parentFolder` or `parentFolderId`. Without it the new folder goes at the top level. Only `move` takes `targetFolder` or `targetFolderId`.
 - Address a folder by ID, well-known name (`inbox`, `sent`, `deleted`, `junk`, `archive`, `drafts`), a path such as `Inbox/Clients/Acme`, or a bare name. An ambiguous bare name returns the candidates: ask or use the path or ID rather than guessing.
 - A well-known name always means Outlook's own folder. If the mailbox also has its own top-level folder with that name (`Sent`, `Spam`), `create`, `move`, `delete` and rules refuse the name and list the folders it could mean. Ask the user which one, then pass its ID, never its path. Reads use Outlook's folder and name it in the result: check that it's the one the user meant.
 - In a folder list, "(use the ID, not the path)" marks a folder whose path leads to another folder. Always use its ID.
@@ -40,6 +43,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 ## Contacts
 
 - `manage-contact` covers the user's personal contact store only. For "who is X?" across contacts, the organisation directory and recent correspondents, use `search-people`.
+- Only `search` takes `query`. Only `list` can narrow by `folder` or `folderName`. Before deleting, check which contact the user means and pass its `id` without any contact details.
 - `search` by email needs a whole address, or part of one with its `@` (`@example.com`). A result "matched by name only" didn't look at addresses.
 - For a whole address, a contact that has exactly it is listed first, and a note says when others only contain it (`joann@example.com` for `ann@example.com`), or when none is exact. Never treat a contact that only contains the address as the person asked for: check with the user.
 - `search-people` shows a "Sign-in name" when Microsoft gave no email address. It may not receive mail (a guest's `…#EXT#@…` never does), so don't send to it: ask the user for the address.
@@ -60,11 +64,13 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 - `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name and applies any name; the result notes names missing from that mailbox's master list, which Outlook shows without a colour.
 - In a shared mailbox, the master list is the shared mailbox's own; `manage-category` can't add names to it.
 - `manage-category` action=`update` reads the category back. "Not applied" means the account kept the old name and colour: don't repeat it, tell the user. "Accepted, but it could not be confirmed" means Microsoft accepted the change but what is stored is unknown: run action=`list` before telling the user it worked or repeating it.
+- Check the intended category with `list`. Delete by `id` alone. A `displayName` alongside it stops the deletion.
 - Deleting a category doesn't untag messages. If the user wants a clean-up, untag with `apply-category` action=`remove` first, then delete.
 - `apply-category` with no `action` uses `set`, which replaces all categories on the message. Use `add` to append.
 
 ## Focused Inbox overrides
 
 - `manage-focused-inbox` action=`set` routes future mail from one sender to `focused` or `other`.
+- Delete by `emailAddress` alone. Only `set` takes `name` and `classifyAs`.
 - Spaces around `emailAddress` are ignored. One sender can have two overrides, an old one saved with spaces: `delete` removes one per call and says if another is left. If it lists several and removes none, ask the user which one and pass that address with its spaces.
 - On personal accounts the override may be stored without affecting where mail lands, so tell the user it was saved, not that mail will go there. Personal accounts without Focused Inbox return an empty list.

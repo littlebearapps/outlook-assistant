@@ -215,6 +215,14 @@ python3 -m unittest discover -s test/hermes  # Hermes guard plugin (stdlib only)
 
 Mock data defined in `utils/mock-data.js` (includes three prompt-injection emails for the evals). Shared-mailbox suites switch the opt-in on via `test/helpers/shared-mailbox.js`. `test/helpers/fake-graph.js` is a fake Graph for search-ladder tests that enforces the measured rules (`$search` alone, `receivedDateTime` leading a sorted filter, no recipient lambda, paging). `test/helpers/scratch-tmpdir.js` gives a suite its own temp directory.
 
+## Worktrees
+
+Once a release is published and checked, remove its worktrees and test clones, and keep the branches and release notes. Each one carries its own `node_modules` (about 250 MB). Before removing one:
+
+- Check that nothing is uncommitted or untracked, no process is running in it, and no other folder links to its `node_modules`.
+- Put a branch on any commit that has none, such as a detached HEAD. A test clone's branches go with it, so fetch any that exist only there into this repo and check they arrived.
+- Remove a worktree with `git worktree remove`, without `--force`: if it refuses, look at what is there first. That command doesn't work on a test clone: delete its folder once the checks above are done.
+
 ## Pull Requests and CodeRabbit
 
 CodeRabbit is set up to review our PRs. **Action every one of its comments before merging**, minor ones and nitpicks included. Approval to merge doesn't waive this.

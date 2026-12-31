@@ -43,6 +43,43 @@ async function auth(args) {
   return result.content[0].text;
 }
 
+describe('a session left over from before v3.3.0 (#551)', () => {
+  const session = (name) =>
+    JSON.stringify({ access_token: name, expires_at: Date.now() + 3600000 });
+  const status = () => auth({ action: 'status' });
+  let current;
+  let legacy;
+  let original;
+  let mode;
+
+  beforeEach(() => {
+    current = path.join(home, '.outlook-assistant-tokens.json');
+    legacy = path.join(home, '.outlook-mcp-tokens.json');
+    original = session('old');
+    fs.writeFileSync(legacy, original);
+    mode = fs.statSync(legacy).mode;
+  });
+
+  async function expectSignedOut() {
+    expect(await status()).toContain('Not authenticated');
+    expect(fs.existsSync(current)).toBe(false);
+    expect(fs.readFileSync(legacy, 'utf8')).toBe(original);
+    expect(fs.statSync(legacy).mode).toBe(mode);
+  }
+
+  test('deleting the current file signs out even after a restart', async () => {
+    fs.writeFileSync(current, session('current'));
+    expect(await status()).toContain('Authenticated and ready');
+    fs.unlinkSync(current);
+    await expectSignedOut();
+
+    jest.resetModules(); // Start with a new TokenStorage in the same home.
+    await expectSignedOut();
+  });
+
+  test('the old file alone cannot sign in', expectSignedOut);
+});
+
 test.each([
   ['device_code', 1],
   [' DEVICE-Code ', 0],

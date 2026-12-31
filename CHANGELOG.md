@@ -84,6 +84,9 @@ Sign-in
   address entered by mistake.
 - **The server starts without `HOME` or `USERPROFILE`** (#549) when the
   operating system can supply the account's home directory.
+- **Signing out survives a restart** (#551). After you deleted
+  `~/.outlook-assistant-tokens.json`, the server could sign you back in
+  to another account. It now leaves `~/.outlook-mcp-tokens.json` untouched.
 
 ### Upgrade notes
 
@@ -102,6 +105,9 @@ Sign-in
 - **An object containing only nulls is now refused in a field that doesn't
   take an object** (#545). Leave unused fields out or pass `null`. To preview
   a send, pass `dryRun: true`.
+- **Upgrading directly from a version before v3.3.0** (#551). You'll need
+  to sign in again with `auth action=authenticate`. You can delete
+  `~/.outlook-mcp-tokens.json`. It may still hold a working session.
 
 ## [3.14.7] - 2026-12-30
 

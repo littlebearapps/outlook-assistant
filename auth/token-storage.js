@@ -1,5 +1,4 @@
 const fs = require('fs').promises;
-const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
@@ -18,7 +17,6 @@ const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
 const { getHomeDir } = require('../utils/home-dir');
 const { log } = require('../utils/logger');
-const { restrictToOwner } = require('../utils/private-file');
 const {
   isTestMode,
   newTestSession,
@@ -198,9 +196,8 @@ function clientSecretError(problem) {
 
 class TokenStorage {
   constructor(config) {
-    const homeDir = getHomeDir();
     this.config = {
-      tokenStorePath: path.join(homeDir, stateFileName('tokens')),
+      tokenStorePath: path.join(getHomeDir(), stateFileName('tokens')),
       // No default clientId: when none is passed, getClientId() resolves it on
       // every use (env → saved ~/.outlook-assistant-config.json), so an ID
       // saved at runtime via the auth tool takes effect without a restart.
@@ -232,28 +229,6 @@ class TokenStorage {
     this._loadPromise = null;
     this._nextLoadPromise = null;
     this._refreshPromise = null;
-
-    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present.
-    // Never in test mode: they are real tokens (#425).
-    if (!isTestMode()) {
-      const oldTokenPath = path.join(homeDir, '.outlook-mcp-tokens.json');
-      if (
-        oldTokenPath !== this.config.tokenStorePath &&
-        fsSync.existsSync(oldTokenPath) &&
-        !fsSync.existsSync(this.config.tokenStorePath)
-      ) {
-        try {
-          // A rename keeps the old mode, usually 0644 (#429).
-          restrictToOwner(oldTokenPath);
-          fsSync.renameSync(oldTokenPath, this.config.tokenStorePath);
-          console.error(
-            '[auth] Migrated tokens: .outlook-mcp-tokens.json → .outlook-assistant-tokens.json'
-          );
-        } catch {
-          // Ignore migration errors — user can re-authenticate
-        }
-      }
-    }
 
     if (!this.getClientId()) {
       console.warn(

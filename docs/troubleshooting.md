@@ -208,7 +208,9 @@ rm ~/.outlook-assistant-tokens.json ~/.outlook-assistant-pending-auth.json
 # Then call the auth tool again with action=authenticate
 ```
 
-Every server on this computer shares that token file and checks it before each call (v3.14.4 or later), so a new sign-in, or deleting the file to sign out, takes effect everywhere without a restart. A server still running an older version can overwrite a new sign-in, so restart every client after updating.
+To sign out, delete `~/.outlook-assistant-tokens.json`. Since v3.14.4, every server using the same home directory checks that file before each call, so a sign-in or sign-out takes effect without a restart. Restart every client after updating because older versions can overwrite a new sign-in or restore an old one.
+
+Outlook Assistant no longer uses `~/.outlook-mcp-tokens.json` from before v3.3.0, so you stay signed out after a restart. You can delete this file too. It may still hold a working session for another account.
 
 ## Server Logs and Debug Logging
 

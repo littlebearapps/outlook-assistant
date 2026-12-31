@@ -58,6 +58,47 @@ describe('redact', () => {
     );
   });
 
+  test('keeps paired quotes after an equals sign but masks a leading apostrophe (#546)', () => {
+    expect(redact("from='o'brien@example.org'")).toBe(
+      "from='<redacted-email>'"
+    );
+    expect(redact("'name@example.org")).toBe('<redacted-email>');
+  });
+
+  test.each([
+    "mary.o'brien@example.org",
+    "mary'@example.org",
+    "o'neil'd'arcy'@example.org",
+    "o''neil%40example.org",
+    'josé.o’brien@example.org',
+    'mary’@example.org',
+  ])(
+    'masks the whole name in %s, keeping any surrounding quotes (#546)',
+    (address) => {
+      for (const quote of ['', "'", '"']) {
+        expect(redact(`from ${quote}${address}${quote}`)).toBe(
+          `from ${quote}<redacted-email>${quote}`
+        );
+      }
+    }
+  );
+
+  test('apostrophes do not restart a long failed match (#546)', () => {
+    function fastest(size) {
+      const input = `${"a'".repeat(size)}@nodot`;
+      let best = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now();
+        redact(input);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    }
+    // Eight times the input would take 64 times as long if quadratic.
+    const small = fastest(4000);
+    expect(fastest(32000)).toBeLessThan(24 * small);
+  });
+
   test('masks Message-IDs (they contain an @)', () => {
     const out = redact('Message-ID: <CAF=abc123XYZ@mail.gmail.com>');
     expect(out).not.toMatch(/mail\.gmail\.com|abc123XYZ/);

@@ -32,6 +32,7 @@ const {
 } = require('./pending-code');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { LIMIT_EXCEPTIONS } = require('../utils/session-limit-text');
 const {
   describeSessionLimits,
   resolveSessionLimit,
@@ -330,7 +331,7 @@ async function handleAbout() {
   // whitespace alone do not create an effective allowlist.
   const allowlistConfigured = Boolean(getRecipientAllowlist());
   const rateLimit = rateLimitConfigured
-    ? sessionLimits.join('; ')
+    ? `${sessionLimits.join('; ')}. ${LIMIT_EXCEPTIONS}`
     : 'Unlimited (no limit set; 0 would block)';
   const allowlist = allowlistConfigured
     ? process.env.OUTLOOK_ALLOWED_RECIPIENTS

@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Session limits name the actions they block** (#546). A draft limit
+  of zero still lets you send a draft if the `send-email` limit allows it.
+  Session limits never block dry runs, deleting drafts or listing rules.
+- **Logs mask addresses with apostrophes** (#546). An address entered
+  as the sign-in audience or request timeout is now masked in startup
+  warnings and in the browser sign-in log.
 - **The user decides what to do about blocked recipients** (#608).
   The next step tells the assistant to name the refused recipients and
   never look for a way round the allowlist. It explains where the user

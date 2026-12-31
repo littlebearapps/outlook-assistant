@@ -45,7 +45,7 @@ When a client connects, the server returns `instructions` in its `initialize` re
 3. Draft first; send only when the user explicitly asks.
 4. Policy denials, allowlist refusals, rate limits (0 = off), 403s and DLP blocks are final: never route around them.
 
-The instructions also say whether read-only mode is on, and name any tool a session limit of `0` blocks. If your agent framework doesn't forward server instructions to the model, put these rules in your own system prompt.
+The instructions also say whether read-only mode is on and name the actions blocked by zero or invalid session limits. If your agent framework doesn't forward server instructions to the model, put these rules in your own system prompt.
 
 ## Agent Skill
 
@@ -127,7 +127,7 @@ When a write says the first attempt may have worked, follow its check before act
 | `… change was accepted, but it could not be confirmed.` (`mailbox-settings`; `_meta.confirmed` is `false`) | Microsoft accepted the change, but reading it back failed. Automatic replies may be on | Run `mailbox-settings` `action: get` and tell the user what it shows before repeating the change |
 | `… changed somewhere else at the same moment …` (`draft` update, `manage-contact` update, `apply-category`) | Someone or something else changed the item between the read and the write; nothing was changed here | Read the item again, then repeat the change if it's still wanted |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
-| `<tool> is blocked: …=0 …` | The user set that tool's session limit to `0`, which switches it off. For `create-event` that includes adding attendees with `manage-event` update | Inform the user; never reach the same people another way (draft send, rule, invitation) |
+| `<tool> is blocked: …=0 …` | The limit blocks only the actions it counts. Dry runs, deleting drafts and listing rules never count. For `create-event` that includes adding attendees with `manage-event` update | Inform the user; never reach the same people another way (draft send, rule, invitation) |
 | `Event not updated: it would add …, and adding attendees counts towards the create-event session limit` | The update would invite someone new while the `create-event` limit is `0` or used up; nothing was changed | Inform the user; make the other changes without the new attendees only if they agree |
 | `Recipient not allowed: …` | A recipient isn't in `OUTLOOK_ALLOWED_RECIPIENTS` | Inform the user; don't work around it |
 | `Rule refused` or `Rule update refused: OUTLOOK_ALLOWED_RECIPIENTS does not allow …` (`manage-rules`) | A `forwardTo`/`redirectTo` address isn't on the allowlist, so the whole rule was refused | Inform the user; remove the blocked address only if they ask |

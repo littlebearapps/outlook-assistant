@@ -32,6 +32,38 @@ const NO_BELTS = 'Safety belts not configured';
 const EMPTY_LIST =
   'OUTLOOK_ALLOWED_RECIPIENTS is set but names no address or domain, so it restricts nothing';
 
+test.each([
+  ['OUTLOOK_AUTH_AUDIENCE', 'person@example.com'],
+  ['OUTLOOK_REQUEST_TIMEOUT_MS', "o'brien@example.com"],
+  ['OUTLOOK_READ_ONLY', `${'long'.repeat(12)}@example.com`],
+  ['OUTLOOK_SHARED_MAILBOX', "mary'@example.com"],
+])('%s masks addresses before shortening values (#546)', (name, value) => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation();
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    [name]: value,
+  });
+  try {
+    jest.isolateModules(() => require('../config'));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`${name}="<redacted-email>"`)
+    );
+  } finally {
+    env.restore();
+    warn.mockRestore();
+  }
+});
+
+test('startup names only the actions blocked by each limit (#546)', () => {
+  const stderr = startupLines({
+    OUTLOOK_MAX_DRAFT_PER_SESSION: '0',
+    OUTLOOK_MAX_MANAGE_RULES_PER_SESSION: 'invalid',
+  });
+  expect(stderr).toMatch(/draft create, update, reply, reply-all and forward/);
+  expect(stderr).toMatch(/manage-rules create, update, reorder and delete/);
+  expect(stderr).toMatch(/dry runs/i);
+});
+
 describe('recipient allowlist', () => {
   test.each([' , ', ',', '  '])('%j is reported as no allowlist', (value) => {
     const stderr = startupLines({ OUTLOOK_ALLOWED_RECIPIENTS: value });
@@ -64,7 +96,7 @@ describe('recipient allowlist', () => {
 
 test('a limit of 0 says that adding attendees counts as create-event', () => {
   expect(startupLines({ OUTLOOK_MAX_EMAILS_PER_SESSION: '0' })).toMatch(
-    /Session limits block .*create-event.*update that adds attendees counts as create-event/
+    /Session limits block .*create-event and manage-event updates that add attendees/
   );
 });
 

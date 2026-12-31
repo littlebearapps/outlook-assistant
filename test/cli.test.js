@@ -103,6 +103,12 @@ describe('CLI flags', () => {
   });
 
   describe('a recognised flag does not excuse an unrecognised one', () => {
+    it('masks addresses in an unrecognised argument (#546)', async () => {
+      const { code, stderr } = await runCli(["o'brien@example.com"]);
+      expect(code).toBe(1);
+      expect(stderr).toContain("unrecognised argument '<redacted-email>'");
+    });
+
     it('rejects `--version --nope` instead of printing the version', async () => {
       const { code, stdout, stderr } = await runCli(['--version', '--nope']);
       expect(code).toBe(1);

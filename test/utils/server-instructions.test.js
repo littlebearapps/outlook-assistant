@@ -67,11 +67,16 @@ describe.each(modes)('serverInstructions (%s)', (_label, options) => {
 describe('blocked-tools note (#302)', () => {
   const all = ['send-email', 'draft', 'create-event', 'manage-rules'];
 
-  test('names every tool a session limit of 0 blocks', () => {
+  test('names every action a session limit of 0 blocks (#546)', () => {
     const text = serverInstructions({ blockedTools: all });
-    expect(text).toMatch(
-      /Session limits block send-email, draft, create-event, manage-rules/
+    expect(text).toContain('Session limits block send-email and draft send');
+    expect(text).toContain(
+      'draft create, update, reply, reply-all and forward'
     );
+    expect(text).toContain(
+      'create-event and manage-event updates that add attendees'
+    );
+    expect(text).toContain('manage-rules create, update, reorder and delete');
     expect(text).toMatch(/never use another tool or action to get around it/);
     expect(text.length).toBeLessThan(MAX_LENGTH);
     expect(
@@ -80,7 +85,7 @@ describe('blocked-tools note (#302)', () => {
   });
 
   test('says that updates adding attendees count as create-event', () => {
-    const adding = /manage-event update that adds attendees counts/;
+    const adding = /create-event and manage-event updates that add attendees/;
     expect(serverInstructions({ blockedTools: all })).toMatch(adding);
     expect(serverInstructions({ blockedTools: ['draft'] })).not.toMatch(adding);
   });

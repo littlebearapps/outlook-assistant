@@ -62,7 +62,7 @@ if (
   !TENANT_GUID_RE.test(AUTH_AUDIENCE)
 ) {
   console.warn(
-    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${AUTH_AUDIENCE}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${redact(AUTH_AUDIENCE)}" is not a recognised value. ` +
       `Expected one of: common, consumers, organizations, or a tenant GUID. ` +
       `Proceeding anyway — Microsoft's identity platform will reject it at runtime if invalid.`
   );
@@ -150,9 +150,9 @@ function parseReadOnly(raw) {
     .toLowerCase();
   if (['true', '1', 'yes', 'on'].includes(value)) return true;
   if (['', 'false', '0', 'no', 'off'].includes(value)) return false;
-  // Redacted and capped: the value is echoed only to spot a typo.
+  // Mask before clipping, or the cut can hide the @ from redact (#546).
   console.warn(
-    `[outlook-assistant] OUTLOOK_READ_ONLY="${redact(clipText(String(raw), { units: 40 }))}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_READ_ONLY="${clipText(redact(raw), { units: 40 })}" is not a recognised value. ` +
       'Expected true, 1, yes or on to switch it on, or false, 0, no or off (or unset) to switch it off. Treating it as on: read-only mode is on.'
   );
   return true;
@@ -174,7 +174,7 @@ function parseRequestTimeoutMs(raw) {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     console.warn(
-      `[outlook-assistant] OUTLOOK_REQUEST_TIMEOUT_MS="${raw}" is not a positive integer. ` +
+      `[outlook-assistant] OUTLOOK_REQUEST_TIMEOUT_MS="${redact(raw)}" is not a positive integer. ` +
         `Using the default of ${DEFAULT_REQUEST_TIMEOUT_MS} ms.`
     );
     return DEFAULT_REQUEST_TIMEOUT_MS;
@@ -205,6 +205,7 @@ module.exports = {
   parseSharedMailboxMode,
 
   // Authentication configuration
+  TENANT_GUID_RE,
   AUTH_CONFIG: {
     // Getter, resolved on every read: OUTLOOK_CLIENT_ID → MS_CLIENT_ID →
     // ~/.outlook-assistant-config.json (saved via `auth action=authenticate

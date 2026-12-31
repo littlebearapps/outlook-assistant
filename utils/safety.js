@@ -8,25 +8,13 @@ const { bodyFormatLabel } = require('./body-format');
 const { codeBlock, inlineText } = require('./response-formatter');
 const { toolError } = require('./tool-error');
 const { nothingWritten } = require('./graph-failure');
+const { RATE_LIMITED_TOOLS } = require('./session-limit-text');
 
 // Per-tool session counters for rate limiting
 const sessionCounters = {};
 
 /** Default cap for every rate-limited tool without its own setting. */
 const DEFAULT_LIMIT_ENV = 'OUTLOOK_MAX_EMAILS_PER_SESSION';
-
-/**
- * Rate-limit buckets and what each counts. `draft` action=send counts
- * against `send-email`, so blocking `send-email` blocks every send. A
- * `manage-event` update that adds attendees counts against `create-event`.
- */
-const RATE_LIMITED_TOOLS = {
-  'send-email': 'sends (send-email and draft action=send)',
-  draft: 'draft writes (create, update, reply, reply-all, forward)',
-  'create-event':
-    'calendar invitations (create-event, and manage-event updates that add attendees)',
-  'manage-rules': 'inbox rule changes (create, update, reorder, delete)',
-};
 
 /**
  * The per-tool setting for a rate-limited tool, e.g.
@@ -41,9 +29,8 @@ function sessionLimitEnvKey(toolName) {
 /**
  * Resolve the per-session cap for a tool (#302). The tool's own setting
  * wins over OUTLOOK_MAX_EMAILS_PER_SESSION. Unset or empty = no cap. A whole
- * number is the cap, and 0 refuses every call. Anything else (negative,
- * decimal, text) also refuses every call: a safety setting that can't be
- * read fails closed.
+ * number is the cap. Zero or an unreadable setting refuses the actions
+ * counted against that cap.
  * @param {string} toolName
  * @returns {{limit: number|null, envKey: string|null, raw: string|null, invalid: boolean}}
  */
@@ -78,10 +65,10 @@ function describeSessionLimits() {
     const { limit, envKey, raw, invalid } = resolveSessionLimit(tool);
     if (limit === null) return `${tool}: no limit (not set)`;
     if (invalid) {
-      return `${tool}: BLOCKED (${envKey}="${raw}" is not a whole number, so it fails closed)`;
+      return `${tool}: BLOCKED (${envKey}="${raw}" is not a whole number, so it fails closed) for ${counts}`;
     }
     if (limit === 0) {
-      return `${tool}: BLOCKED (${envKey}=0 allows no ${counts})`;
+      return `${tool}: BLOCKED (${envKey}=0) for ${counts}`;
     }
     const used = sessionCounters[tool] || 0;
     return `${tool}: ${limit} per session, ${used} used (${envKey}), for ${counts}`;

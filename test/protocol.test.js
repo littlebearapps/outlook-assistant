@@ -14,6 +14,8 @@ const config = require('../config');
 const { createServer } = require('../server');
 const { serverInstructions } = require('../utils/server-instructions');
 
+jest.mock('../utils/graph-api');
+
 let client;
 let nextId;
 let pending;
@@ -157,6 +159,67 @@ describe('instructions match the read-only gate', () => {
       claimsReadOnly: readOnly,
       refusedByGate: readOnly,
     });
+  });
+});
+
+describe('instructions match session limits (#546)', () => {
+  let env;
+  const { tokenStorage } = require('../auth');
+  const call = async (name, args) =>
+    (await rpc('tools/call', { name, arguments: args })).result;
+
+  beforeEach(async () => {
+    env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      OUTLOOK_MAX_EMAILS_PER_SESSION: '',
+      OUTLOOK_MAX_SEND_EMAIL_PER_SESSION: '',
+      OUTLOOK_MAX_DRAFT_PER_SESSION: '0',
+      OUTLOOK_MAX_MANAGE_RULES_PER_SESSION: 'invalid',
+    });
+    jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('stub');
+    jest.spyOn(tokenStorage, 'getTokens').mockResolvedValue(null);
+    require('../utils/graph-api').callGraphAPI.mockResolvedValue({
+      isDraft: true,
+      value: [],
+      mail: 'user@example.com',
+    });
+    await client.close();
+    await connect();
+  });
+  afterEach(() => {
+    tokenStorage.getValidAccessToken.mockRestore();
+    tokenStorage.getTokens.mockRestore();
+    env.restore();
+  });
+
+  test('the draft limit leaves send, delete and previews alone', async () => {
+    const { instructions } = (await initialize()).result;
+    expect((await call('draft', { action: 'create' })).isError).toBe(true);
+    const preview = await call('draft', { action: 'create', dryRun: true });
+    expect(preview._meta.dryRun).toBe(true);
+    for (const action of ['send', 'delete']) {
+      const result = await call('draft', { action, id: action });
+      expect(result.isError).toBeUndefined();
+    }
+    expect(instructions).toContain(
+      'draft create, update, reply, reply-all and forward'
+    );
+    expect(instructions).toMatch(/draft send counts as send-email/i);
+    expect(instructions).toMatch(/dry runs/i);
+    expect(instructions).toContain('draft delete');
+    expect(instructions).not.toContain('every such call');
+  });
+
+  test('the rules limit leaves list alone, even for an invalid setting', async () => {
+    const { instructions } = (await initialize()).result;
+    expect(
+      (await call('manage-rules', { action: 'list' }))._meta.rules
+    ).toEqual([]);
+    const about = await call('auth', { action: 'about' });
+    for (const text of [about.content[0].text, instructions]) {
+      expect(text).toContain('manage-rules create, update, reorder and delete');
+      expect(text).toContain('manage-rules list');
+    }
   });
 });
 

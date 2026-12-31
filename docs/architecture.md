@@ -98,7 +98,8 @@ utils/
   ├── datetime.js         # ISO 8601 parsing, Graph dateTimeTimeZone envelopes, IANA-zone conversion (no server-local time)
   ├── risk-classes.js     # Risk class per tool/action (read/reversible/outward/destructive/persistent); derives annotations, defaultAction, requiresUserInteraction _meta
   ├── read-only.js        # OUTLOOK_READ_ONLY gate: refuses any call not classed read (auth sign-in exempt)
-  ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked-tool note
+  ├── server-instructions.js # initialize `instructions`: hard rules first, read-only note, blocked actions
+  ├── session-limit-text.js # Actions counted by each limit in instructions, startup and auth about
   ├── lifecycle.js        # How the process ends: SIGTERM/SIGINT, client gone, one redacted line on a crash
   ├── logger.js           # Stderr logger: one line per tool call, OUTLOOK_DEBUG detail, redact()
   ├── body-format.js      # bodyFormat (text/html): the guess when it's omitted, its label in previews and results, plain text as HTML for event bodies and draft comments

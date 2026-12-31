@@ -44,7 +44,7 @@ function consumeState(state) {
 require('dotenv').config();
 
 // Import scopes and token path from central config to stay in sync
-const { AUTH_CONFIG: centralAuth } = require('./config');
+const { AUTH_CONFIG: centralAuth, TENANT_GUID_RE } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
@@ -98,7 +98,7 @@ const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
 
-  console.log(`Request received: ${pathname}`);
+  console.log(`Request received: ${redact(pathname)}`);
 
   if (pathname === '/auth/callback') {
     const query = parsedUrl.query;
@@ -336,9 +336,11 @@ const server = http.createServer((req, res) => {
     // Use the audience from config (defaults to "common"; configurable via
     // OUTLOOK_AUTH_AUDIENCE for personal-only / single-tenant Azure apps).
     const authUrl = `${AUTH_CONFIG.authorizeEndpoint}?${querystring.stringify(authParams)}`;
-    console.log(
-      `Redirecting to Microsoft sign-in: ${AUTH_CONFIG.authorizeEndpoint}`
-    );
+    // Keep a valid tenant GUID usable. Only the log copy changes (#546).
+    const endpoint = TENANT_GUID_RE.test(centralAuth.audience)
+      ? AUTH_CONFIG.authorizeEndpoint
+      : redact(AUTH_CONFIG.authorizeEndpoint);
+    console.log(`Redirecting to Microsoft sign-in: ${endpoint}`);
 
     // Redirect to Microsoft's login page
     res.writeHead(302, { Location: authUrl });
@@ -433,7 +435,7 @@ function exchangeCodeForTokens(code) {
             client_id: AUTH_CONFIG.clientId,
           };
           await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
-          console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
+          console.log(`Tokens saved to ${redact(AUTH_CONFIG.tokenStorePath)}`);
           resolve(tokens);
         } catch (error) {
           reject(error);
@@ -456,7 +458,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(
     `Waiting for authentication callback at ${AUTH_CONFIG.redirectUri}`
   );
-  console.log(`Token will be stored at: ${AUTH_CONFIG.tokenStorePath}`);
+  console.log(`Token will be stored at: ${redact(AUTH_CONFIG.tokenStorePath)}`);
 
   if (!AUTH_CONFIG.clientId || !AUTH_CONFIG.clientSecret) {
     console.log('\n⚠️  WARNING: Microsoft Graph API credentials are not set.');

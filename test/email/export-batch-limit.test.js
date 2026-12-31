@@ -22,8 +22,11 @@ const message = (id) => ({
   body: { contentType: 'text', content: 'body' },
 });
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue('token');
   callGraphAPI.mockImplementation((_token, _method, endpoint) =>
@@ -68,7 +71,7 @@ test('100 or fewer emailIds carry no limit note', async () => {
 test('a search that fills maxResults says more may match', async () => {
   callGraphAPI.mockImplementation((_token, _method, endpoint) =>
     endpoint.endsWith('/messages')
-      ? { value: ids(25).map((id) => ({ id })) }
+      ? { hasMore: true, value: ids(25).map((id) => ({ id })) }
       : message(endpoint.split('/').pop())
   );
 

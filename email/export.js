@@ -7,6 +7,8 @@
 const crypto = require('crypto');
 const path = require('path');
 const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
+const { readMatches } = require('../utils/graph-lists');
+const { pageSizePastLimit } = require('../utils/scan-limit');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
@@ -366,6 +368,7 @@ async function handleBatchExportEmails(args) {
     const accessToken = await ensureAuthenticated();
     let idsToExport = [...emailIds];
     let older = null;
+    let search;
     // Named when the search took a shortcut such as `sent` (#539).
     const shown = folderShown(searchQuery.folder);
     const searchedIn =
@@ -373,14 +376,14 @@ async function handleBatchExportEmails(args) {
 
     // If searchQuery provided, fetch matching emails
     if (emailIds.length === 0) {
-      const searchResults = await searchCopied(
+      search = await searchCopied(
         searchQuery,
         ['from', 'subject'],
         (query) => searchEmailsForExport(accessToken, query, mailbox),
-        (messages) => messages.length > 0
+        (page) => page.value.length > 0
       );
-      idsToExport = searchResults.map((e) => e.id);
-      older = olderThanExported(searchResults, searchQuery);
+      idsToExport = search.value.map((e) => e.id);
+      if (search.hasMore) older = olderThanExported(search.value, searchQuery);
       // An empty match is a result, not an error.
       if (idsToExport.length === 0) {
         return {
@@ -406,8 +409,24 @@ async function handleBatchExportEmails(args) {
     const searchedRow = searchedIn
       ? `| Folder searched | ${tableCell(searchedIn)} |\n`
       : '';
-    const limitNote = (run) =>
-      batchLimitNote(found, emailIds, searchQuery, run, nextDate(run));
+    // A failed search can still leave messages to export (#558).
+    const partial = Boolean(search?.failure);
+    const searchError = search?.error;
+    const stepsFor = (errors) =>
+      batchNextSteps(
+        searchError ? [searchError, ...errors] : errors,
+        exportFailureOptions(mailbox, searchError)
+      );
+    const searchMeta = partial
+      ? { partialCoverage: true, searchFailure: search.failure }
+      : {};
+    const limitNote = (run) => {
+      if (partial) {
+        return `\n> The search was cut short (${search.failure}). Only the matches read so far were available to export.\n`;
+      }
+      if (search && !search.hasMore) return '';
+      return batchLimitNote(found, emailIds, searchQuery, run, nextDate(run));
+    };
     if (idsToExport.length > maxBatch) {
       idsToExport = idsToExport.slice(0, maxBatch);
       log.debug(`Batch export limited to ${maxBatch} emails`);
@@ -438,9 +457,9 @@ async function handleBatchExportEmails(args) {
       // No message could be read: nothing to write, an error (#420).
       if (emails.length === 0) {
         return exportFailedError(
-          { failed, notTried },
+          { failed, notTried, searchError },
           mailbox,
-          { outputDir, format, total: messages.length },
+          { outputDir, format, total: messages.length, ...searchMeta },
           emailIds.length,
           limitNote({ failed, notTried })
         );
@@ -470,10 +489,9 @@ async function handleBatchExportEmails(args) {
           )
         : null;
 
-      let resultText = batchHeading([
-        ...notTried,
-        ...(attachments?.notTried || []),
-      ]);
+      let resultText = batchHeading(
+        partial || notTried.length || attachments?.notTried.length
+      );
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
       resultText += searchedRow;
@@ -496,10 +514,10 @@ async function handleBatchExportEmails(args) {
       if (attachments) resultText += batchAttachmentsText(attachments);
       resultText += failedExportsText(failed, notTried);
       resultText += batchNextStep(
-        batchNextSteps(
-          [...failed.map((f) => f.cause), ...(attachments?.causes || [])],
-          exportFailureOptions(mailbox)
-        )
+        stepsFor([
+          ...failed.map((f) => f.cause),
+          ...(attachments?.causes || []),
+        ])
       );
 
       return {
@@ -508,6 +526,7 @@ async function handleBatchExportEmails(args) {
           outputDir,
           format,
           total: messages.length,
+          ...searchMeta,
           successful: emails.length,
           failed: failed.length,
           ...failuresMeta(failed),
@@ -537,15 +556,15 @@ async function handleBatchExportEmails(args) {
     // No message could be exported: an error with a next step (#420).
     if (successful.length === 0) {
       return exportFailedError(
-        { failed, notTried },
+        { failed, notTried, searchError },
         mailbox,
-        { outputDir, format, total: messages.length },
+        { outputDir, format, total: messages.length, ...searchMeta },
         emailIds.length,
         limitNote({ failed, notTried })
       );
     }
 
-    let resultText = batchHeading(notTried);
+    let resultText = batchHeading(partial || notTried.length);
     resultText += `| Metric | Value |\n`;
     resultText += `|--------|-------|\n`;
     resultText += searchedRow;
@@ -599,13 +618,10 @@ async function handleBatchExportEmails(args) {
     // One step for the failed messages and attachments together, so
     // throttles share the longest wait (P3).
     resultText += batchNextStep(
-      batchNextSteps(
-        [
-          ...failed.map((f) => f.cause),
-          ...successful.flatMap((r) => r.attachmentCauses || []),
-        ],
-        exportFailureOptions(mailbox)
-      )
+      stepsFor([
+        ...failed.map((f) => f.cause),
+        ...successful.flatMap((r) => r.attachmentCauses || []),
+      ])
     );
 
     return {
@@ -619,6 +635,7 @@ async function handleBatchExportEmails(args) {
         outputDir: outputDir,
         format: format,
         total: messages.length,
+        ...searchMeta,
         successful: successful.length,
         failed: failed.length,
         ...failuresMeta(failed),
@@ -661,13 +678,17 @@ function attachmentNextStep(error) {
 }
 
 /** Options for the failed messages' next step in a batch export. */
-const exportFailureOptions = (mailbox) => ({
+const exportFailureOptions = (mailbox, searchError) => (index) => ({
   sharedMailbox: mailbox,
   refused: 'export',
-  byStatus: {
-    400: FRESH_MESSAGE_ID_NEXT_STEP,
-    404: FRESH_MESSAGE_ID_NEXT_STEP,
-  },
+  // A failure on the search page says nothing about the message IDs (#558).
+  byStatus:
+    searchError && index === 0
+      ? {}
+      : {
+          400: FRESH_MESSAGE_ID_NEXT_STEP,
+          404: FRESH_MESSAGE_ID_NEXT_STEP,
+        },
 });
 
 /** What a batch export says about attachments it didn't save, or ''. */
@@ -766,8 +787,8 @@ async function saveCsvAttachments(
 }
 
 /** A batch export's heading: whether it got through every message. */
-const batchHeading = (notTried) =>
-  `## Batch Export ${notTried.length > 0 ? 'Stopped Early' : 'Complete'}\n\n`;
+const batchHeading = (stopped) =>
+  `## Batch Export ${stopped ? 'Stopped Early' : 'Complete'}\n\n`;
 
 /** The table row counting the messages not tried, or '' when all were. */
 const notTriedRow = (notTried) =>
@@ -811,7 +832,7 @@ function failedExportsText(failed, notTried) {
 
 /**
  * The tool error for a batch export that wrote nothing (#420).
- * @param {{failed: Array<{emailId: string, cause: unknown}>, notTried: string[]}} run
+ * @param {{failed: Array<{emailId: string, cause: unknown}>, notTried: string[], searchError?: Error}} run
  * @param {string|null} mailbox
  * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
  * @param {number} requested - IDs the caller passed; past the 100-message
@@ -820,7 +841,7 @@ function failedExportsText(failed, notTried) {
  *   stopped at `searchQuery.maxResults` still says so (P7)
  */
 function exportFailedError(
-  { failed, notTried },
+  { failed, notTried, searchError },
   mailbox,
   meta,
   requested = 0,
@@ -835,7 +856,9 @@ function exportFailedError(
   // The ID-cap note is said in its own words below; a search's note is
   // kept, without its Markdown quote marker.
   const searchNote =
-    requested === 0 ? limitNote.trim().replace(/^>\s*/, '') : '';
+    requested === 0 && !searchError
+      ? limitNote.trim().replace(/^>\s*/, '')
+      : '';
   const covered =
     notTried.length > 0
       ? `This call covered the first ${total} of ${requested} requested messages`
@@ -845,11 +868,18 @@ function exportFailedError(
       ? `${covered} (limit 100 per call); the remaining ${overLimit} IDs need another call.`
       : searchNote;
   const note = [notTriedText(notTried), limit].filter(Boolean).join('\n\n');
+  const failures = failed.map((f) => ({
+    label: `ID \`${f.emailId}\``,
+    error: f.cause,
+  }));
+  if (searchError) {
+    failures.unshift({ label: 'Search cut short', error: searchError });
+  }
   return {
     ...batchFailureError(
       summary,
-      failed.map((f) => ({ label: `ID \`${f.emailId}\``, error: f.cause })),
-      exportFailureOptions(mailbox),
+      failures,
+      exportFailureOptions(mailbox, searchError),
       note
     ),
     _meta: {
@@ -874,7 +904,6 @@ const exportSearchLimit = (searchQuery) =>
  */
 function olderThanExported(found, searchQuery) {
   const limit = exportSearchLimit(searchQuery);
-  if (found.length < limit) return null;
   return olderMail(spanOf(found), {
     raise: limit < 100 ? 'raise `searchQuery.maxResults` (up to 100)' : '',
     param: 'searchQuery.receivedBefore',
@@ -900,7 +929,6 @@ function batchLimitNote(found, emailIds, searchQuery, run, older) {
     return `\n> ${run.notTried.length > 0 ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
   }
   const searchLimit = exportSearchLimit(searchQuery);
-  if (found < searchLimit) return '';
   const raise =
     searchLimit < 100 && !older?.raiseOnly
       ? 'raise `searchQuery.maxResults` (up to 100) or '
@@ -958,7 +986,9 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
 
   const params = {
     $select: 'id,receivedDateTime',
-    $top: maxResults,
+    // A full last page also has a link. Ask for one extra ID to tell
+    // whether the limit left anything out (#486, #558).
+    $top: pageSizePastLimit(maxResults, 100),
     $filter: filterParts.join(' and '),
     $orderby: 'receivedDateTime desc',
   };
@@ -971,15 +1001,7 @@ async function searchEmailsForExport(accessToken, query, mailbox = null) {
     mailbox,
     'searchQuery.folder'
   );
-  const response = await callGraphAPI(
-    accessToken,
-    'GET',
-    endpoint,
-    null,
-    params
-  );
-
-  return response.value || [];
+  return readMatches(accessToken, endpoint, params, maxResults);
 }
 
 /**
@@ -1122,6 +1144,8 @@ async function saveAttachments(
  */
 async function listAttachments(accessToken, emailId, prefix) {
   try {
+    // Personal account, 31 Dec 2026 (#558): no next link in 600 messages.
+    // Graph ignored $top=1 even with file contents, up to 23 in one reply.
     // No $select: `contentBytes` exists only on fileAttachment, and Graph
     // rejects it on the base attachment type with a 400 (#365).
     const response = await callGraphAPI(

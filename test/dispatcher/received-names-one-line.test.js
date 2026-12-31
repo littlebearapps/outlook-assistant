@@ -286,7 +286,7 @@ describe('text from others stays on one line', () => {
       graph.callGraphAPIBatch.mockImplementation((_t, requests) =>
         Promise.resolve(requests.map(() => ({ value: read })))
       );
-      graph.callGraphAPI.mockResolvedValue({ value: [] });
+      graph.callGraphAPIPaginated.mockResolvedValue({ value: [] });
       const { text, isError } = await run('apply-category', {
         messageId: 'm1',
         action: 'add',
@@ -301,9 +301,8 @@ describe('text from others stays on one line', () => {
     test('the name kept when an override is changed', async () => {
       const senderEmailAddress = { name, address: 'jo@example.com' };
       const saved = { id: 'o1', classifyAs: 'other', senderEmailAddress };
-      graph.callGraphAPI.mockImplementation((_t, method) =>
-        Promise.resolve(method === 'GET' ? { value: [saved] } : saved)
-      );
+      graph.callGraphAPIPaginated.mockResolvedValue({ value: [saved] });
+      graph.callGraphAPI.mockResolvedValue(saved);
       const { text, isError } = await run('manage-focused-inbox', {
         action: 'set',
         emailAddress: 'jo@example.com',
@@ -319,7 +318,7 @@ describe('text from others stays on one line', () => {
     test.each(['focused', 'other'])('the names of %s senders', async (kind) => {
       const senderEmailAddress = { name, address: 'jo`x@example.com' };
       const override = { id: 'o1', classifyAs: kind, senderEmailAddress };
-      graph.callGraphAPI.mockResolvedValue({ value: [override] });
+      graph.callGraphAPIPaginated.mockResolvedValue({ value: [override] });
       for (const outputVerbosity of ['minimal', 'standard', 'full']) {
         const { text, isError } = await run('manage-focused-inbox', {
           action: 'list',

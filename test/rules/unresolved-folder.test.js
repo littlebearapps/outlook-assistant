@@ -61,10 +61,13 @@ let callGraphAPI;
 let handlers;
 let savedLimit;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   savedLimit = process.env[LIMIT_ENV];
   delete process.env[LIMIT_ENV];
   jest.resetModules();
+  mockSinglePage();
   ({ callGraphAPI } = require('../../utils/graph-api'));
   const { ensureAuthenticated } = require('../../auth');
   ensureAuthenticated.mockResolvedValue('test_token');

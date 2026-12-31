@@ -19,12 +19,14 @@ Never list a whole mailbox to answer a narrow question. Every result goes into t
 | Words that may be in the body, or KQL        | `searchExpression`, optionally with `searchAllFolders: true`                                                                   |
 | A thread                                    | `conversationId` (up to 100 messages, oldest first)                                                                            |
 | Threads rather than messages                | `groupByConversation: true`, with any structured filter (not `query` or `searchExpression`)                                    |
-| One message by RFC Message-ID               | `internetMessageId`                                                                                                            |
+| Up to 10 copies by RFC Message-ID           | `internetMessageId`                                                                                                            |
 | Only what changed since last time           | `deltaMode: true` (see below)                                                                                                  |
 | Folder sizes before searching               | `folders` action=`stats` or action=`list` with `includeItemCounts`                                                             |
 | Who someone is                              | `search-people` (contacts, directory, recent correspondents)                                                                   |
 
 `conversationId`, `internetMessageId` and `deltaMode` don't apply search filters. When a note at the top of the result says a filter was not applied, don't present that mail as filtered: check each message yourself, or run a separate search with the filters.
+
+A Message-ID lookup or batch export by search can return earlier matches when a later page fails. If `_meta.partialCoverage` is true, tell the user the search stopped early. Check which files were saved before repeating an export.
 
 A grouped listing reads at most 200 matching messages, newest first, with two exceptions: when Graph refuses a filter (`to`, on personal accounts) or the sort, the newest 500 messages are checked locally and every match counts; and over 200 matches for a `to` that Graph applies (Microsoft 365) come in no set order, so the newest may be missing. With a filter, each thread's counts, dates and participants cover its matching messages only: read it by `conversationId` before saying what is in it. When it reports partial coverage, "no conversations match" is not proof of absence: go on from the `receivedBefore` it gives (a thread may be listed again if it has an older matching message) or, with none, follow its note.
 

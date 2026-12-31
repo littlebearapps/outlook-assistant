@@ -357,7 +357,12 @@ describe('export: the search behind a batch export', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(AUTH_TEXT);
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+    expect(folder ? callGraphAPI : callGraphAPIPaginated).toHaveBeenCalledTimes(
+      1
+    );
+    expect(
+      folder ? callGraphAPIPaginated : callGraphAPI
+    ).not.toHaveBeenCalled();
   });
 
   test.each([

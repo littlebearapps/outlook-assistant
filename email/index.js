@@ -84,7 +84,7 @@ const emailTools = [
   {
     name: 'search-emails',
     description:
-      'Search, list, sync or group emails by thread (read-only). No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state and a `deltaToken` for later changes. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. Only search mode returns `_meta.searchMetadata`, which names the strategy that answered, with or without matches. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
+      'Search, list, sync or group emails by thread (read-only). No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state and a `deltaToken` for later changes. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: up to 10 emails with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. Only search mode returns `_meta.searchMetadata`, which names the strategy that answered, with or without matches. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
     ...toolMetadata('search-emails', 'Search Emails'),
     inputSchema: {
       type: 'object',
@@ -98,7 +98,7 @@ const emailTools = [
         internetMessageId: {
           type: 'string',
           description:
-            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Looks in every folder; search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
+            'Look up email by Message-ID header (e.g. <abc123@example.com>). Returns up to 10 matches across all folders. A partial result says when a later page failed. Search filters are not applied, and the result names any that were given. Honours `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
         },
         conversationId: {
           type: 'string',

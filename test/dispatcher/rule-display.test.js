@@ -7,6 +7,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
 }));
 
 const { callGraphAPI } = require('../../utils/graph-api');
@@ -125,7 +126,10 @@ const halves = (text) => {
   return { before, after };
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });

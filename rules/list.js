@@ -1,10 +1,9 @@
 /**
  * List rules functionality
  */
-const { callGraphAPI } = require('../utils/graph-api');
+const { readFullList } = require('../utils/graph-lists');
 const { ensureAuthenticated } = require('../auth');
 const { graphFailureError } = require('../utils/graph-failure');
-const { log } = require('../utils/logger');
 const { countOf } = require('../utils/response-formatter');
 const { exact, sectionLines, stateTags } = require('./format');
 
@@ -50,20 +49,10 @@ async function handleListRules(args) {
  * @param {string} accessToken - Access token
  * @returns {Promise<Array>} - Array of rule objects
  */
-async function getInboxRules(accessToken) {
-  try {
-    const response = await callGraphAPI(
-      accessToken,
-      'GET',
-      'me/mailFolders/inbox/messageRules',
-      null
-    );
-
-    return response.value || [];
-  } catch (error) {
-    log.debug(`Error getting inbox rules: ${error.message}`);
-    throw error;
-  }
+function getInboxRules(accessToken) {
+  // Personal account, 31 Dec 2026 (#558): $top=2 returned all six rules
+  // without a link. A larger list could split two rules with the same name.
+  return readFullList(accessToken, 'me/mailFolders/inbox/messageRules');
 }
 
 /** A copy of the rules in the order they run. */

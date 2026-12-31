@@ -71,7 +71,11 @@ jest.mock('../../auth/pending-code');
 jest.mock('../../auth/device-code');
 
 const { createRequestHandler } = require('../../request-handler');
-const { callGraphAPI, callGraphAPIRaw } = require('../../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIRaw,
+  callGraphAPIPaginated,
+} = require('../../utils/graph-api');
 const { TOOLS } = require('../../tools');
 const { takenArgs } = require('../helpers/action-args');
 const { useScratchTmpdir } = require('../helpers/scratch-tmpdir');
@@ -517,7 +521,7 @@ test.each([
   ]),
 ])('%s %j explains the refusal', async (name, args, reason) => {
   if (args.ruleId === 'r' && args.action === 'update') {
-    callGraphAPI.mockResolvedValueOnce({
+    callGraphAPIPaginated.mockResolvedValueOnce({
       value: [{ id: 'r', displayName: 'Plans' }],
     });
   }

@@ -42,8 +42,11 @@ const unavailable = () => new Error('API call failed with status 503');
 
 const methods = () => callGraphAPI.mock.calls.map(([, method]) => method);
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue('token');
 });

@@ -61,7 +61,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 
 ## Categories
 
-- `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name and applies any name; the result notes names missing from that mailbox's master list, which Outlook shows without a colour.
+- `manage-category` manages the signed-in user's master list. `apply-category` tags messages by display name and applies any name. Only a complete check of the mailbox's master list can flag missing names, which Outlook shows without a colour.
 - In a shared mailbox, the master list is the shared mailbox's own; `manage-category` can't add names to it.
 - `manage-category` action=`update` reads the category back. "Not applied" means the account kept the old name and colour: don't repeat it, tell the user. "Accepted, but it could not be confirmed" means Microsoft accepted the change but what is stored is unknown: run action=`list` before telling the user it worked or repeating it.
 - Check the intended category with `list`. Delete by `id` alone. A `displayName` alongside it stops the deletion.
@@ -71,6 +71,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 ## Focused Inbox overrides
 
 - `manage-focused-inbox` action=`set` routes future mail from one sender to `focused` or `other`.
+- If the override list is incomplete, `set` and `delete` stop before making a change.
 - Delete by `emailAddress` alone. Only `set` takes `name` and `classifyAs`.
 - Spaces around `emailAddress` are ignored. One sender can have two overrides, an old one saved with spaces: `delete` removes one per call and says if another is left. If it lists several and removes none, ask the user which one and pass that address with its spaces.
 - On personal accounts the override may be stored without affecting where mail lands, so tell the user it was saved, not that mail will go there. Personal accounts without Focused Inbox return an empty list.

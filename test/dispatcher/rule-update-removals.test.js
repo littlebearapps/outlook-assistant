@@ -7,6 +7,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
 }));
 
 const { callGraphAPI } = require('../../utils/graph-api');
@@ -63,7 +64,10 @@ async function run(rule, args) {
 const update = (rule, args) =>
   run(rule, { action: 'update', ruleId: 'r', ...args });
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });

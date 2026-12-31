@@ -4,7 +4,8 @@
  * Token-efficient implementation with outputVerbosity support and Markdown formatting.
  */
 const _config = require('../config'); // Reserved for future use
-const { callGraphAPI, callGraphAPIPaginated } = require('../utils/graph-api');
+const { callGraphAPIPaginated } = require('../utils/graph-api');
+const { readMatches } = require('../utils/graph-lists');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolderPath } = require('./folder-utils');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
@@ -22,8 +23,13 @@ const {
   isWholeQuotedSearch,
   quoteSearchExpression,
 } = require('../utils/odata-helpers');
-const { toolError, authRequiredError } = require('../utils/tool-error');
 const {
+  toolError,
+  authRequiredError,
+  nextStepText,
+} = require('../utils/tool-error');
+const {
+  batchNextSteps,
   classifyFailure,
   failureDetails,
   failureLabel,
@@ -4374,23 +4380,21 @@ async function handleSearchByMessageId(args) {
     // Graph API expects: internetMessageId eq '<value>'
     const escapedMessageId = escapeODataString(messageId);
 
+    const limit = 10;
     const params = {
       $filter: `internetMessageId eq '${escapedMessageId}'`,
       $select: selectFields,
-      $top: '10', // Usually only one match, but allow for edge cases
+      $top: limit,
     };
 
     log.debug(`Searching for Message-ID: ${messageId}`);
 
-    const response = await callGraphAPI(
-      accessToken,
-      'GET',
-      `${prefix}/messages`,
-      null,
-      params
-    );
-
-    const emails = response.value || [];
+    const {
+      value: emails,
+      hasMore,
+      failure,
+      error,
+    } = await readMatches(accessToken, `${prefix}/messages`, params, limit);
 
     if (emails.length === 0) {
       return {
@@ -4408,7 +4412,17 @@ async function handleSearchByMessageId(args) {
     resultText += `**Query:** ${codeSpan(messageId)}\n`;
     resultText += `**Found:** ${emails.length} email(s)\n\n`;
 
-    // Use formatEmailList for consistent output
+    if (failure) {
+      const nextStep = nextStepText(
+        batchNextSteps([error], {
+          sharedMailbox: namedMailbox(args),
+          refused: 'search',
+        })
+      );
+      resultText += `> **Partial coverage**: The search was cut short (${failure}).\n\n${nextStep}\n\n`;
+    } else if (hasMore) {
+      resultText += `> The search stopped at ${limit} emails, so more may match.\n\n`;
+    }
     resultText += formatEmailList(emails, 'Match', verbosity);
 
     return {
@@ -4421,6 +4435,8 @@ async function handleSearchByMessageId(args) {
       _meta: {
         messageId: messageId,
         matchCount: emails.length,
+        ...(hasMore && { hasMore }),
+        ...(failure && { partialCoverage: true, searchFailure: failure }),
         emailIds: emails.map((e) => e.id),
       },
     };

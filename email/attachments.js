@@ -126,7 +126,8 @@ async function handleListAttachments(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Call Graph API to get attachments
+    // Personal account, 31 Dec 2026 (#558): no next link in 600 messages.
+    // Graph ignored $top=1 and returned up to 23 files with or without $select.
     const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments`;
     const params = {
       $select: 'id,name,contentType,size,isInline',

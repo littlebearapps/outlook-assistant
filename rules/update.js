@@ -244,6 +244,7 @@ async function handleUpdateRule(args) {
     // The same listing names any other rule Exchange renumbered (#410).
     // Without it, one note covers both the number and the other rules.
     let sequenceReport = null;
+    let confirmed = true;
     if (patch.sequence) {
       const after = await readBackRules(accessToken);
       const stored = pickStoredSequence(after, resolvedId, updated);
@@ -251,6 +252,7 @@ async function handleUpdateRule(args) {
         sequenceReport = describeSequence(stored, patch.sequence);
         sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
       } else {
+        confirmed = false;
         sequenceReport = describeUnlistedSequence(stored, patch.sequence);
       }
     }
@@ -299,6 +301,7 @@ async function handleUpdateRule(args) {
 
     return {
       content: [{ type: 'text', text }],
+      ...(!confirmed && { _meta: { confirmed } }),
     };
   } catch (error) {
     // Status and code only: a 400 body is not echoed (#408).

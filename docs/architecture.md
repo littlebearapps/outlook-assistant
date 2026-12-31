@@ -89,6 +89,7 @@ utils/
   ├── action-fields.js    # Checks action fields, names misplaced ones in a refusal or a note above a read
   ├── graph-path.js       # idSegment(): marks an ID in a Graph path, so the client can refuse a slash in it
   ├── graph-api.js        # Graph API client with OData encoding, $batch (bulk flag, category and move calls), immutable IDs, dot-segment, slash and Graph-host guards, throttling retries, idle timeout, slow-response limit, concurrency gate; sends nothing more for a cancelled call
+  ├── graph-lists.js      # Complete lists for rules, categories and overrides. Keeps earlier matches when a Message-ID lookup or export search stops early
   ├── cancellation.js     # Which tool call the code runs in (AsyncLocalStorage) and whether the client cancelled it; read by graph-api.js and safe-write.js
   ├── mailbox.js          # `me` vs `users/{mailbox}` prefix; shared-mailbox opt-in, read-only mode for changes, and address validation; one reading of `sharedMailbox` and `email`
   ├── schema-coerce.js    # MCP-boundary param coercion (text, numbers, JSON) and top-level validation, including checks for JSON lists in comma-separated strings. 0 or false in a free-text field means left out

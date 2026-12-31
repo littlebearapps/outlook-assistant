@@ -26,7 +26,10 @@ const mockCategory = {
   color: 'preset0',
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.clearAllMocks();
   callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();

@@ -20,12 +20,15 @@ let callGraphAPI;
 let rules;
 let savedEnv;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   savedEnv = { ...process.env };
   delete process.env.OUTLOOK_MAX_EMAILS_PER_SESSION;
   delete process.env.OUTLOOK_ALLOWED_RECIPIENTS;
   process.env.OUTLOOK_MAX_MANAGE_RULES_PER_SESSION = '5';
   jest.resetModules();
+  mockSinglePage();
   rules = RULES.map((r) => ({ ...r }));
   ({ callGraphAPI } = require('../../utils/graph-api'));
   callGraphAPI.mockReset().mockImplementation((_t, method, _path, body) => {

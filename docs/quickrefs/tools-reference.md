@@ -51,7 +51,7 @@ After Graph refuses an access token, the next call can renew it early, at most o
 | Delta | `deltaMode: true` | Incremental sync, returns `deltaToken` |
 | Conversation list | `groupByConversation: true` | Groups by thread. A `count` of 0 uses the default of 20. Takes every filter but `query`, `searchExpression` and `kqlQuery`, which are refused |
 | Conversation get | `conversationId` | Messages in a thread, oldest first (up to 100, and 80,000 characters in all, with a note when anything is cut to fit; `export target=conversation` takes up to 1000 messages, uncut) |
-| Message-ID lookup | `internetMessageId` | Find by RFC Message-ID header |
+| Message-ID lookup | `internetMessageId` | Find up to 10 copies by RFC Message-ID header. A later page failure with matches sets `_meta.partialCoverage` |
 
 Delta, conversation get and Message-ID lookup don't apply search filters, or `groupByConversation`: a note at the top of the result names any the call gave. If a call sets more than one of these three, `deltaMode` is used first, then `internetMessageId`, then `conversationId`.
 
@@ -136,6 +136,8 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 |------|---------|--------|----------------|
 | `manage-rules` | `list` (default), `create`, `update`, `reorder`, `delete` | **destructive** | `includeDetails` (list: conditions, actions and exceptions; every listing shows the rule IDs), `name` (or alias `displayName`) and `isEnabled` (create/update). Conditions: `fromAddresses`, `senderContains`, `sentToAddresses`, `recipientContains`, `containsSubject`, `bodyContains`, `bodyOrSubjectContains`, `hasAttachments`, `importance`, `sensitivity`, `sentToMe`, `sentOnlyToMe`, `sentCcMe`, `isAutomaticReply`. Exceptions: `exceptFromAddresses`, `exceptSenderContains`, `exceptSubjectContains`, `exceptBodyContains`, `exceptHasAttachments`. Actions: `moveToFolder`/`copyToFolder` (name, nested path like `Triage/Delete`, or ID; a rule or update with a folder that can't be found is refused whole), `forwardTo`/`redirectTo` (a rule with any address blocked by `OUTLOOK_ALLOWED_RECIPIENTS` is refused whole; a rule that already has one can't be turned on, or have its conditions, exceptions or sequence changed while it is on), `assignCategories`, `markAsRead`, `markImportance`, `deleteMessage` (to Deleted Items), `stopProcessingRules`. On `update`, conditions, actions and exceptions are each replaced whole when you send any of that kind; `false` (or `""`, for text) for something the rule has is refused unless the call replaces that kind anyway (leave it out or send `null` to keep it). Also `dryRun` (create/update; doesn't count towards the rate limit), `ruleId` or `ruleName` (update, reorder, delete; a name several rules share is refused, listing their IDs), `sequence` (a whole number from 1; reorder lists the resulting rule order). Create, update, reorder and delete count towards `OUTLOOK_MAX_MANAGE_RULES_PER_SESSION` (else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks them) |
 
+An incomplete rule list stops updates, reordering and deletion by name. Creation and deletion by ID can proceed, though sign-in or access errors still stop deletion. A create preview warns if it couldn't check for a duplicate name. If a sequence check fails after the change, `_meta.confirmed: false` means you should check the order with `list` before repeating it.
+
 ## Contacts (2 tools)
 
 | Tool | Description | Safety | Key Parameters |
@@ -150,6 +152,8 @@ Flag dates: a `dueDateTime`/`startDateTime` with `Z` or a ±hh:mm offset is kept
 | `manage-category` | CRUD: `list` (default), `create`, `update`/`set` (deprecated alias; the result says so), `delete`. An update Outlook accepts but stores nothing of is an error | **destructive** (`delete`) | `action`, `displayName`, `color` (create/update), `id` (update/delete, or deprecated alias `categoryId`), `outputVerbosity` (list) |
 | `apply-category` | Apply/add/remove categories on messages (`messageIds`: up to 20 messages per Graph `$batch` request). Any name is applied; names missing from the mailbox's master list are noted (shown without a colour; `manage-category` manages the signed-in account only) | idempotent | `messageId`/`messageIds`, `categories`, `action`, `sharedMailbox` (alias `email`) |
 | `manage-focused-inbox` | Focused Inbox overrides: `list` (default), `set`, `delete` | **destructive** (`delete`) | `action`, `emailAddress` (spaces around it are ignored), `name`, `classifyAs` (set only), `outputVerbosity` (list) |
+
+A failed page or repeated link stops a Focused Inbox change. `apply-category` only reports missing names when it can check the entire master list.
 
 ### Category colours
 

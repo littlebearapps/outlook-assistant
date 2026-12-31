@@ -119,6 +119,15 @@ Sign-in
 
 Reading and searching
 
+- **Message-ID lookups and batch exports follow later pages** (#558).
+  Even an empty page can lead to matches. If a later page fails, the
+  result explains what happened and keeps the matches found so far.
+  An export saves those messages and reports that the search stopped
+  early. A search interrupted before its first match returns an error.
+- **Rules, categories and Focused Inbox overrides use the whole list**
+  (#558). A second rule with the same name on another page now stops a
+  change by name. An existing override on a later page can be updated or
+  deleted. A category on that page no longer looks missing.
 - **Search results name the filters left out** (#568). With or without
   matches, `search-emails` lists the parameters a `searchExpression`
   replaced. A partial search now says which fields it checked and mentions
@@ -159,6 +168,12 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Incomplete rule and Focused Inbox lists** (#558). A failed later
+  page or repeated link stops rule updates, reordering, deletion by name
+  and Focused Inbox override changes. Rule creation and deletion by ID
+  can still proceed. A sign-in or access error still stops deletion.
+  If the order check fails after a change (`_meta.confirmed: false`),
+  list the rules before repeating it.
 - **Invalid offsets in mail searches** (#569). `search-emails` and `export`
   now refuse `receivedAfter` or `receivedBefore` with an impossible offset
   such as `2026-01-01 10:00+99:00`. Give the correct offset, for example

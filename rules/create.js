@@ -232,7 +232,7 @@ async function handleCreateRule(args) {
     }
     return {
       content: [{ type: 'text', text }],
-      _meta: { ruleId: response.id },
+      _meta: { ruleId: response.id, ...(!after && { confirmed: false }) },
     };
   } catch (error) {
     // Status and code only: a 400 body is not echoed (#408).

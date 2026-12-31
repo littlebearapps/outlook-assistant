@@ -12,8 +12,11 @@ jest.mock('../../auth');
 
 let tmpDir;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue('token');
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-empty-export-'));

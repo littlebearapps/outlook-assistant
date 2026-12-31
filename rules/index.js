@@ -62,7 +62,7 @@ async function handleDeleteRule(args) {
     // Find the rule by ID or name, so the reply names it (#376) and an
     // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
     // the list, so if listing fails (not for sign-in or access) the delete
-    // goes ahead by ID, as it did before.
+    // goes ahead by ID even if the list stopped partway through (#558).
     let rules = null;
     try {
       rules = await getInboxRules(accessToken);
@@ -198,6 +198,7 @@ async function handleEditRuleSequence(args) {
           text: `${summary}${order}`,
         },
       ],
+      ...(!after && { _meta: { confirmed: false } }),
     };
   } catch (error) {
     return graphFailureError(error, 'Error updating rule sequence', {

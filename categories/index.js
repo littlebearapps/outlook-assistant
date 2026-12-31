@@ -8,6 +8,7 @@ const {
   callGraphAPIBatch,
   MAX_BATCH_REQUESTS,
 } = require('../utils/graph-api');
+const { readFullList } = require('../utils/graph-lists');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
@@ -141,13 +142,12 @@ async function handleListCategories(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const response = await callGraphAPI(
+    // Personal account, 31 Dec 2026 (#558): $top=2 returned all six
+    // categories with no link. Larger lists were untested.
+    const categories = await readFullList(
       accessToken,
-      'GET',
       'me/outlook/masterCategories'
     );
-
-    const categories = response.value || [];
 
     if (categories.length === 0) {
       return {
@@ -441,8 +441,8 @@ async function handleDeleteCategory(args) {
 
 /**
  * Which applied names aren't master categories (#376). Outlook still stores
- * them on the message but shows them without a colour. One GET of the
- * mailbox's master list; if it can't be read, nothing is reported.
+ * them on the message but shows them without a colour. If the mailbox's
+ * master list can't be read in full, nothing is reported.
  * @param {string} accessToken
  * @param {string} prefix - `me` or `users/{mailbox}`
  * @param {string[]} names - Category names that were applied
@@ -452,12 +452,10 @@ async function findNonMasterCategories(accessToken, prefix, names) {
   if (names.length === 0) return [];
   let master;
   try {
-    const response = await callGraphAPI(
+    master = await readFullList(
       accessToken,
-      'GET',
       `${prefix}/outlook/masterCategories`
     );
-    master = response?.value;
   } catch {
     return [];
   }
@@ -824,13 +822,12 @@ async function handleGetFocusedInboxOverrides(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const response = await callGraphAPI(
+    // The personal account had no overrides on 31 Dec 2026 (#558), so
+    // we couldn't tell whether Graph splits a longer list.
+    const overrides = await readFullList(
       accessToken,
-      'GET',
       'me/inferenceClassification/overrides'
     );
-
-    const overrides = response.value || [];
 
     if (overrides.length === 0) {
       return {
@@ -956,14 +953,13 @@ async function handleSetFocusedInboxOverride(args) {
     const accessToken = await ensureAuthenticated();
 
     // Check if override already exists
-    const existingResponse = await callGraphAPI(
+    const overrides = await readFullList(
       accessToken,
-      'GET',
       'me/inferenceClassification/overrides'
     );
 
     // Every override for this address, with or without spaces around it.
-    const saved = (existingResponse.value || []).filter(
+    const saved = overrides.filter(
       (o) =>
         typeof o.senderEmailAddress?.address === 'string' &&
         o.senderEmailAddress.address.trim().toLowerCase() ===
@@ -1189,7 +1185,7 @@ const categoriesTools = [
   {
     name: 'apply-category',
     description:
-      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: up to 20 messages per Graph `$batch` request). Any name is applied; the result notes names missing from the target mailbox's master category list, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
+      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: up to 20 messages per Graph `$batch` request). Any name is applied. If the full master list can be read, the result notes missing names, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
     ...toolMetadata('apply-category', 'Apply Categories'),
     inputSchema: {
       type: 'object',

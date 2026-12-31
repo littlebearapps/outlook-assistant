@@ -7,6 +7,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
 }));
 
 const { callGraphAPI } = require('../../utils/graph-api');
@@ -79,7 +80,10 @@ function expectWritten(result, body) {
   expect(result.write[3]).toEqual(body);
 }
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   process.env[ENV] = 'example.com';
   delete process.env[LIMIT];
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');

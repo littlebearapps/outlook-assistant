@@ -19,7 +19,10 @@ const RULES = [
 
 const run = (args) => rulesTools[0].handler(args);
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   ensureAuthenticated.mockResolvedValue('token');
   callGraphAPI
     .mockReset()

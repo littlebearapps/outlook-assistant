@@ -2,6 +2,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
   callGraphAPIBatch: jest.fn(),
 }));
 
@@ -39,7 +40,10 @@ const failure = (status, graphCode, afterServerError = false) =>
   });
 let writeError;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('t');
   writeError = failure(504);

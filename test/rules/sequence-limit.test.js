@@ -6,6 +6,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
 }));
 
 const { createRequestHandler } = require('../../request-handler');
@@ -31,7 +32,10 @@ const written = () =>
     .map((call) => call[3]);
 
 let signIn;
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   signIn = jest

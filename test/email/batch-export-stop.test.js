@@ -90,8 +90,11 @@ function exported({ _meta }) {
   });
 }
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   asked = [];
   mostAtOnce = 0;
   jest.spyOn(console, 'error').mockImplementation(() => {});

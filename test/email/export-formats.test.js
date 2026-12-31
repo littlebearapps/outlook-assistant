@@ -82,8 +82,11 @@ const filesIn = (dir) =>
     return entry.isDirectory() ? filesIn(full) : [full];
   });
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   ensureAuthenticated.mockResolvedValue('test_token');
   callGraphAPI.mockImplementation((_token, _method, url) =>
     Promise.resolve(/messages\/m1$/.test(url) ? EMAIL : { value: [EMAIL] })

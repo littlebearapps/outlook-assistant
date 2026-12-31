@@ -818,3 +818,110 @@ describe('`receivedBefore` includes the whole second it names', () => {
     expect(text).not.toMatch(/`z`|conv-z/);
   });
 });
+
+describe('paging through merged search results (#565)', () => {
+  const search = (args) => run('search-emails', { query: 'invoice', ...args });
+  const ids = (text) => [...text.matchAll(/ID: `(d\d+)`/g)].map((m) => m[1]);
+
+  test.each([
+    [10, 6],
+    [50, 30],
+  ])('two failed reads together exceed count %i', async (count, size) => {
+    const box = Array.from({ length: 100 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        ...(i < 50 ? { subject: 'invoice' } : { body: 'invoice' }),
+      })
+    );
+    const failure = (status) =>
+      new Error(`API call failed with status ${status}: {}`);
+    serve(box, {
+      failPage: (n) => (n < 2 ? { page: 1, size, error: failure(500) } : null),
+      fail: (n) => (n === 2 ? failure(503) : null),
+    });
+
+    const { text, meta } = await search({ count });
+    const held = [99, 49].flatMap((last) =>
+      Array.from({ length: size }, (_, i) => `d${last - i}`)
+    );
+    expect(meta).toMatchObject({
+      returned: count,
+      hasMore: true,
+      totalAvailable: null,
+      searchMetadata: { incomplete: true },
+    });
+    expect(ids(text)).toEqual(held.slice(0, count));
+    expect(text).toContain(`Search Results (inbox) (${count})`);
+    expect(text).toContain('More emails available.');
+    expect(dateIn(text)).toBeDefined();
+    expect(meta.nextReceivedBefore).toBe(dateIn(text));
+
+    const next = await search({ count, receivedBefore: dateIn(text) });
+    expect(ids(next.text)).toEqual(expect.arrayContaining(held.slice(count)));
+  });
+
+  // The local scan sees the preview. Only the subject step reaches day 0.
+  const to = 'bob@example.com';
+  const mailbox = Array.from({ length: 501 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      to,
+      subject: i === 0 ? 'invoice' : 'Note',
+      body: i === 500 ? 'invoice' : 'Hello',
+    })
+  );
+
+  test('the subject total does not describe the combined matches', async () => {
+    serve(mailbox);
+    const { text, meta } = await search({ to });
+    expect(ids(text)).toEqual(['d500', 'd0']);
+    expect(meta).toMatchObject({
+      returned: 2,
+      totalAvailable: null,
+      hasMore: false,
+      searchMetadata: { truncated: true, candidatesScanned: 500 },
+    });
+    expect(text).toContain('Search Results (inbox) (2)');
+    expect(dateIn(text)).toBe(meta.nextReceivedBefore);
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(1)));
+    const next = await search({ to, receivedBefore: dateIn(text) });
+    expect(ids(next.text)).toEqual(['d0']);
+  });
+
+  test('raising count as advised brings back the older subject match', async () => {
+    serve(mailbox);
+    const { text, meta } = await search({ to, count: 1 });
+    expect(ids(text)).toEqual(['d500']);
+    expect(meta.hasMore).toBe(true);
+    expect(text).toContain('More emails available.');
+    expect(text).toContain('raise `count`');
+    expect(dateIn(text)).toBeUndefined();
+    expect(meta.nextReceivedBefore).toBeUndefined();
+
+    const next = await search({ to, count: 2 });
+    expect(ids(next.text)).toEqual(['d500', 'd0']);
+    expect(next.text).toContain('Search Results (inbox) (2)');
+    expect(next.meta.totalAvailable).toBeNull();
+  });
+
+  test('the date stops at the last match shown, before the scan limit', async () => {
+    serve(
+      mailbox.map((m, i) => (i >= 498 ? { ...m, bodyPreview: 'invoice' } : m))
+    );
+    const args = { to, count: 2 };
+    const { text, meta } = await search(args);
+    expect(ids(text)).toEqual(['d500', 'd499']);
+    expect(meta.hasMore).toBe(true);
+    expect(dateIn(text)).toBe(meta.nextReceivedBefore);
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(499)));
+
+    const { seen, stuck } = await followOlder(run, {
+      ...args,
+      query: 'invoice',
+    });
+    expect(stuck).toBe(false);
+    expect(seen).toEqual(['d500', 'd499', 'd498', 'd0']);
+  });
+});

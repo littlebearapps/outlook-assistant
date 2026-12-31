@@ -126,6 +126,12 @@ Reading and searching
   ignores spaces around `from`, `to` and `subject`, including when grouping
   by conversation. Batch exports also trim sender and subject searches.
   Spaces between words stay as entered.
+- **Merged searches respect `count`** (#565). After two reads failed
+  partway through, `search-emails` could return 60 messages when you asked
+  for 50 and say there were no more. It now shows the newest matches up to
+  the limit and says when it left some out. Combining a `to` scan with a
+  subject match could also show two results out of one. The heading now
+  leaves out the total when it combines matches from different searches.
 
 ### Upgrade notes
 

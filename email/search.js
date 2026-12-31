@@ -771,50 +771,12 @@ async function progressiveSearch(
     selectFields,
     scanState
   );
-  let result = response;
-  // A truncated `to` scan was held back while a later step ran: return the
-  // scan's matches if that step found nothing, otherwise both sets together.
   const scan = scanState.pendingScan;
-  if (scan && !(response?.value?.length > 0)) {
-    result = scan;
-  } else if (scan) {
-    const merged = newestFirstUnique([...response.value, ...scan.value]);
-    const answered = new Set(response.value.map((m) => m.id));
-    // Older mail is unread from where the first of the two stopped. (#530)
-    response._readSpan = nearerSpan(
-      response.hasMore && pagesBackByDate(response)
-        ? endOfRead(response)
-        : null,
-      scan._readSpan
-    );
-    response.value = merged.slice(0, maxCount);
-    // Rows only an unsorted read found are in the list: newer matches may lie
-    // between them and the rest, so it is marked as that read was. (#435)
-    if (
-      scan._unsortedPage &&
-      !response._unsortedPage &&
-      response.value.some((m) => !answered.has(m.id))
-    ) {
-      response._unsortedPage = scan._unsortedPage;
-    }
-    if (merged.length > maxCount || scan.hasMore) response.hasMore = true;
-    if (merged.length > maxCount || scan.moreSeen) response.moreSeen = true;
-  }
-  // A held-back read that was not a local scan (a single-term read a failed
-  // page cut short) has no scan coverage to report.
-  if (
-    scan &&
-    result === response &&
-    scan._searchInfo?.candidatesScanned !== undefined
-  ) {
-    Object.assign(response._searchInfo, {
-      candidatesScanned: scan._searchInfo.candidatesScanned,
-      scanLimit: scan._searchInfo.scanLimit,
-      truncated: scan._searchInfo.truncated,
-      ...(scan._searchInfo.scanStopped && { scanStopped: true }),
-      ...(scan._searchInfo.scanCutShort && { scanCutShort: true }),
-      ...(scan._searchInfo.scanWindowRead && { scanWindowRead: true }),
-    });
+  let result = response;
+  if (scan) {
+    result = response?.value?.length
+      ? mergeSearchResults(response, scan, maxCount)
+      : mergeSearchResults(scan, null, maxCount);
   }
   // `$search` was read to its paging limit without reaching the date window,
   // and a later step answered: say so on whatever that step returned. (#261)
@@ -886,43 +848,75 @@ function dateStepReadsMore(scanState, filterTerms, maxCount) {
 }
 
 /**
- * Keep a partial result while later ladder steps run; progressiveSearch
- * merges it with whatever they return (by ID, newest first, at most
- * `count`), or returns it alone if they find nothing. A result already held
- * keeps its matches.
- * @param {object} scanState - The ladder's scan side-channel
- * @param {object} result - The partial result to hold
- * @param {string[]} searchAttempts - Strategies so far
+ * Combine matches under one limit (#565). A total or page link belongs
+ * only to the read it came from. Keep both on an unchanged read alone.
  */
-function holdBack(scanState, result, searchAttempts) {
-  const prev = scanState.pendingScan;
-  const held = prev?.value || [];
+function mergeSearchResults(result, held, maxCount) {
+  const rows = newestFirstUnique([...result.value, ...(held?.value || [])]);
+  const value = rows.slice(0, maxCount);
+  const merged = { ...result, value };
+  const cut = rows.length > maxCount;
+
+  // Folder numbers refer to the displayed rows, including any gaps (#371).
+  if (result._searchInfo?.foundIn || held?._searchInfo?.foundIn) {
+    const folderOf = new Map();
+    for (const read of [held, result]) {
+      read?._searchInfo?.foundIn?.forEach((name, i) => {
+        if (name) folderOf.set(read.value[i].id, name);
+      });
+    }
+    const foundIn = value.map((m) => folderOf.get(m.id));
+    merged._searchInfo = { ...result._searchInfo };
+    if (foundIn.some(Boolean)) merged._searchInfo.foundIn = foundIn;
+    else delete merged._searchInfo.foundIn;
+  }
+
+  if (!held && value.length === result.value.length) return merged;
+  delete merged['@odata.count'];
+  delete merged['@odata.nextLink'];
+  if (cut || hadMore(result) || hadMore(held)) merged.hasMore = true;
+  if (cut || held?.moreSeen) merged.moreSeen = true;
+
+  // Start at the nearer end. With moreSeen, endOfRead also checks the
+  // oldest row shown so the date cannot skip a match we cut (#530).
+  const stoppedAt = (read) =>
+    hadMore(read) && pagesBackByDate(read) ? endOfRead(read) : read?._readSpan;
+  merged._readSpan = nearerSpan(stoppedAt(result), stoppedAt(held));
+  merged._partialNarrowing ||= held?._partialNarrowing;
+
+  // Only rows unique to the unsorted read can leave a gap (#435).
+  if (held?._unsortedPage && !result._unsortedPage) {
+    const answered = new Set(result.value.map((m) => m.id));
+    if (value.some((m) => !answered.has(m.id))) {
+      merged._unsortedPage = held._unsortedPage;
+    }
+  }
+
   // A local scan's coverage stays reported whichever was held first.
-  const prevInfo = prev?._searchInfo || {};
-  const keepScan =
-    prevInfo.candidatesScanned !== undefined &&
-    result._searchInfo?.candidatesScanned === undefined;
-  scanState.pendingScan = {
-    ...result,
-    value: newestFirstUnique([...(result.value || []), ...held]),
-    ...((prev?.hasMore || result.hasMore) && { hasMore: true }),
-    ...(!result._unsortedPage &&
-      prev?._unsortedPage && { _unsortedPage: prev._unsortedPage }),
-    _readSpan: nearerSpan(prev?._readSpan, result._readSpan),
-    _searchInfo: {
-      ...result._searchInfo,
-      ...(keepScan && {
-        candidatesScanned: prevInfo.candidatesScanned,
-        scanLimit: prevInfo.scanLimit,
-        truncated: prevInfo.truncated,
-        ...(prevInfo.scanStopped && { scanStopped: true }),
-        ...(prevInfo.scanCutShort && { scanCutShort: true }),
-        ...(prevInfo.scanWindowRead && { scanWindowRead: true }),
-      }),
-      strategies: [...searchAttempts],
-      attemptsCount: searchAttempts.length,
-    },
+  const info = held?._searchInfo;
+  if (info?.candidatesScanned !== undefined) {
+    merged._searchInfo = {
+      ...merged._searchInfo,
+      candidatesScanned: info.candidatesScanned,
+      scanLimit: info.scanLimit,
+      truncated: info.truncated,
+      ...(info.scanStopped && { scanStopped: true }),
+      ...(info.scanCutShort && { scanCutShort: true }),
+      ...(info.scanWindowRead && { scanWindowRead: true }),
+    };
+  }
+  return merged;
+}
+
+/** Keep partial matches while later steps run, with the attempts so far. */
+function holdBack(scanState, result, searchAttempts, maxCount) {
+  const held = mergeSearchResults(result, scanState.pendingScan, maxCount);
+  held._searchInfo = {
+    ...held._searchInfo,
+    strategies: [...searchAttempts],
+    attemptsCount: searchAttempts.length,
   };
+  scanState.pendingScan = held;
 }
 
 /**
@@ -1222,7 +1216,7 @@ async function runSearchLadder(
         if (!(narrowed._readFailed && narrowed.value.length < maxCount)) {
           return narrowed;
         }
-        holdBack(scanState, narrowed, searchAttempts);
+        holdBack(scanState, narrowed, searchAttempts, maxCount);
         return null;
       };
       if (params.$search) {
@@ -1264,7 +1258,7 @@ async function runSearchLadder(
         ) {
           return response;
         }
-        holdBack(scanState, response, searchAttempts);
+        holdBack(scanState, response, searchAttempts, maxCount);
       } else if (!params.$search && !structuredQuery) {
         emptyCombinedRequest = requestKey(params);
       }
@@ -1518,7 +1512,7 @@ async function runSearchLadder(
           if (!(response._pageFailure && matched.length < maxCount)) {
             return response;
           }
-          holdBack(scanState, response, searchAttempts);
+          holdBack(scanState, response, searchAttempts, maxCount);
         }
         recordNarrowingMiss(
           scanState,
@@ -1605,7 +1599,7 @@ async function runSearchLadder(
           if (!(partial && moreSelectiveStepLeft) && !tooFewAfterStop) {
             return fallback;
           }
-          holdBack(scanState, fallback, searchAttempts);
+          holdBack(scanState, fallback, searchAttempts, maxCount);
         }
       } catch (fallbackError) {
         // A scan that stopped part-way has not checked the mailbox.
@@ -4013,7 +4007,7 @@ function formatSearchResults(
       ...(response._searchInfo.leftOutUnread && { partialCoverage: true }),
       // How many of the results are in each of those two.
       ...(response._searchInfo.foundIn && {
-        foundIn: countBy(response._searchInfo.foundIn),
+        foundIn: countBy(response._searchInfo.foundIn.filter(Boolean)),
       }),
       // Surface client-side scan coverage so callers can tell when a fallback
       // result may be incomplete (older matches beyond the scan budget). (#169)
@@ -4305,5 +4299,6 @@ module.exports = {
   activeWindowFilters,
   listParams,
   noteBothSearches,
+  mergeSearchResults,
   olderThanRead,
 };

@@ -187,7 +187,7 @@ The device code flow lets you authenticate without running the auth server — i
 7. Set **Allow public client flows** to **Yes**
 8. Click **Save**
 
-> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method. The native client redirect URI tells Microsoft to handle device code sign-in correctly. Device code state is saved to disk (`~/.outlook-assistant-pending-auth.json`), so sign-in survives an MCP server restart.
+> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method. The native client redirect URI tells Microsoft to handle device code sign-in correctly. The server saves the pending code to `~/.outlook-assistant-pending-auth.json` so sign-in survives a restart. If it warns that it couldn't save the code, finish signing in before restarting.
 >
 > If you skip this step, you can still authenticate using the browser redirect flow (`method=browser`), but you'll need to run the auth server on port 3333.
 

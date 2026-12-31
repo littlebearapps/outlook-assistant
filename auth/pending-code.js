@@ -125,13 +125,14 @@ async function hasSignedInElsewhere(code, error) {
 
 /**
  * The code to finish signing in with: this process's own, or else the file's.
- * An own code is returned even if it has expired, so the caller can say so.
+ * Report expiry for our own code and for a saved ID change after restart (#548).
  * @returns {Promise<object|null>}
  */
 async function getPendingCode() {
   for (const code of [own, readFile().code]) {
     if (!code) continue;
-    const isOver = isExpired(code) && code !== own;
+    const isOver =
+      isExpired(code) && code !== own && code.previousClientId === undefined;
     if (!isOver && !(await hasSignedIn(code))) return code;
     log.debug('[AUTH] The device code has expired or was used, cleaning up');
     await clearPendingCode(code);
@@ -163,21 +164,22 @@ function hasNewerCode(code) {
  * @param {object} code
  * @param {object} [replaces] - The code it is a fallback for: kept only while
  *   that one is pending, and not written over another process's code
- * @returns {Promise<boolean>} Whether it was kept
+ * @returns {Promise<'saved'|'memory'|'replaced'>} Only a saved code survives a restart (#548).
  */
 function savePendingCode(code, replaces) {
   return withLock(() => {
-    if (replaces && !isPending(replaces)) return false;
+    if (replaces && !isPending(replaces)) return 'replaced';
     own = code;
     lastIssued = code;
     const inFile = readFile().code;
-    if (replaces && inFile && !isSameCode(inFile, replaces)) return true;
+    if (replaces && inFile && !isSameCode(inFile, replaces)) return 'memory';
     try {
       writePrivateFile(PENDING_PATH, JSON.stringify(code));
+      return 'saved';
     } catch (error) {
       log.debug(`[AUTH] Failed to save device code state: ${error.message}`);
+      return 'memory';
     }
-    return true;
   });
 }
 

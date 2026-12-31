@@ -63,9 +63,11 @@ const OPAQUE_RE = /[A-Za-z0-9=_-]{32,}/g;
  * opaque IDs `<id>`, JWT/bearer tokens `<redacted-token>`, and values of
  * secret-bearing keys `<redacted>`.
  * @param {unknown} value
+ * @param {object} [options]
+ * @param {(id: string) => boolean} [options.keepId] - IDs to keep in a tool reply (#548).
  * @returns {string}
  */
-function redact(value) {
+function redact(value, { keepId } = {}) {
   if (value === undefined || value === null) return '';
   return String(value)
     .replace(SECRET_KEY_RE, '$1<redacted>')
@@ -78,7 +80,7 @@ function redact(value) {
       return prefix ? `${prefix[0]}<redacted-email>` : '<redacted-email>';
     })
     .replace(OPAQUE_RE, (run) =>
-      /\d/.test(run) && /[A-Za-z]/.test(run) ? '<id>' : run
+      /\d/.test(run) && /[A-Za-z]/.test(run) && !keepId?.(run) ? '<id>' : run
     );
 }
 

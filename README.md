@@ -513,7 +513,9 @@ No auth server needed. Works everywhere, including remote/headless environments.
 
 > **Prerequisite**: Enable "Allow public client flows" in Azure Portal > your app > Authentication > Advanced settings.
 >
-> **Server restarts** (v3.7.2+): Device code state is persisted to `~/.outlook-assistant-pending-auth.json`, so `device-code-complete` works even if the MCP server restarts between steps 1 and 4 (e.g., Untether/Telegram bridge, Claude Desktop session changes).
+> The server saves the code to `~/.outlook-assistant-pending-auth.json` so you can finish signing in after a restart. If it says the code only works in this session, finish before the server restarts.
+>
+> The server saves `clientId` before Microsoft checks it. If you entered the wrong ID, use the recovery command in the error to restore the earlier one. If it matches your saved session, you don't need to finish that sign-in for renewal to work.
 
 ### Browser Redirect Flow (Alternative)
 

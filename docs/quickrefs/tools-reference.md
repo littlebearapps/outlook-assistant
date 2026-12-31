@@ -17,7 +17,7 @@ Leave unused fields out or pass `null`. Blank text, empty lists, false, zero and
 
 | Tool | Actions | Safety | Key Parameters |
 |------|---------|--------|----------------|
-| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force` (`authenticate` reports a session that already works and starts no sign-in; `force=true`, or passing `clientId`, starts a new one, and the old session keeps working until the new sign-in is completed), `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). Device code state persists across server restarts (v3.7.2+). |
+| `auth` | `status` (default), `authenticate`, `device-code-complete`, `about` | moderate write | `method` (`device-code` default, `browser`), `force` (`authenticate` reports a session that already works and starts no sign-in; `force=true`, or passing `clientId`, starts a new one. The old session can only renew with its original client ID), `clientId` (saves your Azure Application (client) ID to `~/.outlook-assistant-config.json` for clients that can't set `OUTLOOK_CLIENT_ID`; the env var wins). A saved client ID takes effect even if sign-in fails. Device codes survive a restart unless the reply says to finish in this session. |
 
 After Graph refuses an access token, the next call tries to renew it. If the sign-in service is temporarily unavailable, retry after a minute. `status` checks the local session without calling Graph. `about` checks the mailbox and shows the latest grants. If the saved sign-in is unreadable and there is no cached session, `authenticate` needs `force=true` even with `clientId`.
 

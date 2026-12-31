@@ -76,6 +76,14 @@ Tool arguments
 
 Sign-in
 
+- **Device-code errors say how to recover** (#548). If you entered the
+  wrong client ID, the error shows how to restore the earlier ID. Once
+  your saved session can renew again, the server says so. Both steps
+  explain consent and Azure app settings. A second code for standard
+  permissions stays with the original app and no longer blames shared
+  mailboxes, and a refusal of personal accounts no longer suggests
+  `consumers`. If the server can't save the code, it tells you to finish
+  signing in before it restarts.
 - **`auth action=status` remembers when Graph refused a token** (#547).
   The next call tries to renew it. If the sign-in service is temporarily
   unavailable, another call can try again after a minute. If Graph refuses

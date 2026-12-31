@@ -199,7 +199,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 4. Tell your AI assistant you've completed sign-in. It will call `auth` with `action: device-code-complete` to finish authentication. Tokens are saved to `~/.outlook-assistant-tokens.json`.
 
-> **Server restarts**: Device code state is persisted to disk, so `device-code-complete` works even if the MCP server restarts between steps 1 and 4.
+> The server normally saves the code so you can finish after a restart. If the reply says it couldn't save the code, complete step 4 before the server restarts.
 
 ### Browser Redirect Flow (Alternative)
 

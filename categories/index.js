@@ -757,7 +757,7 @@ async function handleApplyCategory(args) {
     }
 
     if (notInMasterList.length > 0) {
-      const names = notInMasterList.map((n) => `"${n}"`).join(', ');
+      const names = notInMasterList.map((n) => `"${inlineText(n)}"`).join(', ');
       const one = notInMasterList.length === 1;
       const verb = one ? "isn't" : "aren't";
       const it = one ? 'it' : 'them';

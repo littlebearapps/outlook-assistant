@@ -220,8 +220,8 @@ Mock data defined in `utils/mock-data.js` (includes three prompt-injection email
 Once a release is published and checked, remove its worktrees and test clones, and keep the branches and release notes. Each one carries its own `node_modules` (about 250 MB). Before removing one:
 
 - Check that nothing is uncommitted or untracked, no process is running in it, and no other folder links to its `node_modules`.
-- Put a branch on any commit that has none (a detached HEAD, or work that exists only in a test clone).
-- Use `git worktree remove` without `--force`: if it refuses, look at what is there first.
+- Put a branch on any commit that has none, such as a detached HEAD. A test clone's branches go with it, so fetch any that exist only there into this repo and check they arrived.
+- Remove a worktree with `git worktree remove`, without `--force`: if it refuses, look at what is there first. That command doesn't work on a test clone: delete its folder once the checks above are done.
 
 ## Pull Requests and CodeRabbit
 

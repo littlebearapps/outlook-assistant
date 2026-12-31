@@ -20,6 +20,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   graphFailureError,
+  missingIdError,
   nothingWritten,
 } = require('../utils/graph-failure');
 const {
@@ -175,6 +176,15 @@ async function handleCreateEvent(args, { signal } = {}) {
           transactionId: attempt.transactionId,
         })
       );
+      const missing = missingIdError(
+        response,
+        'an event',
+        CREATE_RETRY_NEXT_STEP
+      );
+      if (missing) {
+        attempt.finish('unknown');
+        return missing;
+      }
       booked();
     } catch (error) {
       if (failureDetails(error).code === DUPLICATE_CODE) {
@@ -194,9 +204,7 @@ async function handleCreateEvent(args, { signal } = {}) {
         ? `Event '${inlineText(subject)}' is booked. An earlier identical create-event call was still running or had no clear outcome, so this one was sent as a repeat of it: there is one event, not two, whichever call created it. ${BOOK_ANOTHER}`
         : `Event '${inlineText(subject)}' has been successfully created.`,
     ];
-    if (response.id) {
-      output.push(`**ID**: \`${response.id}\``);
-    }
+    output.push(`**ID**: \`${response.id}\``);
     if (response.start) {
       output.push(
         `**Start**: ${response.start.dateTime} (${response.start.timeZone})`
@@ -233,7 +241,7 @@ async function handleCreateEvent(args, { signal } = {}) {
     const result = graphFailureError(error, 'Error creating event', {
       refused: 'event creation',
       byStatus: { 400: CREATE_REFUSED_NEXT_STEP },
-      uncertainNextStep: CREATE_RETRY_NEXT_STEP,
+      uncertainNextStep: uncertain ? CREATE_RETRY_NEXT_STEP : undefined,
     });
     // An unknown outcome already says so in its own next step.
     return uncertain ? result : refusal(result);

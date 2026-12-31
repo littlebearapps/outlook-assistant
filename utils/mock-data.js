@@ -91,7 +91,7 @@ const WELL_KNOWN_FOLDER_PATH =
  * @param {object} queryParams - Query parameters
  * @returns {object} - Simulated API response
  */
-function simulateGraphAPIResponse(method, path, _data, _queryParams) {
+function simulateGraphAPIResponse(method, path, data, _queryParams) {
   log.debug(`Simulating response for: ${method} ${path}`);
 
   if (method === 'GET') {
@@ -261,6 +261,21 @@ function simulateGraphAPIResponse(method, path, _data, _queryParams) {
         ],
       };
     }
+  } else if (
+    method === 'POST' &&
+    [
+      'messages',
+      'createReply',
+      'createReplyAll',
+      'createForward',
+      'events',
+      'contacts',
+      'masterCategories',
+      'overrides',
+    ].includes(path.split('/').pop())
+  ) {
+    // Successful creates need an ID even in test mode (#570).
+    return { ...data, id: 'simulated-item-id' };
   } else if (method === 'POST' && path.includes('sendMail')) {
     // Simulate a successful email send
     return {};

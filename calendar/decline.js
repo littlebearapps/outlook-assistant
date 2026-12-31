@@ -7,7 +7,12 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewDeclineEvent } = require('./preview');
-const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
+const {
+  EVENT_ID_STEPS,
+  eventCheck,
+  doneResult,
+  readGuardedEvent,
+} = require('./series');
 
 /**
  * Decline event handler
@@ -23,6 +28,7 @@ async function handleDeclineEvent(args, { signal } = {}) {
     return toolError('Event ID is required to decline an event.');
   }
 
+  let uncertainNextStep;
   try {
     // Get access token
     const accessToken = await ensureAuthenticated();
@@ -53,6 +59,7 @@ async function handleDeclineEvent(args, { signal } = {}) {
     }
 
     // Make API call
+    uncertainNextStep = eventCheck('declined');
     await callGraphAPI(accessToken, 'POST', endpoint, body);
 
     return doneResult(event, eventId, 'declined');
@@ -60,6 +67,7 @@ async function handleDeclineEvent(args, { signal } = {}) {
     return graphFailureError(error, 'Error declining event', {
       refused: 'decline',
       byStatus: EVENT_ID_STEPS,
+      uncertainNextStep,
     });
   }
 }

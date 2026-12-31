@@ -19,8 +19,8 @@ const {
 const { log, redact } = require('../utils/logger');
 
 /** A failed move, as `failureLines` takes it. */
-const emailFailure = ({ id, position, cause }) =>
-  failedItem('Email', position, id, cause);
+const emailFailure = ({ id, position, cause, unconfirmed }) =>
+  failedItem('Email', position, id, cause, unconfirmed);
 
 /**
  * Move emails handler

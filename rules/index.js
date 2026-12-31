@@ -1,7 +1,7 @@
 /**
  * Email rules management module for Outlook Assistant server
  */
-const { handleListRules, getInboxRules } = require('./list');
+const { handleListRules, getInboxRules, ruleCheck } = require('./list');
 const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
@@ -53,6 +53,7 @@ async function handleDeleteRule(args) {
   const limitError = peekRateLimit('manage-rules');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -89,6 +90,7 @@ async function handleDeleteRule(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = ruleCheck('deleted');
     await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -108,6 +110,7 @@ async function handleDeleteRule(args) {
   } catch (error) {
     return graphFailureError(error, 'Error deleting rule', {
       refused: 'rule deletion',
+      uncertainNextStep,
       byStatus: { 404: RULE_GONE_NEXT_STEP },
     });
   }
@@ -132,6 +135,7 @@ async function handleEditRuleSequence(args) {
   const limitError = peekRateLimit('manage-rules');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
@@ -149,6 +153,7 @@ async function handleEditRuleSequence(args) {
     if (rateLimitError) return rateLimitError;
 
     // Graph returns the updated rule
+    uncertainNextStep = ruleCheck('reordered');
     const patched = await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -192,7 +197,9 @@ async function handleEditRuleSequence(args) {
     };
   } catch (error) {
     return graphFailureError(error, 'Error updating rule sequence', {
+      safeToRepeat: true,
       refused: 'rule update',
+      uncertainNextStep,
       byStatus: { 404: RULE_GONE_NEXT_STEP },
     });
   }

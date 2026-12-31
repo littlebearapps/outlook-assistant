@@ -45,11 +45,13 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   graphFailureError,
+  missingIdError,
   failureReason,
   isStaleWrite,
   isUnknownMailbox,
   nothingWritten,
   sharedSendError,
+  SEND_HINTS,
 } = require('../utils/graph-failure');
 const {
   resolveSendMailbox,
@@ -87,6 +89,11 @@ function draftSendRetryNextStep(sharedMailbox) {
     ? `folder=sent and sharedMailbox=${sharedMailbox}`
     : 'folder=sent';
   return `A timeout or server error can come after the draft was sent: check Sent Items (\`search-emails\` with ${where}) before retrying.`;
+}
+
+/** A retry after a lost answer can leave two drafts (#570). */
+function checkCreatedDraft(sharedMailbox) {
+  return `The draft may have been created all the same: look in ${draftsOf(sharedMailbox)} first, and repeat the call only if it isn't there.`;
 }
 
 /** The Graph field each recipient argument fills. */
@@ -492,15 +499,19 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     };
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(accessToken, 'POST', `${prefix}/messages`, message)
     );
+    const missing = missingIdError(draft, 'a draft', uncertainNextStep);
+    if (missing) return missing;
     const response = formatDraftResponse(draft, 'Draft created', bodyFormat);
     if (tipsResult) {
       response.content[0].text += `\n---\n\n${tipsResult.content[0]?.text || ''}`;
@@ -509,8 +520,9 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     return response;
   } catch (error) {
     return handleError('creating draft', error, {
+      takesId: false,
       sharedMailbox,
-      creating: true,
+      uncertainNextStep,
     });
   }
 }
@@ -572,6 +584,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   const limitError = peekRateLimit('draft');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
@@ -616,6 +629,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = `The draft fields may have been set. Check the draft with \`read-email\` using the same id${sharedMailboxArg(sharedMailbox)} or in Outlook before changing it again.`;
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -639,7 +653,10 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         }
       );
     }
-    return handleError('updating draft', error, { sharedMailbox });
+    return handleError('updating draft', error, {
+      sharedMailbox,
+      uncertainNextStep,
+    });
   }
 }
 
@@ -787,7 +804,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
 
   // Only a failure of the send POST itself may have sent the draft; a failed
   // lookup or check before it gets the ordinary retry step.
-  let sendAttempted = false;
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     // Fetch the recipients as they are now: the draft may have been edited
@@ -819,7 +836,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
-    sendAttempted = true;
+    uncertainNextStep = draftSendRetryNextStep(sharedMailbox);
     await writeWithSlot('send-email', () =>
       callGraphAPI(
         accessToken,
@@ -839,7 +856,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
   } catch (error) {
     return handleError('sending draft', error, {
       sharedMailbox,
-      sendAttempted,
+      uncertainNextStep,
     });
   }
 }
@@ -854,9 +871,11 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
     return toolError('Draft ID (id) is required for delete.');
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     await assertIsDraft(accessToken, prefix, id, 'delete');
+    uncertainNextStep = `The draft may have been deleted. Check ${draftsOf(sharedMailbox)} with \`search-emails\` using folder=drafts${sharedMailboxArg(sharedMailbox)} before trying again.`;
     await callGraphAPI(
       accessToken,
       'DELETE',
@@ -871,7 +890,10 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
       ],
     };
   } catch (error) {
-    return handleError('deleting draft', error, { sharedMailbox });
+    return handleError('deleting draft', error, {
+      sharedMailbox,
+      uncertainNextStep,
+    });
   }
 }
 
@@ -930,6 +952,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const limitError = peekRateLimit('draft');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -940,6 +963,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -964,7 +988,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     );
   } catch (error) {
     return handleError(`creating ${actionName} draft`, error, {
-      creating: true,
+      uncertainNextStep,
       sharedMailbox,
     });
   }
@@ -1038,6 +1062,12 @@ async function finishNewDraft(
   draft,
   { actionName, extras, filledIn }
 ) {
+  const noId = missingIdError(
+    draft,
+    'a draft',
+    checkCreatedDraft(sharedMailbox)
+  );
+  if (noId) return { error: noId };
   const discard = (reason, nextStep) =>
     discardDraft(accessToken, { prefix, sharedMailbox }, draft, {
       reason,
@@ -1131,11 +1161,28 @@ async function finishNewDraft(
   } catch (error) {
     const names = fieldNames(changes);
     let reason = failureReason(error);
-    if (isDraftMissing(error, sharedMailbox)) return missing(names);
-    if (failureDetails(error).status === 412) {
+    const refused = nothingWritten(error);
+    if (isDraftMissing(error, sharedMailbox)) {
+      if (refused) return missing(names);
+      return {
+        error: toolError(
+          `The ${actionName} draft was created. Its fields may have been set before the retry failed to find it (${reason}).`,
+          {
+            nextStep: `Look for the draft in Outlook and check ${names} before editing it. Repeating the ${actionName} could make a second draft.`,
+          }
+        ),
+      };
+    }
+    const { status, code } = failureDetails(error);
+    if (refused && code === 'ErrorInvalidRecipients') {
+      reason += '. Check each recipient address';
+    }
+    if (status === 412) {
       reason = 'it was changed somewhere else in the meantime';
     }
-    if (!nothingWritten(error)) reason += ', though they may have been set';
+    if (!refused) {
+      return unfinished(`${reason}, though they may have been set`, names);
+    }
     const result = unfinished(reason, names);
     // Its text carries its own next step
     const denied = sharedSendError(
@@ -1204,26 +1251,30 @@ async function discardDraft(
     );
   } catch (error) {
     // Moving a draft changes its ID, so "not found" doesn't prove it is gone
+    const refused = nothingWritten(error);
     if (isDraftMissing(error, sharedMailbox)) {
+      const missing = refused
+        ? 'was not there to delete: it may be gone already, or have been moved to another folder.'
+        : 'may have been deleted on the first attempt. The retry could not find it.';
       return {
-        error: toolError(
-          `${reason} The draft Graph created was not there to delete: it may be gone already, or have been moved to another folder.`,
-          {
-            nextStep:
-              `Look for it in Outlook, and delete it if it is still there. Do not send it. ${nextStep}`.trim(),
-          }
-        ),
+        error: toolError(`${reason} The draft Graph created ${missing}`, {
+          nextStep:
+            `Look for it in Outlook, and delete it if it is still there. Do not send it. ${nextStep}`.trim(),
+        }),
       };
     }
-    const where = nothingWritten(error)
+    const where = refused
       ? `could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)}`
       : `may not have been deleted (${failureReason(error)}), so it may still be in ${draftsOf(sharedMailbox)}`;
+    const remove = refused
+      ? 'Delete'
+      : 'Check Outlook first. If it is still there, delete';
     return {
       error: toolError(
         `${reason} The draft Graph created ${where} with ID \`${draft.id}\`. Do not send it.`,
         {
           nextStep:
-            `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
+            `${remove} it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
         }
       ),
     };
@@ -1301,12 +1352,14 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     };
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -1330,46 +1383,35 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   } catch (error) {
     return handleError('creating forward draft', error, {
       sharedMailbox,
-      creating: true,
+      uncertainNextStep,
     });
   }
 }
 
-/**
- * Standard error handler
- * @param {string} actionLabel - What failed, e.g. "sending draft"
- * @param {unknown} error - The caught failure
- * @param {{sharedMailbox?: string|null, sendAttempted?: boolean}} [options] -
- *   sharedMailbox: the shared mailbox acted as, if any; sendAttempted: the
- *   send POST ran, so a timeout or server error may have sent the draft
- */
+/** Only a draft create takes no ID. Give it no stale-ID advice (#570). */
 function handleError(
   actionLabel,
   error,
-  { sharedMailbox = null, sendAttempted = false, creating = false } = {}
+  { sharedMailbox, uncertainNextStep, takesId = true }
 ) {
   if (error instanceof DraftGuardError) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
 
-  const denied = sharedSendError(error, sharedMailbox, actionLabel);
-  if (denied) return denied;
+  if (!uncertainNextStep || nothingWritten(error)) {
+    const denied = sharedSendError(error, sharedMailbox, actionLabel);
+    if (denied) return denied;
+  }
 
-  // Status and code only, never the Graph body (#408).
+  const check = takesId
+    ? draftIdNextStep(sharedMailbox)
+    : 'Check the recipient addresses and draft contents before trying again.';
   return graphFailureError(error, `Error ${actionLabel}`, {
     sharedMailbox,
     refused: 'draft request',
-    byStatus: {
-      400: draftIdNextStep(sharedMailbox),
-      404: draftIdNextStep(sharedMailbox),
-    },
-    ...(sendAttempted && {
-      uncertainNextStep: draftSendRetryNextStep(sharedMailbox),
-    }),
-    // A retry after a lost answer would leave two drafts
-    ...(creating && {
-      uncertainNextStep: `The draft may have been created all the same: look in ${draftsOf(sharedMailbox)} first, and repeat the call only if it isn't there.`,
-    }),
+    byCode: SEND_HINTS,
+    byStatus: { 400: check, 404: check },
+    uncertainNextStep,
   });
 }
 

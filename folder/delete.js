@@ -279,6 +279,7 @@ async function handleDeleteFolder(args) {
   const named = protectedByName(args);
   if (named) return protectedFolderError(named.given, named.label);
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -341,6 +342,8 @@ async function handleDeleteFolder(args) {
     }
 
     // Delete the folder
+    uncertainNextStep =
+      'The folder may have been deleted. Check its path and ID with `folders action=list` in the same mailbox before trying again.';
     await callGraphAPI(
       accessToken,
       'DELETE',
@@ -358,6 +361,7 @@ async function handleDeleteFolder(args) {
     return graphFailureError(error, 'Error deleting folder', {
       sharedMailbox,
       refused: 'folder deletion',
+      uncertainNextStep,
       byStatus: FOLDER_ID_STEPS,
     });
   }

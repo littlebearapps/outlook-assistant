@@ -74,7 +74,13 @@ function noMessageUpdated(verb, count, after = '') {
  * and one next step for them.
  */
 function flagBatchResult(output, results, errors, failures, meta, opts) {
-  const { summary, failureOptions } = opts;
+  const { summary } = opts;
+  const failureOptions = {
+    ...opts.failureOptions,
+    safeToRepeat: true,
+    uncertainNextStep:
+      'The flag may have been changed. Check the flag on each affected message in Outlook before trying again.',
+  };
   if (results.length === 0 && failures.length > 0) {
     return {
       ...batchFailureError(summary, failures, failureOptions),
@@ -532,7 +538,7 @@ async function patchFlags(accessToken, prefix, ids, flag, places) {
       ...(unconfirmed && { unconfirmed }),
     });
     const place = places?.[index] ?? index + 1;
-    failures.push(failedItem('Message', place, id, error));
+    failures.push(failedItem('Message', place, id, error, unconfirmed));
   });
   return { results, errors, failures };
 }

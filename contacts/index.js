@@ -18,6 +18,7 @@ const {
   failureDetails,
   failureLabel,
   graphFailureError,
+  missingIdError,
   isStaleWrite,
 } = require('../utils/graph-failure');
 
@@ -605,6 +606,7 @@ async function handleCreateContact(args) {
     );
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -643,12 +645,16 @@ async function handleCreateContact(args) {
     if (jobTitle) contactData.jobTitle = jobTitle;
     if (notes) contactData.personalNotes = notes;
 
+    uncertainNextStep =
+      'The contact may have been created. Run `manage-contact action=search` with the name or email address in `query` and check for a match before creating another.';
     const contact = await callGraphAPI(
       accessToken,
       'POST',
       'me/contacts',
       contactData
     );
+    const missing = missingIdError(contact, 'a contact', uncertainNextStep);
+    if (missing) return missing;
 
     return {
       content: [
@@ -662,6 +668,7 @@ async function handleCreateContact(args) {
   } catch (error) {
     return graphFailureError(error, 'Error creating contact', {
       refused: 'contact creation',
+      uncertainNextStep,
     });
   }
 }
@@ -910,6 +917,7 @@ async function handleDeleteContact(args) {
     return toolError('Contact ID is required.');
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -919,6 +927,8 @@ async function handleDeleteContact(args) {
     }
 
     const endpoint = `me/contacts/${idSegment(contactId)}`;
+    uncertainNextStep =
+      'The contact may have been deleted. Check with `manage-contact action=get` using the same `id` before trying again.';
     await callGraphAPI(accessToken, 'DELETE', endpoint);
 
     return {
@@ -933,6 +943,7 @@ async function handleDeleteContact(args) {
   } catch (error) {
     return graphFailureError(error, 'Error deleting contact', {
       refused: 'contact deletion',
+      uncertainNextStep,
       byStatus: CONTACT_ID_STEPS,
     });
   }

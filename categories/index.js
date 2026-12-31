@@ -29,8 +29,11 @@ const {
   failureLines,
   batchFailureError,
   graphFailureError,
+  missingIdError,
   acceptedUnconfirmed,
   isStaleWrite,
+  nothingWritten,
+  isGraphFailure,
   ownError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -44,6 +47,11 @@ const NOT_APPLIED_NEXT_STEP =
   "Don't repeat the same update: tell the user the category kept the values above. They can change it in Outlook, or manage-category with action=create makes a new one.";
 const UNCONFIRMED_NEXT_STEP =
   'Use manage-category with action=list to see what is stored before repeating the update.';
+function categoryCheck(action) {
+  return `The category may have been ${action}. Check the name and colour with \`manage-category action=list\` before trying again.`;
+}
+const CHECK_OVERRIDE =
+  'The change may have been made. Check the address and classification with `manage-focused-inbox action=list` before trying again.';
 const OVERRIDES_NEXT_STEP =
   'Use manage-focused-inbox with action=list to see the saved overrides, then pass the address of one as `emailAddress`.';
 const MESSAGE_ID_STEPS = {
@@ -209,6 +217,7 @@ async function handleCreateCategory(args) {
     );
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -217,12 +226,16 @@ async function handleCreateCategory(args) {
       color: color || 'preset0', // Default to red
     };
 
+    uncertainNextStep = categoryCheck('created');
     const response = await callGraphAPI(
       accessToken,
       'POST',
       'me/outlook/masterCategories',
       categoryData
     );
+
+    const missing = missingIdError(response, 'a category', uncertainNextStep);
+    if (missing) return missing;
 
     const colorName = COLOR_NAMES[response.color] || response.color;
 
@@ -239,8 +252,9 @@ async function handleCreateCategory(args) {
     };
   } catch (error) {
     if (
-      failureDetails(error).status === 409 ||
-      String(error?.message).includes('already exists')
+      (!isGraphFailure(error) || nothingWritten(error)) &&
+      (failureDetails(error).status === 409 ||
+        String(error?.message).includes('already exists'))
     ) {
       return toolError(`A category named "${displayName}" already exists.`, {
         nextStep: CATEGORY_NEXT_STEP,
@@ -248,6 +262,7 @@ async function handleCreateCategory(args) {
     }
 
     return graphFailureError(error, 'Error creating category', {
+      uncertainNextStep,
       refused: 'category creation',
     });
   }
@@ -278,6 +293,8 @@ async function handleUpdateCategory(args) {
     );
   }
 
+  let accepted = false;
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -285,6 +302,7 @@ async function handleUpdateCategory(args) {
     if (displayName) updateData.displayName = displayName;
     if (color) updateData.color = color;
 
+    uncertainNextStep = categoryCheck('changed');
     await callGraphAPI(
       accessToken,
       'PATCH',
@@ -292,30 +310,20 @@ async function handleUpdateCategory(args) {
       updateData
     );
 
+    accepted = true;
     // F-35: Graph silently drops master-category color updates on
     // some account types. Re-fetch the category and diff requested
     // values against what Graph actually stored, so the caller
     // doesn't get a misleading "Category updated!" when nothing
     // changed.
-    let fresh;
-    try {
-      fresh = await callGraphAPI(
-        accessToken,
-        'GET',
-        `me/outlook/masterCategories/${idSegment(id)}`
-      );
-      // Without what was asked for in it, the answer confirms nothing.
-      if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
-        throw new Error('the read-back left out a requested value');
-      }
-    } catch (error) {
-      // The PATCH succeeded; only reading it back failed, so this is not a
-      // failed update (#583).
-      return acceptedUnconfirmed(error, 'Category update', {
-        details: `**ID**: ${id}`,
-        nextStep: UNCONFIRMED_NEXT_STEP,
-        meta: { categoryId: id },
-      });
+    const fresh = await callGraphAPI(
+      accessToken,
+      'GET',
+      `me/outlook/masterCategories/${idSegment(id)}`
+    );
+    // Without what was asked for in it, the answer confirms nothing.
+    if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
+      throw new Error('the read-back left out a requested value');
     }
 
     const warnings = [];
@@ -358,7 +366,18 @@ async function handleUpdateCategory(args) {
       _meta: { category: formatCategory(fresh) },
     };
   } catch (error) {
+    if (accepted) {
+      // Only reading or formatting the accepted change failed (#583, #570).
+      return acceptedUnconfirmed(error, 'Category update', {
+        details: `**ID**: ${id}`,
+        nextStep: UNCONFIRMED_NEXT_STEP,
+        meta: { categoryId: id },
+      });
+    }
+
     return graphFailureError(error, 'Error updating category', {
+      safeToRepeat: true,
+      uncertainNextStep,
       refused: 'category update',
       byStatus: CATEGORY_STEPS,
     });
@@ -378,9 +397,11 @@ async function handleDeleteCategory(args) {
     );
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
+    uncertainNextStep = categoryCheck('deleted');
     await callGraphAPI(
       accessToken,
       'DELETE',
@@ -397,13 +418,14 @@ async function handleDeleteCategory(args) {
     };
   } catch (error) {
     // By the Graph status, never by text in the message (#341, #408).
-    if (failureDetails(error).status === 404) {
+    if (failureDetails(error).status === 404 && nothingWritten(error)) {
       return toolError('Category not found.', {
         nextStep: CATEGORY_NEXT_STEP,
       });
     }
 
     return graphFailureError(error, 'Error deleting category', {
+      uncertainNextStep,
       refused: 'category deletion',
     });
   }
@@ -503,7 +525,8 @@ async function patchCategories(accessToken, prefix, messages) {
 }
 
 /** Graph answered 412: the message isn't the version that was read. */
-const isConflict = ({ error }) => failureDetails(error).status === 412;
+const isConflict = ({ error, categories }) =>
+  categories && failureDetails(error).status === 412;
 
 /**
  * Why a message whose write conflicted wasn't updated the second time either,
@@ -511,10 +534,8 @@ const isConflict = ({ error }) => failureDetails(error).status === 412;
  * @returns {{error: Error, unconfirmed?: boolean}}
  */
 function secondFailure(first, second) {
-  const { error, categories, unconfirmed } = second;
-  // The first attempt met a 5xx, so it may have been the change.
-  const uncertain = first.error.afterServerError;
-  if (isStaleWrite(error) && !uncertain) {
+  const { error, unconfirmed } = second;
+  if (second.categories && isStaleWrite(error) && !first.unconfirmed) {
     return {
       error: ownError(
         'it was changed somewhere else at the same moment, so nothing was changed here',
@@ -525,14 +546,17 @@ function secondFailure(first, second) {
       ),
     };
   }
-  // No later read showed whether it was.
-  const readFailed = !categories;
-  if (isConflict(second) || (readFailed && uncertain)) {
+  // A later failure can't settle the first write. In particular, set
+  // doesn't read the categories between attempts (#570).
+  if (isConflict(second) || first.unconfirmed) {
     return {
-      error: ownError('the change may or may not have been made', {
-        nextStep:
-          'Check whether the change was made before repeating the call.',
-      }),
+      error: ownError(
+        'the change may or may not have been made on the first attempt',
+        {
+          nextStep:
+            'Check whether the change was made before repeating the call.',
+        }
+      ),
       unconfirmed: true,
     };
   }
@@ -667,15 +691,20 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push(failedItem('Message', position, id, error));
+      failures.push(failedItem('Message', position, id, error, unconfirmed));
     });
 
     // Every message failed: an error with the failures' next step (#420).
-    const failureOptions = {
+    // A failed read and an uncertain write can have the same status (#570).
+    const failureOptions = (index) => ({
       refused: 'category update',
       sharedMailbox: mailbox,
       byStatus: MESSAGE_ID_STEPS,
-    };
+      safeToRepeat: true,
+      uncertainNextStep: errors[index].unconfirmed
+        ? 'The categories may have been changed. Check those messages in Outlook before trying again.'
+        : undefined,
+    });
     if (results.length === 0 && failures.length > 0) {
       const verb = applyAction === 'remove' ? 'remove' : 'apply';
       const where = applyAction === 'remove' ? 'from' : 'to';
@@ -907,6 +936,7 @@ async function handleSetFocusedInboxOverride(args) {
     return toolError("classifyAs must be 'focused' or 'other'.");
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -961,6 +991,7 @@ async function handleSetFocusedInboxOverride(args) {
         );
       }
 
+      uncertainNextStep = CHECK_OVERRIDE;
       await callGraphAPI(
         accessToken,
         'DELETE',
@@ -992,6 +1023,7 @@ async function handleSetFocusedInboxOverride(args) {
       },
     };
 
+    uncertainNextStep = CHECK_OVERRIDE;
     let response;
     if (existing) {
       // Update existing
@@ -1009,6 +1041,12 @@ async function handleSetFocusedInboxOverride(args) {
         'me/inferenceClassification/overrides',
         overrideData
       );
+      const missing = missingIdError(
+        response,
+        'an override',
+        'The override may have been created. Check the address and classification with `manage-focused-inbox action=list` before trying again.'
+      );
+      if (missing) return missing;
     }
 
     const sender = overrideSender({
@@ -1042,6 +1080,8 @@ async function handleSetFocusedInboxOverride(args) {
     };
   } catch (error) {
     return graphFailureError(error, 'Error setting Focused Inbox override', {
+      safeToRepeat: overrideAction === 'set',
+      uncertainNextStep,
       refused: 'Focused Inbox update',
     });
   }

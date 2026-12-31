@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Check what changed before trying again** (#570). After a timeout, lost
+  connection or server error, the next step tells you how to check for a new
+  rule or contact, a calendar change or a move. If Graph returns no ID for
+  a new rule, contact, category, folder, Focused Inbox override, event or
+  draft, the tool reports an error and explains where to look for it.
+  A refusal on an automatic retry can still mean the first attempt worked.
+  Bulk changes identify those messages in the text and in `_meta`. Setting
+  the same flag or category again after a timeout is still safe. With
+  `saveToSentItems: false`, a missing copy tells you nothing about whether
+  the email went out. A draft refused for a bad address now points to the
+  recipients.
+
 - **The plugin's reminder that content is data now follows three more tools**
   (#544, PR #610 by @sambstudio). `send-email` with `checkRecipients` shows
   recipients' automatic replies, `manage-event` previews show the organiser's

@@ -15,6 +15,7 @@ const {
   ruleAfterWrite,
   warningLines,
 } = require('./format');
+const { ruleCheck } = require('./list');
 const { duplicateNameWarning } = require('./lookup');
 const {
   buildConditions,
@@ -27,7 +28,7 @@ const {
   hasAnyAction,
 } = require('./rule-builder');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError } = require('../utils/graph-failure');
+const { graphFailureError, missingIdError } = require('../utils/graph-failure');
 
 /** A 400 on a rule write: Graph refused the rule's shape (#408). */
 const RULE_REFUSED_NEXT_STEP =
@@ -84,6 +85,7 @@ async function handleCreateRule(args) {
     if (limitError) return limitError;
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -177,6 +179,7 @@ async function handleCreateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Create the rule
+    uncertainNextStep = ruleCheck('created');
     const response = await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -186,48 +189,46 @@ async function handleCreateRule(args) {
       )
     );
 
-    if (response && response.id) {
-      // F-43: include the rule ID. update/reorder/delete accept ruleName,
-      // but refuse one that several rules share (#441).
-      // Report what Exchange stored, read back from the rule list, never
-      // the number we asked for (#372). An automatic number isn't quoted.
-      const after = await readBackRules(accessToken);
-      const { number, note } = describeSequence(
-        pickStoredSequence(after, response.id, response),
-        sequence ? ruleSequence : undefined
-      );
-      const created = number
-        ? `Successfully created rule ${quoted(name)} with sequence ${number}.${note}`
-        : `Successfully created rule ${quoted(name)}.${note}`;
-      const written = ruleAfterWrite(response, rule);
-      let text = `${created}\n\n**ID**: ${response.id}`;
-      text += `\n\n${describeWritten(written, folderNames)}`;
-      const duplicate = duplicateNameWarning(
-        after || existingRules,
-        name,
-        response.id
-      );
-      if (duplicate) allWarnings.push(duplicate);
-      if (allWarnings.length > 0) {
-        text += `\n\nNotes:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
-      }
-      if (!sequence) {
-        text +=
-          "\n\nTip: You can specify a 'sequence' parameter when creating rules to control their execution order. Lower sequence numbers run first.";
-      }
-      return {
-        content: [{ type: 'text', text }],
-        _meta: { ruleId: response.id },
-      };
-    }
+    const missing = missingIdError(response, 'a rule', uncertainNextStep);
+    if (missing) return missing;
 
-    return toolError(
-      "Failed to create rule. The server didn't return a rule ID."
+    // F-43: include the rule ID. update/reorder/delete accept ruleName,
+    // but refuse one that several rules share (#441).
+    // Report what Exchange stored, read back from the rule list, never
+    // the number we asked for (#372). An automatic number isn't quoted.
+    const after = await readBackRules(accessToken);
+    const { number, note } = describeSequence(
+      pickStoredSequence(after, response.id, response),
+      sequence ? ruleSequence : undefined
     );
+    const created = number
+      ? `Successfully created rule ${quoted(name)} with sequence ${number}.${note}`
+      : `Successfully created rule ${quoted(name)}.${note}`;
+    const written = ruleAfterWrite(response, rule);
+    let text = `${created}\n\n**ID**: ${response.id}`;
+    text += `\n\n${describeWritten(written, folderNames)}`;
+    const duplicate = duplicateNameWarning(
+      after || existingRules,
+      name,
+      response.id
+    );
+    if (duplicate) allWarnings.push(duplicate);
+    if (allWarnings.length > 0) {
+      text += `\n\nNotes:\n${allWarnings.map((w) => `- ${w}`).join('\n')}`;
+    }
+    if (!sequence) {
+      text +=
+        "\n\nTip: You can specify a 'sequence' parameter when creating rules to control their execution order. Lower sequence numbers run first.";
+    }
+    return {
+      content: [{ type: 'text', text }],
+      _meta: { ruleId: response.id },
+    };
   } catch (error) {
     // Status and code only: a 400 body is not echoed (#408).
     return graphFailureError(error, 'Error creating rule', {
       refused: 'rule creation',
+      uncertainNextStep,
       byStatus: { 400: RULE_REFUSED_NEXT_STEP },
     });
   }

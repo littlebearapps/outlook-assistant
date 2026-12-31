@@ -17,6 +17,7 @@ const { bodyFormatOf, bodyFormatLabel } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
+  nothingWritten,
   SEND_HINTS,
   sharedSendError,
 } = require('../utils/graph-failure');
@@ -31,8 +32,12 @@ const {
  * A send may have gone through before a timeout or a server error. A shared
  * send keeps its copy in the shared mailbox's Sent Items.
  * @param {string|null} sharedMailbox
+ * @param {boolean} saveToSentItems
  */
-function sendRetryNextStep(sharedMailbox) {
+function sendRetryNextStep(sharedMailbox, saveToSentItems) {
+  if (!saveToSentItems) {
+    return 'The outcome is unknown. The message may have been sent. With saveToSentItems: false, no copy was requested in Sent Items. Its absence proves nothing. Tell the user it could arrive twice and let them decide whether to send again.';
+  }
   const where = sharedMailbox
     ? `folder=sent and sharedMailbox=${sharedMailbox}`
     : 'folder=sent';
@@ -125,6 +130,7 @@ async function handleSendEmail(args) {
     });
   }
 
+  let uncertainNextStep;
   try {
     const ccRecipients = formatRecipients(cc);
     const bccRecipients = formatRecipients(bcc);
@@ -239,6 +245,7 @@ async function handleSendEmail(args) {
 
     // Make API call to send email. For a shared mailbox, `users/{mailbox}`
     // saves the sent copy (by default) in that mailbox's Sent Items.
+    uncertainNextStep = sendRetryNextStep(sharedMailbox, saveToSentItems);
     await writeWithSlot('send-email', () =>
       callGraphAPI(accessToken, 'POST', `${prefix}/sendMail`, emailObject)
     );
@@ -269,8 +276,10 @@ async function handleSendEmail(args) {
       _meta: { mailTips: mailTips.meta },
     };
   } catch (error) {
-    const denied = sharedSendError(error, sharedMailbox, 'sending email');
-    if (denied) return denied;
+    if (!uncertainNextStep || nothingWritten(error)) {
+      const denied = sharedSendError(error, sharedMailbox, 'sending email');
+      if (denied) return denied;
+    }
 
     return graphFailureError(error, 'Error sending email', {
       sharedMailbox,
@@ -281,7 +290,7 @@ async function handleSendEmail(args) {
         404: SEND_REFUSED_NEXT_STEP,
         413: SEND_HINTS.ErrorMessageSizeExceeded,
       },
-      uncertainNextStep: sendRetryNextStep(sharedMailbox),
+      uncertainNextStep,
     });
   }
 }

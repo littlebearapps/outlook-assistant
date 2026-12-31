@@ -69,7 +69,7 @@ params:
 
 `send-email` is marked as destructive, so clients that honour MCP annotations (such as Claude Code with its default permissions) ask for your confirmation before sending, even without dry run. Whether you're asked depends on your client and its permission settings — see [Confirmation Prompt](#confirmation-prompt) below.
 
-If you cancel the call while the email is still waiting its turn, it isn't sent later (v3.14.6). Once the request is on its way to Microsoft, cancelling can't stop it, and the email may arrive in Sent Items a little later. So look there before you send it again, and remember that not finding it yet doesn't prove it wasn't sent.
+If you cancel the call while the email is still waiting its turn, it isn't sent later (v3.14.6). Once the request is on its way to Microsoft, cancelling can't stop it, and the email may arrive in Sent Items a little later. If you requested a copy, look there before sending again. A missing copy never proves the email wasn't sent.
 
 ## Send to Multiple Recipients
 
@@ -135,7 +135,7 @@ Set a per-session send limit to prevent runaway sends:
 OUTLOOK_MAX_EMAILS_PER_SESSION=10
 ```
 
-Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, each counted separately (dry runs don't count). A `manage-event` update that adds attendees counts towards `create-event`; cancellations, declines and updates to people already on an event aren't limited. Only a call that sent or changed something, or may have, counts: a refusal, a sign-in failure or a request Microsoft Graph rejects (a 4xx error) doesn't, but a timeout or a server error (5xx) does. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
+Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, each counted separately (dry runs don't count). A `manage-event` update that adds attendees counts towards `create-event`; cancellations, declines and updates to people already on an event aren't limited. Only a call that sent or changed something, or may have, counts: a clear refusal or a sign-in failure doesn't count. A timeout (including 408) or a server error (5xx) counts even if an automatic retry gets a 4xx. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
 
 > **`0` means blocked, not unlimited.** Leave the setting unset for no limit. Since v3.14.1, `0` refuses every real call to that tool (dry runs still preview), and so does any value that isn't a whole number. Before v3.14.1, `0` meant no limit. To let the AI write drafts but never send, set `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` and `OUTLOOK_MAX_DRAFT_PER_SESSION=20`. `auth action=about` lists each tool's limit, and blocked tools are named in the instructions the server gives the AI.
 
@@ -175,6 +175,8 @@ params:
   body: "..."
   saveToSentItems: false
 ```
+
+With this setting, a send can succeed without leaving any copy in Sent Items. If the connection drops, the request times out or Graph returns a server error, tell the user that sending again could deliver two copies. Let them decide whether to send again.
 
 ## Parameter Reference
 

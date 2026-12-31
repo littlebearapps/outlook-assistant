@@ -104,7 +104,13 @@ function formatRulesList(rules, includeDetails) {
   return `Found ${countOf(rules.length, 'inbox rule')} (sorted by execution order):\n\n${simpleRules.join('\n')}\n\nTip: Use manage-rules with includeDetails=true to see conditions, actions, and exceptions for each rule.`;
 }
 
+/** Names can repeat, so check the details as well (#570). */
+function ruleCheck(action) {
+  return `The rule may have been ${action}. Run \`manage-rules action=list\` with \`includeDetails: true\` and check the names, IDs and settings before trying again.`;
+}
+
 module.exports = {
+  ruleCheck,
   handleListRules,
   getInboxRules,
 };

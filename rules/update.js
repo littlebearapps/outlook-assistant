@@ -17,7 +17,7 @@ const {
   ruleAfterWrite,
   warningLines,
 } = require('./format');
-const { getInboxRules } = require('./list');
+const { getInboxRules, ruleCheck } = require('./list');
 const { findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
 const {
@@ -96,6 +96,7 @@ async function handleUpdateRule(args) {
     if (limitError) return limitError;
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -226,6 +227,7 @@ async function handleUpdateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Execute PATCH; Graph returns the updated rule
+    uncertainNextStep = ruleCheck('changed');
     const updated = await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -300,6 +302,8 @@ async function handleUpdateRule(args) {
     // Status and code only: a 400 body is not echoed (#408).
     return graphFailureError(error, 'Error updating rule', {
       refused: 'rule update',
+      safeToRepeat: true,
+      uncertainNextStep,
       byStatus: { 400: RULE_REFUSED_NEXT_STEP },
     });
   }

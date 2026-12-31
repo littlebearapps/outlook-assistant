@@ -185,4 +185,15 @@ async function readGuardedEvent(
   return refusal ? { refusal } : { event };
 }
 
-module.exports = { EVENT_ID_STEPS, appliesTo, doneResult, readGuardedEvent };
+/** Repeating a change can notify people twice (#570). */
+function eventCheck(action) {
+  return `The event may have been ${action}. Check with \`list-events\` using startAfter and startBefore around its date. If unsure, ask the user to check in Outlook before doing anything else.`;
+}
+
+module.exports = {
+  EVENT_ID_STEPS,
+  eventCheck,
+  appliesTo,
+  doneResult,
+  readGuardedEvent,
+};

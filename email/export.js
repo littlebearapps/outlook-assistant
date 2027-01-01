@@ -1234,7 +1234,12 @@ async function listAttachments(accessToken, emailId, prefix) {
       'GET',
       `${prefix}/messages/${idSegment(emailId)}/attachments`
     );
-    return { list: response?.value || [] };
+    if (!Array.isArray(response?.value)) {
+      throw ownError('Microsoft Graph returned no attachment list.', {
+        nextStep: 'Retry the export or check the attachments in Outlook.',
+      });
+    }
+    return { list: response.value };
   } catch (error) {
     return { error };
   }

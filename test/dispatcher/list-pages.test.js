@@ -303,6 +303,24 @@ const change = (action) =>
 const focus = (action) =>
   call('manage-focused-inbox', { action, emailAddress });
 
+test('a missing override list cannot authorise a create', async () => {
+  pages = [{ message: 'private detail' }];
+  written = override;
+  const result = await focus('set');
+  expect(writes()).toHaveLength(0);
+  expect(result.isError).toBe(true);
+  expect(result.text).toMatch(/incomplete|missing/i);
+  expect(result.text).toContain('Next step:');
+});
+
+test('an empty override list allows a create', async () => {
+  pages = [{ value: [] }];
+  written = override;
+  const result = await focus('set');
+  expect(result.isError).toBeUndefined();
+  expect(writes()).toMatchObject([{ method: 'POST' }]);
+});
+
 describe.each([
   ['manage-rules', rule, 'Copy'],
   ['manage-category', category, 'Team'],
@@ -491,9 +509,11 @@ test.each([401, 403])(
 );
 
 describe.each([
-  ['failed', failed],
-  ['repeated', linked([])],
-])('%s second page', (_, last) => {
+  ['failed', failed, /500 PageFailed/],
+  ['repeated', linked([]), /repeated/i],
+  ['missing list on', {}, /incomplete|missing/i],
+  ['invalid list on', { value: 'private detail' }, /incomplete|missing/i],
+])('%s second page', (_, last, reason) => {
   test.each([rule.id, 'unseen'])(
     'deletes by ID %s despite the incomplete list',
     async (ruleId) => {
@@ -553,9 +573,7 @@ describe.each([
     const result = await run();
     expect(writes()).toHaveLength(0);
     expect(result.isError).toBe(true);
-    expect(result.text).toMatch(
-      last === failed ? /500 PageFailed/ : /repeated/i
-    );
+    expect(result.text).toMatch(reason);
     expect(result.text).toContain('Next step:');
   });
 

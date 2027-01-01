@@ -278,7 +278,10 @@ Reading and searching
 - **Rules, categories and Focused Inbox overrides use the whole list**
   (#558). A second rule with the same name on another page now stops a
   change by name. An existing override on a later page can be updated or
-  deleted. A repeated ID counts only once. `apply-category` only warns
+  deleted. A page missing its list can no longer hide a duplicate rule
+  name or cause a second override to be created. Exports report missing
+  attachment lists and keep the messages.
+  A repeated ID counts only once. `apply-category` only warns
   about missing names when every page returned a category list.
   A rule change stays unconfirmed if the list omits the changed rule
   or its sequence. Check the order before repeating the change.
@@ -461,8 +464,8 @@ Development
 - **Missing attachment content** (#564). When Graph sends no file content,
   `attachments` view now returns an error and asks you to check the file
   in Outlook. It used to report a binary file. Empty files still open.
-- **Incomplete rule and Focused Inbox lists** (#558). A failed later
-  page, a repeated link or ten consecutive pages that add no new IDs
+- **Incomplete rule and Focused Inbox lists** (#558). A failed page,
+  a missing list, a repeated link or ten pages in a row that add no new IDs
   and still link onwards stop rule updates, reordering, deletion by name
   and Focused Inbox override changes. Rule creation and deletion by ID
   can still proceed. A sign-in or access error still stops deletion.

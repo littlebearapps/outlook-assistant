@@ -26,7 +26,7 @@ function mailbox(attachments) {
     }
     if (list) return Promise.resolve({ value: attachments[id] });
     return Promise.resolve(
-      message({ id, hasAttachments: Boolean(attachments[id]) })
+      message({ id, hasAttachments: Object.hasOwn(attachments, id) })
     );
   });
 }
@@ -76,6 +76,14 @@ describe.each(['csv', 'json'])('%s batch', (format) => {
       format,
       includeAttachments: true,
     });
+
+  test('a missing attachment list is reported, an empty one is valid', async () => {
+    mailbox({ a: null, b: [] });
+    const { text, meta } = await batch(['a', 'b']);
+    expect(meta.attachmentErrors).toMatchObject([{ emailId: 'a' }]);
+    expect(text).toContain('attachment list');
+    expect(text).toContain('Next step:');
+  });
 
   test('lists ten skipped names with IDs and keeps every pair in metadata', async () => {
     const names = Array.from({ length: 11 }, (_, i) => `item-${i}`);

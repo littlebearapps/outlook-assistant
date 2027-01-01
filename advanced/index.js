@@ -1169,7 +1169,7 @@ const advancedTools = [
         count: {
           type: 'integer',
           description:
-            'Whole number of emails, at least 1 (default 25). Values over 50 are cut to 50 with a note. Unused with listFolders.',
+            'Whole number of emails, at least 1 (default 25). Values over 50 are cut to 50 with a note. Validated but ignored with listFolders.',
         },
         outputVerbosity: {
           type: 'string',

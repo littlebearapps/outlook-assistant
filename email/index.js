@@ -329,7 +329,7 @@ const emailTools = [
   {
     name: 'send-email',
     description:
-      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Recipients: comma-separated string. `sharedMailbox` sends as a shared mailbox, with the same checks.',
+      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients, groups with external members or recipients Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. A `draft` can be reviewed in Outlook before sending. Recipients: comma-separated string. `sharedMailbox` sends as a shared mailbox, with the same checks.',
     ...toolMetadata('send-email', 'Send Email'),
     inputSchema: {
       type: 'object',
@@ -377,13 +377,13 @@ const emailTools = [
         checkRecipients: {
           type: 'boolean',
           description:
-            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions, external recipients or a recipient Graph could not check refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
+            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions, external recipients, groups with external members or recipients Graph could not check refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
         },
         acknowledgeWarnings: {
           type: 'boolean',
           default: false,
           description:
-            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
+            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction, external recipients, groups with external members or recipients Graph could not check (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
         },
         sharedMailbox: {
           type: 'string',
@@ -423,7 +423,7 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Draft or message ID. Required for every action but create. send and delete take only this. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
+            'Draft or message ID. Required for every action but create. send and delete take only id and optional sharedMailbox. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
         },
         to: {
           type: 'string',

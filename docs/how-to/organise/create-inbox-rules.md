@@ -266,7 +266,7 @@ params:
 
 ## Rules That Share a Name
 
-The server checks all pages before deleting a rule by name. A rule with the same ID on two pages counts once. Updates and reordering also need the stored rule, even with `ruleId`. These changes stop if a page fails, Graph repeats a page link or ten consecutive pages add no new IDs and still link onwards. Deleting by `ruleId` can proceed unless sign-in or access fails.
+The server checks all pages before deleting a rule by name. A rule with the same ID on two pages counts once. Updates and reordering also need the stored rule, even with `ruleId`. These changes stop if a page fails or omits the rule list, Graph repeats a page link or ten consecutive pages add no new IDs and still link onwards. Deleting by `ruleId` can proceed unless sign-in or access fails.
 
 Creation can proceed with the default sequence of 100 if the list is incomplete and you omitted `sequence`. A preview warns when it couldn't check for a duplicate name. If the order check fails after a change (`_meta.confirmed: false`), list the rules again before repeating it.
 

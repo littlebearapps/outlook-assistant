@@ -977,7 +977,8 @@ async function handleSetFocusedInboxOverride(args) {
     // Check if override already exists
     const overrides = await readFullList(
       accessToken,
-      'me/inferenceClassification/overrides'
+      'me/inferenceClassification/overrides',
+      { requireValue: true }
     );
 
     // Every override for this address, with or without spaces around it.

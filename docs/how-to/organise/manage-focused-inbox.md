@@ -18,7 +18,7 @@ params:
   action: "list"
 ```
 
-The server reads all pages before changing an override. A failed page, repeated page link or ten consecutive pages with no new IDs and a link onwards leave the list incomplete and stop the change.
+The server reads all pages before changing an override. A failed page, a missing list, a repeated page link or ten consecutive pages with no new IDs and a link onwards leave the list incomplete and stop the change. An empty list still allows a new override.
 
 ## Force a Sender to Focused
 

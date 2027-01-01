@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Calendar previews name every external person** (#579). Long lists
+  show external people first. When a preview leaves out internal people,
+  `_meta.recipients` gives the full list. Updates count each address once
+  and flag who may get mail when an attendee changes type.
 - **Recipient checks flag missing answers for shared mailboxes** (#575).
   An empty list now flags everyone. Mail tips show each reply time's
   zone and keep external group warnings even without a usable count.

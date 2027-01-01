@@ -8,7 +8,7 @@ Read this when you are listing, creating, changing, declining, cancelling or del
 | -------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `create-event` with `attendees`  | Every attendee gets an invitation on save                                                           | Subject, time and zone, every attendee, external count |
 | `create-event` without attendees | Nobody                                                                                              | Subject and time                                       |
-| `manage-event` action=`update`   | As organiser, attendees are sent the change; anyone removed (people or rooms) gets a cancellation | The fields that change, and who sees them              |
+| `manage-event` action=`update`   | As organiser, check the preview for who gets an update, invitation or cancellation | The fields that change, and who sees them              |
 | `manage-event` action=`decline`  | The organiser, unless `sendResponse: false`                                                         | Whether to tell the organiser, and the `comment`       |
 | `manage-event` action=`cancel`   | Every attendee gets a cancellation (organiser only)                                                 | The attendee list and the `comment`                    |
 | `manage-event` action=`delete`   | As organiser of a meeting with attendees, they get a cancellation with no message; otherwise nobody | That it can't be undone, and who is emailed            |
@@ -18,8 +18,10 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 ## Preview first
 
 - `create-event` with `dryRun: true` creates nothing and sends nothing. It shows who would be invited and how many are external.
-- `manage-event` with `dryRun: true` changes and sends nothing for any action. Every action's preview says who would be emailed, with an external count. For `update` it also lists who an `attendees` change adds (invited) or removes (sent a cancellation); an `attendees`-only change emails just those people. It counts rooms and resources as recipients, says when nobody is emailed (no attendees, not the organiser, or only the user's own reminder, categories or show-as), and shows the PATCH body.
-- "External" means an address whose domain differs from the signed-in user's.
+- `manage-event` with `dryRun: true` changes and sends nothing. Report who would or might get mail. Updates show the PATCH body. Nobody gets an update if there are no attendees, the user isn't the organiser or only their reminder, categories or show-as change.
+- When only `attendees` changes, additions get invitations and removals get cancellations. Removing a distribution list can email everyone. Say that a type change **may** email that address. The headline, `_meta.notified` and `_meta.external` include possible recipients. If other fields change too, everyone still on the event gets the update.
+- Count each address once. People outside the signed-in user's domain are external, even if changed to a resource. Other rooms and resources count as recipients only.
+- Above 25 people, the list names every external person first, then internal people up to 25 in total. When the external count is unknown, it lists everyone. If the list is shortened, check `_meta.recipients` for every address, type and external status, including rooms and removals.
 - For a recurring event, the preview says whether one occurrence or the whole series would change.
 - Previews also warn when Graph would refuse, such as cancelling a meeting you didn't organise, and cancel and decline previews say when the event is already cancelled. If a preview says the event wasn't found or can't be read, follow its next step (usually a current ID from `list-events`) and don't make the real call with the old ID.
 

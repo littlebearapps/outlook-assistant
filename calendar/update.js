@@ -327,13 +327,16 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (dryRun) {
       // Say who would be emailed, as the cancel/decline/delete previews do
       // (#303); the PATCH body follows.
-      const recipients = await describeUpdateRecipients(accessToken, {
-        patch,
-        event,
-      });
+      const { lines, ...recipients } = await describeUpdateRecipients(
+        accessToken,
+        {
+          patch,
+          event,
+        }
+      );
       return dryRunResult(
         [
-          ...recipients.lines,
+          ...lines,
           ...inviteLimitLines(invited(event)),
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           ...droppedLinks,
@@ -351,8 +354,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
           appliesTo: appliesTo(event),
           patch,
           fieldsChanged: Object.keys(patch),
-          notified: recipients.notified,
-          external: recipients.external,
+          ...recipients,
         }
       );
     }

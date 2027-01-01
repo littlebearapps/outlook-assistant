@@ -139,7 +139,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      'Manage an existing calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews any action without changing or sending anything: who would be emailed, with an external count (update also: who is added or removed, and the PATCH body). action=`update` changes only the fields you pass; `body` is refused on an online meeting, to keep its join link. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
+      'Manage a calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews who would or might get mail and how many are external. Updates also show additions, removals, type changes and the PATCH body. action=`update` changes only the fields you pass; `body` is refused on an online meeting, to keep its join link. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -249,7 +249,7 @@ const calendarTools = [
         dryRun: {
           type: 'boolean',
           description:
-            'Preview only: nothing is changed or sent. Shows who would be emailed (decline/cancel/delete) or the PATCH body (update). Default false.',
+            'Preview only: nothing is changed or sent. Shows who would or might be emailed (update/decline/cancel/delete). For update, shows the PATCH body and counts possible emails for type changes. Default false.',
         },
       },
       additionalProperties: false,

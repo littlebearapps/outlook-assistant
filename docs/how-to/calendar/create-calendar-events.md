@@ -67,7 +67,7 @@ params:
   dryRun: true
 ```
 
-The preview starts with `DRY RUN — nothing was changed.` and lists each attendee, counting and marking the **external** ones: addresses whose domain differs from your own (read from your signed-in account). If your own address can't be read, the external count is shown as unknown rather than guessed. Rooms and resources are listed separately.
+The preview starts with `DRY RUN — nothing was changed.` It counts and marks **external** people whose domain differs from yours. Rooms and resources appear separately. With more than 25 people, the list shows every external person first, then internal people up to 25 in total. If the server can't read your address, it lists everyone and shows the external count as unknown. Only when the list leaves people out does `_meta.recipients` give the full list of people and rooms, with `address`, `type` and `external` for each.
 
 ### Allowed attendees
 

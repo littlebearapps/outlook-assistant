@@ -685,7 +685,7 @@ const emailTools = [
         includeAttachments: {
           type: 'boolean',
           description:
-            'Save attached files as separate files. Default: true for target=message and target=conversation, false for target=messages. A conversation, or a csv batch, gets a folder of attachments next to its file, each name starting with the number of its message or row; the eml and mbox files of a conversation already contain the attachments, so those two formats write separate copies only when this is set to true. Forwarded items and cloud links are not saved, only named. Messages whose only attachments are inline images count as having none.',
+            'Save attached files separately. Default: true for target=message and target=conversation, false for target=messages. A single message lists up to 50 names on disk and every full path in `_meta.attachmentPaths`. A conversation or CSV batch gets an attachment folder beside its file, with names starting with the message or row number. Conversation eml and mbox files already contain attachments, so separate copies need `includeAttachments: true`. Forwarded items and cloud links are skipped. Batch results list the first 10 with message IDs and give every `{emailId, name}` in `_meta.attachmentsSkipped`. For one message or a conversation that field holds names only. Messages with only inline images count as having no attachments.',
         },
         // Batch export
         emailIds: {

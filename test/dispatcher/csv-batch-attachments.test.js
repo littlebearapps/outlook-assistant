@@ -224,8 +224,8 @@ test('forwarded items and cloud links are reported, with no empty folder', async
   expect(text).toContain('| Attachments Saved | 0 |');
   expect(text).toContain("2 attachment(s) were not saved because they aren't");
   expect(_meta.attachmentsSkipped).toEqual([
-    'Forwarded message',
-    'Budget.xlsx',
+    { emailId: 'm1', name: 'Forwarded message' },
+    { emailId: 'm1', name: 'Budget.xlsx' },
   ]);
   expect(_meta).not.toHaveProperty('attachmentsFolder');
 });

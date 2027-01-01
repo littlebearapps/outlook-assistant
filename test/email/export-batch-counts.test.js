@@ -100,7 +100,9 @@ describe('repeated emailIds', () => {
       outputDir: tmpDir,
     });
     const text = result.content[0].text;
-    expect(text).toContain('Exported the first 100 of 101 requested messages');
+    expect(text).toContain(
+      'This call covered the first 100 of 101 requested messages'
+    );
     expect(text).toContain('1 repeated ID in `emailIds` was counted once.');
     expect(text).not.toContain('exported once');
   });

@@ -119,6 +119,12 @@ Sign-in
 
 Reading and searching
 
+- **Exports show which attachments were saved or skipped** (#563). A
+  single message lists up to 50 file names as saved, including any
+  number added to avoid a clash. `_meta.attachmentPaths` has every full
+  path. Batch exports name the first ten skipped items with their message
+  IDs. The 100-message limit now describes what the call covered, even
+  when some messages failed.
 - **Batch exports stop asking for attachments when Microsoft throttles them**
   (#562). A refused sign-in or two outages in a row also stop attachment
   requests. The export keeps saving messages and lists the IDs whose
@@ -208,6 +214,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Skipped attachments in batch exports** (#563). For `target=messages`,
+  including CSV, `_meta.attachmentsSkipped` now holds `{emailId, name}`
+  objects where it used to hold names. For a single message or a
+  conversation it still holds names.
 - **Batch exports** (#559). For `export target=messages`, replace a blank
   search with a filter or message IDs. To save the newest mail, give
   `searchQuery.folder` or `searchQuery.maxResults` alone. Searches now

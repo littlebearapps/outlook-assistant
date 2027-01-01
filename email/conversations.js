@@ -15,7 +15,7 @@ const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
 const { createStopRule, exportInOrder } = require('./export-in-order');
-const { saveAttachments } = require('./export');
+const { saveAttachments, savedAttachmentLines } = require('./export');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
@@ -852,9 +852,6 @@ function attachmentMeta(attachments) {
   };
 }
 
-/** Most saved attachments a result lists by name. */
-const MAX_ATTACHMENT_LINES = 50;
-
 /** At most `limit` of `lines`, then how many were left out. */
 function capLines(lines, limit) {
   if (lines.length <= limit) return lines;
@@ -874,13 +871,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     lines.push(
       `\n## Attachments (${saved.length}, ${formatSize(total)})\n`,
       `Saved in ${codeSpan(folder)}, each named after its message's number:\n`,
-      ...capLines(
-        saved.map(
-          (att) =>
-            `- ${codeSpan(path.basename(att.path))} (${att.size.toLocaleString()} bytes)`
-        ),
-        MAX_ATTACHMENT_LINES
-      )
+      ...savedAttachmentLines(saved)
     );
   }
   if (failed.length > 0) {

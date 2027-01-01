@@ -25,6 +25,8 @@ params:
   savePath: "~/Downloads/email-export.md"
 ```
 
+Attached files go in the same folder unless you pass `includeAttachments: false`. The result lists up to 50 names as saved on disk, including the message prefix and any number added to avoid a clash. `_meta.attachmentsSaved` gives the count and `_meta.attachmentPaths` gives every full path. The result names skipped forwarded items and cloud links, also listed in `_meta.attachmentsSkipped`.
+
 ## Export as EML (For Archiving)
 
 EML is the standard email archive format, importable into any email client:
@@ -76,7 +78,7 @@ If some messages of an `eml` or `mbox` export can't be downloaded, for example b
 Attached files are saved too, unless you pass `includeAttachments: false`. They go into a folder next to the export, `<date>_<subject>_conversation_attachments/`, and each name starts with its message's number in the export: `3_invoice.pdf` came with message 3 (counting from the newest if you pass `order: "reverse"`). Attachments with the same name don't overwrite each other.
 
 - **`eml` and `mbox` files already contain their attachments**, so no separate copies are made. To get them as well, pass `includeAttachments: true` (for `eml` they go into the same folder as the messages).
-- **Forwarded items and cloud links** aren't files, so they are named in the result instead of saved.
+- **The result lists up to 50 saved file names.** It also names up to ten skipped forwarded items and cloud links with their message numbers. `_meta.attachmentsSkipped` contains all the skipped names.
 - **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
 - **Messages with only inline images** count as having no attachments, as Microsoft reports them.
 
@@ -113,13 +115,15 @@ params:
 
 For the newest messages, give just `searchQuery.folder` (up to 25 messages from that folder) or just `searchQuery.maxResults` (from the Inbox). A search needs a whole number of at least 1 for `maxResults`. Zero, negative numbers, fractions and blank strings are refused. Omit it for 25. Higher limits are capped at 100.
 
-A batch export takes at most 100 messages per call. When a limit leaves messages out, the result says so. Export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date if any messages failed or if the export didn't try some messages or their attachments. Export those by ID first so you don't skip them. A search that matches nothing says "No emails matched the search query; nothing was exported."
+A batch export covers at most 100 messages per call. Failed messages count towards that limit. Check the Successful row for how many were saved. When a limit leaves messages out, the result says so. Export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date if any messages failed or if the export didn't try some messages or their attachments. Export those by ID first so you don't skip them. A search that matches nothing says "No emails matched the search query; nothing was exported."
 
 Overlapping search pages count each message ID once towards `maxResults`. If a search page fails, Graph repeats a page link or ten consecutive pages add no new IDs and still link onwards, the export saves the matches already found. The result says the search was cut short, gives the reason in `_meta.searchFailure` and sets `_meta.partialCoverage` to `true`. The total counts only the matches found so far. Repeating the search can save another copy of those messages. If the search stops before finding any matches, the call returns an error and writes nothing.
 
 One message that can't be exported, such as a deleted one, doesn't stop the rest: the result lists it under "Failed Exports". From v3.14.6, up to four messages are read at once in every format, and the export stops early when Microsoft throttles it, when your sign-in is refused, or after two failures in a row that aren't about one message (a server or network error, or access denied). What was exported by then is kept, and the result says "Stopped Early" and which messages it didn't try (`_meta.notTried` has their IDs). To get the rest, fix the cause, then pass those IDs and the failed ones as `emailIds` in another call. The text lists the first ten failures; `_meta.failures` has them all.
 
 With `includeAttachments: true`, the same stop rule applies separately to attachment lists. Only messages with attachments count towards two failures in a row. The export keeps saving messages even if it stops asking for attachments. Check `_meta.attachmentErrors` for failures and `_meta.attachmentsNotTried` for the IDs to export again with `includeAttachments: true`.
+
+Forwarded items and cloud links are skipped because they aren't files. In every batch format, including CSV, the result names the first ten with their message IDs and counts the rest. `_meta.attachmentsSkipped` lists them all as `{emailId, name}` pairs.
 
 ## Export as CSV (For Spreadsheets)
 
@@ -281,7 +285,7 @@ An output folder that doesn't exist is created when the first file is written, s
 
 With no path given, exports and attachment downloads go into a folder of their own in the temp directory, such as `/tmp/outlook-assistant-3f9c2a71b0de/`. Only you can open it (mode `0700`). File names carry subjects and attachment names, and on a computer with several users anyone can list `/tmp`, so files saved straight into it would show them. Before v3.14.7 they were saved there.
 
-- The result of a single export gives the full path of the message's file; the attachments it saved are listed by name, and are in the same folder. A conversation export gives its output folder and the names in it, and an attachment download the full path of the file. To save more files in the same place, pass the folder the file is in as `outputDir`, not the path of the file itself.
+- A single export gives the full path of the message file and lists up to 50 attachment names in the same folder. A conversation export gives its output folder and an attachment download gives the full path of the file. To save more files in the same place, pass the folder containing the file as `outputDir`.
 - All such files go into one folder until the server restarts; then a new one is made. If the folder has been removed, replaced or opened to others in the meantime, the next export makes a new one too.
 - Nothing is deleted for you: the files stay until your system clears its temp directory, which can be at the next restart. Pass `outputDir` for anything you want to keep.
 - A path you give is used as it is. `outputDir: "/tmp"` still writes straight into `/tmp`, where others can see the names.

@@ -72,6 +72,21 @@ const EXPORT_FORMATS = {
   CSV: 'csv',
 };
 
+/** A message and a conversation both list the names the writer claimed (#563). */
+function savedAttachmentLines(saved) {
+  const limit = 50;
+  const lines = saved
+    .slice(0, limit)
+    .map(
+      (att) =>
+        `- ${codeSpan(path.basename(att.path))} (${att.size.toLocaleString()} bytes)`
+    );
+  if (saved.length > limit) {
+    lines.push(`- ... and ${saved.length - limit} more`);
+  }
+  return lines;
+}
+
 /**
  * Export single email handler
  * @param {object} args - Tool arguments
@@ -235,9 +250,8 @@ async function handleExportEmail(args) {
 
     if (attachmentsSaved.length > 0) {
       resultText += `\n### Attachments (${attachmentsSaved.length})\n\n`;
-      for (const att of attachmentsSaved) {
-        resultText += `- ${codeSpan(att.filename)} (${att.size.toLocaleString()} bytes)\n`;
-      }
+      resultText += `Saved in ${codeSpan(path.dirname(finalPath))}\n\n`;
+      resultText += `${savedAttachmentLines(attachmentsSaved).join('\n')}\n`;
     }
     resultText += attachmentProblemsText(attachmentOutcome);
 
@@ -254,6 +268,7 @@ async function handleExportEmail(args) {
         format: format,
         sizeBytes,
         attachmentsSaved: attachmentsSaved.length,
+        attachmentPaths: attachmentsSaved.map((att) => att.path),
         ...(attachmentOutcome.error && {
           attachmentsError: attachmentOutcome.error,
         }),
@@ -610,6 +625,9 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
+    if (includeAttachments) {
+      resultText += `| Attachments Saved | ${attachments.saved} |\n`;
+    }
     resultText += limitNote(run) + idNotes;
 
     // Requested id -> written path, so a caller can reconcile without
@@ -625,11 +643,7 @@ async function handleBatchExportEmails(args) {
       resultText += `\n> ${renamed} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
     }
 
-    if (includeAttachments) {
-      resultText += `| Attachments Saved | ${attachments.saved} |\n`;
-      resultText += batchAttachmentsText(attachments);
-    }
-
+    if (includeAttachments) resultText += batchAttachmentsText(attachments);
     resultText += failedExportsText(failed, notTried);
     // One step for the failed messages and attachments together, so
     // throttles share the longest wait (P3).
@@ -719,7 +733,13 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
     text += `\n> The attachments of ${notTried.length} message(s), from ID \`${notTried[0]}\` on, were not tried, because the export stopped early. To get them, export those messages again (\`_meta.attachmentsNotTried\` has their IDs).\n`;
   }
   if (skipped.length > 0) {
-    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link).\n`;
+    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`;
+    for (const { emailId, name } of skipped.slice(0, 10)) {
+      text += `> - ID ${codeSpan(emailId)}: ${codeSpan(name)}\n`;
+    }
+    if (skipped.length > 10) {
+      text += `> - ... and ${skipped.length - 10} more\n`;
+    }
   }
   return text;
 }
@@ -767,9 +787,9 @@ async function saveCsvAttachments(
   };
   if (stopped) return { ...result, notTried: withFiles.map(({ id }) => id) };
 
-  const { dir, name } = path.parse(csvPath);
+  const { dir, name: csvName } = path.parse(csvPath);
   const folder = () =>
-    (result.folder ??= makeClaimedDir(dir, `${name}_attachments`));
+    (result.folder ??= makeClaimedDir(dir, `${csvName}_attachments`));
   const claimed = new Set();
   const outcomes = new Map(); // By message ID: attachments that failed
   const { failed, notTried } = await exportInOrder(
@@ -782,7 +802,9 @@ async function saveCsvAttachments(
     (listed, { id, row }) => {
       const outcome = writeAttachments(listed, folder, claimed, String(row));
       result.saved += outcome.saved.length;
-      result.skipped.push(...outcome.skipped);
+      for (const name of outcome.skipped) {
+        result.skipped.push({ emailId: id, name });
+      }
       if (!outcome.error) return;
       outcomes.set(id, outcome);
       // Counts for the stop rule, as a full disk does for the messages.
@@ -949,7 +971,7 @@ function olderThanExported(found, searchQuery) {
 function batchLimitNote(found, emailIds, searchQuery, run, older) {
   if (emailIds.length > 0) {
     if (found <= 100) return '';
-    return `\n> ${run.notTried.length > 0 ? 'This call covered' : 'Exported'} the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} IDs in another call.\n`;
+    return `\n> This call covered the first 100 of ${found} requested messages (limit 100 per call). Export the remaining ${found - 100} ${found === 101 ? 'ID' : 'IDs'} in another call.\n`;
   }
   const searchLimit = exportSearchLimit(searchQuery);
   const raise =
@@ -1149,7 +1171,7 @@ function writeForBatch(
     sizeBytes: Buffer.byteLength(content, 'utf8'),
     attachments: outcome.saved.length,
     attachmentsNotTried,
-    attachmentsSkipped: outcome.skipped,
+    attachmentsSkipped: outcome.skipped.map((name) => ({ emailId, name })),
     ...(outcome.error && { attachmentError: outcome.error }),
     ...(outcome.causes && { attachmentCauses: outcome.causes }),
   };
@@ -1393,5 +1415,6 @@ module.exports = {
   handleExportEmail,
   handleBatchExportEmails,
   saveAttachments,
+  savedAttachmentLines,
   EXPORT_FORMATS,
 };

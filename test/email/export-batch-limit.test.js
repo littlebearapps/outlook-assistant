@@ -52,7 +52,7 @@ test.each(['csv', 'json'])(
     expect(result.isError).toBeUndefined();
     const text = result.content[0].text;
     expect(text).toContain(
-      'Exported the first 100 of 250 requested messages (limit 100 per call)'
+      'This call covered the first 100 of 250 requested messages (limit 100 per call)'
     );
     expect(text).toContain('150');
     expect(callGraphAPI).toHaveBeenCalledTimes(100);

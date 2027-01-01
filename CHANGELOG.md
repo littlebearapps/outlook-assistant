@@ -148,9 +148,9 @@ Reading and searching
   recognises UTF-16 files from Excel, Windows-1252 and mixed-case file
   types. It distinguishes an empty file from missing content.
 - **Comparisons survive in HTML mail** (#564). Text such as `1 < 2` stays
-  intact. A `>` inside a quoted attribute no longer leaves part of the tag
-  in the message, provided the value contains no `<`. A quote in a later
-  tag can no longer hide the text between tags.
+  intact. Comparisons such as `a < b` and `c > d` inside a quoted attribute
+  no longer leave part of the tag in the message. A possible tag opener
+  ends that protection so a later quote can't hide the text between tags.
 - **Lists and exports show the sender's name or address** (#564) when
   only one is available. The same applies to recipients. Conversation
   exports omit the From line in Markdown and HTML when Graph leaves out

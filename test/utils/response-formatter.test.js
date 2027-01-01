@@ -854,10 +854,7 @@ describe('stripHtml drops non-content markup (#414)', () => {
 
   it.each([
     ['<img alt="a > b" src="x">T', 'T'],
-    [
-      '<span title="a < b and c > d">A\nB</span>',
-      'span title="a < b and c > d">A B',
-    ],
+    ['<span title="a < b and c > d">A\nB</span>', 'A B'],
     ['<div title="display:none >">Keep</div>', 'Keep'],
     ['<a href=page?q=">Open</a> "now"', 'Open "now"'],
     ['<p>Limit: 1 < 2 and 3 > 2</p>', 'Limit: 1 < 2 and 3 > 2'],
@@ -870,7 +867,9 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ['<p=">">', '">'],
     ['<img alt="a <b> c">end', 'img alt="a c">end'],
     ["<a title='x>pay <b class='y'>here</b>", 'pay here'],
-    ['<a title="a > b < c">D</a>', 'b < c">D'],
+    ['<a title="a > b < c">D</a>', 'D'],
+    ["<a title='x <3 > y < 5'>Keep</a>", 'Keep'],
+    ['<a title="x > pay < 5 <B class="y">here</B>', 'pay < 5 here'],
     ["<p title=it's>One</p><a don't>Two</a>", 'One\n\nTwo'],
     ['<a title="never closed>Keep <b>this</b>', 'Keep this'],
     [`<p title = 'a > b'>One</p title="x > y">Two`, 'One\n\nTwo'],
@@ -937,12 +936,22 @@ describe('stripHtml drops non-content markup (#414)', () => {
     expectLinear(page, Math.ceil(count / 8));
   });
 
+  it('handles a million literal less-than signs in one quoted value (#564)', () => {
+    const make = (n) => `<span title="a > ${'<'.repeat(n)} b">A</span>`;
+    expect(stripHtml(make(1_000_000))).toBe('A');
+    expectLinear(make, 125000);
+  });
+
   it.each([
     ['quoted tag openers (#564)', (n) => '<a b="'.repeat(n)],
     ['literal less-than signs (#564)', (n) => '<'.repeat(n * 7)],
     ['alternating quotes (#564)', (n) => `<a b="><a b='>`.repeat(n)],
     ['broken closing tags (#564)', (n) => '</ '.repeat(n)],
     ['unclosed values (#564)', (n) => '<a b="x>'.repeat(n)],
+    [
+      'unclosed values with comparisons (#564)',
+      (n) => '<a b="x > y < 2 '.repeat(n),
+    ],
     ['unterminated comments', (n) => '<!--'.repeat(n)],
     ['comments with no ">"', (n) => '<!-- -'.repeat(n)],
     ['comments with no end but "--!"', (n) => '<!-- --!'.repeat(n)],

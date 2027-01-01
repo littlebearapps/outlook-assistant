@@ -1025,7 +1025,7 @@ function nextTag(text, pos) {
 }
 
 /** Only a quote opening an attribute value can protect a '>' (#564). */
-function tagEnd(html, pos, find, name) {
+function tagEnd(html, pos, name) {
   // Declarations and malformed closing tags have no attributes.
   while (name && pos < html.length) {
     while (pos < html.length && /[\s/]/.test(html[pos])) pos++;
@@ -1039,10 +1039,14 @@ function tagEnd(html, pos, find, name) {
     while (pos < html.length && /\s/.test(html[pos])) pos++;
     const quote = html[pos];
     if (quote === '"' || quote === "'") {
-      const close = find(quote, pos + 1);
-      const lt = find('<', pos + 1);
-      // A quote in a later tag mustn't swallow intervening text (#564).
-      if (close === -1 || (lt !== -1 && lt < close)) break;
+      // Stop before the next possible tag, so an unclosed value never
+      // scans through later tags. Comparisons like "a < b" are fine (#564).
+      let close = pos + 1;
+      while (close < html.length && html[close] !== quote) {
+        if (html[close] === '<' && /[a-z/!?]/i.test(html[close + 1])) break;
+        close++;
+      }
+      if (html[close] !== quote) break;
       pos = close + 1;
     } else {
       while (pos < html.length && !/[\s<>]/.test(html[pos])) pos++;
@@ -1054,12 +1058,11 @@ function tagEnd(html, pos, find, name) {
 
 /** Never rescan a quoted run, even if the tag itself never ends (#564). */
 function* tags(text) {
-  const find = forwardFinder(text);
   let pos = 0;
   let match;
   while ((match = nextTag(text, pos))) {
     const { index } = match;
-    const gt = tagEnd(text, index + match[0].length, find, match[2]);
+    const gt = tagEnd(text, index + match[0].length, match[2]);
     if (text[gt] === '>') {
       pos = gt + 1;
       yield { index, end: pos, slash: match[1], name: match[2] };
@@ -1191,10 +1194,7 @@ function removeHiddenMarkup(html) {
       if (body !== -1 && (close === -1 || body < close)) return body;
     }
     if (close === -1) return gt + 1; // unclosed: drop the opening tag only
-    const closeGt = find(
-      '>',
-      tagEnd(lower, close + 2 + name.length, find, name)
-    );
+    const closeGt = find('>', tagEnd(lower, close + 2 + name.length, name));
     return closeGt === -1 ? lower.length : closeGt + 1;
   };
 
@@ -1210,7 +1210,7 @@ function removeHiddenMarkup(html) {
     } else {
       const [, slash, name] = match;
       const afterName = lt + match[0].length;
-      pos = tagEnd(lower, afterName, find, name);
+      pos = tagEnd(lower, afterName, name);
       // A script or style can itself contain what looks like a tag or
       // comment. Jump straight to its close (#414, #564).
       if (

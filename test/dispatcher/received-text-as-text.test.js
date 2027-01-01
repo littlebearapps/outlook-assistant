@@ -538,12 +538,13 @@ test('read-email keeps comparisons and text hidden by an inline style (#564)', a
       body: {
         contentType: 'html',
         content:
-          '<p title="go > now">1 < 2 and 3 > 2</p><div style="display:none">first</div><div style="display:none" title="go > now">second</div>',
+          '<p title="go > now"><span title="a < b and c > d">1 < 2 and 3 > 2</span></p><div style="display:none">first</div><div style="display:none" title="go > now">second</div>',
       },
     })
   );
   const { text } = await run('read-email', { id: 'm1' });
   expect(text).toContain('1 < 2 and 3 > 2');
+  expect(text).not.toContain('title=');
   expect(text).toContain('first\nsecond');
   expect(text).not.toContain('now');
 });

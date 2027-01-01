@@ -17,7 +17,7 @@ async function handleListRules(args) {
 
   try {
     const accessToken = await ensureAuthenticated();
-    const rules = await getInboxRules(accessToken, { requireValue: false });
+    const rules = await getInboxRules(accessToken);
     const sortedRules = sortBySequence(rules);
     const formattedRules = formatRulesList(sortedRules, includeDetails);
 
@@ -47,17 +47,12 @@ async function handleListRules(args) {
 /**
  * Get all inbox rules
  * @param {string} accessToken - Access token
- * @param {{requireValue: boolean}} [options] - Only a plain listing accepts a missing list.
  * @returns {Promise<Array>} - Array of rule objects
  */
-function getInboxRules(accessToken, options = { requireValue: true }) {
+function getInboxRules(accessToken) {
   // Personal account, 31 Dec 2026 (#558): $top=2 returned all six rules
   // without a link. A larger list could split two rules with the same name.
-  return readFullList(
-    accessToken,
-    'me/mailFolders/inbox/messageRules',
-    options
-  );
+  return readFullList(accessToken, 'me/mailFolders/inbox/messageRules');
 }
 
 /** A copy of the rules in the order they run. */

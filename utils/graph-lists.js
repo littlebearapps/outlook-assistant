@@ -31,10 +31,10 @@ async function readList(token, path, params, limit = 0) {
 }
 
 /** Never resolve a name against part of a list. */
-async function readFullList(token, path, { requireValue = false } = {}) {
+async function readFullList(token, path) {
   const page = await readList(token, path);
   // A missing page can hide an existing override or a second rule name (#558).
-  if (requireValue && page.missingValue) {
+  if (page.missingValue) {
     throw ownError('Microsoft Graph returned an incomplete list.', {
       nextStep:
         'Retry the call. If this happens again, check the list in Outlook.',

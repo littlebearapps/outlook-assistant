@@ -318,8 +318,8 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
           { name: 'Simulated Contact', address: 'contact.home@example.com' },
         ],
       };
-    } else if (/\/(?:overrides|messageRules)$/.test(path)) {
-      // No overrides or rules yet. Without a list a change stops (#558)
+    } else if (/\/(?:overrides|messageRules|masterCategories)$/.test(path)) {
+      // None yet. Without a list the tools report an error (#558)
       return { value: [] };
     } else if (path.includes('mailFolders')) {
       // Simulate a mail folders response

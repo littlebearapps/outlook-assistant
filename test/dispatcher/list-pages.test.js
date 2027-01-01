@@ -326,11 +326,15 @@ describe.each([
   ['manage-category', category, 'Team'],
   ['manage-focused-inbox', override, emailAddress],
 ])('%s list', (name, row, expected) => {
-  test('a missing value still gives an empty list', async () => {
+  test('a missing value is an error, an empty one is not', async () => {
     pages = [{}];
-    const result = await call(name, { action: 'list' });
-    expect(result.isError).toBeUndefined();
-    expect(result.text).toMatch(/^No /);
+    const missing = await call(name, { action: 'list' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/incomplete list[^]*Next step: Retry/);
+    pages = [{ value: [] }];
+    const empty = await call(name, { action: 'list' });
+    expect(empty.isError).toBeUndefined();
+    expect(empty.text).toMatch(/^No /);
   });
 
   test('finds an entry on page two', async () => {

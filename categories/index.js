@@ -454,8 +454,7 @@ async function findNonMasterCategories(accessToken, prefix, names) {
   try {
     master = await readFullList(
       accessToken,
-      `${prefix}/outlook/masterCategories`,
-      { requireValue: true }
+      `${prefix}/outlook/masterCategories`
     );
   } catch {
     return [];
@@ -977,8 +976,7 @@ async function handleSetFocusedInboxOverride(args) {
     // Check if override already exists
     const overrides = await readFullList(
       accessToken,
-      'me/inferenceClassification/overrides',
-      { requireValue: true }
+      'me/inferenceClassification/overrides'
     );
 
     // Every override for this address, with or without spaces around it.

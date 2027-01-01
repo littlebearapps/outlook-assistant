@@ -43,7 +43,7 @@ Safety
   zone and keep external group warnings even without a usable count.
 - **Draft sends catch edits during a wait** (#572). The server checks
   again after a sender lookup or more than a second in the queue.
-  Before retrying a send or delete it checks in the same request slot.
+  It checks once more just before it retries a send or delete.
 - **Draft updates protect the newest quote** (#576). The server checks
   the whole introduction to a block quote and allows comparisons such
   as `> 5 MB` at the start of a table cell, even inside a paragraph.
@@ -149,7 +149,7 @@ Sign-in
   across server processes. Check it with `auth action=status`. If the code
   replaces a sign-in completed while it was waiting, the reply names the
   sign-in method and points to `auth action=about` to check the mailbox.
-  The check ignores sign-in times in the future.
+  A clock that was set back no longer blocks sign-in.
 - **Device-code errors say how to recover** (#548). If you entered the
   wrong client ID, the error shows how to restore the ID recorded with
   the saved session, if known. If that session hasn't ended, it can renew
@@ -281,6 +281,7 @@ Reading and searching
   deleted. A page missing its list can no longer hide a duplicate rule
   name or cause a second override to be created. Exports report missing
   attachment lists and keep the messages.
+  Listing rules, categories or overrides then reports an error, not “none”.
   A repeated ID counts only once. `apply-category` only warns
   about missing names when every page returned a category list.
   A rule change stays unconfirmed if the list omits the changed rule

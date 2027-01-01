@@ -314,7 +314,7 @@ describe('action=send', () => {
       null,
       {},
       {},
-      { beforeRetry: expect.any(Function) }
+      { beforeRetry: expect.any(Function), freshForMs: 1000 }
     );
   });
 

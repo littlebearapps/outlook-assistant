@@ -94,7 +94,9 @@ Custom mail tips and moderation are shown but don't stop the send. When the send
 
 ### Checking as a shared mailbox
 
-With `sharedMailbox`, every address missing from the answer gets a **Not Checked** warning. An empty list means no recipients were checked. An entry for an address still counts as an answer even if its fields are empty.
+With `sharedMailbox`, an empty list means no recipients were checked. An entry for an address counts as an answer even if its fields are empty.
+
+Microsoft can return the primary address for an alias. Each distinct address you didn't ask about accounts for one unmatched recipient. If there are too few to account for them all, the server flags every unmatched address as **Not Checked** because it can't tell which ones Microsoft missed.
 
 `send-email` refuses the send until you repeat the call with `acknowledgeWarnings: true`. A dry run explains why. `draft` create saves the draft with the warnings. If the response lacks a mail tips list altogether, the check itself failed. Acknowledging warnings can't override that failure.
 
@@ -131,7 +133,7 @@ Available types: `automaticReplies`, `mailboxFullStatus`, `customMailTip`, `exte
 - **Out of Office** (⚠) — consider waiting or contacting their backup
 - **Mailbox Full** (⚠) — email may bounce; try another channel
 - **Delivery Restricted** (⚠) — you likely can't send to this address; check with your admin
-- **External** — be mindful of sensitive content; `send-email` with `checkRecipients` asks you to acknowledge it
+- **External** — `send-email` with `checkRecipients` asks you to acknowledge external recipients. If Microsoft indicates a group has external members but gives no usable number, the warning still applies.
 - **Moderated** — your email will be delayed until approved
 - **Not Checked** (⚠) — nothing is known about this recipient; confirm the address, or run the check again. `send-email` with `checkRecipients` asks you to acknowledge it
 

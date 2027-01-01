@@ -12,32 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Safety
 
 - **Recipient checks flag missing answers for shared mailboxes** (#575).
-  An empty list of mail tips used to let a shared send go ahead with a
-  note meant for personal accounts. Each missing recipient now gets a
-  warning, even if the other entries have no tips. Group sizes show
-  only the counts Microsoft returned. Automatic replies show each
-  scheduled time with its own time zone or say when the zone is missing.
-- **Drafts are checked again before a retry** (#572). A recipient added
-  in Outlook while the server looked up the sender or waited to send
-  again could miss the allowlist check. The server now reads the draft
-  last and checks it again before repeating a send or delete. If the
-  check finishes more than 30 seconds after the first send attempt,
-  the server stops to avoid sending twice. An edit at the very moment
-  of sending can still get through because Microsoft Graph has no
-  conditional send.
-- **Draft updates protect the newest quoted message** (#576). A reply
-  started in another mail app could lose its quote if the sender line
-  had no email address. If an older Outlook message was below it, the
-  result even said the thread was kept. The server now refuses the edit
-  when it sees signs of a quote it can't safely keep.
+  An empty list now flags everyone. Mail tips show each reply time's
+  zone and keep external group warnings even without a usable count.
+- **Draft sends catch edits during a wait** (#572). The server checks
+  again after a sender lookup, a retry wait or more than a second in
+  the send queue. It also checks before repeating a delete. A failed
+  check no longer claims the draft is still there.
+- **Draft updates protect the newest quote** (#576). A sender line in
+  another language could look like the writer's own introduction.
+  A comparison such as `> 5 MB` at the start of a table cell no longer
+  stops the update.
 - **Missing draft details no longer count as empty** (#573). With a
-  recipient allowlist, a missing To, Cc or Bcc list stops a send. A new
-  reply whose recipients can't be checked is discarded. Adding people to
-  a reply never overwrites a list Outlook didn't return. A body update
-  stops if the old body or its format can't be read. If Outlook accepts
-  an update without returning an ID, the result gives the known draft
-  ID and marks the update as unconfirmed. Test mode now remembers each
-  draft and its edits by ID.
+  recipient allowlist, unread lists stop sends and can cause a new
+  reply to be discarded. Updates protect unread bodies and lists.
+  An unconfirmed update keeps the known ID and the thread note.
+  Test mode remembers each draft and its edits by ID.
 - **Session limits name the actions they block** (#546). A draft limit
   of zero still lets you send a draft if the `send-email` limit allows it.
   Session limits never block dry runs, deleting drafts or listing rules.
@@ -253,18 +242,17 @@ Reading and searching
 ### Upgrade notes
 
 - **`send-email` with `sharedMailbox` and `checkRecipients: true`** (#575).
-  A missing recipient now stops the send even when the whole list is
-  empty. Review the unchecked addresses with the user. If they still
-  want to send, repeat the call with `acknowledgeWarnings: true`.
+  An empty list now stops the send. Review the warnings with the user.
+  If they still want to send, repeat with `acknowledgeWarnings: true`.
 - **Draft sends and deletes** (#572). A change to the draft or a failed
   re-check can now stop the call. Wait for edits to finish and review
-  the draft in Outlook. If throttling made the check take too long,
+  the draft in Outlook. If queueing or throttling took too long,
   wait a minute before sending again. If a delete returned a server
   error, check Drafts before trying again. The first attempt may have
   worked.
 - **`draft` update with `body`** (#576). A quote above the Outlook thread
-  can now stop the update. So can a signature with two or more bold
-  labels below a horizontal line. Edit the draft in Outlook or leave
+  can now stop the update. So can a quote after “Note:” or a signature
+  with two bold labels below a rule. Edit the draft in Outlook or leave
   `body` out. Use `replaceThread: true` only if you want to replace the
   entire body, including the thread.
 - **Drafts** (#573). If a recipient check fails, check whether the draft

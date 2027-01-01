@@ -99,37 +99,65 @@ function hasHeaderAfterRule(html) {
   return label.test(marked) && label.test(marked);
 }
 
-// Use whole words even beside non-English letters (#576).
-const INTRODUCTION_WORD =
-  /(?<![\p{L}\p{M}\p{N}_])(?:you|your|we|our|us|my|me|i|here|this|these|below|following|regarding|about)(?![\p{L}\p{M}\p{N}_])/iu;
+// Words like "i" and "me" also occur in other languages' attributions.
+// Only recognise a few openings on the whole visible line (#576).
+const INTRODUCTIONS = [
+  /^as (?:you|we|i)(?=[ :：])/i,
+  /^(?:you|we|i) said(?=[ :：])/i,
+  /^you (?:asked|mentioned|noted|suggested)(?=[ :：])/i,
+  /^(?:here(?: is| are|['’]s)|below (?:is|are))(?=[ :：])/i,
+  /^(?:from|regarding|about) (?:our|your|my|this|the)(?=[ :：])/i,
+  /^(?:this is|these are|the following|what i meant)(?=[ :：])/i,
+];
+const REPORTING_VERBS = [
+  /\b(?:wrote|writes|said|says|sent|told|tells|stated|states)\b/i,
+  /\b(?:replied|replies|responded|responds|answered|answers|asked|asks)\b/i,
+  /\b(?:mentioned|noted|suggested|commented|added|adds)\b/i,
+];
 
-// A date or a reporting verb outweighs a word like "you" (#576).
 function ownIntroduction(line) {
-  return !/\p{Nd}|wrote|writes/iu.test(line) && INTRODUCTION_WORD.test(line);
+  if (!INTRODUCTIONS.some((opening) => opening.test(line))) return false;
+  if (/\p{Nd}/u.test(line)) return false;
+  // "As you said" is fine, "From our team, Sam said" isn't (#576).
+  const rest = line.replace(
+    /(?<![\p{L}\p{M}\p{N}_])(?:you|we|i) (?:said|asked|mentioned|noted|suggested)\b/giu,
+    ' '
+  );
+  return !REPORTING_VERBS.some((verb) => verb.test(rest));
 }
 
-/** Keep source lines and block boundaries, but look through inline tags (#576). */
+/** Inline tags join text. Source breaks are spaces except before a > (#576). */
 function quotesInHtml(html) {
-  let visible = '';
+  let line = '';
+  let cell = false;
+  let afterColon = false;
+
+  function finishLine() {
+    const visible = line.replace(/&(?:nbsp|#160|#xa0);/gi, ' ');
+    line = '';
+    // A comparison can start a cell. A break inside it starts a new line.
+    const parts = visible.split(/[\r\n\u2028\u2029]/);
+    for (let i = cell ? 1 : 0; i < parts.length; i++) {
+      if (/^(?:>|&gt;|&#62;|&#x3e;)/i.test(parts[i].trimStart())) return true;
+    }
+    const text = visible.replace(/\s+/g, ' ').trim();
+    if (text) afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
+    return false;
+  }
+
   let at = 0;
   for (const { index, end, slash, name } of htmlTags(html)) {
-    visible += html.slice(at, index);
+    line += html.slice(at, index);
     at = end;
     if (!name) continue;
     const tag = name.toLowerCase();
-    if (!slash && tag === 'blockquote') visible += '\n<blockquote>';
-    if (tag === 'body' || layoutMark(slash, tag)) visible += '\n';
+    if (tag !== 'body' && !layoutMark(slash, tag)) continue;
+    if (finishLine()) return true;
+    if (!slash && tag === 'blockquote' && afterColon) return true;
+    cell = !slash && (tag === 'td' || tag === 'th');
   }
-  visible = (visible + html.slice(at)).replace(/&nbsp;/gi, ' ');
-  let afterColon = false;
-  for (const line of visible.split(/[\r\n\u2028\u2029]/)) {
-    const text = line.trim();
-    if (!text) continue;
-    if (/^(?:>|&gt;|&#62;|&#x3e;)/i.test(text)) return true;
-    if (afterColon && text === '<blockquote>') return true;
-    afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
-  }
-  return false;
+  line += html.slice(at);
+  return finishLine();
 }
 
 // A plain-text copy can lose even the '>' before the original (#576).

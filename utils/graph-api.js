@@ -487,12 +487,13 @@ function sleep(ms, call) {
   });
 }
 
-/** Send once, as soon as a slot is free. Cancelling the call ends the wait. */
-async function sendInSlot(request) {
+/** Return null without sending if the check expired in the queue (#572). */
+async function sendInSlot(request, freshUntil) {
   await acquireSlot(request.call);
   try {
     // The slot may have come in the same moment as the cancel.
     throwIfCancelled(request.call);
+    if (freshUntil !== undefined && performance.now() > freshUntil) return null;
     return await sendOnce(request);
   } finally {
     releaseSlot();
@@ -598,16 +599,41 @@ async function sendWithRetry(request) {
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   const { call } = request;
   const retries = new Retries(method);
+  const expiry = () =>
+    request.beforeRetry && request.freshForMs != null
+      ? performance.now() + request.freshForMs
+      : undefined;
+  let freshUntil = expiry();
+
+  // The check needs a request slot itself. Only run it outside the gate (#572).
+  async function recheck() {
+    try {
+      await request.beforeRetry();
+      freshUntil = expiry();
+    } catch (error) {
+      error.retryStopped = true;
+      if (retries.afterServerError) error.afterServerError = true;
+      throw error;
+    }
+  }
 
   for (;;) {
     const outcome = {};
     try {
-      outcome.response = await sendInSlot({ ...request, method, timeoutMs });
+      outcome.response = await sendInSlot(
+        { ...request, method, timeoutMs },
+        freshUntil
+      );
     } catch (error) {
       if (isCancelled(error)) throw retries.cancelled();
       outcome.error = error;
     }
 
+    // Nothing went out, so this consumes no retry or backoff time (#572).
+    if (outcome.response === null) {
+      await recheck();
+      continue;
+    }
     const delayMs =
       request.retry === false ? null : retries.delayAfter(outcome);
     if (delayMs === null) {
@@ -619,16 +645,7 @@ async function sendWithRetry(request) {
     await sleep(delayMs, call).catch(() => {
       throw retries.cancelled();
     });
-    // The check may need a request slot itself (#572).
-    if (request.beforeRetry) {
-      try {
-        await request.beforeRetry();
-      } catch (error) {
-        error.retryStopped = true;
-        if (retries.afterServerError) error.afterServerError = true;
-        throw error;
-      }
-    }
+    if (request.beforeRetry) await recheck();
   }
 }
 
@@ -771,6 +788,7 @@ function noteGeneratedDraft(method, path, id) {
  * @param {object} extraHeaders - Additional headers (e.g. Prefer for immutable IDs)
  * @param {object} [options]
  * @param {() => Promise<void>} [options.beforeRetry] - After each wait, throw to stop
+ * @param {number} [options.freshForMs] - Also repeat beforeRetry if queued longer
  * @param {boolean} [options.retry] - Set false for a single attempt (#572)
  * @returns {Promise<object>} - The API response
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
@@ -783,7 +801,7 @@ async function callGraphAPI(
   data = null,
   queryParams = {},
   extraHeaders = {},
-  { beforeRetry, retry } = {}
+  { beforeRetry, freshForMs, retry } = {}
 ) {
   const call = callThatStops(method, path);
   throwIfCancelled(call);
@@ -820,6 +838,7 @@ async function callGraphAPI(
       body,
       call,
       beforeRetry,
+      freshForMs,
       retry,
     });
   } catch (error) {

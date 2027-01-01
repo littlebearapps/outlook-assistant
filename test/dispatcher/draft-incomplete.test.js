@@ -49,6 +49,33 @@ async function call(action, extra = {}) {
 }
 
 test.each([
+  ['ordinary text', 'Old', false, '**Old body**: replaced'],
+  ['a replacement', 'Old', true, '**Quoted thread**: not kept (replaceThread)'],
+  [
+    'a kept thread',
+    'Old<hr><div id="divRplyFwdMsg">Older</div>',
+    false,
+    '**Quoted thread**: kept',
+  ],
+])(
+  'an update without a returned ID still explains %s',
+  async (_label, content, replaceThread, note) => {
+    callGraphAPI.mockResolvedValueOnce({
+      ...draft,
+      body: { contentType: 'html', content },
+    });
+    const result = await call('update', { body: 'New', replaceThread });
+    expect(result.isError).toBeUndefined();
+    expect(result._meta).toMatchObject({ confirmed: false, draftId: 'new' });
+    expect(result.text).toContain(note);
+    expect(result.text).toContain('returned no draft ID');
+    expect(result.text).not.toContain('reading it back failed');
+    expect(result.text).toMatch(/Next step: .*read-email/);
+    expect(methods()).toEqual(['GET', 'PATCH']);
+  }
+);
+
+test.each([
   ['to', undefined],
   ['cc', null],
   ['bcc', {}],

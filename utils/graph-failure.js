@@ -410,7 +410,7 @@ function mayHaveHappened(status, error) {
  */
 function nothingWritten(error) {
   if (error?.afterServerError) return false;
-  // The write was throttled, even if the check that stopped it failed (#572).
+  // No write yet, or it was throttled before the check stopped it (#572).
   if (error?.retryStopped) return true;
   if (localRefusal(error) || isCancelled(error)) return true;
   const { status } = failureDetails(error);
@@ -539,28 +539,35 @@ function uncertainWriteStep(error, check, sharedMailbox) {
 }
 
 /**
- * The result of a write Graph accepted when reading it back then failed
- * (#583): a success with a warning. Reported as an error, a change that was
- * made would read as one that wasn't.
- * @param {unknown} error - The failure of the read-back
+ * A write Graph accepted but didn't confirm is a success with a warning
+ * (#583, #573). Reporting an error could lead to a duplicate change.
+ * @param {unknown} error - The failure of the read-back, or null if none
  * @param {string} what - The write, e.g. "Category update"
  * @param {object} options
  * @param {string} options.nextStep - How to check what is stored now
  * @param {string} [options.details] - What was sent, or which item it was for
+ * @param {string} [options.warning] - Reason when the write reply itself was incomplete (#573)
  * @param {object} [options.meta] - `_meta` fields besides `confirmed`
  * @returns {{content: Array<{type: 'text', text: string}>, _meta: object}}
  */
-function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
-  const label = isCancelled(error)
-    ? 'the call was cancelled'
-    : shortLabel(error);
-  log.debug(
-    `${what}: the read-back failed: ${redact(String(error?.message || error))}`
-  );
+function acceptedUnconfirmed(
+  error,
+  what,
+  { nextStep, details, meta, warning }
+) {
+  if (!warning) {
+    const label = isCancelled(error)
+      ? 'the call was cancelled'
+      : shortLabel(error);
+    log.debug(
+      `${what}: the read-back failed: ${redact(String(error?.message || error))}`
+    );
+    warning = `Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`;
+  }
   const text = [
     `${what} was accepted, but it could not be confirmed.`,
     details,
-    `**⚠ Warning**: Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`,
+    `**⚠ Warning**: ${warning}`,
     nextStepText(`${beforeChecking(error)}${nextStep}`),
   ]
     .filter(Boolean)

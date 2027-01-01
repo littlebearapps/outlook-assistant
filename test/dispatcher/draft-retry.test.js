@@ -11,6 +11,8 @@ const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { createRequestHandler } = require('../../request-handler');
 const { TOOLS } = require('../../tools');
+const { callGraphAPI } = require('../../utils/graph-api');
+const { runCancellable } = require('../../utils/cancellation');
 const {
   describeSessionLimits,
   releaseRateLimit,
@@ -32,6 +34,8 @@ let readFailure;
 let readDelay;
 let controller;
 let onLookup;
+let onRead;
+let slowReads;
 
 function slots(tool = 'send-email') {
   const line = describeSessionLimits().find((s) => s.startsWith(`${tool}:`));
@@ -42,7 +46,9 @@ function slots(tool = 'send-email') {
 function request(url, { method }, respond) {
   const path = decodeURIComponent(new URL(url).pathname.slice('/v1.0/'.length));
   const key = `${method} ${path}`;
+  const delay = method === 'GET' ? readDelay : 1;
   requests.push(key);
+  if (key === GET) onRead();
   const req = new EventEmitter();
   req.write = jest.fn();
   req.end = () =>
@@ -50,7 +56,8 @@ function request(url, { method }, respond) {
       () => {
         let status = 200;
         let body;
-        if (key === REPLY) body = draft;
+        if (path === 'me/slow') body = {};
+        else if (key === REPLY) body = draft;
         else if (method !== 'GET') status = writes.shift() || 204;
         else if (path === 'me' || path.startsWith('users/alias')) {
           status = onLookup() || 200;
@@ -67,7 +74,7 @@ function request(url, { method }, respond) {
         if (body) res.emit('data', JSON.stringify(body));
         res.emit('end');
       },
-      method === 'GET' ? readDelay : 1
+      path === 'me/slow' ? 2000 : delay
     );
   return req;
 }
@@ -88,6 +95,8 @@ beforeEach(() => {
   readFailure = null;
   readDelay = 1;
   onLookup = () => {};
+  onRead = () => {};
+  slowReads = [];
   draft = {
     id: 'd',
     isDraft: true,
@@ -152,9 +161,175 @@ test('without From or Sender a send needs only one read', async () => {
 });
 
 const failedSend =
-  /^Draft not sent: it could not be checked again before the retry \(.+\)\. The draft is unchanged and still in Drafts\./;
+  /^Draft not sent: it could not be checked again \(.+\)\. This call sent nothing\./;
 const failedDelete =
-  /^Draft not deleted: it could not be checked again before the retry \(.+\)\. The draft is unchanged and still in Drafts\./;
+  /^Draft not deleted: it could not be checked again \(.+\)\. This call deleted nothing\./;
+
+// Fill the gate behind the draft GET, ahead of the POST (#572).
+function fillQueue() {
+  for (let i = 0; i < 4; i++) {
+    slowReads.push(
+      runCancellable(undefined, () => callGraphAPI('stub', 'GET', 'me/slow'))
+    );
+  }
+}
+
+function fillOnce() {
+  if (!slowReads.length) fillQueue();
+}
+
+const draftRequests = () => requests.filter((r) => r !== 'GET me/slow');
+
+async function checkGate() {
+  await Promise.all(slowReads);
+  requests = [];
+  fillQueue();
+  await jest.advanceTimersByTimeAsync(1);
+  expect(requests).toEqual(Array(4).fill('GET me/slow'));
+  await jest.runAllTimersAsync();
+  await Promise.all(slowReads);
+}
+
+test.each([false, true])(
+  'a Bcc added while queued stops a send (after 429=%s)',
+  async (retry) => {
+    writes = retry ? [429] : [];
+    let reads = 0;
+    onRead = () => {
+      if (++reads === (retry ? 2 : 1)) fillQueue();
+    };
+    const pending = start('send');
+    await jest.advanceTimersByTimeAsync(1500);
+    draft.bccRecipients.push(blocked);
+    const text = await finish(pending);
+    expect(draftRequests()).toEqual(retry ? [GET, SEND, GET, GET] : [GET, GET]);
+    expect(text).toContain('other@example.net');
+    expect((await pending).isError).toBe(true);
+    expect(slots()).toBe(0);
+    await checkGate();
+  }
+);
+
+test.each([
+  ['send', 1000, [GET, SEND]],
+  ['send', 1001, [GET, GET, SEND]],
+  ['delete', 1001, [GET, DELETE]],
+])('%s after %i ms in the queue', async (action, wait, expected) => {
+  writes = [];
+  // The other reads start with the draft GET and finish at 2000 ms.
+  readDelay = 2000 - wait;
+  onRead = fillOnce;
+  const pending = start(action);
+  await finish(pending);
+  expect((await pending).isError).toBeUndefined();
+  expect(draftRequests()).toEqual(expected);
+});
+
+test('a permanently busy queue stops a send at the deadline without a POST', async () => {
+  writes = [];
+  const checks = [];
+  onRead = () => {
+    checks.push(performance.now());
+    fillQueue();
+  };
+  const text = await finish(start('send'));
+  expect(text).toMatch(/^Draft not sent: .*took too long/);
+  expect(text).not.toContain('Microsoft is throttling');
+  expect(draftRequests()).toEqual(Array(checks.length).fill(GET));
+  expect(checks.at(-2) - checks[0]).toBeLessThanOrEqual(30000);
+  expect(checks.at(-1) - checks[0]).toBeGreaterThan(30000);
+  expect(slots()).toBe(0);
+  await checkGate();
+});
+
+test('a failed check after queueing makes no claim about the draft', async () => {
+  writes = [];
+  onRead = fillOnce;
+  const pending = start('send');
+  await jest.advanceTimersByTimeAsync(100);
+  readFailure = 503;
+  expect(await finish(pending)).toMatch(failedSend);
+  expect(draftRequests()).toEqual([GET, GET]);
+  expect(slots()).toBe(0);
+  readFailure = null;
+  await checkGate();
+});
+
+test('queue checks leave all three throttle retries available', async () => {
+  writes = [429, 429, 429];
+  onRead = () => {
+    if (slowReads.length < 16) fillQueue();
+  };
+  expect(await finish(start('send'))).toContain('sent successfully');
+  expect(draftRequests()).toEqual([
+    GET,
+    GET,
+    GET,
+    GET,
+    GET,
+    SEND,
+    GET,
+    SEND,
+    GET,
+    SEND,
+    GET,
+    SEND,
+  ]);
+  expect(slots()).toBe(1);
+});
+
+test('six sends can re-check without holding the gate', async () => {
+  writes = [];
+  onRead = fillOnce;
+  const sends = Array.from({ length: 6 }, () => start('send'));
+  await jest.runAllTimersAsync();
+  for (const result of await Promise.all(sends)) {
+    expect(result.isError).toBeUndefined();
+  }
+  expect(requests.filter((r) => r === GET).length).toBeGreaterThan(6);
+  expect(requests.filter((r) => r === SEND)).toHaveLength(6);
+  expect(slots()).toBe(6);
+  await checkGate();
+});
+
+test.each([100, 2005])(
+  'cancel while queued or re-checking at %i ms',
+  async (ms) => {
+    writes = [];
+    readDelay = 10;
+    onRead = fillOnce;
+    const pending = start('send');
+    await jest.advanceTimersByTimeAsync(ms);
+    controller.abort();
+    expect(await finish(pending)).toMatch(/cancelled/);
+    expect(draftRequests()).toEqual(ms < 2000 ? [GET] : [GET, GET]);
+    expect(slots()).toBe(0);
+    await checkGate();
+  }
+);
+
+test('cancel after acquiring a slot but before sending releases the slot', async () => {
+  const beforeRetry = jest.fn();
+  const pending = runCancellable(controller.signal, () =>
+    callGraphAPI(
+      'stub',
+      'POST',
+      'me/messages/d/send',
+      null,
+      {},
+      {},
+      {
+        beforeRetry,
+        freshForMs: 1000,
+      }
+    )
+  );
+  controller.abort();
+  await expect(pending).rejects.toThrow(/cancelled/i);
+  expect(requests).toEqual([]);
+  expect(beforeRetry).not.toHaveBeenCalled();
+  await checkGate();
+});
 
 test.each([
   ['a new Bcc', { bccRecipients: [blocked] }, null, /other@example.net/],
@@ -228,7 +403,7 @@ test.each([30000, 30001])(
     } else {
       expect((await pending).isError).toBe(true);
       expect(text).toMatch(
-        /^Draft not sent: Microsoft is throttling.*took too long.*unchanged and still in Drafts/
+        /^Draft not sent: .*took too long.*unchanged and still in Drafts/
       );
       expect(text).toContain('Next step: Wait a minute, then send it again.');
       expect(requests).toEqual([GET, SEND, GET]);

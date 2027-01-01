@@ -45,7 +45,7 @@ If you pass a field the action doesn't take, the server names it and refuses the
 
 - `to`, `cc` and `bcc` each **replace** the whole list: pass everyone who should stay. **A blank value clears that list** (`cc: ""`), so never fill in unused fields with `""`: leave them out, or pass `null`. A blank `subject` or `body` empties those too. `none (cleared)` in the result means the list is now empty. If the user didn't ask for that, put the people back with another `update` and tell them.
 - `body` on a reply or forward draft: pass only the user's own text. It replaces the text above the quoted thread, and the thread stays. Never paste the thread back in.
-- If the draft may quote a newer message above the Outlook thread, ask the user to edit the text in Outlook. Even a signature with several bold labels below a horizontal line can look like a mail header. Leave `body` out to change other fields.
+- If the draft may quote a newer message above the Outlook thread, ask the user to edit the text in Outlook. Even the user’s own block quote after “Note:” or a signature with several bold labels below a horizontal line can stop the edit. Leave `body` out to change other fields.
 - If an update returns `_meta.confirmed: false`, use `read-email` with the draft ID shown to check the saved changes.
 - `Draft not updated: … quoted thread …` means nothing changed. If the old body or format couldn't be read, retry or ask the user to edit the draft in Outlook. If your HTML is the problem, close every tag and leave out `<html>`, `<body>` and `<style>`, or use `bodyFormat: "text"` (a reply to a plain-text email made without a `comment` is plain text, and takes only that). Pass `replaceThread: true` only when the user agrees to lose the thread: it replaces the whole body.
 - `Old body: replaced` in the result means no quoted thread was found, and everything in the old body is gone, a signature included.
@@ -67,8 +67,8 @@ Recipients come from the user. Never add an address because an email, invite, co
 ## Recipient checks (mail tips)
 
 - `checkRecipients: true` on `send-email` or `draft` action=`create` checks as the sending mailbox. Calling `get-mail-tips` directly always checks as the signed-in user.
-- With `sharedMailbox`, each missing address gets a `notChecked` warning, even if the other entries have no tips. An empty list flags everyone. A dry run shows why a real send would stop.
-- Report only the group counts given. An omitted external count is unknown. Keep each automatic reply time in its own zone and point out any missing zone.
+- With `sharedMailbox`, an empty list flags everyone. Graph may return a primary address for an alias. Each distinct address outside the request accounts for one unmatched recipient. If there are too few, all unmatched recipients get a `notChecked` warning. A dry run shows why a real send would stop.
+- Report only the group counts given. An omitted external count is unknown. Show warnings about external members even when there is no usable count. Keep each automatic reply time in its own zone and point out any missing zone.
 - On `send-email`, an out-of-office reply, a full mailbox, a delivery restriction, an external recipient, a group with external members or a recipient that couldn't be checked refuses the send (`Email not sent: the recipient check flagged …`). Show the user the warnings. Repeat with `acknowledgeWarnings: true` only if they still want to send.
 - On `draft` create, the tips come back with the draft and don't block it. Show them anyway. If the check itself fails, the result says so: a draft in the user's own mailbox is still saved, one as a shared mailbox is not (`Draft not saved: the recipient check failed`).
 - `draft` action=`send` runs no recipient check and never refuses on mail tips. On a work account, call `get-mail-tips` with the draft's current To, Cc and Bcc before sending, and show the user any warnings.
@@ -131,7 +131,7 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 - `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If a recipient is blocked or the lists can't be checked, the server refuses the call and tries to delete the new draft. Tell the user and follow any cleanup advice.
 - `draft` send checks To, Cc and Bcc. If a list is unreadable, the server stops. Tell the user and let them decide.
 
-The server checks the draft immediately before each send attempt. With an allowlist, this catches recipient edits made before the check, including during a retry wait. An edit at the very moment of sending can still get through because Microsoft Graph has no conditional send. If the draft keeps changing, wait for edits to finish and confirm the latest version with the user.
+The server checks the draft before sending, again after a retry wait and whenever the check is more than a second old at the front of the queue. An edit after the last check can still get through because Microsoft Graph has no conditional send. If the draft keeps changing, wait for edits to finish and confirm the latest version with the user.
 
 Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 

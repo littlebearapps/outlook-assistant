@@ -58,7 +58,7 @@ describe('group sizes', () => {
     expect(result._meta).toMatchObject({ allEmpty: true, issues: [] });
   });
 
-  test.each(['3', Infinity, NaN, -1, null])(
+  test.each([NaN, -1, null])(
     'does not report or flag an invalid count of %s',
     async (count) => {
       callGraphAPI.mockResolvedValue({
@@ -71,6 +71,40 @@ describe('group sizes', () => {
       expect(result._meta.issues).toEqual([]);
     }
   );
+
+  test.each(['3', Infinity])(
+    'a positive but unusable count (%s) still blocks a send',
+    async (externalMemberCount) => {
+      callGraphAPI.mockResolvedValue({
+        value: [tip({ externalMemberCount })],
+      });
+      const result = await call('send-email', message);
+      expect(result.isError).toBe(true);
+      expect(paths()).toEqual(['me/getMailTips']);
+      expect(result.content[0].text).toContain('group with external members');
+      const tips = await call('get-mail-tips', { recipients: to });
+      expect(tips._meta.issues).toEqual([
+        { address: to, type: 'externalMembers' },
+      ]);
+      expect(tips.content[0].text).toContain('Group has external members');
+      expect(tips.content[0].text).not.toMatch(
+        /Group members\*|3 external|Infinity|undefined/
+      );
+    }
+  );
+
+  test('a valid total stays visible alongside an unnumbered external warning', async () => {
+    callGraphAPI.mockResolvedValueOnce({
+      value: [tip({ totalMemberCount: 50, externalMemberCount: '3' })],
+    });
+    const result = await call('draft', { ...message, action: 'create' });
+    expect(result.content[0].text).toContain('50 total');
+    expect(result.content[0].text).toContain('Group has external members');
+    expect(result.content[0].text).not.toContain('3 external');
+    expect(result._meta.mailTips.issues).toEqual([
+      { address: to, type: 'externalMembers' },
+    ]);
+  });
 
   test('an external count alone blocks sending and warns on draft creation', async () => {
     const tips = { value: [tip({ externalMemberCount: 3 })] };

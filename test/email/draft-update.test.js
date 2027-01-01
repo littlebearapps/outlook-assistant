@@ -371,6 +371,18 @@ describe('a new body on a reply or forward draft (#507)', () => {
       'From our contract:',
       'The FOLLOWING:',
       'What I meant:',
+      'I said at the\nmeeting:',
+      'As we said:',
+      'As I said:',
+      'As you\nsaid:',
+      'You mentioned:',
+      'Here’s the clause:',
+      'Below are our terms:',
+      'Regarding this clause:',
+      'These are the terms:',
+      'This is the clause:',
+      'About my booking:',
+      'Here&#160;is our wording:',
     ])('the writer’s own introduction stays editable: %s', async (line) => {
       for (const thread of ['', older]) {
         stored.body = {
@@ -388,6 +400,30 @@ describe('a new body on a reply or forward draft (#507)', () => {
     const parts = [
       quote,
       introduced('Sam said:'),
+      ...[
+        'Sam skrev i går:',
+        'Sam Lee (US) schrieb:',
+        'El lunes, Sam me escribió:',
+        'Sam i Anna napisali:',
+        'About You GmbH schrieb:',
+        'My Nguyen skrev:',
+        'On Monday, Sam replied to us:',
+        'Sam from our team said on Monday:',
+        'This Müller schrieb:',
+        'From our team, Sam said:',
+        'From our team, Sam says:',
+        'Regarding the meeting, Sam replied:',
+        'About the order, Sam stated:',
+        'Here is what Sam told us:',
+        'As you said, Sam added:',
+        'From our team, Sam asks:',
+        'Here is what Sam wrote:',
+        'As you said on ٢ May:',
+        'Sam mentioned\nthis:',
+        'Sam asked\nAs you said:',
+        'From our team, Sam\nsaid:',
+        'Note:',
+      ].map(introduced),
       introduced('You wrote:'),
       introduced('She WRITES about:'),
       introduced('On 3 May you said:'),
@@ -404,6 +440,13 @@ describe('a new body on a reply or forward draft (#507)', () => {
       '<ul><li>&gt; Original</li></ul>',
       '\n  <font>&GT; Original</font>',
       '\n > Original',
+      '<table><tr><td>Sam said:</td><td><blockquote>Hi</blockquote></td></tr></table>',
+      '<table><tr><td>Size<br>&gt; Original</td></tr></table>',
+      '<table><tr><th><div>&gt; Original</div></th></tr></table>',
+      ...['&#160;', '&#xa0;', '&#XA0;', '\u00a0'].flatMap((space) => [
+        `<br>${space}&gt; Original`,
+        `<p>Sam wrote:</p><span>${space}</span><blockquote>Hi</blockquote>`,
+      ]),
     ];
 
     test.each(parts)('without a marker: %s', async (part) => {
@@ -414,6 +457,21 @@ describe('a new body on a reply or forward draft (#507)', () => {
       // The marker alone is enough to check for a newer quote.
       stored.conversationIndex = conversationIndex(0);
       await refused(`Old${part}${older}`);
+    });
+
+    test.each([
+      '<table><tr><td>&gt; 5 MB</td><td>ok</td></tr></table>',
+      '<table><tr><td>Size</td><td><span>&gt;</span> 5 MB</td></tr></table>',
+      '<table><tr><th>&#62; 5 MB</th></tr></table>',
+    ])('a comparison in a table stays editable: %s', async (part) => {
+      for (const thread of ['', older]) {
+        stored.body = { contentType: 'html', content: part + thread };
+        const { isError } = await update({ body: 'New' });
+        expect(isError).toBeUndefined();
+        expect(stored.body.content).toBe(
+          thread ? `<div>New</div>${thread}` : 'New'
+        );
+      }
     });
 
     test.each([
@@ -523,6 +581,19 @@ describe('a new body on a reply or forward draft (#507)', () => {
     ['direct addresses', 'As you said:\n'.repeat(4e4)],
     ['line separators', '\u2028'.repeat(1e5)],
     ['unfinished labels', '<hr><strong>From</strong> '.repeat(2e4)],
+    [
+      'wrapped introduction',
+      `From our ${'you said\n'.repeat(5e4)}Sam replied:<blockquote>x</blockquote>`,
+    ],
+    [
+      'long gap before a verb',
+      `As you${'&#XA0;'.repeat(7e4)}said:<blockquote>x</blockquote>`,
+    ],
+    ['many cells', '<td>&gt; 5</td>'.repeat(3e4)],
+    [
+      'many wrapped spaces',
+      `As you${' \n '.repeat(1e5)}said:<blockquote>x</blockquote>`,
+    ],
   ])(
     'hostile %s are searched quickly',
     async (_what, hostile, type = 'html') => {

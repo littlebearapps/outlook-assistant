@@ -142,9 +142,11 @@ function formatMailTips(mailTips) {
     // Group member counts
     const total = memberCount(tip.totalMemberCount);
     const external = memberCount(tip.externalMemberCount);
-    if (external > 0) {
+    // Keep the send warning even if the count isn't fit to display (#575).
+    if (tip.externalMemberCount > 0) {
       warnings.push('External Members');
       flag('externalMembers');
+      if (external === null) tipLines.push('  Group has external members');
     }
     // Graph can return zero counts for an individual (#575).
     if (total > 0 || external > 0) {

@@ -679,7 +679,8 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     if (!usableId(draft)) {
       const draftId = usableId(current) || id;
       return acceptedUnconfirmed(null, 'Draft update', {
-        details: `**ID**: ${codeSpan(draftId)}. Microsoft Graph returned no draft ID with the update.`,
+        details: `${note}**ID**: ${codeSpan(draftId)}`,
+        warning: 'Microsoft Graph returned no draft ID with the update.',
         nextStep: `Check the draft with \`read-email\` using this ID${sharedMailboxArg(sharedMailbox)} or in Outlook before changing it again.`,
         meta: { draftId },
       });
@@ -911,10 +912,9 @@ function recheckError(error, sharedMailbox, checkDelete) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
   const reason = isCancelled(error) ? 'call cancelled' : failureReason(error);
-  const failed = `could not be checked again before the retry (${reason}).`;
   if (uncertain) {
     return toolError(
-      `The draft ${failed} It may have been deleted on the first attempt.`,
+      `The draft could not be checked again before the retry (${reason}). It may have been deleted on the first attempt.`,
       {
         nextStep: uncertainWriteStep(error, checkDelete, sharedMailbox),
       }
@@ -923,7 +923,7 @@ function recheckError(error, sharedMailbox, checkDelete) {
   const action = checkDelete ? 'deleted' : 'sent';
   const check = `Check the draft in ${draftsOf(sharedMailbox)} before trying again.`;
   return toolError(
-    `Draft not ${action}: it ${failed} The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+    `Draft not ${action}: it could not be checked again (${reason}). This call ${action} nothing.`,
     {
       nextStep: uncertainWriteStep(error, check, sharedMailbox),
     }
@@ -959,14 +959,14 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
-    const firstPost = performance.now();
+    const queuedAt = performance.now();
     const beforeRetry = async () => {
       lookups.recheck = true;
       checked = await check();
       let refusal = checked.error;
-      if (!refusal && performance.now() - firstPost > SEND_RETRY_LIMIT_MS) {
+      if (!refusal && performance.now() - queuedAt > SEND_RETRY_LIMIT_MS) {
         refusal = toolError(
-          `Draft not sent: Microsoft is throttling requests and checking the draft again took too long. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+          `Draft not sent: waiting and checking the draft again took too long. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
           { nextStep: 'Wait a minute, then send it again.' }
         );
       }
@@ -984,7 +984,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
         null,
         {},
         {},
-        { beforeRetry }
+        { beforeRetry, freshForMs: 1000 }
       )
     );
     const { draft } = checked;

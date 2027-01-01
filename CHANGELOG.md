@@ -176,7 +176,8 @@ Reading and searching
   offset as the calendar. A message received late on Sunday in UTC can
   therefore appear in Monday's date range in Melbourne. Event creation
   and updates show UTC alongside local time for timed events and the
-  first through last dates for all-day events.
+  first through last dates for all-day events that start and end at
+  midnight. Other all-day replies retain the times.
 - **Meeting room searches keep rooms already read** (#584). If a later
   page fails, `find-meeting-rooms` returns the matches and gives a next
   step. A 403 calls for a permission check. When an incomplete search
@@ -294,9 +295,10 @@ Reading and searching
 
 - **Dates in text** (#587). Expect `3 Apr 2026, 9:00 am GMT+11:00` for
   a time and `3 Apr 2026` for a day in `OUTLOOK_DEFAULT_TIMEZONE`.
-  Flags now show local time alone. All-day event replies include the
-  last day of the event. Use `_meta` where available instead of parsing
-  display text. Keep copying `nextReceivedBefore` unchanged.
+  Flags now show local time alone. All-day events with midnight
+  boundaries show the last day of the event. Use `_meta` where available
+  instead of parsing display text. Keep copying `nextReceivedBefore`
+  unchanged.
 - **`access-shared-mailbox`** (#587). A `count` of zero or a fraction
   now stops the call before sign-in. Pass a whole number from 1 to 50
   or omit it for the default of 25.

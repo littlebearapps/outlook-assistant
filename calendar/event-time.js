@@ -94,13 +94,24 @@ function graphEventTime(value) {
   };
 }
 
+// A non-midnight time can fall on another day in the display zone.
+// Check the clock as written, without the offset (#587).
+function nonMidnight(boundary) {
+  const dateTime = boundary?.dateTime;
+  if (typeof dateTime !== 'string') return false;
+  const time = dateTime.slice(10);
+  return (
+    validIsoTime(time) &&
+    !/^T00:00(?::00)?(?:[.,]0+)?(?=$|Z|[+\s-])/i.test(time)
+  );
+}
+
 // A write can return the event's own zone. Use UTC only for arithmetic
 // on the given calendar dates. The end is the next midnight (#587).
 function allDayRange(start, end) {
   const [first, after] = [start, end].map((boundary) => {
     const value = boundary?.dateTime;
-    if (typeof value !== 'string') return NaN;
-    if (value.length > 10 && !validIsoTime(value.slice(10))) return NaN;
+    if (typeof value !== 'string' || !validIsoTime(value.slice(10))) return NaN;
     return parseIsoInstant(`${value.slice(0, 10)}T00:00:00Z`);
   });
   if (!(after > first)) return null;
@@ -109,9 +120,9 @@ function allDayRange(start, end) {
   return first === last ? day(first) : `${day(first)} to ${day(last)}`;
 }
 
-function eventBoundary({ dateTime, timeZone = 'UTC' }, allDay) {
+function eventBoundary({ dateTime, timeZone = 'UTC' }, raw) {
   if (!dateTime) return 'Unknown';
-  if (!allDay) {
+  if (!raw) {
     let ms = parseIsoInstant(dateTime);
     if (!Number.isFinite(ms)) ms = wallTimeMs({ dateTime, timeZone });
     if (Number.isFinite(ms)) return withLocal(new Date(ms).toISOString());
@@ -120,11 +131,12 @@ function eventBoundary({ dateTime, timeZone = 'UTC' }, allDay) {
 }
 
 function eventTimeLines({ start, end, isAllDay }) {
-  const range = isAllDay && allDayRange(start, end);
+  const raw = isAllDay && !nonMidnight(start) && !nonMidnight(end);
+  const range = raw && allDayRange(start, end);
   if (range) return [`**All day**: ${range}`];
-  const lines = [];
-  if (start) lines.push(`**Start**: ${eventBoundary(start, isAllDay)}`);
-  if (end) lines.push(`**End**: ${eventBoundary(end, isAllDay)}`);
+  const lines = isAllDay && !raw ? ['**All day**: yes'] : [];
+  if (start) lines.push(`**Start**: ${eventBoundary(start, raw)}`);
+  if (end) lines.push(`**End**: ${eventBoundary(end, raw)}`);
   return lines;
 }
 

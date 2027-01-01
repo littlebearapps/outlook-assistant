@@ -166,6 +166,54 @@ test('all-day boundaries stay on their calendar dates west of UTC', async () => 
   expect(text).not.toContain('00:00');
 });
 
+test.each([
+  [
+    'create-event',
+    create,
+    '14:00:00.0000000',
+    '13:00:00.0000000',
+    '5 Apr 2026, 1:00 am GMT+11:00',
+    '5 Apr 2026, 11:00 pm GMT+10:00',
+  ],
+  [
+    'manage-event',
+    update,
+    '00:00:00',
+    '00:00:00.001',
+    '4 Apr 2026, 11:00 am GMT+11:00',
+    '5 Apr 2026, 10:00 am GMT+10:00',
+  ],
+  [
+    'manage-event',
+    update,
+    '14:00:00',
+    '00:00:00',
+    '5 Apr 2026, 1:00 am GMT+11:00',
+    '5 Apr 2026, 10:00 am GMT+10:00',
+  ],
+])(
+  '%s shows both times for non-midnight all-day boundaries (#%#)',
+  async (name, args, start, end, localStart, localEnd) => {
+    const from = `2026-04-04T${start}`;
+    const to = `2026-04-05T${end}`;
+    graph.mockReturnValue({
+      ...event,
+      isAllDay: true,
+      start: { dateTime: from, timeZone: 'UTC' },
+      end: { dateTime: to, timeZone: 'UTC' },
+    });
+    const { text } = await call(name, args);
+    const utc = (value) => new Date(`${value}Z`).toISOString();
+    expect(text).toContain(
+      [
+        '**All day**: yes',
+        `**Start**: ${utc(from)} (${localStart})`,
+        `**End**: ${utc(to)} (${localEnd})`,
+      ].join('\n')
+    );
+  }
+);
+
 test('all-day creation shows the first through last day in the event zone', async () => {
   config.DEFAULT_TIMEZONE = 'America/Los_Angeles';
   const timeZone = 'Australia/Melbourne';

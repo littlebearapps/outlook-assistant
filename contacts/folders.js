@@ -159,7 +159,7 @@ async function collectContactFolders(accessToken) {
   }
 
   folders.sort((a, b) =>
-    a.path.localeCompare(b.path, undefined, { sensitivity: 'base' })
+    a.path.localeCompare(b.path, 'en-AU', { sensitivity: 'base' })
   );
   return { folders, truncated, possiblyIncomplete };
 }

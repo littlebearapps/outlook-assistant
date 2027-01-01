@@ -247,7 +247,7 @@ function formatFolderList(folders, includeItemCounts) {
     }
 
     // Sort other folders alphabetically
-    return a.displayName.localeCompare(b.displayName);
+    return a.displayName.localeCompare(b.displayName, 'en-AU');
   });
 
   // Format each folder. Emit the full path and folder ID so callers can

@@ -194,8 +194,8 @@ function formatLocal(instant, tz, { dayOnly = false, precise = false } = {}) {
         ...(precise && { second: '2-digit', fractionalSecondDigits: 3 }),
       }),
     });
-    // ICU versions differ on the space before am and pm (#587).
-    return local.replace(/[\u202f\u00a0]/g, ' ');
+    // ICU versions differ on spacing and the zero offset (#587).
+    return local.replace(/[\u202f\u00a0]/g, ' ').replace(/ GMT$/, ' GMT+00:00');
   } catch {
     return '';
   }

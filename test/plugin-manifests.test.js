@@ -199,6 +199,49 @@ describe('scripts/sync-version.js', () => {
   };
   const all = (version) => Array(7).fill(version);
 
+  test.each(['patch', 'prepatch'])(
+    'npm version %s stages only the release files (#557)',
+    async (change) => {
+      await bump('8.0.0');
+      const options = {
+        cwd: dir,
+        env: { PATH: process.env.PATH, HOME: dir, npm_config_offline: 'true' },
+      };
+      const git = async (...args) =>
+        (await execFileAsync('git', args, options)).stdout.trim();
+      const plugin = 'plugins/outlook-assistant';
+      const readme = path.join(dir, plugin, 'README.md');
+      fs.writeFileSync(readme, 'Plugin\n');
+      await git('init', '-q');
+      await git('add', '--', 'server.json', 'plugins');
+      const before = await git('write-tree');
+
+      fs.appendFileSync(readme, 'Unfinished edit\n');
+      fs.writeFileSync(path.join(dir, plugin, 'local-notes.txt'), 'Notes\n');
+      const expected = ['server.json'];
+      if (change === 'patch') {
+        // A manifest already at the new version still belongs in the bump.
+        edit('plugin.json', '8.0.0', '8.0.1');
+        for (const file of [...FILES, GUARD]) {
+          expected.push(path.posix.join(plugin, file));
+        }
+      } else {
+        // A prerelease leaves even the plugin manifests alone (#456).
+        fs.appendFileSync(path.join(dir, plugin, 'plugin.json'), '\n');
+      }
+
+      await execFileAsync(
+        'npm',
+        ['version', change, '--no-git-tag-version'],
+        options
+      );
+      const staged = await git('diff', '--cached', '--name-only', before);
+      expect(staged.split('\n')).toEqual(expected.sort());
+      await sync('--check');
+    },
+    30000
+  );
+
   test('stable → rc.1 → rc.2 → stable: the plugin skips the prereleases', async () => {
     await bump('8.0.0');
     expect(pluginVersions()).toEqual(all('8.0.0'));

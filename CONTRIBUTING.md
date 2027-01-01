@@ -128,6 +128,27 @@ or omit them for `{}`. A tool or JSON-RPC error normally exits 1. With
 `--expect-error` it exits 0 and a good result exits 1. A timeout or a server
 that stops before replying always exits 1.
 
+## Releases
+
+On the release branch, run `npm version patch --no-git-tag-version` (or
+substitute the intended version). The version hook stages `server.json` and,
+for a stable release, the plugin manifests, launcher pins, skill and Hermes
+guard version file. It stages each file in full, including any unfinished
+edits in it. Review `git diff --cached` and include `package.json` and
+`package-lock.json` in the release PR. Run `npm run version:check` to check
+the versions without staging anything.
+
+When the version increases on `main`, [auto-tag](.github/workflows/auto-tag.yml)
+tags the push, creates the GitHub Release and starts publishing. Re-run the
+original job after a failure to finish the missing steps. If the tag points
+to another commit, delete it and re-run only if nothing was released from it.
+Otherwise release the next version.
+
+[Publish](.github/workflows/publish.yml) also runs on a tag push or a manual
+dispatch. The tag must match `v<package.json version>` and point to a commit
+in the history of `main`, including for prereleases. Older releases can still
+be re-run after `main` advances.
+
 ## Questions?
 
 If you have questions, feel free to [open a discussion](https://github.com/littlebearapps/outlook-assistant/discussions).

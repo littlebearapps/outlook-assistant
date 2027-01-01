@@ -20,9 +20,11 @@
  * stay on the last stable version, because the marketplaces serve them from
  * main (#456); the next stable bump moves them again.
  *
- * Usage: node scripts/sync-version.js [--check]
+ * Usage: node scripts/sync-version.js [--check | --stage]
  *   --check  exit 1 if any file is out of sync, without writing
+ *   --stage  stage the version files for this bump
  */
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { pluginVersion } = require('./release-check');
@@ -32,6 +34,7 @@ const pkg = require(path.join(root, 'package.json'));
 const version = pkg.version;
 const check = process.argv.includes('--check');
 
+const SERVER = 'server.json';
 const PLUGIN = 'plugins/outlook-assistant';
 const CLAUDE_PLUGIN = `${PLUGIN}/.claude-plugin/plugin.json`;
 const AGENT_PLUGIN = `${PLUGIN}/plugin.json`;
@@ -107,7 +110,7 @@ function pinLaunchers(servers) {
 }
 
 const updates = {
-  'server.json': (json) => {
+  [SERVER]: (json) => {
     json.version = version;
     json.packages[0].version = version;
   },
@@ -179,6 +182,17 @@ async function main() {
     process.exit(1);
   }
   if (!check) {
+    if (process.argv.includes('--stage')) {
+      // Include files already at the new version, never a whole folder (#557).
+      const files =
+        forPlugin === version
+          ? [...Object.keys(updates), ...Object.keys(textUpdates)]
+          : [SERVER];
+      execFileSync('git', ['add', '--', ...files], {
+        cwd: root,
+        stdio: 'inherit',
+      });
+    }
     console.log(
       stale.length
         ? `Synced ${version}: ${stale.join(', ')}`

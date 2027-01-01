@@ -316,6 +316,7 @@ Reading and searching
 
 Development
 
+- **Releases check the tagged commit and stage only version files** (#557).
 - **Failed checks now stop CI and local scripts** (#555). The Docker
   smoke test reports a failed exit even after two good replies. CI
   checks that Docker returned a positive user ID. Website notification

@@ -9,16 +9,16 @@
  *       <previous>; a missing or unreadable <previous> means no change.
  *   node scripts/release-check.js prerelease <version>
  *     → "prerelease=true|false"
- *   node scripts/release-check.js plan <tag> <tag-refs> <releases> <publish-runs>
+ *   node scripts/release-check.js plan <tag> <commit> <tag-refs> <releases> <publish-runs>
  *     → "create_tag", "create_release" and "dispatch_publish" (=true|false):
  *       the auto-tag steps still missing, so a re-run finishes only those (#455).
- *       <tag-refs> is `git ls-remote` output; <releases> and <publish-runs> are
- *       `gh release list` / `gh run list` JSON.
+ *       <tag-refs> includes the peeled ref for annotated tags (#557).
+ *       <releases> and <publish-runs> are JSON from `gh release list` and
+ *       `gh run list`.
  *   node scripts/release-check.js ref <github.ref> <version>
  *     → no output; exits 1 unless the ref is the tag v<version> (#458)
  *
- * Exits 1 when <current> (or <version>) isn't a semver version, or a lookup
- * passed to `plan` isn't a JSON list.
+ * Exits 1 on an invalid version, an unreadable lookup or a tag mismatch.
  */
 
 const SEMVER =
@@ -141,6 +141,48 @@ function decideRelease(previous, current) {
   };
 }
 
+// A re-run may reuse a tag only on the original push's commit (#557).
+function hasReleaseTag(tag, commit, tagRefs) {
+  const sha = /^[0-9a-f]{40}$/i;
+  if (typeof commit !== 'string' || !sha.test(commit)) {
+    throw new Error(
+      `Expected a 40-digit hexadecimal commit for ${tag}. Check HEAD.`
+    );
+  }
+  if (tagRefs === '') return false;
+
+  const refs = new Map();
+  for (const line of tagRefs.replace(/\r?\n$/, '').split(/\r?\n/)) {
+    const [id, ref, extra] = line.split('\t');
+    if (
+      !sha.test(id) ||
+      !/^refs\/tags\/[^\s^]+(?:\^\{\})?$/.test(ref) ||
+      extra !== undefined ||
+      refs.has(ref)
+    ) {
+      throw new Error(`Unreadable tag refs for ${tag}. Check git ls-remote.`);
+    }
+    refs.set(ref, id);
+  }
+
+  // For an annotated tag the plain ref names the tag object, not the commit.
+  const name = `refs/tags/${tag}`;
+  const peeled = refs.get(`${name}^{}`);
+  if (peeled && !refs.has(name)) {
+    throw new Error(`Incomplete tag refs for ${tag}. Check git ls-remote.`);
+  }
+  const target = peeled || refs.get(name);
+  if (!target) return false;
+  if (target.toLowerCase() !== commit.toLowerCase()) {
+    throw new Error(
+      `${tag} points to ${target}, but the release commit is ${commit}. ` +
+        `Delete ${tag} and re-run only if nothing was released from it. ` +
+        'Otherwise release the next version.'
+    );
+  }
+  return true;
+}
+
 /**
  * Which auto-tag steps are still missing for a version. Each step has its own
  * condition: using "the tag exists" for all of them made a re-run after a
@@ -155,21 +197,20 @@ function decideRelease(previous, current) {
  * recover, run `gh workflow run notify-website.yml -f tag=vX`.
  * @param {object} facts
  * @param {string} facts.tag - e.g. v3.14.4
- * @param {string} facts.tagRefs - `git ls-remote --tags origin refs/tags/<tag>`
+ * @param {string} facts.commit - Full SHA of the checked-out push
+ * @param {string} facts.tagRefs - git ls-remote output for the tag and its peeled ref
  * @param {Array<{tagName: string, isDraft: boolean}>} facts.releases
  * @param {Array<{status: string, conclusion: string}>} facts.publishRuns -
  *   publish.yml runs for this tag
  * @returns {{createTag: boolean, createRelease: boolean, dispatchPublish: boolean, reasons: string[]}}
- * @throws {Error} When a lookup isn't a list ("couldn't tell" is not "missing")
+ * @throws {Error} When a lookup is unreadable or the tag points elsewhere
  */
-function planRelease({ tag, tagRefs, releases, publishRuns }) {
+function planRelease({ tag, commit, tagRefs, releases, publishRuns }) {
   if (!Array.isArray(releases)) throw new Error('releases is not a list');
   if (!Array.isArray(publishRuns)) {
     throw new Error('publish runs is not a list');
   }
-  const tagged = tagRefs
-    .split('\n')
-    .some((line) => line.split('\t')[1]?.trim() === `refs/tags/${tag}`);
+  const tagged = hasReleaseTag(tag, commit, tagRefs);
   const released = releases.some((r) => r.tagName === tag && !r.isDraft);
   const running = publishRuns.some((r) => r.status !== 'completed');
   const published = publishRuns.some((r) => r.conclusion === 'success');
@@ -241,12 +282,13 @@ function main(argv) {
     assertReleaseRef(args[0], args[1]);
     return 0;
   }
-  if (command === 'plan' && args.length === 4) {
+  if (command === 'plan' && args.length === 5) {
     const plan = planRelease({
       tag: args[0],
-      tagRefs: args[1],
-      releases: JSON.parse(args[2]),
-      publishRuns: JSON.parse(args[3]),
+      commit: args[1],
+      tagRefs: args[2],
+      releases: JSON.parse(args[3]),
+      publishRuns: JSON.parse(args[4]),
     });
     console.error(plan.reasons.join('\n'));
     process.stdout.write(
@@ -259,7 +301,7 @@ function main(argv) {
   console.error(
     'usage: release-check.js compare <previous> <current> | prerelease <version>' +
       ' | ref <github.ref> <version>' +
-      ' | plan <tag> <tag-refs> <releases> <publish-runs>'
+      ' | plan <tag> <commit> <tag-refs> <releases> <publish-runs>'
   );
   return 2;
 }

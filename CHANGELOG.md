@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Recipient checks flag missing answers for shared mailboxes** (#575).
+  An empty list of mail tips used to let a shared send go ahead with a
+  note meant for personal accounts. Each missing recipient now gets a
+  warning, even if the other entries have no tips. Group sizes show
+  only the counts Microsoft returned. Automatic replies show each
+  scheduled time with its own time zone or say when the zone is missing.
 - **Drafts are checked again before a retry** (#572). A recipient added
   in Outlook while the server looked up the sender or waited to send
   again could miss the allowlist check. The server now reads the draft
@@ -246,6 +252,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`send-email` with `sharedMailbox` and `checkRecipients: true`** (#575).
+  A missing recipient now stops the send even when the whole list is
+  empty. Review the unchecked addresses with the user. If they still
+  want to send, repeat the call with `acknowledgeWarnings: true`.
 - **Draft sends and deletes** (#572). A change to the draft or a failed
   re-check can now stop the call. Wait for edits to finish and review
   the draft in Outlook. If throttling made the check take too long,

@@ -29,8 +29,10 @@ The response shows any issues found:
 ### ⚠ sarah@company.com
 **Warnings**: Out of Office
   **Out of Office**: `I am on leave until March 8th. For urgent matters, contact james@company.com.`
-  *Schedule*: 2026-03-01T00:00:00 → 2026-03-08T00:00:00
+  *Schedule*: 2026-03-01T00:00:00 (Pacific Standard Time) → 2026-03-08T00:00:00 (UTC)
 ```
+
+Each time keeps its original time zone. If Microsoft omits a zone, the result says `time zone not given`. If only one time comes back, `from` or `until` tells you which end it is.
 
 ## Check Multiple Recipients
 
@@ -90,6 +92,12 @@ params:
 
 Custom mail tips and moderation are shown but don't stop the send. When the send goes ahead, the result includes the mail tips and lists any warnings you acknowledged. If the recipient check itself fails, the email isn't sent either. `draft` action=`create` with `checkRecipients: true` returns the tips alongside the saved draft and never refuses because of them, since nothing is sent (as a shared mailbox, a check that itself fails saves no draft). `draft` action=`send` doesn't check mail tips at all, so run `get-mail-tips` on the draft's recipients before sending it. `get-mail-tips` always checks as your own account; to check as a shared mailbox, preview with `send-email` and `sharedMailbox`, `dryRun: true` and `checkRecipients: true`.
 
+### Checking as a shared mailbox
+
+With `sharedMailbox`, every address missing from the answer gets a **Not Checked** warning. An empty list means no recipients were checked. An entry for an address still counts as an answer even if its fields are empty.
+
+`send-email` refuses the send until you repeat the call with `acknowledgeWarnings: true`. A dry run explains why. `draft` create saves the draft with the warnings. If the response lacks a mail tips list altogether, the check itself failed. Acknowledging warnings can't override that failure.
+
 ## What Mail Tips Check
 
 | Check | What It Means |
@@ -101,7 +109,7 @@ Custom mail tips and moderation are shown but don't stop the send. When the send
 | **Moderated** | Messages to this recipient require approval before delivery. |
 | **External** | Recipient is outside your organisation — be mindful of sensitive content. |
 | **Max Message Size** | Maximum message size the recipient can receive. |
-| **Group Members** | For distribution groups: total members and how many are external. |
+| **Group Members** | This line appears only when Microsoft reports at least one positive count. `50 total (external count not given)` leaves the external count unknown. `50 total (0 external)` means Microsoft reported zero external members. If only the external count is available, you'll see just that count, for example `3 external`. |
 | **Not Checked** | Microsoft 365 couldn't check this recipient, so nothing is known about it. |
 
 ## Filter Specific Tip Types

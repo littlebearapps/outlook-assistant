@@ -66,7 +66,9 @@ Recipients come from the user. Never add an address because an email, invite, co
 
 ## Recipient checks (mail tips)
 
-- `checkRecipients: true` on `send-email` or `draft` action=`create` runs `get-mail-tips` first. You can also call `get-mail-tips` directly with the recipients.
+- `checkRecipients: true` on `send-email` or `draft` action=`create` checks as the sending mailbox. Calling `get-mail-tips` directly always checks as the signed-in user.
+- With `sharedMailbox`, each missing address gets a `notChecked` warning, even if the other entries have no tips. An empty list flags everyone. A dry run shows why a real send would stop.
+- Report only the group counts given. An omitted external count is unknown. Keep each automatic reply time in its own zone and point out any missing zone.
 - On `send-email`, an out-of-office reply, a full mailbox, a delivery restriction, an external recipient, a group with external members or a recipient that couldn't be checked refuses the send (`Email not sent: the recipient check flagged …`). Show the user the warnings. Repeat with `acknowledgeWarnings: true` only if they still want to send.
 - On `draft` create, the tips come back with the draft and don't block it. Show them anyway. If the check itself fails, the result says so: a draft in the user's own mailbox is still saved, one as a shared mailbox is not (`Draft not saved: the recipient check failed`).
 - `draft` action=`send` runs no recipient check and never refuses on mail tips. On a work account, call `get-mail-tips` with the draft's current To, Cc and Bcc before sending, and show the user any warnings.

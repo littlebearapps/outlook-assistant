@@ -31,6 +31,18 @@ const MAIL_TIP_TYPES = [
   'recipientSuggestions',
 ];
 
+// Keep each end in the zone Graph supplied, without assuming UTC (#575).
+function scheduleTime(time) {
+  const date = inlineText(time?.dateTime);
+  const zone = inlineText(time?.timeZone) || 'time zone not given';
+  return date ? `${date} (${zone})` : '';
+}
+
+// A missing count is different from an explicit zero (#575).
+function memberCount(value) {
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /**
  * Format mail tips into readable markdown
  *
@@ -67,13 +79,11 @@ function formatMailTips(mailTips) {
       tipLines.push(
         `  **Out of Office**: ${codeSpan(clipText(reply.message, { units: 200 }))}`
       );
-      if (reply.scheduledStartTime || reply.scheduledEndTime) {
-        const start = reply.scheduledStartTime?.dateTime || '';
-        const end = reply.scheduledEndTime?.dateTime || '';
-        if (start || end) {
-          tipLines.push(`  *Schedule*: ${start} → ${end}`);
-        }
-      }
+      const start = scheduleTime(reply.scheduledStartTime);
+      const end = scheduleTime(reply.scheduledEndTime);
+      if (start && end) tipLines.push(`  *Schedule*: ${start} → ${end}`);
+      else if (start) tipLines.push(`  *Schedule*: from ${start}`);
+      else if (end) tipLines.push(`  *Schedule*: until ${end}`);
     }
 
     // Mailbox full
@@ -130,14 +140,18 @@ function formatMailTips(mailTips) {
     }
 
     // Group member counts
-    if (tip.externalMemberCount > 0) {
+    const total = memberCount(tip.totalMemberCount);
+    const external = memberCount(tip.externalMemberCount);
+    if (external > 0) {
       warnings.push('External Members');
       flag('externalMembers');
     }
-    if (tip.totalMemberCount > 0 || tip.externalMemberCount > 0) {
-      tipLines.push(
-        `  *Group members*: ${tip.totalMemberCount} total (${tip.externalMemberCount || 0} external)`
-      );
+    // Graph can return zero counts for an individual (#575).
+    if (total > 0 || external > 0) {
+      const detail =
+        external === null ? 'external count not given' : `${external} external`;
+      const members = total === null ? detail : `${total} total (${detail})`;
+      tipLines.push(`  *Group members*: ${members}`);
     }
 
     // Graph couldn't check this recipient, so its other fields say nothing.
@@ -295,8 +309,7 @@ async function handleGetMailTips(
       requestBody
     );
 
-    // An empty list is a personal account's answer; no list at all is not an
-    // answer, so the check failed (#432).
+    // A missing list means the check itself failed (#432).
     const mailTips = response?.value;
     if (!Array.isArray(mailTips)) {
       return toolError(
@@ -308,7 +321,7 @@ async function handleGetMailTips(
       );
     }
 
-    if (mailTips.length === 0) {
+    if (!sharedMailbox && mailTips.length === 0) {
       return {
         content: [
           {
@@ -325,15 +338,10 @@ async function handleGetMailTips(
       };
     }
 
-    // F-23: Detect a "fully empty" tips response — every recipient
-    // returned with no actionable fields. Personal Outlook.com
-    // accounts surface this as a successful empty response rather
-    // than a feature-unsupported error, leading to false confidence
-    // when callers see "No issues detected".
-    const allEmpty = mailTips.every((tip) => !hasTipContent(tip));
-
-    // An answer with nothing in it says as little as no answer, so it can't
-    // show that a recipient was left out (#432).
+    // Personal accounts can return empty tips (#432). Shared mailboxes are
+    // work/school only, so always check for missing recipients there (#575).
+    const allEmpty =
+      !sharedMailbox && mailTips.every((tip) => !hasTipContent(tip));
     const missing = allEmpty ? [] : missingRecipients(recipientList, mailTips);
     const { formatted, warningCount, issues } = formatMailTips([
       ...mailTips,

@@ -158,7 +158,8 @@ params:
 - `send-email` sends from the shared address and saves the sent copy in the shared mailbox's Sent Items. `saveToSentItems: false` skips that, unless an Exchange admin setting keeps a copy anyway.
 - `draft` create, update, send and delete work in the shared mailbox's Drafts; a sent draft goes to the shared mailbox's Sent Items (`draft` has no `saveToSentItems` option). Reply, reply-all and forward take a message ID from the shared mailbox, so pass the same `sharedMailbox` you found it with, and again on the follow-up `update`/`send`.
 - `draft action=send` refuses a shared draft whose From isn't the mailbox the call names (for example after the From was changed in Outlook). `draft action=update` with `sharedMailbox` sets the From back to it. A Sender that is neither that mailbox nor you is refused too; you as the Sender is normal with "Send on Behalf". The result's **From** line names both when they differ.
-- The recipient allowlist, session limits, `dryRun` and `checkRecipients` apply as for your own mailbox, with one difference: if the recipient check itself fails, `draft` create saves nothing. A `dryRun` preview shows the shared address as `From`.
+- The recipient allowlist and session limits apply as for your own mailbox. A `dryRun` preview shows the shared address as `From`.
+- With `checkRecipients: true`, each recipient missing from the mail tips list gets a warning. An empty list flags everyone. Review the warnings before repeating `send-email` with `acknowledgeWarnings: true`. `draft` create saves the draft with warnings, but saves nothing if the check itself fails.
 
 Your account also needs permissions on the mailbox in Exchange (Exchange admin center → the shared mailbox → Delegation): **Full Access**, which Microsoft requires for sending through the shared mailbox (drafts live there too), plus one of these two:
 

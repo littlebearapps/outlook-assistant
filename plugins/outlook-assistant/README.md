@@ -45,7 +45,7 @@ In Claude Code you can also enter the client ID when you enable the plugin.
 - An optional read-only mode that refuses every change before it runs.
 - MCP safety annotations on every tool.
 - Changing a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=true` or `send`; with `read` every change is refused.
-- Sending and drafting as a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=send`, under the same checks.
+- Sending and drafting as a shared mailbox requires `OUTLOOK_SHARED_MAILBOX=send`. With `checkRecipients: true`, an empty mail tips list flags every recipient as unchecked.
 
 ## Skill and safety hook
 

@@ -44,7 +44,7 @@ After Graph refuses an access token, the next call can renew it early, at most o
 >
 > **Downloads and exports stay in allowed folders.** Every output path must be absolute (a leading `~` means the home directory; relative paths are refused) and resolve to somewhere inside the system temp directory, `~/Downloads`, `~/Documents` or `OUTLOOK_EXPORT_DIR`, with no dot-prefixed name below them; anything else is refused. With no path given, files go into a private folder (`0700`) in the temp directory, because file names carry subjects and attachment names; the result gives the path. The exception is `export` with `target: "messages"`, which needs an `outputDir`. Server-chosen filenames are sanitised, written with exclusive create (an existing file or symlink is never overwritten or followed; a clash gets a numbered suffix) and confined to the chosen folder. An explicit `savePath` file is never replaced unless `overwrite: true` is passed, and never if it is a symlink, has other hard links, or is a dotfile or inside a dot-directory below the allowed folder. Files are created with mode `0600` and new folders `0700`; a replaced file keeps its mode. IDs containing `.` or `..` path segments are refused and never sent to Graph.
 >
-> **Sending as a shared mailbox needs `OUTLOOK_SHARED_MAILBOX=send`.** Only then do `send-email` and `draft` (create/update/send/delete, reply, reply-all, forward) accept `sharedMailbox`; in every other mode a call with it is refused before any request. Without `sharedMailbox` they act on the signed-in user's own mailbox. The mail goes out from the shared address, drafts stay in the shared mailbox, and sent mail is saved to its Sent Items by default (`send-email` can skip that with `saveToSentItems: false`, unless an Exchange admin setting keeps a copy anyway). The account needs Full Access to the mailbox plus one of two Exchange permissions, which decide how the mail shows: "Send As" makes the shared address the sender, "Send on Behalf" shows "you on behalf of" it; with neither, Graph answers 403. The allowlist, session limits and `dryRun` apply unchanged. So does `checkRecipients`, except that a check that itself fails stops a `draft` create. `OUTLOOK_SEND_AS_MAILBOXES`, when set, limits which mailboxes can be sent as.
+> **Sending as a shared mailbox needs `OUTLOOK_SHARED_MAILBOX=send`.** Only then do `send-email` and `draft` (create/update/send/delete, reply, reply-all, forward) accept `sharedMailbox`; in every other mode a call with it is refused before any request. Without `sharedMailbox` they act on the signed-in user's own mailbox. The mail goes out from the shared address, drafts stay in the shared mailbox, and sent mail is saved to its Sent Items by default (`send-email` can skip that with `saveToSentItems: false`, unless an Exchange admin setting keeps a copy anyway). The account needs Full Access to the mailbox plus one of two Exchange permissions, which decide how the mail shows: "Send As" makes the shared address the sender, "Send on Behalf" shows "you on behalf of" it; with neither, Graph answers 403. The allowlist, session limits and `dryRun` apply unchanged. With `checkRecipients: true`, each recipient missing from the list gets a `notChecked` warning, even if the other entries have no tips. An empty list flags everyone. `send-email` requires `acknowledgeWarnings: true` to proceed. `draft` create saves with warnings but stops if the check itself fails. `OUTLOOK_SEND_AS_MAILBOXES`, when set, limits which mailboxes can be sent as.
 
 ### search-emails modes
 
@@ -218,7 +218,7 @@ Check recipients before sending — detects out-of-office, mailbox full, deliver
 
 | Tip Type | What It Checks |
 |----------|---------------|
-| `automaticReplies` | Out-of-office messages and schedule |
+| `automaticReplies` | Out-of-office message and schedule. Each time keeps its own zone or says `time zone not given`. |
 | `mailboxFullStatus` | Whether mailbox is full (delivery may fail) |
 | `customMailTip` | Admin-configured notices |
 | `deliveryRestriction` | Whether you're allowed to send to this recipient |
@@ -230,6 +230,8 @@ Check recipients before sending — detects out-of-office, mailbox full, deliver
 | `recipientSuggestions` | Suggested recipients (requested, but not shown in the result) |
 
 These are the names you pass in `tipTypes`. Graph's response uses some different field names (`mailboxFull`, `deliveryRestricted`, `isModerated`), and both forms are recognised. `_meta.issues` lists each flagged condition per recipient as `{address, type}`, with `type` one of `outOfOffice`, `mailboxFull`, `customTip`, `deliveryRestricted`, `moderated`, `external`, `externalMembers` or `notChecked` (Graph returned an error, or nothing, for that recipient). Mail tips are Microsoft 365 only; personal accounts return none.
+
+Only the group counts Graph supplies are shown. For example, `50 total (external count not given)` leaves the external count unknown. `3 external` alone gives no total. The group line appears only when at least one count is positive. An explicit zero can appear beside it.
 
 ## Output Verbosity
 

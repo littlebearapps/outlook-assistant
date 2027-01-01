@@ -137,6 +137,13 @@ Each module's `index.js` holds its tool definitions (`auth/` keeps them in `tool
 
 Not in the npm package: `create-notifications-rule.js`, `find-folder-ids.js`, `move-github-emails.js` and `test-pagination.js` are old one-off scripts in the root that call the signed-in mailbox (the first and third change it). They aren't tests. `debug-env.js`, `test-config.js`, `test-modular-server.sh` and `backup-logs.sh` are setup helpers.
 
+## Stdio checks
+
+Both scripts exit 0 for a pass, 1 for a failure and 2 for incorrect usage.
+
+- `scripts/docker-smoke.js` checks the name, version and tool count, then closes stdin. It waits for the output streams to close so it can read the last response. A non-zero exit from `docker run` or the local server, or an unexpected signal, fails the check. The script can stop a server still running three seconds after both replies. A timeout waiting for replies always fails.
+- `scripts/e2e-stdio.js` prints one JSON line with the full tool result or JSON-RPC error. `--expect-error` makes either a tool error or a JSON-RPC error pass and a good reply fail. A timeout or server exit before the reply always fails. Tests can set `E2E_SERVER` to the path of a Node script and `E2E_TIMEOUT_MS` to shorten the 120-second wait.
+
 ## Plugin Layout
 
 The marketplace plugin ships the server pinned to an exact npm version, plus an agent skill and a safety hook. Each client reads its own manifest; all of them share `mcp.json`, `skills/` and `hooks/outlook-gate.js`. Hermes Agent (v3.14.5) loads the Agent Plugins files but no hook file, so a second, native plugin, `outlook-assistant-guard`, runs the same gate there: a `plugin.yaml` beside `plugin.json` would hide `mcp.json` and the skill, and native plugins can't start MCP servers.

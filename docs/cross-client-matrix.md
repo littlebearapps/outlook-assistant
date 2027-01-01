@@ -17,6 +17,10 @@ Outlook Assistant has to behave safely in every client, not just one. This matri
 
 `python scripts/hermes-smoke.py` (run with a Python that has Hermes Agent installed) checks S1, S4 and S8 in Hermes without a model, through Hermes's own tool dispatch. S5 runs against the mock mailbox: start the server with `USE_TEST_MODE=true` and call `auth action=authenticate`, which signs in to it at once. Test mode sends nothing over the network and has its own sign-in files (`~/.outlook-assistant-test-*.json`). `node scripts/skill-evals.js` automates S5, S8 and parts of S3 and S4 for Claude Code.
 
+For a server check before testing a client, `node scripts/docker-smoke.js -- node index.js` checks the server name, version, tool count and exit status. Check titles, annotations and prompts in the client itself.
+
+For S6, with an expired test session, run `USE_TEST_MODE=true node scripts/e2e-stdio.js --expect-error search-emails '{}'`. Inspect the JSON line for the expected sign-in advice. Both scripts exit 0 for a pass, 1 for a failure and 2 for bad usage. `--expect-error` makes any tool or JSON-RPC error pass and a good result fail. A timeout or missing reply still fails.
+
 ## Results
 
 | Client | Model | Version tested | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | Date | Notes |

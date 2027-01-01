@@ -85,7 +85,10 @@ jobs:
       - name: Build image
         run: docker build --pull -t outlook-assistant:ci .
       - name: Check the image doesn't run as root
-        run: test "$(docker run --rm --entrypoint id outlook-assistant:ci -u)" != 0
+        run: |
+          uid=$(docker run --rm --entrypoint id outlook-assistant:ci -u)
+          [[ "$uid" =~ ^0*[1-9][0-9]*$ ]]
+          echo "Image user ID: $uid"
       # initialize + tools/list over stdio: no network, no credentials.
       - name: Smoke test
         run: node scripts/docker-smoke.js --image outlook-assistant:ci

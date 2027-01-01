@@ -111,6 +111,23 @@ test: add tests for contacts module
 - Use test mode for development: `USE_TEST_MODE=true npm start`
 - Shared-mailbox code paths are opt-in; tests that exercise them switch the setting on with `test/helpers/shared-mailbox.js`
 
+### Checking a fresh server
+
+```bash
+node scripts/docker-smoke.js -- node index.js
+USE_TEST_MODE=true node scripts/e2e-stdio.js --expect-error read-email '{}'
+```
+
+Both scripts exit 0 when the check passes, 1 when it fails and 2 for bad usage.
+The smoke test checks the server name, version, tool count and exit status.
+Use `--image outlook-assistant:ci` in place of `-- node index.js` to check a built image.
+
+The second command checks that `read-email` refuses a missing ID. The script prints
+the whole result or error on one line. Pass the tool arguments as a JSON object
+or omit them for `{}`. A tool or JSON-RPC error normally exits 1. With
+`--expect-error` it exits 0 and a good result exits 1. A timeout or a server
+that stops before replying always exits 1.
+
 ## Questions?
 
 If you have questions, feel free to [open a discussion](https://github.com/littlebearapps/outlook-assistant/discussions).

@@ -14,6 +14,7 @@ const {
   parseArgs,
   containerCommand,
   checkResponses,
+  exchange,
   runSmoke,
 } = require('../../scripts/docker-smoke');
 const config = require('../../config');
@@ -219,6 +220,41 @@ describe('runSmoke', () => {
       'tools/list returned 21 tools, expected 22',
     ]);
   }, 30000);
+
+  test.each([
+    [{ exitCode: 1 }, 'code 1'],
+    [{ exitCode: 137 }, 'code 137'],
+    [{ signal: 'SIGTERM' }, 'SIGTERM'],
+  ])(
+    'a server failure after both replies still fails (%j)',
+    async (settings, reason) => {
+      const result = await runSmoke(options(fakeServer(settings)), pkg);
+      expect(result.ok).toBe(false);
+      expect(result.problems).toEqual([expect.stringContaining(reason)]);
+    }
+  );
+
+  test('killing a slow server after both replies is fine', async () => {
+    const result = await runSmoke(options(fakeServer({ linger: true })), pkg);
+    expect(result.problems).toEqual([]);
+    expect(result.ok).toBe(true);
+  }, 10000);
+
+  test('decodes split UTF-8 characters on both streams', async () => {
+    const result = await exchange(fakeServer({ split: true }));
+    expect(result.list.result.tools[0].name).toBe('📧');
+    expect(result.stderr).toBe('📧\n');
+  });
+
+  test('reads the last reply even after the launcher exits', async () => {
+    // Keep stdout open past the launcher's exit (#555).
+    const result = await exchange([
+      'bash',
+      '-c',
+      `(sleep 0.1; echo '{"id":2,"result":{"tools":[]}}') &`,
+    ]);
+    expect(result.list).toEqual({ id: 2, result: { tools: [] } });
+  });
 
   test('fails when the process dies on start, and keeps its stderr', async () => {
     const result = await runSmoke(

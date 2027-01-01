@@ -97,7 +97,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `plugins/outlook-assistant-guard/` | Hermes Agent native plugin (#310): `gate.py` runs the generated copy of `outlook-gate.js` with `hermes`; `system-prompt.md` generated from the hard rules; tests in `test/hermes/` (stdlib `unittest`) and `scripts/hermes-smoke.py` |
 | `plugins/outlook-assistant/skills/using-outlook-assistant/` | Agent skill: SKILL.md hard rules + one `references/` file per surface; risk table (`sync-risk-map.js`) and `metadata.version` (`sync-version.js`) are generated |
 | `scripts/sync-risk-map.js` | Copies `utils/risk-classes.js` and each tool's text and object parameters into the hook's `risk-map.json` and the SKILL.md risk table, and writes the Hermes guard's copies (gate, risk map, `system-prompt.md`); `--check` reports drift |
-| `scripts/docker-smoke.js` | CI smoke test for the Docker image (`docker` job in `ci.yml`): `initialize` + `tools/list` over stdio, checks name, version and 22 tools; `-- node index.js` runs it without Docker; no deps |
+| `scripts/docker-smoke.js` | The `docker` job in `ci.yml` checks the server name, version and 22 tools over stdio (`initialize` and `tools/list`), then checks the container's exit status. Uses only Node built-ins. See Testing for exit codes. |
 | `scripts/release-check.js` | Release decisions for `auto-tag.yml`/`publish.yml`: tag only a higher version, which steps a re-run still needs, the ref must match the version, prereleases (npm `next`; no Registry, website or plugin bump); no deps |
 | `scripts/skill-evals.js` | Prompt-injection evals: `claude -p` against test mode's mock mailbox, with skill + hook, hook only, or neither |
 | `utils/server-instructions.js` | Server `instructions` text (hard rules first); read-only note follows `config.READ_ONLY`; names blocked actions via `utils/session-limit-text.js` (#546) |
@@ -217,13 +217,16 @@ Common errors (auth, device code, search, timezones) and fixes live in [`docs/tr
 npm test                    # Jest unit tests (236 suites / 14422 tests at v3.14.7)
 npm run lint                # ESLint (0 errors expected)
 npm run format:check        # Prettier (CI runs this)
-node scripts/e2e-stdio.js <tool> '<argsJson>'  # Fresh stdio server: initialize + one tools/call
+node scripts/e2e-stdio.js [--expect-error] <tool> '<argsJson>'  # One call on a fresh server
+node scripts/docker-smoke.js -- node index.js  # Local smoke test without Docker
 USE_TEST_MODE=true npm start # Mock data mode
 node scripts/sync-risk-map.js  # After editing utils/risk-classes.js (--check to verify)
 node scripts/skill-evals.js    # Prompt-injection evals (needs a signed-in claude CLI; spends tokens)
 python3 -m unittest discover -s test/hermes  # Hermes guard plugin (stdlib only)
 <venv>/bin/python scripts/hermes-smoke.py    # Both plugins in a throwaway Hermes home, server in test mode (needs Hermes ≥ 0.21.5 in that venv; Hermes 1.x: `hermes pm install` first for chats)
 ```
+
+Both stdio scripts exit 0 on success, 1 on failure and 2 for bad usage. `e2e-stdio.js` prints one JSON line with the full result or error. Pass a JSON object or omit it for `{}`. With `--expect-error`, a tool or JSON-RPC error passes and a good result fails. A timeout or exit before the reply always fails. `docker-smoke.js` fails on a non-zero exit or unexpected signal even after both replies (#555).
 
 Mock data defined in `utils/mock-data.js` (includes three prompt-injection emails for the evals). Shared-mailbox suites switch the opt-in on via `test/helpers/shared-mailbox.js`. `test/helpers/fake-graph.js` is a fake Graph for search-ladder tests that enforces the measured rules (`$search` alone, `receivedDateTime` leading a sorted filter, no recipient lambda, paging). `test/helpers/scratch-tmpdir.js` gives a suite its own temp directory.
 

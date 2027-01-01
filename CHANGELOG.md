@@ -314,6 +314,15 @@ Reading and searching
   `hasAttachments` now also say how long Graph asked you to wait after
   a 429 and what to change after a refusal.
 
+Development
+
+- **Failed checks now stop CI and local scripts** (#555). The Docker
+  smoke test reports a failed exit even after two good replies. CI
+  checks that Docker returned a positive user ID. Website notification
+  stops if the release payload could not be built. The end-to-end
+  script reports tool and JSON-RPC errors through its exit code and
+  keeps large replies and split UTF-8 characters intact through a pipe.
+
 ### Upgrade notes
 
 - **Mail search dates** (#587). A date alone in `receivedAfter` or

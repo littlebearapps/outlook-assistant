@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Drafts are checked again before a retry** (#572). A recipient added
+  in Outlook while the server looked up the sender or waited to send
+  again could miss the allowlist check. The server now reads the draft
+  last and checks it again before repeating a send or delete. An edit
+  at the very moment of sending can still get through because Microsoft
+  Graph has no conditional send.
 - **Draft updates protect the newest quoted message** (#576). A reply
   started in another mail app could lose its quote if the sender line
   had no email address. If an older Outlook message was below it, the
@@ -238,6 +244,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Draft sends and deletes** (#572). A change to the draft or a failed
+  re-check can now stop the call. Wait for edits to finish and review
+  the draft in Outlook. If a delete returned a server error, check
+  Drafts before trying again. The first attempt may have worked.
 - **`draft` update with `body`** (#576). A quote above the Outlook thread
   can now stop the update. So can a signature with two or more bold
   labels below a horizontal line. Edit the draft in Outlook or leave

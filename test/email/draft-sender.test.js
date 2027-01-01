@@ -89,7 +89,7 @@ function graphError(status, code) {
 const send = (args = {}) => handleDraft({ action: 'send', id: 'd-1', ...args });
 const calls = () => callGraphAPI.mock.calls.map(([, m, p]) => `${m} ${p}`);
 const SENT = ['GET me/messages/d-1', 'POST me/messages/d-1/send'];
-const SENT_AFTER_CHECK = [SENT[0], 'GET me', SENT[1]];
+const SENT_AFTER_CHECK = [SENT[0], 'GET me', ...SENT];
 
 describe('an ordinary draft still goes out', () => {
   test.each([
@@ -163,6 +163,7 @@ describe('an ordinary draft still goes out', () => {
     graph({ from: person('megan@contoso.com') });
     await send();
     await send();
+    expect(calls()).toEqual([...SENT_AFTER_CHECK, ...SENT]);
     expect(calls().filter((c) => c === 'GET me')).toHaveLength(1);
     ensureAuthenticated.mockResolvedValue('other_account_token');
     await send();
@@ -316,7 +317,7 @@ describe('a shared draft also checks its Sender', () => {
     graph({ from: person(SHARED), sender: person('m.bowen@contoso.com') });
     const result = await send({ sharedMailbox: SHARED });
     expect(result.isError).toBeUndefined();
-    expect(calls()).toEqual([SHARED_CALLS[0], 'GET me', SHARED_CALLS[1]]);
+    expect(calls()).toEqual([SHARED_CALLS[0], 'GET me', ...SHARED_CALLS]);
     expect(result.content[0].text).toContain(
       `**From**: ${SHARED} (sender: m.bowen@contoso.com)`
     );

@@ -127,7 +127,9 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 - `send-email`: to, cc and bcc.
 - `draft` create, update and forward: the addresses you pass.
 - `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If a recipient is blocked or the lists can't be checked, the server refuses the call and tries to delete the new draft. Tell the user and follow any cleanup advice.
-- `draft` send: the draft's to, cc and bcc as they are now, including changes made in Outlook. If any list is unreadable, the draft stays unsent. Tell the user and let them decide.
+- `draft` send checks To, Cc and Bcc. If a list is unreadable, the server stops. Tell the user and let them decide.
+
+The server checks the draft immediately before each send attempt. With an allowlist, this catches recipient edits made before the check, including during a retry wait. An edit at the very moment of sending can still get through because Microsoft Graph has no conditional send. If the draft keeps changing, wait for edits to finish and confirm the latest version with the user.
 
 Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 
@@ -141,4 +143,4 @@ A per-session cap, when configured, counts `send-email` and `draft` send togethe
 
 ## Deleting a draft
 
-`draft` action=`delete` skips Deleted Items and goes to Recoverable Items, where Outlook's "Recover deleted items" can restore it for a limited time. Confirm which draft (subject and recipients) first. For other deletions see [contacts-folders-categories](contacts-folders-categories.md).
+`draft` action=`delete` skips Deleted Items and goes to Recoverable Items, where Outlook's "Recover deleted items" can restore it for a limited time. Confirm which draft (subject and recipients) first. The server checks again before retrying a delete. Avoid sending the draft elsewhere at the same time because Exchange ignores the version on a delete. For other deletions see [contacts-folders-categories](contacts-folders-categories.md).

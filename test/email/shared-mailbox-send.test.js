@@ -472,6 +472,7 @@ describe('draft as a shared mailbox', () => {
     expect(calls()).toEqual([
       `GET users/${SHARED}/messages/draft-1`,
       'GET users/primary@contoso.com/messages/draft-1',
+      `GET users/${SHARED}/messages/draft-1`,
       `POST users/${SHARED}/messages/draft-1/send`,
     ]);
   });

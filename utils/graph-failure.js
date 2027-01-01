@@ -410,6 +410,8 @@ function mayHaveHappened(status, error) {
  */
 function nothingWritten(error) {
   if (error?.afterServerError) return false;
+  // The write was throttled, even if the check that stopped it failed (#572).
+  if (error?.retryStopped) return true;
   if (localRefusal(error) || isCancelled(error)) return true;
   const { status } = failureDetails(error);
   return status >= 400 && status < 500 && status !== 408;

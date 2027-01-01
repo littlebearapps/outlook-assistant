@@ -608,7 +608,8 @@ async function sendWithRetry(request) {
       outcome.error = error;
     }
 
-    const delayMs = retries.delayAfter(outcome);
+    const delayMs =
+      request.retry === false ? null : retries.delayAfter(outcome);
     if (delayMs === null) {
       if (outcome.error) throw outcome.error;
       outcome.response.afterServerError = retries.afterServerError;
@@ -618,6 +619,16 @@ async function sendWithRetry(request) {
     await sleep(delayMs, call).catch(() => {
       throw retries.cancelled();
     });
+    // The check may need a request slot itself (#572).
+    if (request.beforeRetry) {
+      try {
+        await request.beforeRetry();
+      } catch (error) {
+        error.retryStopped = true;
+        if (retries.afterServerError) error.afterServerError = true;
+        throw error;
+      }
+    }
   }
 }
 
@@ -644,7 +655,7 @@ async function requestWithRetry(accessToken, request) {
     }
     return response;
   } catch (error) {
-    if (isCancelled(error)) throw error;
+    if (isCancelled(error) || error.retryStopped) throw error;
     log.note(
       'graph',
       `${error.code || 'network-error'} ${method} ${graphPathShape(request.url)}`
@@ -758,6 +769,9 @@ function noteGeneratedDraft(method, path, id) {
  * @param {object} data - Data to send for POST/PUT requests
  * @param {object} queryParams - Query parameters (never mutated)
  * @param {object} extraHeaders - Additional headers (e.g. Prefer for immutable IDs)
+ * @param {object} [options]
+ * @param {() => Promise<void>} [options.beforeRetry] - After each wait, throw to stop
+ * @param {boolean} [options.retry] - Set false for a single attempt (#572)
  * @returns {Promise<object>} - The API response
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
  * @throws {Error} If the HTTP status is outside 2xx, or if JSON parsing or network fails
@@ -768,7 +782,8 @@ async function callGraphAPI(
   path,
   data = null,
   queryParams = {},
-  extraHeaders = {}
+  extraHeaders = {},
+  { beforeRetry, retry } = {}
 ) {
   const call = callThatStops(method, path);
   throwIfCancelled(call);
@@ -804,9 +819,12 @@ async function callGraphAPI(
       headers,
       body,
       call,
+      beforeRetry,
+      retry,
     });
   } catch (error) {
-    throw isCancelled(error) ? error : networkFailure(error);
+    if (isCancelled(error) || error.retryStopped) throw error;
+    throw networkFailure(error);
   }
 
   if (response.status >= 200 && response.status < 300) {

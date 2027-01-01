@@ -140,7 +140,7 @@ params:
   id: "draft-id"
 ```
 
-The draft skips **Deleted Items** and goes straight to Recoverable Items. It isn't gone for good: Outlook's **Recover deleted items** (in the Deleted Items folder) can restore it for a limited time, depending on your account. Like `update` and `send`, `delete` refuses any `id` that is not an unsent draft, so it can't remove a received or sent message.
+The draft skips **Deleted Items** and goes straight to Recoverable Items. It isn't gone for good: Outlook's **Recover deleted items** (in the Deleted Items folder) can restore it for a limited time, depending on your account. Before each delete attempt the server checks that the message is still an unsent draft. Exchange ignores the version on a delete. With immutable IDs, sending the draft elsewhere at that same moment could put the sent copy at risk.
 
 ## Reply as Draft
 
@@ -235,7 +235,9 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 
 `create` with `checkRecipients: true` returns the mail tips with the saved draft and never refuses because of them, since nothing is sent. If the check itself fails, a draft in your own mailbox is still saved, but one as a shared mailbox isn't. `send` doesn't check mail tips at all, so it won't stop for an out-of-office reply, a full mailbox or an external recipient the way `send-email` does with `checkRecipients: true`. Run [`get-mail-tips`](check-recipients-before-sending.md) on the draft's recipients before you send it.
 
-With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message. If any of those are blocked or can't be checked, the server refuses the call and tries to delete the new draft. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
+The server checks the draft immediately before each send attempt. With an allowlist, this catches recipient edits made before the check, including during a retry wait. An edit at the very moment of sending can still get through because Microsoft Graph has no conditional send. With an allowlist set, the check covers To, Cc and Bcc. If the server needs to look up the sender, it reads the draft again afterwards.
+
+`reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message. If any of those are blocked or can't be checked, the server refuses the call and tries to delete the new draft. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
 
 ## Fields Each Action Takes
 

@@ -310,7 +310,11 @@ describe('action=send', () => {
     expect(callGraphAPI).toHaveBeenCalledWith(
       mockAccessToken,
       'POST',
-      'me/messages/draft-123/send'
+      'me/messages/draft-123/send',
+      null,
+      {},
+      {},
+      { beforeRetry: expect.any(Function) }
     );
   });
 
@@ -363,7 +367,11 @@ describe('action=delete', () => {
     expect(callGraphAPI).toHaveBeenCalledWith(
       mockAccessToken,
       'DELETE',
-      'me/messages/draft-123'
+      'me/messages/draft-123',
+      null,
+      {},
+      {},
+      { beforeRetry: expect.any(Function) }
     );
   });
 

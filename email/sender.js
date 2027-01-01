@@ -6,7 +6,6 @@
  * The check tells the user who a draft is from; it is not access control.
  * Exchange itself enforces who may send as whom.
  */
-const { callGraphAPI } = require('../utils/graph-api');
 const { inlineText } = require('../utils/response-formatter');
 
 /** Graph fields saying who a message is from. */
@@ -61,14 +60,15 @@ let lastAccount = { token: null, account: null };
  * aliases aren't available from Graph. Kept for as long as the access token,
  * so a session's later sends need no further request.
  * @param {string} accessToken
+ * @param {Function} get - The send call tracks actual lookups (#572)
  * @returns {Promise<{personal: boolean, name: string, addresses: Set<string>}>}
  * @throws If GET /me fails
  */
-async function ownAccount(accessToken) {
+async function ownAccount(accessToken, get) {
   if (lastAccount.account && lastAccount.token === accessToken) {
     return lastAccount.account;
   }
-  const me = await callGraphAPI(accessToken, 'GET', 'me', null, {
+  const me = await get('me', {
     $select: 'id,displayName,mail,userPrincipalName,proxyAddresses',
   });
   const account = {

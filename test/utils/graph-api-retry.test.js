@@ -759,3 +759,42 @@ describe('callGraphAPIRaw retries', () => {
     expect(https.request).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('checks between attempts (#572)', () => {
+  test.each([429, 503, 504])(
+    'a refusal after %i keeps the original error',
+    async (status) => {
+      script({ status, headers: { 'retry-after': '1' } });
+      const refusal = new Error('check failed');
+      const beforeRetry = jest.fn().mockRejectedValue(refusal);
+      const result = track(
+        callGraphAPI(
+          't',
+          'DELETE',
+          'me/messages/d',
+          null,
+          {},
+          {},
+          { beforeRetry }
+        )
+      );
+      await jest.advanceTimersByTimeAsync(999);
+      expect(beforeRetry).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(beforeRetry).toHaveBeenCalledTimes(1);
+      expect(result.error).toBe(refusal);
+      expect(Boolean(result.error.afterServerError)).toBe(status >= 500);
+      expect(https.request).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  test('a single attempt also skips network retries', async () => {
+    script({ errorCode: 'ECONNRESET' });
+    const result = track(
+      callGraphAPI('t', 'GET', 'me', null, {}, {}, { retry: false })
+    );
+    await jest.runAllTimersAsync();
+    expect(https.request).toHaveBeenCalledTimes(1);
+    expect(result.error.code).toBe('ECONNRESET');
+  });
+});

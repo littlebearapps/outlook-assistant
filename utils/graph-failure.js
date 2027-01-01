@@ -630,7 +630,8 @@ function failureParts(
   const failed = `${what}${label ? ` (${label})` : ''}.`;
   if (
     uncertainNextStep &&
-    !isOwnError(error) &&
+    // A missing batch result uses our words but the write went out (#586).
+    (!isOwnError(error) || error.unansweredWrite) &&
     (safeToRepeat
       ? refusedOnRetry(status, error)
       : mayHaveHappened(status, error))

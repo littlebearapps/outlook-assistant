@@ -171,7 +171,11 @@ describe.each(Object.keys(BULK))('%s', (action) => {
     expect(text).toMatch(/429 TooManyRequests/);
     expect(text).toMatch(/may or may not have been made/);
     expect(text).toMatch(/wait 120 seconds/);
-    expect(text).toMatch(/Check whether the change was made/);
+    if (action === 'move') {
+      expect(text).toMatch(/look in the target folder.*search-emails/);
+    } else {
+      expect(text).toMatch(/Check whether the change was made/);
+    }
     expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 

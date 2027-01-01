@@ -170,27 +170,51 @@ function folderLabel(resolved, quote = "'") {
  */
 async function countSubfolders(accessToken, root, mailbox) {
   let subfolders = 0;
-  let items = 0;
-  let partial = false;
-  const queue = root.childFolderCount > 0 ? [root.id] : [];
-  while (queue.length > 0) {
-    if (subfolders >= PREVIEW_FOLDER_LIMIT) {
-      partial = true;
-      break;
-    }
+  let hidden = 0;
+  let items = null;
+  let shortList = false;
+  let missingCounts = !Number.isFinite(root.totalItemCount);
+  const queue = [];
+  // Only a known zero rules out children. Deletion includes hidden ones (#586).
+  function visit(folder) {
+    if (!Number.isFinite(folder.childFolderCount)) missingCounts = true;
+    if (folder.childFolderCount !== 0) queue.push(folder);
+  }
+  visit(root);
+  while (queue.length && subfolders < PREVIEW_FOLDER_LIMIT) {
+    const parent = queue.shift();
     const children = await listChildFolders(
       accessToken,
-      queue.shift(),
-      COUNT_SELECT,
-      mailbox
+      parent.id,
+      `${COUNT_SELECT},isHidden`,
+      mailbox,
+      { includeHiddenFolders: true }
     );
+    if (
+      Number.isFinite(parent.childFolderCount) &&
+      children.length < parent.childFolderCount
+    ) {
+      shortList = true;
+    }
     for (const child of children) {
       subfolders += 1;
-      items += child.totalItemCount || 0;
-      if (child.childFolderCount > 0) queue.push(child.id);
+      if (child.isHidden === true) hidden += 1;
+      if (Number.isFinite(child.totalItemCount)) {
+        items = (items ?? 0) + child.totalItemCount;
+      } else {
+        missingCounts = true;
+      }
+      visit(child);
     }
   }
-  return { subfolders, items, partial };
+  return {
+    subfolders,
+    hidden,
+    items: subfolders ? items : 0,
+    shortList,
+    missingCounts,
+    partial: shortList || missingCounts || queue.length > 0,
+  };
 }
 
 /**
@@ -209,7 +233,9 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
       null,
       { $select: COUNT_SELECT }
     ));
-  const items = folder.totalItemCount || 0;
+  const items = Number.isFinite(folder.totalItemCount)
+    ? folder.totalItemCount
+    : null;
   const unread = folder.unreadItemCount || 0;
   const below = await countSubfolders(
     accessToken,
@@ -220,24 +246,42 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
   const name = `${folderLabel(resolved)}${where}`;
 
   let summary;
-  if (items === 0 && below.subfolders === 0) {
+  if (!below.partial && items === 0 && below.subfolders === 0) {
     summary = `Deletes folder ${name}. It's empty: no items or subfolders.`;
   } else {
     const atLeast = below.partial ? 'at least ' : '';
-    summary = `Deletes folder ${name} and everything in it: ${plural(items, 'item')}`;
+    const count = items === null ? 'item count unknown' : plural(items, 'item');
+    summary = `Deletes folder ${name} and everything in it: ${count}`;
     if (unread > 0) summary += ` (${unread} unread)`;
     if (below.subfolders > 0) {
-      summary += `, plus ${atLeast}${plural(below.subfolders, 'subfolder')} holding ${atLeast}${below.items} more ${below.items === 1 ? 'item' : 'items'}`;
+      summary += `, plus ${atLeast}${plural(below.subfolders, 'subfolder')}`;
+      if (below.hidden) summary += ` (${below.hidden} hidden)`;
+      summary +=
+        below.items === null
+          ? ' holding an unknown number of items'
+          : ` holding ${atLeast}${below.items} more ${below.items === 1 ? 'item' : 'items'}`;
     }
     summary += '.';
   }
 
-  return dryRunResult([summary, LOSS_NOTE], {
+  const lines = [summary];
+  if (below.shortList) {
+    lines.push(
+      "Graph counts subfolders it doesn't list, so this folder may contain more than shown."
+    );
+  }
+  if (below.missingCounts) {
+    lines.push(
+      "Graph didn't give all the item or subfolder counts, so the preview is incomplete."
+    );
+  }
+  return dryRunResult([...lines, LOSS_NOTE], {
     action: 'delete',
     folderId: resolved.id,
     path: resolved.path,
     items,
     subfolders: below.subfolders,
+    ...(below.hidden && { hiddenSubfolders: below.hidden }),
     subfolderItems: below.items,
     partial: below.partial,
   });

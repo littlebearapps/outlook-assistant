@@ -1025,12 +1025,17 @@ function splitIntoBatches(entries) {
 /** Graph took the batch but gave no readable result for this request. */
 function unansweredError(method) {
   const what = "Microsoft Graph's batch answer had no result for this one";
-  return method === 'GET'
-    ? ownError(what, { nextStep: 'Repeat the call for it.' })
-    : ownError(`${what}, so the change may or may not have been made`, {
-        nextStep:
-          'Check whether the change was made before repeating the call.',
-      });
+  if (method === 'GET') {
+    return ownError(what, { nextStep: 'Repeat the call for it.' });
+  }
+  const error = ownError(
+    `${what}, so the change may or may not have been made`,
+    {
+      nextStep: 'Check whether the change was made before repeating the call.',
+    }
+  );
+  error.unansweredWrite = true;
+  return error;
 }
 
 /**

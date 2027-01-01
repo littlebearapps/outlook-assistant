@@ -35,26 +35,17 @@ async function handleListFolders(args) {
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders
-    const { folders, warnings, failures, idNote } =
-      await getAllFoldersHierarchy(
-        accessToken,
-        includeItemCounts,
-        sharedMailbox
-      );
+    const { folders, warnings, step, idNote } = await getAllFoldersHierarchy(
+      accessToken,
+      includeItemCounts,
+      sharedMailbox
+    );
 
     let heading = sharedMailbox ? `\n\nMailbox: ${sharedMailbox}` : '';
     // The walk can skip branches (permission errors, depth cap) — say so
     // instead of presenting a partial tree as complete.
     if (warnings.length > 0) {
       heading += `\n\n**Partial listing — ${warnings.length} branch(es) incomplete:**\n${warnings.map((w) => `- ${w}`).join('\n')}`;
-      // Branches Graph failed to list: one next step by their status
-      // (#408, #420), the long-429 wait included (#419).
-      const step = nextStepText(
-        batchNextSteps(failures, {
-          sharedMailbox,
-          refused: 'folder listing',
-        })
-      );
       if (step) heading += `\n\n${step}`;
     }
 
@@ -90,7 +81,7 @@ async function handleListFolders(args) {
  * @param {string} accessToken - Access token
  * @param {boolean} includeItemCounts - Include item counts in response
  * @param {string|null} [sharedMailbox] - Shared mailbox email, or null for the signed-in account
- * @returns {Promise<{folders: Array, warnings: Array<string>, failures: Array<unknown>}>} - Folders plus any reasons the tree is incomplete, and the failed branches' errors
+ * @returns {Promise<{folders: Array, warnings: Array<string>, step: string, idNote: string}>} - Folders and advice for incomplete branches
  */
 async function getAllFoldersHierarchy(
   accessToken,
@@ -190,7 +181,10 @@ async function getAllFoldersHierarchy(
   return {
     folders: all,
     warnings,
-    failures,
+    // Both listings need the same advice for unread branches (#586).
+    step: nextStepText(
+      batchNextSteps(failures, { sharedMailbox, refused: 'folder listing' })
+    ),
     idNote: idOnlyNote(all, clashes),
   };
 }

@@ -144,6 +144,8 @@ For `create-event` and `manage-event` update, use ISO 8601 for `start` and `end`
 |------|---------|--------|----------------|
 | `folders` | `list` (default), `create`, `move`, `stats`, `delete` | **destructive** | `includeItemCounts`, `includeChildren` (show as a tree) (list), `name`, `parentFolder`/`parentFolderId` (create), `emailIds` (comma-separated, up to 20 per Graph `$batch` request), `targetFolder`/`targetFolderId` (move; `sourceFolder` is accepted but ignored), `folder`/`folderId` (stats), `folderName`/`folderId` (delete), `dryRun` (delete: preview the items and subfolders that would be lost; system folders such as Inbox are refused however they're named, dry runs included), `outputVerbosity` (stats). Folders addressable by nested path (`Parent/Child`) or ID; `list` shows full paths + IDs, and marks a folder whose path leads to another one (use its ID). A shortcut (`sent`, `spam`, …) that is also the name of another top-level folder is refused for create, move and delete. All actions accept `sharedMailbox` (alias `email`) |
 
+A delete preview includes hidden subfolders, which `list` omits. When it finds any, `_meta.hiddenSubfolders` gives their count. With `_meta.partial: true`, the preview may understate the loss. On a listing, the same flag means some branches are incomplete.
+
 ## Rules (1 tool)
 
 | Tool | Actions | Safety | Key Parameters |

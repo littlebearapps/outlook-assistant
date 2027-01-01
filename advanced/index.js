@@ -386,7 +386,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const { folders, warnings, idNote } = await getAllFoldersHierarchy(
+    const { folders, warnings, step, idNote } = await getAllFoldersHierarchy(
       accessToken,
       true,
       sharedMailbox
@@ -430,6 +430,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
         `\n**Partial listing — ${warnings.length} branch(es) incomplete:**`
       );
       warnings.forEach((w) => output.push(`- ${w}`));
+      if (step) output.push(`\n${step}`);
     }
 
     if (idNote) output.push(`\n${idNote}`);

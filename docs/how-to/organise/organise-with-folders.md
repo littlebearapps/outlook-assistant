@@ -38,7 +38,9 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
+Folder listings omit hidden folders. If Graph returns a page without a folder list, a lookup by name stops. When this happens in a branch, `folders action=list` and `access-shared-mailbox` with `listFolders: true` keep the other branches and mark the listing as partial. If the top-level list fails, both tools return an error. Retry the listing before relying on it.
+
+Without `includeChildren`, every visible folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
 
 ## When a Name Means Two Folders
 
@@ -94,7 +96,7 @@ params:
 
 Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (`sourceFolder` is accepted but not used).
 
-A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout or server error), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
+A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout, server error or missing result in a batch), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
 
 ### Move into a nested folder
 
@@ -172,10 +174,12 @@ The preview starts:
 ```
 DRY RUN — nothing was changed.
 
-Deletes folder 'Clients/Acme' and everything in it: 42 items (5 unread), plus 3 subfolders holding 20 more items.
+Deletes folder 'Clients/Acme' and everything in it: 42 items (5 unread), plus 3 subfolders (1 hidden) holding 20 more items.
 ```
 
-The preview counts up to 100 subfolders; beyond that it says "at least".
+Deleting a folder also deletes its hidden subfolders. The preview includes them in the total and gives their number in `_meta.hiddenSubfolders` when it finds any.
+
+The preview stops exploring deeper once it has counted 100 subfolders. If there are branches left to check, Graph leaves out a count or it lists fewer subfolders than it counts, the preview sets `_meta.partial: true`. More items or subfolders may be lost than the preview shows.
 
 ## Parameter Reference
 

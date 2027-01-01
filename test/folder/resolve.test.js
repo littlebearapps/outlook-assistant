@@ -406,6 +406,13 @@ describe('resolveFolder — next steps name the caller parameters (#416)', () =>
     expect(error.nextStep).not.toMatch(/folderId/);
   });
 
+  it('a name lookup can still suggest an ID without parameter names (#586)', async () => {
+    callGraphAPI.mockResolvedValueOnce({});
+    const error = await stepOf({ name: 'Projects' });
+    expect(error.stepKind).toBe('walk');
+    expect(error.nextStep).toContain("folder's ID");
+  });
+
   it('a Graph failure is passed on untouched', async () => {
     const failure = Object.assign(
       new Error('API call failed with status 503: x'),

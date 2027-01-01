@@ -104,7 +104,7 @@ const folderTools = [
         dryRun: {
           type: 'boolean',
           description:
-            'Preview only (action=delete): nothing is deleted. Shows the folder and how many items and subfolders would be lost. Other actions refuse dryRun and change nothing. Default false.',
+            'Preview only (action=delete): nothing is deleted. Counts items and subfolders, including hidden ones. Flags incomplete counts. Other actions refuse dryRun and change nothing. Default false.',
         },
       },
       additionalProperties: false,

@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Folder deletion previews count hidden subfolders** (#586). The
+  preview warns when Graph leaves out counts or lists fewer subfolders
+  than it counts. A missing folder list stops a lookup by name. Both
+  folder listings flag the unread branch and keep the others. If a batch
+  reply skips a move, check the target folder before moving it again.
 - **Event updates say when the meeting stayed online** (#578).
   Microsoft ignores `isOnlineMeeting: false` once a meeting is online.
   The preview and result no longer list that as a change. If an event

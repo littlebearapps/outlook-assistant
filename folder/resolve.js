@@ -118,7 +118,12 @@ function folderNextStep(kind, params = null) {
 
 /** An own error carrying the resolver's step of `kind`, re-worded per caller. */
 function resolverError(kind, message) {
-  const error = ownError(message, { nextStep: folderNextStep(kind) });
+  // Only resolveFolder can suggest an ID to skip the listing (#586).
+  const nextStep =
+    kind === 'walk'
+      ? 'Retry the folder listing in a minute.'
+      : folderNextStep(kind);
+  const error = ownError(message, { nextStep });
   error.stepKind = kind;
   return error;
 }
@@ -302,7 +307,8 @@ async function listChildFolders(
   accessToken,
   parentId,
   select = FOLDER_SELECT,
-  mailbox = null
+  mailbox = null,
+  { includeHiddenFolders = false } = {}
 ) {
   const prefix = buildMailboxPrefix(mailbox);
   const all = [];
@@ -310,6 +316,7 @@ async function listChildFolders(
     ? `${prefix}/mailFolders/${idSegment(parentId)}/childFolders`
     : `${prefix}/mailFolders`;
   let params = { $top: 100, $select: select };
+  if (includeHiddenFolders) params.includeHiddenFolders = 'true';
   // Follow pagination; nextLink already encodes params. Guard against a
   // repeated/malformed nextLink so a bad server response can't loop forever.
   const seen = new Set();
@@ -322,9 +329,14 @@ async function listChildFolders(
     }
     seen.add(path);
     const resp = await callGraphAPI(accessToken, 'GET', path, null, params);
-    if (Array.isArray(resp.value)) {
-      all.push(...resp.value);
+    // An unread branch could hold another folder with the same name (#586).
+    if (!Array.isArray(resp?.value)) {
+      throw resolverError(
+        'walk',
+        "Microsoft Graph didn't return a folder list."
+      );
     }
+    all.push(...resp.value);
     path = resp['@odata.nextLink'] || null;
     params = {};
   }
@@ -565,7 +577,7 @@ async function resolveFolder(accessToken, spec = {}) {
     const stale = staleIdError(error, spec);
     if (stale) throw stale;
     // Name the caller's own parameters in the step (#416, live F5).
-    if (spec.params && error?.stepKind) {
+    if (error?.stepKind) {
       error.nextStep = folderNextStep(error.stepKind, spec.params);
     }
     throw error;

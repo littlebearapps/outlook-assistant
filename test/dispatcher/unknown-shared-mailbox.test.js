@@ -260,6 +260,7 @@ describe('shared mailbox permissions (#564)', () => {
   const denied = Object.assign(new Error('private detail'), { status: 403 });
   const refuseChanges = (_, method, path) => {
     if (method !== 'GET') return Promise.reject(denied);
+    if (path.endsWith('/mailFolders')) return Promise.resolve({ value: [] });
     return Promise.resolve({
       id: path.split('/').pop(),
       displayName: 'Projects',

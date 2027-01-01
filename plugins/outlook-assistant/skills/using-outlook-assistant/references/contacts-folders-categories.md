@@ -23,7 +23,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 ## Before a destructive call
 
 1. Preview where the tool offers it:
-   - `folders` action=`delete` with `dryRun: true` shows the folder, how many items and subfolders would be lost.
+   - `folders` action=`delete` with `dryRun: true` counts the items and subfolders that would be lost, including hidden subfolders that `list` omits. Mention any hidden subfolders. If `_meta.partial` is true, tell the user there may be more than shown.
    - `manage-contact` action=`delete` with `dryRun: true` shows which contact would be removed.
    - `manage-category` and `manage-focused-inbox` have no preview. Run their `list` action and name the exact entry instead.
 2. Tell the user exactly what goes (name, path, counts) and that it may not come back.
@@ -37,7 +37,7 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 - A well-known name always means Outlook's own folder. If the mailbox also has its own top-level folder with that name (`Sent`, `Spam`), `create`, `move`, `delete` and rules refuse the name and list the folders it could mean. Ask the user which one, then pass its ID, never its path. Reads use Outlook's folder and name it in the result: check that it's the one the user meant.
 - In a folder list, "(use the ID, not the path)" marks a folder whose path leads to another folder. Always use its ID.
 - Protected folders (Inbox, Drafts, Sent Items, Deleted Items, Junk Email, Archive, Outbox) can't be deleted, whether given by name, path or ID; the refusal is final. For the user's own folder with the same name, pass its ID, or its full path if it is inside another folder (`Projects/Archive`).
-- `folders` action=`move` gives each moved message a new ID unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`. The result maps old IDs to new ones; use the new ones for follow-up calls.
+- `folders` action=`move` gives each moved message a new ID unless the server runs with `OUTLOOK_IMMUTABLE_IDS=true`. The result maps old IDs to new ones; use the new ones for follow-up calls. If a move is unconfirmed, check the target folder with `search-emails` before trying again.
 - `folders` accepts `sharedMailbox` on every action; `create`, `move` and `delete` are refused when the server only allows reading shared mailboxes. Deleting or moving in a shared mailbox affects everyone who uses it (see [shared-mailboxes](shared-mailboxes.md)).
 
 ## Contacts

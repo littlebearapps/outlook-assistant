@@ -96,6 +96,7 @@ async function run(rule, args, reply = (body) => ({ ...rule, ...body })) {
     if (path.endsWith('messageRules')) {
       return Promise.resolve({ value: [rule] });
     }
+    if (path.endsWith('/mailFolders')) return Promise.resolve({ value: [] });
     return Promise.resolve({ id: 'folder-id', displayName: 'Triage' });
   });
   const result = await handler({

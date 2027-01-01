@@ -123,7 +123,9 @@ describe('description hygiene', () => {
     const tool = TOOLS.find((t) => t.name === 'search-emails');
     const { description } = tool.inputSchema.properties.searchExpression;
     expect(description).toContain('UTC day');
-    expect(description).toContain('received>=2026-03-01T13:00:00Z');
+    expect(description).toContain(
+      'subject:"tax invoice" AND received>=2026-03-01T13:00:00Z'
+    );
     expect(description.length).toBeLessThanOrEqual(1024);
   });
 

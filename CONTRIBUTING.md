@@ -144,13 +144,22 @@ the versions without staging anything.
 When the version increases on `main`, [auto-tag](.github/workflows/auto-tag.yml)
 tags the push, creates the GitHub Release and starts publishing. Re-run the
 original job after a failure to finish the missing steps. If the tag points
-to another commit, delete it and re-run only if nothing was released from it.
-Otherwise release the next version.
+to another commit, cancel its publish run first, even if you have already
+deleted the tag. Check npm before deleting the tag and re-running auto-tag.
+Only do this if nothing was released from it. If the wrong commit's publish
+run succeeded or npm already has that version, release the next version.
+
+Auto-tag checks each publish run's `headSha` against the original push.
+Only a running or successful publish for that commit counts. A failed or
+cancelled run for another commit is ignored. If auto-tag can't identify
+a run's commit, check the run in GitHub Actions before retrying.
 
 [Publish](.github/workflows/publish.yml) also runs on a tag push or a manual
 dispatch. The tag must match `v<package.json version>` and point to a commit
-in the history of `main`, including for prereleases. Older releases can still
-be re-run after `main` advances.
+on the first-parent line of `main`, including for prereleases. For a merged
+release branch, tag the merge commit. Earlier commits within the branch
+can lack the final fixes. Older releases on that line can still be re-run
+after `main` advances.
 
 ## Questions?
 

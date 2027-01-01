@@ -106,7 +106,7 @@ jobs:
           # An annotated tag's commit is on the ^{} line (#557).
           TAG_REFS=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
           RELEASES=$(gh release list --limit 100 --json tagName,isDraft)
-          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json status,conclusion)
+          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json status,conclusion,headSha)
           node scripts/release-check.js plan "$TAG" "$COMMIT" "$TAG_REFS" "$RELEASES" "$RUNS" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag

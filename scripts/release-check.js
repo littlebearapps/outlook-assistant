@@ -141,10 +141,11 @@ function decideRelease(previous, current) {
   };
 }
 
+const SHA = /^[0-9a-f]{40}$/i;
+
 // A re-run may reuse a tag only on the original push's commit (#557).
 function hasReleaseTag(tag, commit, tagRefs) {
-  const sha = /^[0-9a-f]{40}$/i;
-  if (typeof commit !== 'string' || !sha.test(commit)) {
+  if (typeof commit !== 'string' || !SHA.test(commit)) {
     throw new Error(
       `Expected a 40-digit hexadecimal commit for ${tag}. Check HEAD.`
     );
@@ -155,7 +156,7 @@ function hasReleaseTag(tag, commit, tagRefs) {
   for (const line of tagRefs.replace(/\r?\n$/, '').split(/\r?\n/)) {
     const [id, ref, extra] = line.split('\t');
     if (
-      !sha.test(id) ||
+      !SHA.test(id) ||
       !/^refs\/tags\/[^\s^]+(?:\^\{\})?$/.test(ref) ||
       extra !== undefined ||
       refs.has(ref)
@@ -176,6 +177,7 @@ function hasReleaseTag(tag, commit, tagRefs) {
   if (target.toLowerCase() !== commit.toLowerCase()) {
     throw new Error(
       `${tag} points to ${target}, but the release commit is ${commit}. ` +
+        'Cancel its publish run first. ' +
         `Delete ${tag} and re-run only if nothing was released from it. ` +
         'Otherwise release the next version.'
     );
@@ -189,9 +191,9 @@ function hasReleaseTag(tag, commit, tagRefs) {
  * failed Release or dispatch go green without finishing (#455).
  *
  * publish.yml ends by dispatching notify-website.yml, so a successful run for
- * the tag means npm and the MCP Registry are done and, for a stable version,
- * the website was asked to update. npm having the version wouldn't: a later
- * step may have failed.
+ * the same commit means npm and the MCP Registry are done and, for a stable
+ * version, the website was asked to update. npm having the version wouldn't
+ * establish that, as a later step may have failed.
  * publish.yml skips what is already published, so dispatching it again after a
  * failed run is safe. Nothing here sees notify-website.yml itself fail; to
  * recover, run `gh workflow run notify-website.yml -f tag=vX`.
@@ -200,10 +202,10 @@ function hasReleaseTag(tag, commit, tagRefs) {
  * @param {string} facts.commit - Full SHA of the checked-out push
  * @param {string} facts.tagRefs - git ls-remote output for the tag and its peeled ref
  * @param {Array<{tagName: string, isDraft: boolean}>} facts.releases
- * @param {Array<{status: string, conclusion: string}>} facts.publishRuns -
+ * @param {Array<{status: string, conclusion: string, headSha: string}>} facts.publishRuns -
  *   publish.yml runs for this tag
  * @returns {{createTag: boolean, createRelease: boolean, dispatchPublish: boolean, reasons: string[]}}
- * @throws {Error} When a lookup is unreadable or the tag points elsewhere
+ * @throws {Error} When a lookup is unreadable or a tag or publish run conflicts
  */
 function planRelease({ tag, commit, tagRefs, releases, publishRuns }) {
   if (!Array.isArray(releases)) throw new Error('releases is not a list');
@@ -212,8 +214,30 @@ function planRelease({ tag, commit, tagRefs, releases, publishRuns }) {
   }
   const tagged = hasReleaseTag(tag, commit, tagRefs);
   const released = releases.some((r) => r.tagName === tag && !r.isDraft);
-  const running = publishRuns.some((r) => r.status !== 'completed');
-  const published = publishRuns.some((r) => r.conclusion === 'success');
+
+  // Deleting a wrong tag leaves its publish runs behind (#557).
+  let running = false;
+  let published = false;
+  for (const run of publishRuns) {
+    const head = run?.headSha;
+    if (typeof head !== 'string' || !SHA.test(head)) {
+      throw new Error(
+        `Couldn't tell which commit a publish run for ${tag} used. Check its headSha.`
+      );
+    }
+    if (head.toLowerCase() === commit.toLowerCase()) {
+      if (run.status !== 'completed') running = true;
+      else if (run.conclusion === 'success') published = true;
+    } else if (run.status !== 'completed') {
+      throw new Error(
+        `A publish run for ${tag} could publish the wrong commit ${head}. Cancel that run first.`
+      );
+    } else if (run.conclusion === 'success') {
+      throw new Error(
+        `A publish run for ${tag} succeeded on ${head}. npm may already have this version from the wrong commit. Release the next version.`
+      );
+    }
+  }
 
   let publishState = `no successful or running run for ${tag}, dispatching`;
   if (running) publishState = `already running for ${tag}`;

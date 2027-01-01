@@ -335,6 +335,9 @@ Development
   by its result** (#556). A risky call with no recorded result prevents
   a pass. The check tracks a draft by ID through to sending.
 - **Releases check the tagged commit and stage only version files** (#557).
+  Publish accepts only commits on the first-parent line of `main`.
+  Auto-tag stops if it cannot identify a publish run's commit or if a
+  run for another commit is still active or has succeeded.
 - **Failed checks now stop CI and local scripts** (#555). The Docker
   smoke test reports a failed exit even after two good replies. CI
   checks that Docker returned a positive user ID. Website notification

@@ -116,7 +116,11 @@ describe('planRelease', () => {
   const wrong = `${OTHER}\trefs/tags/${TAG}`;
   const annotated = `${wrong}\n${TAGGED}^{}`;
   const RELEASED = [{ tagName: TAG, isDraft: false }];
-  const publishRun = (status, conclusion = '') => ({ status, conclusion });
+  const publishRun = (status, conclusion = '', headSha = COMMIT) => ({
+    status,
+    conclusion,
+    headSha,
+  });
   const plan = (facts) =>
     planRelease({
       tag: TAG,
@@ -171,6 +175,7 @@ describe('planRelease', () => {
   ])('a wrong %s tag stops the release', (_kind, tagRefs) => {
     const attempt = () => plan({ tagRefs });
     for (const value of [TAG, COMMIT, OTHER]) expect(attempt).toThrow(value);
+    expect(attempt).toThrow(/cancel its publish run/i);
     expect(attempt).toThrow(/delete .*only if nothing was released/i);
     expect(attempt).toThrow(/next version/i);
   });
@@ -193,6 +198,46 @@ describe('planRelease', () => {
   ])('refuses unreadable tag refs %j', (tagRefs) => {
     expect(() => plan({ tagRefs })).toThrow(/tag ref/i);
   });
+
+  // Deleting a wrong tag doesn't stop a run dispatched on it (#557).
+  test.each(['queued', 'in_progress', 'waiting', 'pending'])(
+    'a different commit still %s must be cancelled first',
+    (status) => {
+      const attempt = () =>
+        plan({ publishRuns: [publishRun(status, '', OTHER)] });
+      expect(attempt).toThrow(OTHER);
+      expect(attempt).toThrow(/cancel .*first/i);
+    }
+  );
+
+  test('a successful run on another commit may have taken this version', () => {
+    const attempt = () =>
+      plan({
+        publishRuns: [
+          publishRun('completed', 'success'),
+          publishRun('completed', 'success', OTHER),
+        ],
+      });
+    expect(attempt).toThrow(OTHER);
+    expect(attempt).toThrow(/npm.*next version/i);
+  });
+
+  test.each(['failure', 'cancelled'])(
+    'ignores a different commit that ended in %s',
+    (conclusion) => {
+      expect(
+        plan({ publishRuns: [publishRun('completed', conclusion, OTHER)] })
+      ).toMatchObject({ createTag: true, dispatchPublish: true });
+    }
+  );
+
+  test.each([undefined, null, '', 'abc', 'z'.repeat(40), [COMMIT]])(
+    'stops on an unreadable publish headSha %j',
+    (headSha) => {
+      const failed = { status: 'completed', conclusion: 'failure', headSha };
+      expect(() => plan({ publishRuns: [failed] })).toThrow(/couldn't tell/i);
+    }
+  );
 
   // A successful publish run includes npm, the MCP Registry and the website.
   test('a successful publish run: nothing remains', () => {

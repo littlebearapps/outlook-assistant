@@ -106,7 +106,7 @@ searchExpression: "sent>=2026-02-01"
 
 `received:2026-10-08` (or `received=`) is that whole day in UTC; `received<=2026-10-08` includes it. A full timestamp works too: `received>=2026-10-08T00:00:00Z AND received<2026-10-08T06:00:00Z`. Keywords such as `received:today` and `received:"this week"` are accepted.
 
-The `receivedAfter`/`receivedBefore` parameters (and `hasAttachments`/`unreadOnly`) do **not** apply to a `searchExpression` answered by `$search`. Since v3.14.2 they are listed in `_meta.searchMetadata.droppedFilters` with a note (#329). Put the date in the expression.
+The `receivedAfter`/`receivedBefore` parameters (and `hasAttachments`/`unreadOnly`) do **not** apply to a `searchExpression` answered by `$search`. Since v3.14.2 they are listed in `_meta.searchMetadata.droppedFilters` with a note (#329). Use the UTC bounds suggested in the note. They allow two seconds on each side for hidden fractions. Check results at the edges, since a raw expression has no local date check. The separate date parameters use `OUTLOOK_DEFAULT_TIMEZONE` when you omit the zone.
 
 ## Attachment and Flag Filters
 

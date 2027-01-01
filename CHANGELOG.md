@@ -167,6 +167,12 @@ Sign-in
 
 Reading and searching
 
+- **Search dates match the dates in the list** (#587). Mail searches,
+  grouped conversations and batch exports now read dates and times
+  without a zone in `OUTLOOK_DEFAULT_TIMEZONE`. A day, month or year
+  alone starts at its first local instant. Suggested `searchExpression`
+  filters now give the full UTC times with the same two-second margin
+  as a body search.
 - **Shared mailbox listings include previews** (#587). Standard and
   full show one line per message and keep the original preview in
   `_meta.messages[].bodyPreview`. Neither downloads the body or recipients.
@@ -293,6 +299,13 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Mail search dates** (#587). The same search can return different
+  mail. A date alone changes for everyone whose configured zone isn't
+  UTC. For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.
+  Times without a zone previously used the server's local time.
+  If the server doesn't recognise `OUTLOOK_DEFAULT_TIMEZONE`, it now
+  refuses dates without a zone before sign-in. Correct the setting and
+  restart, or give a time with `Z` or an offset.
 - **Dates in text** (#587). Expect `3 Apr 2026, 9:00 am GMT+11:00` for
   a time and `3 Apr 2026` for a day in `OUTLOOK_DEFAULT_TIMEZONE`.
   Flags now show local time alone. All-day events with midnight

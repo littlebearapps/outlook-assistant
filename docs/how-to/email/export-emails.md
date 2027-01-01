@@ -119,6 +119,8 @@ params:
   outputDir: "~/Documents/finance-export/"
 ```
 
+As in [email searches](find-emails.md#filter-by-date-range), `searchQuery.receivedAfter` and `searchQuery.receivedBefore` use `OUTLOOK_DEFAULT_TIMEZONE` unless you give `Z` or an offset. A day, month or year alone means its first local instant.
+
 For the newest messages, give just `searchQuery.folder` (up to 25 messages from that folder) or just `searchQuery.maxResults` (from the Inbox). A search needs a whole number of at least 1 for `maxResults`. Zero, negative numbers, fractions and blank strings are refused. Omit it for 25. Higher limits are capped at 100.
 
 A batch export covers at most 100 messages per call. Failed messages count towards that limit. Check the Successful row for how many were saved. When a limit leaves messages out, the result says so. Export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date if any messages failed or if the export didn't try some messages or their attachments. Export those by ID first so you don't skip them. A search that matches nothing says "No emails matched the search query; nothing was exported."

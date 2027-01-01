@@ -72,7 +72,7 @@ The `query` parameter goes to Graph `$search`, which matches subject, body and s
 
 A date window goes to Graph inside the `$search` (v3.14.6), so `query` with `receivedBefore` reaches mail from years ago, bodies included. Two limits:
 
-- If `query` contains a quote, a bracket or a backslash, or Graph refuses the dates, the server checks the dates against up to 250 of the newest results. If only some fall within your dates and none pass the other filters, the note says how many fell within the window. If the search leaves part of the date window unchecked, a match in the body alone can be newer than the results shown. An earlier `receivedBefore` would read the same results from Graph, so the tool omits the paging date. In that case, put the date in a `searchExpression` such as `invoice AND received<=2025-10-01`. Sending the dates this way has been tested on personal accounts only, not yet on Microsoft 365.
+- If `query` contains a quote, a bracket or a backslash, or Graph refuses the dates, the server checks the dates against up to 250 of the newest results. If only some fall within your dates and none pass the other filters, the note says how many fell within the window. If the search leaves part of the date window unchecked, a match in the body alone can be newer than the results shown. An earlier `receivedBefore` would read the same results from Graph, so the tool omits the paging date. In that case, copy the suggested UTC bounds into `searchExpression`, for example `invoice AND received<=2025-10-01T00:00:02Z`. The suggestion allows two seconds on each side for fractions Graph hides. Check matches near the edges against your original dates. Sending the dates this way has been tested on personal accounts only, not yet on Microsoft 365.
 - `unreadOnly` and `hasAttachments` are always applied to the results, checking up to 250 distinct messages per search. When filtering `query` results locally, a repeated page link or ten consecutive pages that add no new messages and still link onwards stop that read. `partialCoverage` says when more remained.
 
 Once the body search reads past `receivedAfter`, the result can give a safe `receivedBefore` for remaining subject matches. Ordinary lists, sender searches, date-only searches and raw `searchExpression` reads follow fresh links through any number of empty pages.
@@ -89,10 +89,14 @@ With `from`, `to` or `subject`, those go to Graph as a filter instead and `query
 tool: search-emails
 params:
   receivedAfter: "2026-01-01"
-  receivedBefore: "2026-02-01"
+  receivedBefore: "2026-01-31T23:59:59"
 ```
 
-A date alone means midnight UTC. A time without a zone uses the server's local time. You can use a space or `T` before the time. For example, `2026-01-01 10:00+1000` and `2026-01-01T10:00+10:00` both mean midnight UTC on 1 January. An impossible date such as `2026-02-30` or offset such as `+99:00` stops the search before it starts.
+Both bounds include the time you give. Without a zone, `search-emails` (including grouped conversations) and `export` with `searchQuery` use `OUTLOOK_DEFAULT_TIMEZONE`. In Melbourne, this example starts at `2025-12-31T13:00:00Z` and includes the whole second at `2026-01-31T12:59:59Z`. A non-zero fraction in `receivedBefore` sets a more precise end, rounded up to the next millisecond if needed.
+
+A day, month or year alone means its first local instant, usually midnight. So `receivedBefore: "2026-02-01"` would include the first second of February. When midnight repeats, a date alone uses the first midnight. For an explicit time that occurs twice, `receivedAfter` uses the first occurrence and `receivedBefore` the second. A time the clocks skip moves to the first instant after the gap.
+
+Use `Z` or an offset to specify an exact instant. You can use a space or `T` before the time. For example, `2026-01-01 10:00+1000` and `2026-01-01T10:00+10:00` both mean midnight UTC on 1 January. An impossible date such as `2026-02-30` or offset such as `+99:00` stops the search before it starts.
 
 ## Find Unread Emails Only
 
@@ -255,8 +259,8 @@ Delta sync is useful for inbox monitoring workflows, audit trails, and notificat
 | `folder` | Which folder to search | `"sentitems"` |
 | `unreadOnly` | Only unread messages | `true` |
 | `hasAttachments` | Only messages with attachments | `true` |
-| `receivedAfter` | Received after this date (ISO 8601) | `"2026-01-01"` |
-| `receivedBefore` | Received before this date | `"2026-02-01"` |
+| `receivedAfter` | Received at or after this date or time (ISO 8601) | `"2026-01-01"` |
+| `receivedBefore` | Received at or before this date or time | `"2026-01-31T23:59:59"` |
 | `searchAllFolders` | Search every folder | `true` |
 | `count` | Number of results to return, 1 to 50. With `groupByConversation`, 0 uses the default of 20 threads | `10` |
 | `searchExpression` | Raw Graph `$search` expression for advanced queries (formerly `kqlQuery`) — see the [KQL Search Reference](../advanced/kql-search-reference.md) for personal-account support | `"subject:\"quarterly report\""` |

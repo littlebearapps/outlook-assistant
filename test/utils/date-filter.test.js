@@ -11,13 +11,20 @@ const {
   DATE_FILTER_FORMAT,
 } = require('../../utils/date-filter');
 
+const config = require('../../config');
+
+beforeEach(() => {
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
+});
+afterEach(() => jest.restoreAllMocks());
+
 describe('parseDateFilter', () => {
   test.each([
-    ['2026-02-28', '2026-02-28T00:00:00.000Z'],
+    ['2026-02-28', '2026-02-27T13:00:00.000Z'],
     ['0001-01-01 10:00Z', '0001-01-01T10:00:00.000Z'],
     ['0050-01-01 10:00+1000', '0050-01-01T00:00:00.000Z'],
-    ['2028-02-29', '2028-02-29T00:00:00.000Z'],
-    ['2000-02-29', '2000-02-29T00:00:00.000Z'],
+    ['2028-02-29', '2028-02-28T13:00:00.000Z'],
+    ['2000-02-29', '2000-02-28T13:00:00.000Z'],
     ['2026-12-31T23:59:59Z', '2026-12-31T23:59:59.000Z'],
     ['2026-02-28T09:30:00Z', '2026-02-28T09:30:00.000Z'],
     ['2026-02-28T09:30:00+10:00', '2026-02-27T23:30:00.000Z'],
@@ -27,18 +34,16 @@ describe('parseDateFilter', () => {
     ['2026-02-28T09:30:00.123456789Z', '2026-02-28T09:30:00.123Z'],
     ['2026-02-28T09:30Z', '2026-02-28T09:30:00.000Z'],
     ['2026-02-28t09:30:00z', '2026-02-28T09:30:00.000Z'],
-    ['2026-02', '2026-02-01T00:00:00.000Z'],
-    ['2026', '2026-01-01T00:00:00.000Z'],
+    ['2026-02', '2026-01-31T13:00:00.000Z'],
+    ['2026', '2025-12-31T13:00:00.000Z'],
   ])('accepts %j', (value, iso) => {
     expect(new Date(parseDateFilter(value)).toISOString()).toBe(iso);
   });
 
-  // Without Z or an offset a date-time is read in the server's local time,
-  // as it always was; it must still be accepted.
   test.each(['2026-02-28T09:30', '2026-02-28T09:30:00', '2026-02-28 09:30:00'])(
-    'accepts the zone-less date-time %j as Date does',
+    'accepts the zone-less date-time %j in Melbourne (#587)',
     (value) => {
-      expect(parseDateFilter(value)).toBe(Date.parse(value));
+      expect(parseDateFilter(value)).toBe(Date.parse('2026-02-27T22:30Z'));
     }
   );
 
@@ -77,16 +82,17 @@ describe('parseDateFilter', () => {
 describe('readReceivedWindow', () => {
   // Later comparisons parse the returned text again (#569).
   test.each([' ', 'T', 't'])('normalises dates with %j', (separator) => {
+    config.DEFAULT_TIMEZONE = 'UTC';
     const time = `0050-01-01${separator}10:00:00.1234567`;
-    for (const [zone, suffix] of [
-      ['', ''],
-      ['z', 'Z'],
-      ['Z', 'Z'],
-      ['+1000', '+10:00'],
-      ['+10:00', '+10:00'],
-      ['-0530', '-05:30'],
+    for (const [zone, utc] of [
+      ['', '10:00:00'],
+      ['z', '10:00:00'],
+      ['Z', '10:00:00'],
+      ['+1000', '00:00:00'],
+      ['+10:00', '00:00:00'],
+      ['-0530', '15:30:00'],
     ]) {
-      const expected = `0050-01-01T10:00:00.1234567${suffix}`;
+      const expected = `0050-01-01T${utc}.1234567Z`;
       const { window } = readReceivedWindow({ receivedAfter: time + zone });
       expect(window.receivedAfter).toBe(expected);
       expect(parseDateFilter(time + zone)).toBe(Date.parse(expected));
@@ -109,8 +115,8 @@ describe('readReceivedWindow', () => {
       })
     ).toEqual({
       window: {
-        receivedAfter: '2026-02-01',
-        receivedBefore: '2026-02-28T09:30:00+10:00',
+        receivedAfter: '2026-01-31T13:00:00Z',
+        receivedBefore: '2026-02-27T23:30:00Z',
       },
     });
   });

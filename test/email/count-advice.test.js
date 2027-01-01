@@ -7,6 +7,7 @@
 const { TOOLS } = require('../../tools');
 const { handleSearchEmails } = require('../../email/search');
 const { callGraphAPIPaginated } = require('../../utils/graph-api');
+const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolderPath } = require('../../email/folder-utils');
 const { makeGraph, msg, day } = require('../helpers/fake-graph');
@@ -34,6 +35,7 @@ const NARROW = 'narrow the search';
 let graph;
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('token');
   resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
@@ -41,7 +43,7 @@ beforeEach(() => {
   callGraphAPIPaginated.mockImplementation(graph);
 });
 afterEach(() => {
-  console.error.mockRestore();
+  jest.restoreAllMocks();
 });
 
 const footer = (text) =>
@@ -102,7 +104,7 @@ describe('nothing found within the read cap', () => {
     // The dates never reached `$search`, so bodies newer than the end of the
     // local scan are unread too: a date from there would skip them (#568).
     expect(text).not.toContain('receivedBefore: "');
-    expect(text).toContain('`<words> AND received<=2020-01-01`');
+    expect(text).toContain('`<words> AND received<=2019-12-31T13:00:02Z`');
   });
 });
 

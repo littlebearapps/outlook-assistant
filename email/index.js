@@ -37,6 +37,12 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { namedMailbox } = require('../utils/mailbox');
 
+// Search and batch export use the same date window (#587).
+const receivedAfterDescription =
+  'Only mail received at or after this ISO 8601 date or time. Without Z or an offset, use OUTLOOK_DEFAULT_TIMEZONE. A day, month or year alone means its first instant. A repeated time means its first occurrence.';
+const receivedBeforeDescription =
+  'Only mail received at or before this ISO 8601 date or time. The whole second is included unless you give a non-zero fraction. Without Z or an offset, use OUTLOOK_DEFAULT_TIMEZONE. A day, month or year alone means its first instant. A repeated time means its last occurrence.';
+
 /**
  * Which messages an `update-email` call means when it gives both `id` and
  * `ids`. An action uses only one of them, so a call where they disagree would
@@ -163,13 +169,11 @@ const emailTools = [
         },
         receivedAfter: {
           type: 'string',
-          description:
-            'Only emails received at or after this date/time (ISO 8601). A time without a zone is read in the server’s local time; a date alone is midnight UTC.',
+          description: receivedAfterDescription,
         },
         receivedBefore: {
           type: 'string',
-          description:
-            'Only emails received at or before this date/time (ISO 8601); the whole second is included. For older mail, pass the value a result gives (`_meta.nextReceivedBefore`) unchanged. Zones as for `receivedAfter`.',
+          description: `${receivedBeforeDescription} For older mail, pass the value a result gives (\`_meta.nextReceivedBefore\`) unchanged.`,
         },
         searchAllFolders: {
           type: 'boolean',
@@ -714,13 +718,11 @@ const emailTools = [
             },
             receivedAfter: {
               type: 'string',
-              description:
-                'Only messages received at or after this date/time (ISO 8601)',
+              description: receivedAfterDescription,
             },
             receivedBefore: {
               type: 'string',
-              description:
-                'Only messages received at or before this date/time (ISO 8601); the whole second is included',
+              description: receivedBeforeDescription,
             },
             maxResults: {
               type: 'number',

@@ -5,6 +5,7 @@
  */
 const { handleSearchEmails } = require('../../email/search');
 const { callGraphAPIPaginated } = require('../../utils/graph-api');
+const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolderPath } = require('../../email/folder-utils');
 const { makeGraph, msg, day } = require('../helpers/fake-graph');
@@ -62,12 +63,13 @@ async function run(args, opts = {}, box = BOX) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('token');
   resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
 });
 afterEach(() => {
-  console.error.mockRestore();
+  jest.restoreAllMocks();
 });
 
 describe('`query` sends its date window inside `$search` (#339)', () => {
@@ -98,7 +100,7 @@ describe('`query` sends its date window inside `$search` (#339)', () => {
     ],
     [
       { receivedAfter: '2025-07-01', receivedBefore: '2025-07-25T10:00+10:00' },
-      '"(tax invoice) AND received>=2025-06-30T23:59:58Z AND received<=2025-07-25T00:00:02Z"',
+      '"(tax invoice) AND received>=2025-06-30T13:59:58Z AND received<=2025-07-25T00:00:02Z"',
     ],
     [
       { receivedBefore: '2025-07-25T09:17:05.900Z' },

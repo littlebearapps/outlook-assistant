@@ -7,6 +7,11 @@
  */
 const { toolError } = require('./tool-error');
 const { clipText } = require('./clip-text');
+const { inlineText } = require('./response-formatter');
+const { zonedParts, zonedWallTimeToUtcMs } = require('./datetime');
+
+const FIRST = Date.parse('0001-01-01T00:00:00Z');
+const LAST = Date.parse('9999-12-31T23:59:59.999Z');
 
 /** What a received-date filter accepts, for error messages. */
 const DATE_FILTER_FORMAT =
@@ -14,10 +19,10 @@ const DATE_FILTER_FORMAT =
 
 // ISO 8601 extended format: YYYY, YYYY-MM or YYYY-MM-DD, then optionally a
 // time (`T` or a space; hh:mm, :ss, fractional seconds) and a zone (`Z`,
-// ±hh:mm or ±hhmm). A date-time without a zone is read in the server's local
-// time, as Date has always read it here.
+// ±hh:mm or ±hhmm). Without a zone use OUTLOOK_DEFAULT_TIMEZONE, including
+// the start of a day, month or year (#587).
 const DATE_FILTER =
-  /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?)?)?$/i;
+  /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?)?)?$/i;
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
@@ -28,27 +33,60 @@ function isCalendarDay(year, month, day) {
   return day <= (month === 2 && leap ? 29 : DAYS_IN_MONTH[month - 1]);
 }
 
-/** The checked text for later comparisons and its instant, or null. */
-function readDateFilter(value) {
+/** UTC text and its instant, null for a bad date, or a zone error. */
+function readDateFilter(value, name = 'receivedAfter') {
   if (typeof value !== 'string') return null;
   const m = DATE_FILTER.exec(value);
   if (!m) return null;
-  const [year, month = 1, day = 1] = m
-    .slice(1, 4)
-    .map((x) => (x === undefined ? undefined : Number(x)));
-  if (!isCalendarDay(year, month, day)) return null;
-  if (m[4] !== undefined && (Number(m[4]) > 23 || Number(m[5]) > 59)) {
+  const [
+    ,
+    year,
+    month = '01',
+    day = '01',
+    hour,
+    minute = '00',
+    second = '00',
+    fraction = '',
+    zone,
+  ] = m;
+  if (!isCalendarDay(Number(year), Number(month), Number(day))) return null;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
     return null;
   }
-  if (m[6] !== undefined && Number(m[6]) > 59) return null;
-  // With a space, Date accepts impossible offsets and reads 0001 as 2001.
-  // Keep the strict spelling wherever the window is parsed again (#569).
-  const text = value
-    .toUpperCase()
-    .replace(' ', 'T')
-    .replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
-  const time = Date.parse(text);
-  return Number.isNaN(time) ? null : { text, time };
+  // With a space, Date accepts impossible offsets and reads 0001 as 2001 (#569).
+  const wall = `${year}-${month}-${day}T${hour || '00'}:${minute}:${second}`;
+  let digits = fraction;
+  let ms;
+  if (zone) {
+    ms = Date.parse(wall + zone.toUpperCase());
+    if (Number.isNaN(ms)) return null;
+  } else {
+    const tz = require('../config').DEFAULT_TIMEZONE;
+    // A date alone always starts at the first midnight, even for an end.
+    const last = hour && name.endsWith('receivedBefore');
+    ms = zonedWallTimeToUtcMs(wall, tz, last ? 'last' : 'first');
+    if (Number.isNaN(ms)) {
+      const shown = inlineText(clipText(tz, { units: 40 }));
+      return {
+        error: toolError(
+          `OUTLOOK_DEFAULT_TIMEZONE is "${shown}", which isn't a time zone name this server recognises, so \`${name}\` can't be read without a time zone.`,
+          {
+            nextStep:
+              'Set OUTLOOK_DEFAULT_TIMEZONE to an IANA name such as Australia/Melbourne and restart the server, or retry with `Z` or an offset such as +11:00 on the time.',
+          }
+        ),
+      };
+    }
+    // Preserve order across the gap, even from 02:10:00.9 to 02:20:00.1.
+    if (fraction && zonedParts(ms, tz).wallMs !== Date.parse(`${wall}Z`)) {
+      digits = '';
+    }
+  }
+  if (ms < FIRST) return { text: '0001-01-01T00:00:00Z', time: FIRST };
+  if (ms > LAST) return { text: new Date(LAST).toISOString(), time: LAST };
+  // Date loses digits needed to round receivedBefore up (#530).
+  const text = `${new Date(ms).toISOString().slice(0, 19)}${digits}Z`;
+  return { text, time: Date.parse(text) };
 }
 
 /** Epoch milliseconds, or NaN for an invalid date. */
@@ -74,9 +112,13 @@ function readReceivedWindow(source = {}, prefix = '') {
       window[key] = '';
       continue;
     }
-    const date = readDateFilter(typeof raw === 'string' ? raw.trim() : raw);
+    const name = `${prefix}${key}`;
+    const date = readDateFilter(
+      typeof raw === 'string' ? raw.trim() : raw,
+      name
+    );
+    if (date?.error) return date;
     if (!date) {
-      const name = `${prefix}${key}`;
       const shown = clipText(String(raw), { units: 40 });
       return {
         error: toolError(`\`${name}\` is not a valid date: "${shown}".`, {
@@ -101,9 +143,9 @@ function readReceivedWindow(source = {}, prefix = '') {
 function receivedBeforeBound(value) {
   const time = Date.parse(value);
   const fraction = /\.(\d+)/.exec(value)?.[1] || '';
-  if (!Number(fraction)) return new Date(time + 999).toISOString();
   const finer = Number(fraction.slice(3)) > 0;
-  return new Date(finer ? time + 1 : time).toISOString();
+  if (!Number(fraction)) return new Date(time + 999).toISOString();
+  return new Date(finer ? Math.min(time + 1, LAST) : time).toISOString();
 }
 
 module.exports = {

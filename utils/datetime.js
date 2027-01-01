@@ -103,7 +103,7 @@ function zonedParts(ms, timeZone) {
   for (const { type, value } of fmt.formatToParts(new Date(ms))) {
     p[type] = value;
   }
-  const date = `${p.year}-${p.month}-${p.day}`;
+  const date = `${p.year.padStart(4, '0')}-${p.month}-${p.day}`;
   const time = `${p.hour}:${p.minute}:${p.second}`;
   return {
     date,
@@ -112,20 +112,61 @@ function zonedParts(ms, timeZone) {
   };
 }
 
+// Search includes both copies of a repeated hour. In a gap use the first
+// real second, so 02:45 can't land after 03:05 (#587).
+function searchBoundary(guess, offsetAt, last) {
+  const day = 86400000;
+  // Sample inside the four-digit years even for an open end.
+  const before = offsetAt(
+    Math.max(guess - day, Date.parse('0001-01-02T00:00Z'))
+  );
+  const after = offsetAt(
+    Math.min(guess + day, Date.parse('9999-12-30T00:00Z'))
+  );
+  if (Number.isNaN(before) || Number.isNaN(after)) return NaN;
+  if (before === after) return guess - before;
+
+  const first = guess - before;
+  const second = guess - after;
+  const fitsFirst = offsetAt(first) === before;
+  const fitsSecond = offsetAt(second) === after;
+  if (fitsFirst && fitsSecond) return last ? second : first;
+  if (fitsFirst) return first;
+  if (fitsSecond) return second;
+
+  // Neither offset fits. The clock jumps between these two instants.
+  let low = second;
+  let high = first;
+  while (high - low > 1000) {
+    const mid = low + Math.floor((high - low) / 2000) * 1000;
+    if (offsetAt(mid) === before) low = mid;
+    else high = mid;
+  }
+  return high;
+}
+
 /**
  * Convert a wall-clock date-time in an IANA zone to an instant. A time the
  * clocks skip (the start of daylight saving) moves forward by the length of
- * the gap: 02:30 becomes 03:30.
+ * the gap: 02:30 becomes 03:30. Search passes a checked whole second
+ * (including years before 1900) and asks for the first or last occurrence.
  * @returns {number} epoch milliseconds, or NaN for a bad value or zone
  */
-function zonedWallTimeToUtcMs(wall, timeZone) {
-  const f = parseWallTime(wall);
-  if (!f) return NaN;
-  const guess = Date.UTC(f[0], f[1] - 1, f[2], f[3], f[4], f[5]);
+function zonedWallTimeToUtcMs(wall, timeZone, boundary) {
   const offsetAt = (t) => {
     const parts = zonedParts(t, timeZone);
     return parts ? parts.wallMs - t : NaN;
   };
+  if (boundary) {
+    return searchBoundary(
+      Date.parse(`${wall}Z`),
+      offsetAt,
+      boundary === 'last'
+    );
+  }
+  const f = parseWallTime(wall);
+  if (!f) return NaN;
+  const guess = Date.UTC(f[0], f[1] - 1, f[2], f[3], f[4], f[5]);
   const first = offsetAt(guess);
   if (Number.isNaN(first)) return NaN;
   // Re-check the offset at the candidate instant, in case a DST change falls

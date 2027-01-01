@@ -2659,13 +2659,16 @@ function listParams(keys) {
 /**
  * Use the same names as droppedFilters, including after translation (#568).
  * @param {string[]} keys - The ignored filter keys
+ * @param {object} window - Date and boolean filters
  * @returns {string}
  */
-function ignoredFiltersNote(keys) {
+function ignoredFiltersNote(keys, window) {
   const verb = keys.length === 1 ? 'was' : 'were';
   const conditions = [
-    keys.includes('receivedAfter') && 'received>=2026-01-01',
-    keys.includes('receivedBefore') && 'received<=2026-01-31',
+    ...searchDateClauses({
+      receivedAfter: keys.includes('receivedAfter') && window.receivedAfter,
+      receivedBefore: keys.includes('receivedBefore') && window.receivedBefore,
+    }),
     keys.includes('unreadOnly') && 'isread:false',
     keys.includes('hasAttachments') && 'hasattachment:true',
   ].filter(Boolean);
@@ -3398,8 +3401,8 @@ function receivedFirstClauses(window = {}) {
  */
 function validDateOrEmpty(value, label) {
   if (value == null || value === '') return '';
-  const date = readDateFilter(value);
-  if (!date) {
+  const date = readDateFilter(value, label);
+  if (!date?.text) {
     throw new TypeError(`${label} must be a valid date.`);
   }
   return date.text;
@@ -3416,6 +3419,24 @@ const UNSAFE_BESIDE_CLAUSE = /["\u201c\u201d()\\]/;
 /** How far each bound is widened: Graph compares sub-seconds it doesn't show. */
 const WINDOW_MARGIN_MS = 2000;
 
+// The expression we suggest must cover the same seconds as the one we
+// send, including the margin for hidden fractions (#587).
+function searchDateClauses({ receivedAfter, receivedBefore }) {
+  const clause = (operator, bound, margin) => {
+    if (!bound) return '';
+    const at = new Date(Date.parse(bound) + margin)
+      .toISOString()
+      .replace(/\.\d+Z$/, 'Z');
+    // A placeholder such as 0001-01-01 or 9999-12-31 limits nothing, and
+    // Graph may not read it.
+    return /^(?:19|2\d)\d\d-/.test(at) ? `received${operator}${at}` : '';
+  };
+  return [
+    clause('>=', receivedAfter, -WINDOW_MARGIN_MS),
+    clause('<=', receivedBefore, WINDOW_MARGIN_MS),
+  ].filter(Boolean);
+}
+
 /**
  * `query` and its date window as one quoted `$search`, so that Graph picks
  * the rows inside the window: it stops paging at 275, newest first, which on
@@ -3430,21 +3451,12 @@ const WINDOW_MARGIN_MS = 2000;
  * @param {{receivedAfter?: string, receivedBefore?: string}} window
  * @returns {string|null} - null when there is no window Graph can be given
  */
-function windowedSearch(query, { receivedAfter, receivedBefore }) {
+function windowedSearch(query, window) {
   if (UNSAFE_BESIDE_CLAUSE.test(query)) return null;
-  const clause = (operator, bound, margin) => {
-    if (!bound) return '';
-    const at = new Date(Date.parse(bound) + margin)
-      .toISOString()
-      .replace(/\.\d+Z$/, 'Z');
-    // A placeholder such as 0001-01-01 or 9999-12-31 limits nothing, and
-    // Graph may not read it.
-    return /^(?:19|2\d)\d\d-/.test(at) ? ` AND received${operator}${at}` : '';
-  };
-  const clauses =
-    clause('>=', receivedAfter, -WINDOW_MARGIN_MS) +
-    clause('<=', receivedBefore, WINDOW_MARGIN_MS);
-  return clauses ? quoteSearchPhrase(`(${query})${clauses}`) : null;
+  const clauses = searchDateClauses(window);
+  return clauses.length
+    ? quoteSearchPhrase(`(${query}) AND ${clauses.join(' AND ')}`)
+    : null;
 }
 
 /**
@@ -3792,10 +3804,8 @@ function searchWindowNote(searchInfo, older, strategy) {
 /** A date applied locally cannot reach the rest of a body search (#568). */
 function bodySearchAdvice(searchInfo) {
   const window = searchInfo.filterTerms || {};
-  const day = (value) => new Date(value).toISOString().slice(0, 10);
   const bounds = [
-    window.receivedAfter && `received>=${day(window.receivedAfter)}`,
-    window.receivedBefore && `received<=${day(window.receivedBefore)}`,
+    ...searchDateClauses(window),
     window.unreadOnly === true && 'isread:false',
     window.hasAttachments === true && 'hasattachment:true',
   ].filter(Boolean);
@@ -4057,7 +4067,7 @@ function buildNoResultsSuggestions(
   if (incompleteLead(searchInfo)) suggestions.push(rerunAdvice(searchInfo));
 
   if (droppedFilters.length) {
-    suggestions.push(ignoredFiltersNote(droppedFilters));
+    suggestions.push(ignoredFiltersNote(droppedFilters, dates));
   }
 
   if (searchInfo.searchWindowUnreached || searchInfo.searchWindowPartlyRead) {
@@ -4316,7 +4326,7 @@ function formatSearchResults(
 
     const ignored = meta.searchMetadata.droppedFilters;
     if (ignored.length > 0) {
-      searchNote += `\n\n> **Not applied**: ${ignoredFiltersNote(ignored)}.`;
+      searchNote += `\n\n> **Not applied**: ${ignoredFiltersNote(ignored, response._searchInfo.filterTerms)}.`;
     }
 
     // A local scan that filled its budget did not see the whole mailbox, so

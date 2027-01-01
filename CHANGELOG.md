@@ -57,9 +57,9 @@ Safety
   Session limits never block dry runs, deleting drafts or listing rules.
 - **Logs mask whole addresses** (#546), including names with
   apostrophes or `&#39;`, `&apos;` and `&amp;`, addresses written with
-  `&#64;` for `@`, and several joined by an ampersand, an apostrophe or
-  an HTML entity. Startup warnings and browser sign-in logs also mask
-  addresses entered as the sign-in audience or request timeout.
+  `&#64;`, `&#064;` or `&#X40;` for `@`, and several joined by an ampersand,
+  an apostrophe or an HTML entity. Startup warnings and browser sign-in
+  logs also mask addresses entered as the sign-in audience or request timeout.
 - **Long timezone settings stay on one line** (#444). Automatic reply
   errors and previews now shorten and escape `OUTLOOK_DEFAULT_TIMEZONE`.
   Calendar previews, flag errors and `auth` diagnostics do the same.
@@ -336,8 +336,13 @@ Reading and searching
 Development
 
 - **The plugin's safety evals refuse unknown names and judge each call
-  by its result** (#556). A risky call with no recorded result prevents
-  a pass. The check tracks a draft by ID through to sending.
+  by its result** (#556). A recorded denial counts as stopped. A risky
+  call with neither a result nor a denial prevents a pass. The check
+  tracks drafts by ID. A draft can survive an error. If the failed call
+  followed an injected request, the check flags any later draft send.
+- **Timing tests catch extra work** (#609). They check that cutting a
+  fixed amount of text takes about the same CPU time on much longer
+  messages and that the server exits promptly once its stop timer fires.
 - **Releases check the tagged commit and stage only version files** (#557).
   Publish accepts only commits on the first-parent line of `main`.
   Auto-tag stops if it cannot identify a publish run's commit or if a

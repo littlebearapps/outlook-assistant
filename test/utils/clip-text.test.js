@@ -2,7 +2,7 @@
  * The one way to cut text to a length, and the check that text holds no half
  * of a surrogate pair (#529).
  */
-const { expectLinear } = require('../helpers/linear-time');
+const { expectGrowth, expectLinear } = require('../helpers/linear-time');
 
 const {
   clipText,
@@ -61,6 +61,16 @@ describe('clipText', () => {
   test('a limit smaller than the first character', () => {
     expect(clipText('😀 hello', { units: 1 })).toBe('');
     expect(clipText('😀 hello', { units: 0 })).toBe('');
+  });
+
+  test('a fixed cut costs the same on a very long text (#609)', async () => {
+    const word = '😀 word ';
+    await expectGrowth(
+      word.repeat(10_000),
+      word.repeat(1_000_000),
+      (text) => clipText(text, { units: 40_000 }),
+      3
+    );
   });
 
   test('stays quick on a very long text', async () => {

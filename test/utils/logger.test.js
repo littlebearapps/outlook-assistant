@@ -91,8 +91,23 @@ describe('redact', () => {
     );
   });
 
-  test.each(['&#64;', '&#x40;', '&commat;'])('masks @ written as %s', (at) => {
-    expect(redact(`o&amp;#39;neil${at}example.org`)).toBe('<redacted-email>');
+  test.each(['&#64;', '&#064;', '&#x40;', '&#X40;', '&#x0040;', '&commat;'])(
+    'masks @ written as %s',
+    (at) => {
+      expect(redact(`o&amp;#39;neil${at}example.org`)).toBe('<redacted-email>');
+    }
+  );
+
+  test.each([
+    ['&#', '64;'],
+    ['&#X', '40;'],
+  ])('masks @ after many zeros in %s (#546)', async (prefix, end) => {
+    const masked = await expectLinear(
+      (n) => `ann${prefix}${'0'.repeat(n)}${end}example.org`,
+      100_000,
+      redact
+    );
+    expect(masked).toBe('<redacted-email>');
   });
 
   test.each([

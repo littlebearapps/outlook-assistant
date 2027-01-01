@@ -59,7 +59,7 @@ const ENTITY = String.raw`(?!${SPACE})&(?:#(?:\d+|[xX][\da-fA-F]+)|apos|amp|amp;
 const LOCAL = String.raw`\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-`;
 const ADDRESS =
   String.raw`(?:[${LOCAL}]|\\'|(?<!\\)'|;(?<=${ENTITY}))+` +
-  String.raw`(?:@|%40|&#64;|&#x40;|&commat;)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`;
+  String.raw`(?:@|%40|&#0*64;|&#[xX]0*40;|&commat;)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`;
 // Apply the start guard once per run. Match adjacent addresses together
 // because the guard blocks a restart at an & or apostrophe after a domain (#546).
 const EMAIL_RE = new RegExp(

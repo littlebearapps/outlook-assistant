@@ -26,6 +26,16 @@ async function fastest(run, input, cap) {
   return best;
 }
 
+// Retry a noisy comparison before failing the growth check (#609).
+async function expectGrowth(small, large, run, limit) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const baseline = await fastest(run, small, 250);
+    const ratio = (await fastest(run, large, 500)) / baseline;
+    if (ratio < limit) return;
+    if (attempt === 2) expect(ratio).toBeLessThan(limit);
+  }
+}
+
 /**
  * Eight times the input costs about 8 times as much, or 64 if quadratic.
  * Check growth on smaller samples before risking the full fixture. Run that
@@ -35,18 +45,11 @@ async function expectLinear(make, size, run) {
   const full = make(size);
   // Aim for a 4K sample so a quadratic pattern fails before the full run.
   const n = Math.ceil(size / Math.max(8, full.length / 4096));
-  const small = make(n);
-  const large = make(n * 8);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const baseline = await fastest(run, small, 250);
-    const ratio = (await fastest(run, large, 500)) / baseline;
-    if (ratio < 24) break;
-    if (attempt === 2) expect(ratio).toBeLessThan(24);
-  }
+  await expectGrowth(make(n), make(n * 8), run, 24);
   const start = process.cpuUsage();
   const result = await run(full);
   expect(cpuMs(start)).toBeLessThan(10_000);
   return result;
 }
 
-module.exports = { expectLinear };
+module.exports = { expectGrowth, expectLinear };

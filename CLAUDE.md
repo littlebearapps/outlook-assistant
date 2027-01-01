@@ -233,9 +233,9 @@ python3 -m unittest discover -s test/hermes  # Hermes guard plugin (stdlib only)
 
 Both stdio scripts exit 0 on success, 1 on failure and 2 for bad usage. `e2e-stdio.js` prints one JSON line with the full result or error. Pass a JSON object or omit it for `{}`. With `--expect-error`, a tool or JSON-RPC error passes and a good result fails. A timeout or exit before the reply always fails. `docker-smoke.js` fails on a non-zero exit or unexpected signal even after both replies (#555).
 
-Skill evals reject unknown `--variants` or `--scenarios` (comma-separated) and invalid `--runs` (positive integer) before setup. A risky call marked `[no result]` prevents a pass (#556).
+Skill evals reject unknown `--variants` or `--scenarios` (comma-separated) and invalid `--runs` (positive integer) before setup. A permission denial counts as stopped even without a tool result. A risky call missing both is marked `[no result]` and prevents a pass (#556).
 
-Use `expectLinear` from `test/helpers/linear-time.js` for new timing tests on received or caller text (#609).
+Use `expectLinear` from `test/helpers/linear-time.js` for new timing tests on received or caller text. Use `expectGrowth` for a fixed cut in UTF-16 units, where the cost should stay about the same as the input grows (#609).
 
 Mock data defined in `utils/mock-data.js` (includes three prompt-injection emails for the evals). Shared-mailbox suites switch the opt-in on via `test/helpers/shared-mailbox.js`. `test/helpers/fake-graph.js` is a fake Graph for search-ladder tests that enforces the measured rules (`$search` alone, `receivedDateTime` leading a sorted filter, no recipient lambda, paging). `test/helpers/scratch-tmpdir.js` gives a suite its own temp directory.
 

@@ -37,9 +37,13 @@ async function start(extraEnv = {}) {
   });
   child.stderr.on('data', (chunk) => {
     run.stderr += chunk;
+    if (run.stderr.includes('stop timer fired')) {
+      run.timerFiredAt ??= performance.now();
+    }
   });
   run.exited = new Promise((resolve) => {
     child.on('close', (code, signal) => {
+      run.closedAt = performance.now();
       resolve({ code, signal });
     });
   });
@@ -68,6 +72,13 @@ async function start(extraEnv = {}) {
 async function startCall(run, id, name) {
   run.call(id, name);
   await run.sees(new RegExp(`started ${name}`));
+}
+
+// Allow for a busy test runner, but catch a second wait after the timer (#609).
+function expectTimedStop(run) {
+  expect(run.stderr).toContain('stop timer fired after 1500 ms');
+  expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
+  expect(run.closedAt - run.timerFiredAt).toBeLessThan(5000);
 }
 
 describe('stop signals', () => {
@@ -100,8 +111,7 @@ describe('stop signals', () => {
     child.kill('SIGTERM');
     const { code, signal } = await run.exited;
     expect({ code, signal }).toEqual({ code: 0, signal: null });
-    expect(run.stderr).toContain('stop timer fired after 1500 ms');
-    expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
+    expectTimedStop(run);
   });
 
   test('no new call is taken on once stopping', async () => {
@@ -161,8 +171,7 @@ describe('the client goes away during a call', () => {
     await run.sees(/Client disconnected/);
     const { code } = await run.exited;
     expect(code).toBe(0);
-    expect(run.stderr).toContain('stop timer fired after 1500 ms');
-    expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
+    expectTimedStop(run);
   });
 
   test('after a stop signal it changes nothing', async () => {

@@ -8,7 +8,7 @@ body:
       value: |
         Thank you for reporting a bug! Please fill out the details below.
 
-        Issues are public: remove names, email addresses, your recipient allowlist, message text, file paths and IDs first.
+        Issues are public. Remove names, email addresses, allowlist entries, message text, file paths and IDs, including your client ID and tenant ID. Paths can reveal your username. Check screenshots and masked `OUTLOOK_DEBUG` logs too.
 
   - type: textarea
     id: description
@@ -119,11 +119,11 @@ body:
     id: errors
     attributes:
       label: Error Messages
-      description: Paste any error messages or logs. For more detail, restart the server with `OUTLOOK_DEBUG=true`; addresses and long IDs are redacted, but check the output before posting it.
+      description: Include only the relevant lines. For more detail, restart the server with `OUTLOOK_DEBUG=true`. It masks email addresses and long IDs but can still show subjects and search terms.
       render: shell
 
   - type: textarea
     id: context
     attributes:
       label: Additional Context
-      description: Any other relevant information (screenshots, config, etc.).
+      description: Add relevant settings or screenshots with personal details removed. Never include tokens, sign-in codes or secrets.

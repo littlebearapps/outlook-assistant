@@ -8,6 +8,8 @@ body:
       value: |
         Thank you for suggesting a feature! Please describe what you'd like.
 
+        Issues are public. Use made-up examples. Remove names, email addresses, allowlist entries, message text, file paths and IDs, including your client ID and tenant ID.
+
   - type: textarea
     id: description
     attributes:

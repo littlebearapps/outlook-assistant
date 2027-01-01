@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Bug reports warn about personal details** (#553). The guide, FAQ and
+  issue form explain what to remove from diagnostics and logs. `auth`
+  with `action=about` can show your mailbox and full recipient allowlist.
+- **Check the hook without sending mail** (#554). The guide uses the
+  protected Inbox name, which the server refuses before sign-in. It also
+  explains how to check your sign-in without deleting the token file.
+  The search and folder notes clarify scan limits, delta labels and
+  which settings show paths, IDs and counts.
 - **Folder deletion previews count hidden subfolders** (#586). The
   preview warns when Graph leaves out counts or lists fewer subfolders
   than it counts. A missing child count now triggers a check for

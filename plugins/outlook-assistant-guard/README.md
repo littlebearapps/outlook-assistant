@@ -19,6 +19,8 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 
 Start a new session afterwards. Check that both are listed as enabled with `hermes plugins list`. If this plugin fails to load, the Outlook tools still work, but without these checks.
 
+In the terminal, [check the guard with the protected Inbox](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#check-the-plugins-safety-hook). Use the exact `folders` call in the guide. Look for `Outlook Assistant: Deletes the folder «Inbox»` and deny the prompt. The server refuses that name even without the guard. Don't substitute a folder ID or path.
+
 ## What you see
 
 | Where Hermes runs | What happens before a risky Outlook call |

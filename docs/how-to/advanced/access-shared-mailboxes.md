@@ -57,7 +57,7 @@ params:
   listFolders: true
 ```
 
-This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. If Microsoft throttles a branch, follow the wait time after the partial list before retrying. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). `folders action=list` with `sharedMailbox` gives the same tree.
+This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. If Microsoft throttles a branch, follow the wait time after the partial list before retrying. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). For the same folders with counts, use `folders action=list` with `sharedMailbox` and `includeItemCounts: true`.
 
 ## Browse a Specific Folder
 

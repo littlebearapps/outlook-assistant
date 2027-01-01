@@ -12,12 +12,14 @@ This project adheres to a [Code of Conduct](CODE_OF_CONDUCT.md). By participatin
 
 Before creating a bug report, please check existing issues to avoid duplicates.
 
+Issues are public. Remove names, email addresses, allowlist entries, message text, file paths and IDs, including your client ID and tenant ID. Paths can reveal your username. Check masked `OUTLOOK_DEBUG` logs too. If you use `auth action=about`, copy only the version and relevant settings. The output can include your mailbox and full recipient allowlist.
+
 When creating a bug report, include:
 - Node.js version (`node --version`)
 - Operating system
 - Steps to reproduce
 - Expected vs actual behaviour
-- Relevant error messages or logs
+- Relevant error messages or logs with personal details removed
 
 Use the [bug report template](https://github.com/littlebearapps/outlook-assistant/issues/new?template=bug_report.yml) when opening an issue.
 

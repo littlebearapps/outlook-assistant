@@ -296,12 +296,7 @@ Then try `search-emails` to confirm email access is working.
 
 **Cause**: Refresh tokens can expire after extended inactivity (90+ days) or when passwords change.
 
-**Fix**: Re-authenticate with `auth action=authenticate force=true` (device code flow), then `auth action=device-code-complete`. If the token file itself is corrupted, delete it first:
-
-```bash
-rm ~/.outlook-assistant-tokens.json
-# Then use the auth tool with action=authenticate in your AI assistant
-```
+Run `auth action=status` first. For a temporary failure, wait a minute and retry. If the saved sign-in couldn't be read, check the token file's owner and permissions. If you're signed out, run `auth action=authenticate`. To replace a session, use `auth action=authenticate force=true`. With device code sign-in, finish with `auth action=device-code-complete`. You don't need to delete the token file.
 
 ---
 

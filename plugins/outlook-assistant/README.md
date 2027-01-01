@@ -71,6 +71,8 @@ The plugin adds two safety layers on top of the server's own checks.
   - `all-writes` also asks before flags, moves, drafts and other changes you can undo;
   - `off` never asks (not recommended).
 
+To [check the hook](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#check-the-plugins-safety-hook), use the exact `folders` call in the guide and decline any prompt. The server refuses to delete `Inbox` by name before sign-in. A dry run skips the hook's prompt. An ID or path could target another folder.
+
 **Using bypass permissions mode?** `send-email` and `create-event` still always ask, but Claude Code may auto-approve the hook's other prompts. To keep them, add ask rules to your settings. These also prompt for the reads of these tools (listing rules, folders or contacts):
 
 ```json

@@ -14,6 +14,8 @@ Outlook Assistant is a standard MCP server, so it runs in any MCP client. What c
 
 Test results for each client and model are in the [cross-client verification matrix](../../cross-client-matrix.md).
 
+To [check the hook](verify-your-connection.md#check-the-plugins-safety-hook), use the guide's exact `folders` call and decline any prompt. The server refuses to delete `Inbox` by name before sign-in. A dry run skips the hook's prompt. A generic client prompt alone doesn't tell you whether the hook ran.
+
 ## At a Glance
 
 | Client | How to install | Skill | Safety hook | Confirmation level | Known limits |

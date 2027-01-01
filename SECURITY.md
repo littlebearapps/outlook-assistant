@@ -231,7 +231,11 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
   failure) and never the call's arguments.
 - `OUTLOOK_DEBUG=true` adds troubleshooting detail such as search terms,
   subjects and Graph error bodies, with email addresses and long IDs
-  redacted. Check debug output before sharing it.
+  redacted. Check even masked logs before sharing them.
+- `auth action=about` can show your name, mailbox address, tenant ID and
+  full recipient allowlist. Before sharing diagnostics, remove names,
+  email addresses, allowlist entries, message text, file paths and IDs,
+  including your client ID and tenant ID. Paths can reveal your username.
 - Access and refresh tokens, device codes and secrets are never logged, at
   either level.
 

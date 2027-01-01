@@ -234,11 +234,12 @@ No milestone yet.
   tool resolves folders by slash-path (`Triage/Delete`), explicit ID, or bare
   name (ambiguous names return candidate paths + IDs); `folders list` surfaces
   each folder's full path and ID; `search-emails folder=` resolves nested paths
-  too. **Cross-folder search** (#169): `searchAllFolders=true` now returns a
-  superset of inbox results (scan depth decoupled from result count), multi-word
-  queries match non-contiguous subject words, the scope is labelled "all
-  folders", and `kqlQuery` is renamed to `searchExpression` (deprecated alias
-  kept). Validated with a live E2E sweep.
+  too. **Cross-folder search** (#169) now scans recent mail up to a limit
+  independent of the requested result count. Newer mail elsewhere can still
+  displace older inbox matches. Multi-word queries match non-contiguous
+  subject words, the scope is labelled "all folders", and `kqlQuery` is
+  renamed to `searchExpression` (deprecated alias kept). Validated with a
+  live E2E sweep.
 - **v3.8.3** (Jul 2026) — security + calendar patch: cleared the two HIGH
   transitive advisories (`hono`, `fast-uri`) that blocked the `npm audit`
   CI gate via in-range `overrides` (#215); `openWorldHint: true` on tools that

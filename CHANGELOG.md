@@ -141,6 +141,10 @@ Sign-in
 
 Reading and searching
 
+- **`list-events` marks cancelled meetings** (#580). A meeting can stay
+  on your calendar after the organiser cancels it. The result now says
+  so below the title and sets `isCancelled: true` in `_meta.events`.
+  The meeting keeps its place in the list and its ID.
 - **Empty downloads no longer replace archived mail** (#560). An empty
   message fails the export for that message alone. Batch and conversation
   exports list it and keep going. With `target=mime`, `headersOnly: true`

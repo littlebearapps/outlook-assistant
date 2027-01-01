@@ -445,8 +445,13 @@ function formatEvent(event, index) {
   const location = inlineText(event.location?.displayName) || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
   const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
+  // A cancelled meeting can stay on an attendee's calendar (#580).
+  const cancelled =
+    event.isCancelled === true
+      ? "Cancelled: yes, this meeting isn't happening\n"
+      : '';
   const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
-  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
+  return `${index + 1}. ${subject} - Location: ${location}\n${cancelled}${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
 }
 
 /** What to add about the window: why it is that one, and what is missing. */
@@ -562,6 +567,7 @@ async function handleListEvents(args) {
           start: instantOf(event.start),
           end: instantOf(event.end),
           ...(event.isAllDay && { isAllDay: true }),
+          ...(event.isCancelled === true && { isCancelled: true }),
         })),
       },
     };

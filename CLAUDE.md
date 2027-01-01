@@ -120,6 +120,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/graph-path.js` | `idSegment(id)`: marks an ID in a Graph path, so the client can tell a slash inside it from a separator and refuse it |
 | `utils/lifecycle.js` | How the process ends: SIGTERM/SIGINT, one redacted line on a crash (#457) |
 | `utils/scan-limit.js` | Parses `OUTLOOK_SEARCH_SCAN_LIMIT`; an unusable value is named at startup |
+| `settings/working-hours.js` | Compare the fields sent with what Graph kept (whole minutes, day sets and equivalent zone names). `settings/index.js` queues each working-hours PATCH and read-back together per process. Report differences in `_meta.notApplied` and an error if none matched. Unresolved zone pairs show both names (#581, #606) |
 | `settings/schedule.js` | Automatic-reply schedule: validation, default zone, display (#443, #444) |
 | `email/export-formats.js` | Formats each export target can write (#447) |
 | `email/export-in-order.js` | Reads an export's messages four at a time, saves them in order, and the stop rule (#264, #448) |

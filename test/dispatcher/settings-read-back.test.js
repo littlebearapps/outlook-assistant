@@ -335,9 +335,9 @@ describe('action=get says when Graph leaves something out', () => {
 
 describe('working hours', () => {
   test('lists only what was sent', async () => {
-    readBefore = reply({});
     readBack = refuse(403, 'ErrorAccessDenied');
-    const { text } = await run(NEW_HOURS);
+    const { text, _meta } = await run(NEW_HOURS);
+    expect(_meta.requested).toEqual({ startTime: '08:30:00.0000000' });
     expect(text).toMatch(/\*\*Sent\*\*:\n\*\*Start Time\*\*: 08:30\n\n/);
     expect(text).not.toMatch(/End Time|Time Zone|not given|Not set/);
   });
@@ -362,14 +362,14 @@ describe('working hours', () => {
     ['dropped connection', (res) => res.destroy()],
     ['null answer', reply(null)],
   ])(
-    'a failed read before the change (%s) is an error: nothing changed',
+    'no read before the change, even if it would fail (%s, #581)',
     async (_, fail) => {
       readBefore = fail;
+      readBack = reply({ ...HOURS, startTime: '08:30:00' });
       const result = await run(NEW_HOURS);
-      expect(result.isError).toBe(true);
-      expect(result.text).toMatch(/nothing was changed/i);
-      expect(result.text).not.toMatch(/accepted|settings update|as sent/);
-      expect(graph.seen('PATCH')).toHaveLength(0);
+      expect(result.isError).toBeUndefined();
+      expect(result.text).toMatch(/^Working hours updated!/);
+      expect(graph.requests.map((req) => req.method)).toEqual(['PATCH', 'GET']);
     }
   );
 });

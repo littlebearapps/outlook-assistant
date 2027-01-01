@@ -70,6 +70,11 @@ Safety
 
 Tool arguments
 
+- **Working hours keep overlapping changes and report what Outlook stored**
+  (#581, #606). `9:00` now works like `09:00`. The server sends only the
+  fields you give and checks each change before making the next one.
+  The result names any differences and shows both values. An empty
+  work week now shows as `none`.
 - **Event previews catch invalid times and doubled addresses** (#571).
   `create-event` and `manage-event` update now name the field before
   sign-in, even on a dry run. A blank `start.dateTime` could appear as
@@ -260,6 +265,11 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`mailbox-settings` with `action=set-working-hours`** (#606). If
+  Outlook kept none of the requested values, the call now reports an
+  error. Check the stored hours in Outlook and don't repeat the same
+  call. A partial match succeeds with the fields that differed in
+  `_meta.notApplied`.
 - **`manage-event` update with only `isOnlineMeeting`** (#578).
   If Microsoft returns the opposite value, the call now reports an
   error. Don't repeat it. Attendees may already have received an

@@ -72,7 +72,11 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 
 ## Working hours
 
-`mailbox-settings` action=`set-working-hours` takes `startTime`/`endTime` (`HH:MM`), `daysOfWeek` and optionally `timeZone`. It's reversible, but confirm the times and zone before changing them. Read the current values first with `section: "workingHours"`.
+`mailbox-settings` action=`set-working-hours` is reversible. Read the current values first with `section: "workingHours"` and confirm the times and zone with the user. Pass only the fields to change.
+
+- `startTime` must precede `endTime`. You can pass both together. Use 24-hour times such as `9:00` or `09:00`. Outlook stores whole minutes. An empty `daysOfWeek` list clears all work days.
+- Report what Outlook stored. Name any differences in `_meta.notApplied`, even on success. If nothing matched, don't repeat the same call. If `timeZone` comes back under a name the server can't compare, give both names without assuming the zone changed.
+- If `_meta.confirmed` is false, check with action=`get` and `section: "workingHours"` before repeating. For a 412 conflict that changed nothing, retry once.
 
 ## Categories and Focused Inbox overrides
 

@@ -520,7 +520,6 @@ describe('handleSetWorkingHours', () => {
 
   it('should update start and end time', async () => {
     callGraphAPI
-      .mockResolvedValueOnce(currentHours) // GET current
       .mockResolvedValueOnce({}) // PATCH
       .mockResolvedValueOnce({
         ...currentHours,
@@ -539,7 +538,6 @@ describe('handleSetWorkingHours', () => {
 
   it('should update days of week', async () => {
     callGraphAPI
-      .mockResolvedValueOnce(currentHours) // GET current
       .mockResolvedValueOnce({}) // PATCH
       .mockResolvedValueOnce({
         ...currentHours,
@@ -556,7 +554,6 @@ describe('handleSetWorkingHours', () => {
 
   it('should update timezone', async () => {
     callGraphAPI
-      .mockResolvedValueOnce(currentHours) // GET current
       .mockResolvedValueOnce({}) // PATCH
       .mockResolvedValueOnce({
         ...currentHours,

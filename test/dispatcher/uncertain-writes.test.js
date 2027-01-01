@@ -601,7 +601,6 @@ test.each([
   '%s: accepted changes survive read-back and formatting failures',
   async (tool, args, malformed) => {
     for (const stage of ['read', 'format']) {
-      if (tool === 'mailbox-settings') callGraphAPI.mockResolvedValueOnce({});
       callGraphAPI.mockResolvedValueOnce({});
       if (stage === 'read') {
         callGraphAPI.mockRejectedValueOnce(failure(404, 'Gone', true));

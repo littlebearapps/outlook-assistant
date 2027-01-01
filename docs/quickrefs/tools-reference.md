@@ -179,6 +179,10 @@ An incomplete override list stops a Focused Inbox change. `apply-category` only 
 |------|---------|--------|----------------|
 | `mailbox-settings` | `get` (default), `set-auto-replies`, `set-working-hours` | **destructive** (auto-replies reach external senders), idempotent | `section`, `enabled`, `startDateTime` and `endDateTime` (both or neither; a half, reversed or unreadable schedule is refused, as is one with `enabled: false`), `internalReplyMessage`, `externalReplyMessage`, `externalAudience`, `dryRun` (set-auto-replies: preview who would get replies, the schedule and message lengths), `startTime`, `endTime`, `daysOfWeek`, `timeZone`. A schedule time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`, and the result says so; a date alone is refused. Scheduled auto-reply times are shown as the UTC instant plus a labelled local time. A field that belongs to another action is refused by name and nothing changes: `startTime`, `endTime`, `daysOfWeek` and `timeZone` are for `set-working-hours` only. When a change can't be read back, the result says so and `_meta.confirmed` is `false`: check with `get` before repeating it |
 
+For `set-working-hours`, pass only the fields to change. Use 24-hour times such as `9:00` or `09:00`. Outlook stores whole minutes. The start must precede the end, so pass both together when moving the whole day. `daysOfWeek: []` clears the week.
+
+The [working hours result](../how-to/settings/configure-working-hours.md#check-the-result) compares the requested fields with what Outlook stored. A partial match succeeds with the differences in `_meta.notApplied`. If nothing matched, the call reports an error. Don't repeat it unchanged. Time zone names the server can't compare are shown together without a warning.
+
 ## Advanced (2 tools)
 
 | Tool | Description | Safety | Key Parameters |

@@ -69,6 +69,7 @@ jest.mock('../../utils/graph-api', () => {
 // The bare auth actions must never read or finish a real sign-in (#608).
 jest.mock('../../auth/pending-code');
 jest.mock('../../auth/device-code');
+jest.mock('../../utils/mock-data', () => ({ getMockMimeContent: () => '' }));
 
 const { createRequestHandler } = require('../../request-handler');
 const {
@@ -569,13 +570,19 @@ test.each([
   ['export', { target: 'mime', id: 'm' }],
 ])('%s %j when the requested item is missing', async (name, args) => {
   if (args.target === 'mime') {
-    callGraphAPIRaw.mockResolvedValueOnce(Buffer.alloc(0));
+    // The download itself now refuses an empty message (#560).
+    jest.replaceProperty(require('../../config'), 'USE_TEST_MODE', true);
+    callGraphAPIRaw.mockImplementationOnce(
+      jest.requireActual('../../utils/graph-api').callGraphAPIRaw
+    );
   } else {
     callGraphAPI.mockResolvedValueOnce(null);
   }
   const result = await run(name, args);
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toMatch(/not found|Failed to retrieve/);
+  expect(result.content[0].text).toMatch(
+    args.target === 'mime' ? /empty message/ : /not found|Failed to retrieve/
+  );
   expect(result.content[0].text).toMatch(/^Next step: .*search-emails/m);
 });
 

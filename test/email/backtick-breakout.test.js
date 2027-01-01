@@ -227,7 +227,12 @@ describe('file names in export results', () => {
       outputDir,
       includeAttachments: true,
     });
-    expect(namesListed(result.content[0].text)).toEqual(['x ``y`.txt']);
+    // The name on disk, tag included (#563)
+    const onDisk = fs.readdirSync(outputDir).filter((f) => f.endsWith('.txt'));
+    expect(onDisk).toEqual([
+      expect.stringMatching(/^[0-9a-f]{8}_x ``y`\.txt$/),
+    ]);
+    expect(namesListed(result.content[0].text)).toEqual(onDisk);
   });
 
   test('a conversation', async () => {

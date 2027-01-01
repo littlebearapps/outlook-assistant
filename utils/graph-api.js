@@ -12,6 +12,7 @@ const { currentCall, throwIfCancelled } = require('./cancellation');
 const { clipText } = require('./clip-text');
 const {
   cancelledError,
+  FRESH_MESSAGE_ID_NEXT_STEP,
   isCancelled,
   isOwnError,
   nothingWritten,
@@ -1196,6 +1197,16 @@ async function callGraphAPIBatch(accessToken, requests) {
   );
 }
 
+// An empty download must never replace an archive. Only this message failed (#560).
+function nonEmptyMime(bytes) {
+  if (!bytes.length) {
+    throw ownError('Microsoft Graph returned an empty message.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
+  }
+  return bytes;
+}
+
 /**
  * Calls Graph API to get raw MIME content (for email export), as the bytes
  * Graph sent: a message may hold 8-bit text in any charset (#487).
@@ -1213,10 +1224,12 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
 
   // Test mode: return mock MIME content
   if (config.USE_TEST_MODE) {
-    return Buffer.from(
-      mockData.getMockMimeContent
-        ? mockData.getMockMimeContent(emailId)
-        : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+    return nonEmptyMime(
+      Buffer.from(
+        mockData.getMockMimeContent
+          ? mockData.getMockMimeContent(emailId)
+          : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+      )
     );
   }
 
@@ -1248,7 +1261,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   }
 
   if (response.status >= 200 && response.status < 300) {
-    return response.bytes;
+    return nonEmptyMime(response.bytes);
   }
   throw httpFailure(response, 'MIME export failed');
 }

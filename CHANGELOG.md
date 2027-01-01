@@ -119,6 +119,12 @@ Sign-in
 
 Reading and searching
 
+- **Empty downloads no longer replace archived mail** (#560). An empty
+  message fails the export for that message alone. Batch and conversation
+  exports list it and keep going. With `target=mime`, `headersOnly: true`
+  and `base64: true` now return the original header bytes in base64, even
+  over `maxSize`. The server no longer decodes the whole message before
+  refusing a large download. It also recognises headers with LF line ends.
 - **Exports show which attachments were saved or skipped** (#563). A
   single message lists up to 50 file names as saved, including any
   number added to avoid a clash. `_meta.attachmentPaths` has every full
@@ -214,6 +220,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **MIME exports** (#560). If Microsoft returns zero bytes, `eml`,
+  `mime` and `mbox` exports now count that message as failed. Check
+  `_meta.failures` for the IDs to retry in a batch or conversation.
+  If you read plain headers, leave out `base64: true` with `headersOnly`.
 - **Skipped attachments in batch exports** (#563). For `target=messages`,
   including CSV, `_meta.attachmentsSkipped` now holds `{emailId, name}`
   objects where it used to hold names. For a single message or a

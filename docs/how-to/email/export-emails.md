@@ -42,6 +42,8 @@ params:
 
 An `eml` file is the message exactly as Microsoft sends it, byte for byte, whatever character set the sender used. (Before v3.14.5, characters in older character sets such as ISO-8859-1 could be damaged; export those messages again.) An `mbox` file adds only the line that separates messages and a `>` in front of body lines that start with `From `.
 
+If Microsoft returns zero bytes for a message, the export reports a failure and leaves any existing file intact, even with `overwrite: true`. Batch and conversation exports list the missing message and continue with the rest. If every download is empty, the call returns an error and creates no file or folder.
+
 To let the server name the file, give a folder as `savePath`: an existing directory, or any path ending in `/` (such as `~/Downloads/contracts/`), which is created (`0700`) if it doesn't exist yet. The file inside gets a new, unique name. `~/Downloads`, `~/Documents`, your `OUTLOOK_EXPORT_DIR` folder and the temp directory are always folders, and so is any folder one of them is in: `savePath: "~/Downloads"` works with or without the `/`, and the folder is created if it doesn't exist yet. Any other path that doesn't exist yet is the name of the file, unless it ends in `/`, `/.` or `/..`.
 
 ## Export a Full Conversation Thread
@@ -167,7 +169,9 @@ params:
   id: "AAMkAGR..."
 ```
 
-This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for the exact bytes in encoded form (plain output converts older character sets to readable text, and says so), or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
+This returns the raw RFC 822 content in the reply. Add `headersOnly: true` for just the headers or `base64: true` for the exact bytes in encoded form. Together they return base64 of the original header bytes up to the blank line separating them from the body. Plain text output converts older character sets to readable text.
+
+`maxSize` sets the limit in bytes (default 1 MB, 0 for no limit). A larger message returns an error with a header preview unless you ask for `headersOnly: true`. With both header and base64 options, the server takes at most `maxSize` header bytes before encoding them. Any notice that the headers were cut appears after the code block. For messages over the limit, the server looks for the initial character set in the first 64 KiB only.
 
 The MIME summary reads `Subject`, `From` and `Content-Type` regardless of capitalisation. The same applies to the full content type and Message-ID in `_meta.contentType` and `_meta.messageId`. The raw headers keep their original spelling and order.
 

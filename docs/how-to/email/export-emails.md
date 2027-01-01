@@ -159,6 +159,8 @@ params:
 
 This returns the raw RFC 822 content rather than writing a file. Add `headersOnly: true` for just the headers, `base64: true` for the exact bytes in encoded form (plain output converts older character sets to readable text, and says so), or `maxSize` to change the 1 MB cap. A message over `maxSize` is refused, except with `headersOnly: true`, which returns its headers (cut at `maxSize` if the header block alone is longer).
 
+The MIME summary reads `Subject`, `From` and `Content-Type` regardless of capitalisation. The same applies to the full content type and Message-ID in `_meta.contentType` and `_meta.messageId`. The raw headers keep their original spelling and order.
+
 ## Export from a Shared Mailbox
 
 Every target accepts `sharedMailbox` (alias `email`). Pass it whenever the IDs, conversation or search come from a shared mailbox. Without it, ID- and conversation-based exports look in your own mailbox and fail with `404 ErrorInvalidMailboxItemId`, while search-based exports search your own mailbox instead, so they return nothing or matches from the wrong mailbox:

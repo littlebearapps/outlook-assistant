@@ -9,7 +9,11 @@ const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { codeBlock, inlineText } = require('../utils/response-formatter');
+const {
+  codeBlock,
+  headerKey,
+  inlineText,
+} = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -92,14 +96,15 @@ function decodeMime(bytes) {
  * @returns {object} - Parsed headers and body boundary info
  */
 function parseMimeHeaders(mimeContent) {
+  // Even __proto__ is a header name. Repeats stay in headerSection (#561).
+  const headers = Object.create(null);
   // Find the first blank line (separates headers from body)
   const headerEndIndex = mimeContent.indexOf('\r\n\r\n');
   if (headerEndIndex === -1) {
-    return { headers: {}, headerSection: '', bodyStart: 0 };
+    return { headers, headerSection: '', bodyStart: 0 };
   }
 
   const headerSection = mimeContent.substring(0, headerEndIndex);
-  const headers = {};
 
   // Parse headers (handle folded headers)
   const lines = headerSection.split(/\r?\n/);
@@ -118,7 +123,7 @@ function parseMimeHeaders(mimeContent) {
       // Start new header
       const colonIndex = line.indexOf(':');
       if (colonIndex !== -1) {
-        currentHeader = line.substring(0, colonIndex).trim();
+        currentHeader = headerKey(line.substring(0, colonIndex).trim());
         currentValue = line.substring(colonIndex + 1).trim();
       }
     }
@@ -282,15 +287,16 @@ async function handleGetMimeContent(args) {
       output.push(`**Lines**: ${stats.lines}`);
 
       // Show key headers
-      if (parsed.headers.Subject) {
-        output.push(`**Subject**: ${inlineText(parsed.headers.Subject)}`);
+      const { subject, from, 'content-type': contentType } = parsed.headers;
+      if (subject) {
+        output.push(`**Subject**: ${inlineText(subject)}`);
       }
-      if (parsed.headers.From) {
-        output.push(`**From**: ${inlineText(parsed.headers.From)}`);
+      if (from) {
+        output.push(`**From**: ${inlineText(from)}`);
       }
-      if (parsed.headers['Content-Type']) {
+      if (contentType) {
         output.push(
-          `**Content-Type**: ${inlineText(parsed.headers['Content-Type'].split(';')[0])}`
+          `**Content-Type**: ${inlineText(contentType.split(';')[0])}`
         );
       }
 
@@ -324,8 +330,8 @@ async function handleGetMimeContent(args) {
           lines: stats.lines,
           format: returnBase64 ? 'base64' : 'raw',
           headersOnly,
-          contentType: parsed.headers['Content-Type'] || 'unknown',
-          messageId: parsed.headers['Message-ID'] || null,
+          contentType: contentType || 'unknown',
+          messageId: parsed.headers['message-id'] || null,
         },
       };
     } catch (error) {

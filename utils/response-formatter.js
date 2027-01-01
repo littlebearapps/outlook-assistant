@@ -529,6 +529,11 @@ function formatEmailsAsCSV(emails) {
   return [CSV_HEADERS.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
 
+/** Compare header names without changing the spelling shown (#561). */
+function headerKey(name) {
+  return String(name ?? '').toLowerCase();
+}
+
 /**
  * Formats email headers for legal/forensic use
  * @param {Array} headers - Array of header objects
@@ -553,15 +558,14 @@ function formatEmailHeaders(headers, includeAll = false, maxChars = Infinity) {
     'X-MS-Has-Attach',
     'SPF',
     'DMARC',
-  ];
+  ].map(headerKey);
 
   const filteredHeaders = includeAll
     ? headers
-    : headers.filter((h) =>
-        importantHeaders.some((ih) =>
-          h.name.toLowerCase().startsWith(ih.toLowerCase())
-        )
-      );
+    : headers.filter((h) => {
+        const name = headerKey(h.name);
+        return importantHeaders.some((prefix) => name.startsWith(prefix));
+      });
 
   if (filteredHeaders.length === 0) return '';
 
@@ -2017,6 +2021,7 @@ module.exports = {
   asStored,
   jsonText,
   quoteBlock,
+  headerKey,
   headerLine,
   tableCell,
   stripHtml,

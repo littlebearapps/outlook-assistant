@@ -119,6 +119,10 @@ Sign-in
 
 Reading and searching
 
+- **Header names match regardless of capitalisation** (#561). `read-email`
+  now filters and groups `Message-Id` and `Mime-Version` correctly and keeps
+  every `Received` entry in its original order. The MIME summary and metadata
+  in `export` also recognise mixed-case header names.
 - **Message-ID lookups and batch exports follow later pages** (#558).
   Even an empty page can lead to matches. Overlapping pages count each
   message ID once towards the limit. If a later page fails, the result

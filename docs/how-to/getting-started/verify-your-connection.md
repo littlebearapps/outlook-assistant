@@ -22,9 +22,9 @@ params:
   action: status
 ```
 
-`status` checks the local session without contacting Graph. After a 401 the next call can renew the token early, at most once every ten minutes per server process for that sign-in. If `status` says Graph refused the token and Microsoft refused renewal, sign in again with `auth action=authenticate`. If the sign-in service is temporarily unavailable, wait a minute and retry. If Graph refuses the replacement too, try `auth action=about` to check the mailbox. If the refusal persists, use `auth action=authenticate force=true`.
+`status` checks the local session without contacting Graph. After a 401 the next call can renew the token early, at most once every ten minutes per server process for that sign-in. If `status` says Graph refused the token and Microsoft refused renewal, sign in again with `auth action=authenticate`. If the sign-in service is temporarily unavailable, wait a minute and retry. After a 401, the server can keep using an unexpired token during that wait. If Graph refuses the replacement too, try `auth action=about` to check the mailbox. If the refusal persists, use `auth action=authenticate force=true`.
 
-A healthy response reads "Authenticated and ready" with roughly how many minutes the current access token has left. If the access token has expired but the refresh token is still valid, it's refreshed automatically. If Microsoft rejects an expired session with `invalid_grant`, the tool says "Not authenticated". Sign in again. If Microsoft's sign-in service can't be reached or is having problems, the tool says you're still signed in: wait a minute and retry instead of signing in again.
+A healthy response reads "Authenticated and ready" with roughly how many minutes the current access token has left. If the access token has expired but the refresh token is still valid, it's refreshed automatically. If Microsoft rejects an expired session with `invalid_grant`, the tool says "Not authenticated". Sign in again.
 
 To see **which account** is connected and **which permissions** were granted, use `action: about` (below).
 
@@ -119,7 +119,7 @@ Check the plugin, confirmation level and any automatic approvals. In Copilot CLI
 ## Tips
 
 - Tokens refresh automatically on the next tool call once the access token is within five minutes of expiry or has expired.
-- To switch Microsoft accounts, use `force: true` and finish only the new code. Without it, a session that already works is kept and no sign-in starts. The current account stays signed in until a sign-in finishes. A call already waiting on the old code can still finish first. If a code is discarded, check the sign-in the server kept with `auth action=status`. If a code replaces a sign-in completed while it was pending, check the mailbox with `auth action=about`.
+- To switch Microsoft accounts, use `force: true` and finish only the new code. Without `force` or `clientId`, the server keeps a working session and starts no sign-in. The current account stays signed in until a sign-in finishes. A call already waiting on the old code can still finish first. If a code is discarded, check the sign-in the server kept with `auth action=status`. If a code replaces a sign-in completed while it was pending, check the mailbox with `auth action=about`.
 - After adding permissions or turning on `OUTLOOK_SHARED_MAILBOX`, re-authenticate with `force: true`: a refresh only requests the original grants plus `offline_access`. `about` shows the latest list Microsoft returned
 - The token file at `~/.outlook-assistant-tokens.json` contains sensitive credentials — don't share or commit it
 

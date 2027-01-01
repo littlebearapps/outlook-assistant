@@ -8,6 +8,8 @@ tags: [outlook-assistant, email, how-to]
 
 Manage email read status and follow-up flags to stay on top of important messages.
 
+Only `flag` takes `startDateTime` and `dueDateTime`. Supplying either time on another action stops the call before sign-in.
+
 ## Mark an Email as Read
 
 > "Mark that email as read"
@@ -94,9 +96,9 @@ params:
 ```
 
 The server checks each flag before marking it complete. An already completed
-message counts as a success and keeps any existing date. If the flag
-can't be read, that message stays unchanged and the result lists it as
-a failure.
+message counts as a success (`alreadyComplete: true` in `_meta.results`)
+and keeps any existing date. If the flag can't be read, that message stays
+unchanged and the result lists it as a failure.
 
 On a personal Outlook account, Microsoft Graph dropped the start and due
 dates and kept only the UTC day of completion. For example, 8 am on

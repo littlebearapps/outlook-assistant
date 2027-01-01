@@ -23,7 +23,7 @@ Default to `draft`. Use `send-email` only when the user has seen the exact recip
 4. For changes, `draft` action=`update` with the `id`. Only the fields you pass change (see "Changing a draft" below).
 5. On an explicit "send" in this turn, `draft` action=`send`.
 
-`update`, `send` and `delete` refuse any `id` that isn't an unsent draft, so never pass a received or sent message's ID to them. `send` also refuses a draft whose From or Sender isn't the user (or the `sharedMailbox` you name); its result has a **From** line, so tell the user who it went out as. On `reply`, `reply-all` and `forward`, `comment` adds your text above the quoted original; `comment` and `body` can't be combined.
+`update`, `send` and `delete` refuse any `id` that isn't an unsent draft, so never pass a received or sent message's ID to them. On work or school accounts, `send` checks From and Sender against the user and any named shared mailbox. A shared draft must be from that mailbox. Personal accounts only report the sender. Tell the user who the draft went out as. On `reply`, `reply-all` and `forward`, `comment` adds your text above the quoted original; `comment` and `body` can't be combined.
 
 ### Which fields each action takes
 

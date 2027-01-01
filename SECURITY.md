@@ -58,7 +58,7 @@ Opt-in, work/school accounts only:
 - `Mail.Read.Shared` — shared mailbox reads, requested only when `OUTLOOK_SHARED_MAILBOX=read`, `true` or `send`
 - `Mail.ReadWrite.Shared` — shared mailbox organising and drafts, requested only when `OUTLOOK_SHARED_MAILBOX=true` or `send`
 - `Mail.Send.Shared` — sending as a shared mailbox, requested only when `OUTLOOK_SHARED_MAILBOX=send`
-- `Place.Read.All` — meeting room search; not requested by default, add it in Azure with admin consent if you need `find-meeting-rooms`
+- `Place.Read.All` — detailed meeting room search. The server doesn't request it yet. If Graph denies it before returning any rooms, `find-meeting-rooms` tries beta `findRooms` with `User.Read`
 
 No other mode requests `Mail.Send.Shared`. Token refresh asks only for the scopes
 recorded as granted at sign-in, plus `offline_access`, so a refresh never
@@ -151,14 +151,14 @@ OUTLOOK_ALLOWED_RECIPIENTS=mycompany.com,partner@example.com
 
 ### Other Calls the Server Refuses
 
-- **Mistakes in a call:** arguments are checked against the tool's published schema, nested fields included, before sign-in. The refusal names the field.
+- **Mistakes in a call:** arguments are checked against the tool's published schema, nested fields included, before sign-in. The refusal names the field. An object containing only nulls is refused in a field that cannot take an object, even on a preview.
 - **A whole recurring series:** `manage-event` reads the event first and refuses a series ID unless the call passes `scope: "series"`. If the event can't be read, nothing is changed.
 - **A draft from someone else:** `draft` send refuses a draft whose From or Sender isn't you (or the shared mailbox the call names), or when your own addresses can't be read. On personal accounts it only says who the draft went out as, because Microsoft Graph doesn't list their aliases.
 - **Sending as a shared mailbox:** `send-email` and `draft` refuse `sharedMailbox` before any request unless `OUTLOOK_SHARED_MAILBOX=send`. Set `OUTLOOK_SEND_AS_MAILBOXES` to a comma-separated list to refuse every mailbox not on it, dry runs included; unset, any mailbox you hold "Send As" or "Send on Behalf" on can be used. The recipient allowlist, session limits and dry runs apply as they do to your own mail.
 - **Changing a shared mailbox in `read` mode:** with `OUTLOOK_SHARED_MAILBOX=read`, `update-email`, `apply-category` and `folders` create, move and delete refuse a shared mailbox before sign-in, dry runs included, whatever permissions the token has. Your own address in `sharedMailbox` counts as a shared mailbox. The setting doesn't limit your own mailbox (`OUTLOOK_READ_ONLY=true` does), and it doesn't take permissions away from a token that already has them; for that, remove the app's access in Microsoft Entra ID and sign in again.
 - **Two names for the mailbox that disagree:** a call whose `sharedMailbox` and `email` name different mailboxes is refused before sign-in. `email` is another name for `sharedMailbox`.
 - **A draft field the action doesn't take:** `draft` refuses it by name, such as `subject` on `send`, instead of ignoring it. A blank value counts as left out, so `bcc: ""` on `send` doesn't clear BCC: clear a recipient list with `update` before sending.
-- **A field of another action:** `manage-event` and `mailbox-settings` refuse it by name too. That includes `sendResponse: false` on anything but `decline`, because it can't stop the emails the other actions send.
+- **A field of another action:** `manage-event` and `mailbox-settings` refuse it by name too. That includes `sendResponse: false` on anything but `decline`, because it can't stop the emails the other actions send. [Seven more tools](docs/quickrefs/tools-reference.md#fields-for-another-action) refuse misplaced fields on changes and flag them in `_meta.unappliedFields` on successful reads.
 - **A new body on an online meeting:** `manage-event` update refuses `body` there, dry runs included, because it could remove the details people join with. It refuses too when Microsoft Graph doesn't say whether the event is an online meeting.
 - **A new draft body that could remove the quoted thread:** `draft` update keeps the thread of a reply or forward, and refuses when it can't tell where the thread starts. `replaceThread: true` replaces the whole body.
 - **A browser sign-in link for another Azure app:** the sign-in server (`npm run auth-server`) refuses a link whose client ID isn't its own, before you sign in.

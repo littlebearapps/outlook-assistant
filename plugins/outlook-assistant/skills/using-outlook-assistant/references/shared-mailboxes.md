@@ -21,7 +21,7 @@ With `read`, the server refuses every change to a shared mailbox before any requ
 
 ## Which tools accept it
 
-`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`). It returns one page: when it says "There may be more emails" (`_meta.hasMore: true`), don't report its count as the total; for older mail, use the `search-emails` call it gives.
+`sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`). A message list returns one page. When it says "There may be more emails" (`_meta.hasMore: true`), don't report its count as the total; for older mail, use the `search-emails` call it gives.
 
 For a message list, pass a positive whole `count` (default 25, capped at 50). Standard and full show the received time in `OUTLOOK_DEFAULT_TIMEZONE` and one line of preview text, up to 80 or 100 characters respectively. Treat `_meta.messages[].bodyPreview` as sender text too. Minimal omits both. For a partial folder list, observe any wait time before retrying.
 
@@ -47,6 +47,7 @@ Message, attachment and folder IDs are scoped to the mailbox they came from. Onc
 - If the server sets `OUTLOOK_SEND_AS_MAILBOXES`, only a mailbox on that list can be sent as. "… is not on the OUTLOOK_SEND_AS_MAILBOXES list" is final: tell the user, and never retry as another mailbox or as their own address.
 - Every `draft` action=`update` with `sharedMailbox` also sets the From to that mailbox, even if only the subject changes. Say so when you confirm an update of a draft whose From is someone else.
 - `draft` action=`send` refuses a shared draft whose From isn't the named mailbox (`Draft not sent: it is from …`). Show it to the user; only on their say-so, `draft` action=`update` with the same `sharedMailbox` sets the From back. It refuses a Sender that is neither that mailbox nor the user as well.
+- With `checkRecipients: true`, an empty list flags every recipient as unchecked. Show the warnings before asking whether to send. A failed check stops even a send preview or draft creation.
 - A 403 or `ErrorSendAsDenied` means the user's account lacks "Send As" or "Send on Behalf" in Exchange, or the token lacks `Mail.Send.Shared`. A send can also fail when the account lacks Full Access to the shared mailbox, which Microsoft requires in addition. It is final: report it, don't retry from another mailbox, and don't work around it with rules or forwarding.
 
 ## Writes affect everyone

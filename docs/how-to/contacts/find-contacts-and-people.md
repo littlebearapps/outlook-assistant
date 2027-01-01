@@ -62,6 +62,8 @@ params:
   action: "list"
 ```
 
+`list` leaves `query` unapplied. Likewise, `search` ignores `folder` and `folderName`. Check the note above the result or `_meta.unappliedFields` before relying on a filter.
+
 Control the number returned:
 
 ```

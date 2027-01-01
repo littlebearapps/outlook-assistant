@@ -251,6 +251,8 @@ params:
   sequence: 1
 ```
 
+Use `reorder` for priority alone. It refuses `isEnabled: false`. To disable a rule and move it in one call, use `update` with `isEnabled: false` and `sequence`.
+
 When the rule list confirms the stored sequence, the result shows the new order and names any other rule Exchange renumbered, with its old and new number (or says none was). If the list is unavailable or omits the changed rule or its sequence, list the rules again to check the order. Deleting a rule later doesn't shift them back, so note the order if you might want to restore it.
 
 ## Delete a Rule

@@ -111,6 +111,8 @@ The server's own log (stderr) has one line per tool call (tool, action, outcome,
 
 When the client cancels a call, nothing more is sent to Microsoft Graph for it, so a queued email isn't sent later, and searches, exports and bulk changes stop. The one exception is deleting a new reply draft that the recipient allowlist refused or couldn't check. A change already sent can't be recalled: check Sent Items (if a copy was requested), the calendar or the folder before repeating the call. An email missing from Sent Items may still be on its way, so ask the user before sending again. This relies on the client sending MCP's cancellation notice.
 
+Check `_meta.unappliedFields` even on success. For example, `manage-contact` list with `query` returns an unfiltered list. A [field for another action](../../quickrefs/tools-reference.md#fields-for-another-action) can stop a change before sign-in, even in a preview.
+
 When a write says the first attempt may have worked, follow its check before acting on the final status below. A `404` on a retry can mean the first attempt deleted the item. For `send-email` with `saveToSentItems: false`, no copy was requested. Tell the user the outcome is unknown and let them decide whether to risk a duplicate.
 
 | Error | Cause | Recovery |
@@ -124,6 +126,7 @@ When a write says the first attempt may have worked, follow its check before act
 | `The Azure Application (client) ID has changed since the last sign-in …` | The configured client ID isn't the one the user signed in with | Ask the user: sign in again with `auth` `action: authenticate`, or go back to the earlier ID if the change was a mistake |
 | ``The `deltaToken` is not a messages delta link …`` | The token was shortened, edited or isn't from `deltaMode` | Pass the whole token exactly as returned, or leave it out to start a new sync |
 | `… the change may or may not have been made`, or `unconfirmed: true` on an item in `_meta` (`update-email`, `apply-category`, `folders` move) | Graph gave no clear answer for that message | After a timeout or outage you can set the same flag or categories again. Check first if a retry was refused. Always look for a moved email in the target folder under a new ID |
+| `_meta.notApplied` on a working-hours or online meeting update | Outlook kept different values for the named fields | Report the differences. Check Outlook before trying again, even on an error. Attendees may already have received an update |
 | `… change was accepted, but it could not be confirmed.` (`mailbox-settings`; `_meta.confirmed` is `false`) | Microsoft accepted the change, but reading it back failed. Automatic replies may be on | Run `mailbox-settings` `action: get` and tell the user what it shows before repeating the change |
 | `… changed somewhere else at the same moment …` (`draft` update, `manage-contact` update, `apply-category`) | Someone or something else changed the item between the read and the write; nothing was changed here | Read the item again, then repeat the change if it's still wanted |
 | `Rate limit reached: …` | The session cap (`OUTLOOK_MAX_EMAILS_PER_SESSION` or `OUTLOOK_MAX_<TOOL>_PER_SESSION`) was hit | Inform the user; no more calls of that kind until the server restarts |
@@ -141,7 +144,7 @@ When a write says the first attempt may have worked, follow its check before act
 | `… The event may already exist, with its invitations sent …` (`create-event`) | A timeout or server error, which can come after Graph created the event | Check `list-events` around its date first. If it isn't there, repeat the call with exactly the same details within the time the message gives |
 | `dryRun is not supported for …; nothing was changed.` | `dryRun: true` on a call that can't preview | Nothing ran. Confirm the change with the user, then call without `dryRun` |
 | `File already exists: …` or `Refusing to write to …` (`export`, `attachments`) | The file exists and `overwrite` wasn't passed, or the path is relative or outside the allowed folders (temp, `~/Downloads`, `~/Documents`, `OUTLOOK_EXPORT_DIR`) | Nothing was written. Pick a new name or allowed folder; pass `overwrite: true` only if the user asked to replace that file |
-| `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction or external recipient, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
+| `Email not sent: the recipient check flagged …` (`send-email` with `checkRecipients`) | Mail tips showed an out-of-office reply, full mailbox, delivery restriction, external recipient or group with external members, or a recipient couldn't be checked | Show the user the warnings; repeat with `acknowledgeWarnings: true` only if they still want to send |
 | `Outlook Assistant is in read-only mode (OUTLOOK_READ_ONLY)` | The server is in read-only mode | Inform the user; don't retry or try another tool |
 | `Invalid arguments for tool '…'` followed by a field name, such as `attendees[1].email` | That argument has the wrong type, an unknown field, or a value out of range | Correct the named field and call again; nothing reached Graph |
 | `startAfter: expected an ISO 8601 date-time …` (`list-events`, also `startBefore`) | Date without `Z` or ±hh:mm offset, date-only, or impossible | Resend with a zoned ISO 8601 timestamp; nothing reached Graph |
@@ -201,7 +204,7 @@ See [Monitor Your Inbox with Delta Sync](monitor-inbox-with-delta-sync.md) for a
 4. `draft` with `action: "update"` → make any changes they ask for, then show it again
 5. `draft` with `action: "send"` → send when approved
 
-On `update`, pass only the fields that change. A blank `to`, `cc` or `bcc` **clears** that list, so never fill unused fields with `""`: leave them out or pass `null`. Check the To, Cc and Bcc lines of each result; `none (cleared)` means the list is now empty. On a reply or forward, pass only the new text as `body`: the quoted thread is kept.
+On `update`, pass only the fields that change. A blank `to`, `cc` or `bcc` **clears** that list, so never fill unused fields with `""`: leave them out or pass `null`. Check the To, Cc and Bcc lines of each result; `none (cleared)` means the list is now empty. On a reply or forward, pass only the new text as `body`. The update keeps the quoted thread or stops if it cannot do so safely. If `_meta.confirmed` is false, check the draft with `read-email` before editing again.
 
 Safer than `send-email` for automated contexts — the draft exists in Outlook and can be reviewed in the app before sending.
 

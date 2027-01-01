@@ -81,7 +81,7 @@ Add these to the same `env` block if needed:
 | Variable | Purpose |
 |----------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | `consumers` for Azure apps registered as personal-accounts-only (fixes `AADSTS9002331`); `organizations` or a tenant GUID for work-only apps. Default `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for displayed dates and times and for events, follow-up flags and automatic replies given without a zone (default `Australia/Melbourne`) |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for displayed dates and times and for events, follow-up flags, automatic replies and mail search or export dates given without a zone (default `Australia/Melbourne`) |
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event`, which includes `manage-event` updates that add attendees but not cancellations, declines or updates to people already on an event (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks only the actions counted towards that limit |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of recipient domains/addresses for sends, drafts, rule forwards and event attendees |
 | `OUTLOOK_READ_ONLY` | `true` refuses every tool call that would change something (sending, drafts, moves, deletes, rules, settings, file writes), dry runs included; reads and sign-in still work |
@@ -133,5 +133,6 @@ After authentication, test with:
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a passkey was picked on Microsoft's email page and the user ended on a page mentioning a phishing attempt. Leave the call waiting, open `login.microsoft.com/device` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address. If the call was cancelled, check `action=status` first |
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
-| "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether you're signed in |
+| Saved sign-in unreadable | Check the owner and permissions of `~/.outlook-assistant-tokens.json`. Without a cached session, `authenticate` needs `force=true` to replace it |
+| "Authentication required." | Run `auth action=status` first. It can renew a token Graph refused. If signed out, run `auth action=authenticate` |
 | Search returns no results | Follow the suggestions in the result: they say what was searched. Try fewer or shorter words in `query`, or `from`, `subject` or `to` with `receivedAfter`/`receivedBefore` |

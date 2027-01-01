@@ -110,6 +110,8 @@ params:
   id: "contact-id..."
 ```
 
+Check the ID first. The server refuses `delete` with a `displayName` or other contact details, even in a preview.
+
 A deleted contact doesn't go to **Deleted Items**, and Microsoft Graph doesn't document a way to restore it (Outlook's **Recover deleted items** may work for a limited time, but don't rely on it), so treat it as permanent. Add `dryRun: true` to check which contact an ID belongs to first. Nothing is deleted; the preview starts:
 
 ```

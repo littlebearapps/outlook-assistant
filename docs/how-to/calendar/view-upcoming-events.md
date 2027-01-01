@@ -111,8 +111,8 @@ Each event shows:
 - **Subject**: the meeting title
 - **Location**: room or place name, or "No location"
 - **Cancelled** appears just below the title when the meeting is off. It still counts towards your limit. Passing its ID to `manage-event` with `action: "delete"` removes it from your calendar.
-- **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative. An all-day event shows only the UTC value here, so go by its **All day** dates.
-- **All day**: only on all-day events, the date or dates
+- **Start/End**: a UTC timestamp (for example `2026-04-02T22:00:00.000Z`) followed by the same time in your configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`). The UTC value is authoritative. When **All day** gives dates, Start and End show UTC alone.
+- **All day**: the first through last dates for an all-day event with midnight UTC boundaries (e.g. `2026-12-26 to 2026-12-28`). With `All day: yes`, check Start and End for the times
 - **Summary**: the start of the event description
 - **Series**: only on recurring events. It says whether this is one occurrence or a changed occurrence, and gives the series ID
 - **ID**: pass this to `manage-event` to update, decline, cancel or delete the event. For a recurring event this is the ID of that one occurrence; see [Recurring Events](manage-event-responses.md#recurring-events) to act on the whole series

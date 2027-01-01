@@ -154,7 +154,7 @@ Each recipient must be a single plain address. While the allowlist is set, a str
 The allowlist applies to:
 
 - `send-email`: `to`, `cc` and `bcc`
-- `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; a refused draft is deleted); and the draft's current recipients when you send it
+- `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; the server tries to delete a reply draft that fails the check and reports the outcome); and the draft's current recipients when you send it
 - `manage-rules`: `forwardTo` and `redirectTo`, and the recipients a rule already has when a call [turns it on or changes what it matches](../organise/create-inbox-rules.md#forwarding-a-rule-already-has)
 - `create-event`: every attendee, rooms included
 - `manage-event` action=`update`: the whole attendee list you set

@@ -80,7 +80,7 @@ params:
   parentFolder: "Finance"
 ```
 
-`parentFolder` also accepts a nested path (case-insensitive), e.g. `Clients/Acme`. To target the parent unambiguously by its ID, use `parentFolderId` instead.
+`parentFolder` also accepts a nested path (case-insensitive), e.g. `Clients/Acme`. To target the parent unambiguously by its ID, use `parentFolderId` instead. Passing `targetFolder` or `targetFolderId` stops creation. Those fields are for moves.
 
 ## Move Emails to a Folder
 
@@ -94,7 +94,7 @@ params:
   targetFolder: "Project Alpha"
 ```
 
-Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (`sourceFolder` is accepted but not used).
+Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (the result notes that `sourceFolder` was not applied).
 
 A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout, server error or missing result in a batch), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
 

@@ -233,7 +233,7 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 | Rate limiting | `create`, `update`, `reply`, `reply-all`, `forward` | `OUTLOOK_MAX_DRAFT_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks, unset = no limit |
 | Send rate limiting | `send` | Shared with `send-email`: `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION` env, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; `0` blocks every send, unset = no limit |
 | Drafts-only guard | `update`, `send`, `delete` | Always on (non-drafts are refused) |
-| Sender check | `send` | Always on (a draft from someone else is refused and named) |
+| Sender check | `send` | Work or school accounts refuse another sender. Personal accounts report the From address. Shared drafts must be from the named mailbox. |
 
 `create` with `checkRecipients: true` returns the mail tips with the saved draft and never refuses because of them, since nothing is sent. If the check itself fails, a draft in your own mailbox is still saved, but one as a shared mailbox isn't. `send` doesn't check mail tips at all, so it won't stop for an out-of-office reply, a full mailbox or an external recipient the way `send-email` does with `checkRecipients: true`. Run [`get-mail-tips`](check-recipients-before-sending.md) on the draft's recipients before you send it.
 

@@ -113,4 +113,4 @@ A good confirmation is one short message the user can approve without opening Ou
 - `Rate limit reached`, `… is blocked` (a session limit of 0), `Recipient not allowed`, `Draft not sent`, `Rule refused`, `Event refused`, read-only mode, or a 403: stop and tell the user (rule 5). If sending is blocked, never send another way (`draft` action=`send`, a forwarding rule, a calendar invitation).
 - `dryRun is not supported`: nothing ran. Describe the change, confirm it, then make the call without `dryRun`.
 - `File already exists` or `Refusing to write to …`: nothing was written. Ask the user for another path in an allowed folder (see [references/privacy.md](references/privacy.md)); never add `overwrite: true` on your own.
-- A search whose `_meta.searchMetadata.droppedFilters` isn't empty returned broader results than you asked for. Narrow it again before acting on them.
+- Check `_meta.unappliedFields` and `_meta.searchMetadata.droppedFilters` even on success. A missing filter can broaden the results. Verify the intended selection before acting.

@@ -43,7 +43,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
   ├── headers.js          # Email header retrieval
   ├── mime.js             # Raw MIME/EML content
   ├── copied-text.js      # Trims search terms, then searches for a subject or name copied from a result: as given first, then with the characters a result writes read back
-  ├── count.js            # `count` for search-emails, contact list/search and search-people: refused below 1, cut to the maximum and the result says so
+  ├── count.js            # Caps mail, shared mailbox, contact and people listings. Grouped mail treats count 0 as omitted
   ├── unapplied-filters.js # The note naming the filters a conversationId, internetMessageId or deltaMode call didn't apply
   ├── thread-fit.js       # The size limit for a thread read: cuts the longest bodies, then shortens recipient lists, then leaves out the oldest messages (#526)
   └── conversations.js    # Thread listing, retrieval, export
@@ -83,6 +83,7 @@ categories/           # 3 tools: manage-category, apply-category, manage-focused
   └── category-fields.js, focused-inbox-fields.js    # Fields each action takes
 settings/             # 1 tool: mailbox-settings (action: get|set-auto-replies|set-working-hours)
   ├── action-fields.js    # Which fields each mailbox-settings action takes; any other is refused by name
+  ├── working-hours.js    # Compares requested minutes, days and zone with stored values
   └── schedule.js         # Automatic-reply schedule: validation, default zone, display
 advanced/             # 2 tools: access-shared-mailbox (messages, listFolders, folderId), find-meeting-rooms
 
@@ -109,10 +110,12 @@ utils/
   ├── tool-error.js       # toolError()/authRequiredError(): every handler error returns isError
   ├── graph-failure.js    # classifyFailure() by status and Graph error code; accessError() for a 401 or 403; graphFailureError(): status + code + next step, never the response body; ownError() for our own text
   ├── older-mail.js       # The one advice for reaching older mail: an exact `receivedBefore`, ties included (#530)
-  ├── date-filter.js      # receivedAfter/receivedBefore validation: ISO 8601 only, rolled-over days refused
+  ├── date-filter.js      # Validates receivedAfter/receivedBefore and converts unzoned dates in OUTLOOK_DEFAULT_TIMEZONE to UTC
   ├── scan-limit.js       # Parses OUTLOOK_SEARCH_SCAN_LIMIT; an unusable value is named at startup
   ├── safety.js           # Session limits (resolveSessionLimit), recipient allowlist, dry-run previews (dryRunResult)
+  ├── home-dir.js         # Sign-in files use HOME, USERPROFILE or the system home directory
   ├── private-file.js     # Owner-only (0600) atomic writes for the token and pending sign-in files
+  ├── text-decoder.js     # Character sets for text attachments and MIME
   ├── windows-1252.js    # The windows-1252 characters for 0x80 to 0x9F, and a decoder that doesn't rely on Node's (wrong on Node 20)
   ├── clip-text.js        # clipText()/clipWithMark(): the one way to cut text, never inside a character; wellFormedValue(): the dispatcher's last check for lone surrogates
   ├── file-name.js        # Length of server-chosen names: at most 240 UTF-8 bytes with prefix, suffix and extension, cut between whole characters
@@ -125,7 +128,7 @@ utils/
 
 scripts/
   ├── sync-version.js     # npm version uses --stage for server.json and the plugin version files (manifests, launcher pins, SKILL.md and the Hermes guard's plugin.yaml). Only server.json moves at a prerelease. --check reports drift
-  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus each tool's free-text parameters, object parameters and lists of objects) and the skill's risk table, and writes the Hermes guard's copies (--check)
+  ├── sync-risk-map.js    # Copies utils/risk-classes.js into the hook's risk-map.json (plus text and object parameters, lists of objects and per-action fields) and the skill's risk table, and writes the Hermes guard's copies (--check)
   ├── skill-evals.js      # Prompt-injection evals: claude -p against the mock mailbox, with/without skill and hook
   ├── hermes-smoke.py     # Installs both plugins in a throwaway Hermes home and calls through Hermes, server in test mode
   ├── release-check.js    # Checks the version and tag, verifies the tag commit against the original push and plans missing release steps (no deps)
@@ -199,7 +202,7 @@ The server consolidated 55 original tools into 22 action-based tools to save ~11
 
 | Old Tools | New Tool | Pattern |
 |-----------|----------|---------|
-| list-emails, search-emails, list-conversations, search-by-message-id, list-emails-delta | `search-emails` | No query = list mode |
+| list-emails, search-emails, list-conversations, search-by-message-id, list-emails-delta | `search-emails` | No filters or other mode = list mode |
 | read-email, get-email-headers | `read-email` | `headersMode` param |
 | mark-as-read, set-message-flag, clear-message-flag | `update-email` | `action` param |
 | list-attachments, download-attachment, get-attachment-content | `attachments` | `action` param |

@@ -193,7 +193,7 @@ Your Microsoft account must also have been granted access (Full Access / delegat
 | `folder` | Folder to read from: well-known name, display name or nested path | `inbox` |
 | `folderId` | Exact folder ID; takes precedence over `folder` | — |
 | `listFolders` | List the folder tree instead of messages | `false` |
-| `count` | Positive whole number of emails (max 50, unused with `listFolders`) | 25 |
+| `count` | Positive whole number of emails (max 50). With `listFolders`, the server still validates `count` but ignores a valid value. | 25 |
 | `outputVerbosity` | `minimal` omits dates and previews. `standard` shows up to 80 preview characters. `full` shows up to 100 and lists message IDs | `standard` |
 
 The shared mailbox address must be a plain email address in printable ASCII (for example `team@contoso.com`). User GUIDs aren't accepted.

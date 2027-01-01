@@ -23,6 +23,8 @@ Returns the name, size, content type, and ID of each attachment.
 
 ## View Attachment Content
 
+If Microsoft omits the file content, `view` returns an error. Check the attachment in Outlook. A zero-byte file is reported as empty.
+
 Preview an attachment's content inline (text, CSV, Markdown, JSON and XML files; Word, PDF and other binary files need `download`):
 
 ```
@@ -32,6 +34,8 @@ params:
   action: "view"
   attachmentId: "AAMkAGR-att1..."
 ```
+
+A successful `view` or `list` with `outputDir` or `savePath` names the unused field in `_meta.unappliedFields` and says nothing was saved. Only `download` writes a file.
 
 ## Download an Attachment
 

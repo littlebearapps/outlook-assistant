@@ -1,5 +1,12 @@
 /** Event times for create and update (#571). */
 const { DEFAULT_TIMEZONE } = require('../config');
+const { inlineText } = require('../utils/response-formatter');
+const {
+  formatDay,
+  withLocal,
+  parseIsoInstant,
+  wallTimeMs,
+} = require('../utils/datetime');
 const { isCalendarDay } = require('../utils/date-filter');
 
 // Only a T after an ISO date requires a strict clock. Graph stores short
@@ -87,4 +94,30 @@ function graphEventTime(value) {
   };
 }
 
-module.exports = { isEventTime, graphEventTime };
+// Unlike calendarView, a write can return wall times in the event's zone
+// (#587). An all-day boundary is a calendar date, wherever it is read.
+function eventBoundary({ dateTime, timeZone = 'UTC' }, allDay) {
+  if (!dateTime) return 'Unknown';
+  if (allDay) {
+    const day = `${String(dateTime).split('T', 1)[0]}T00:00:00Z`;
+    if (Number.isFinite(parseIsoInstant(day))) return formatDay(day, 'UTC');
+  } else {
+    let ms = parseIsoInstant(dateTime);
+    if (!Number.isFinite(ms)) ms = wallTimeMs({ dateTime, timeZone });
+    if (Number.isFinite(ms)) return withLocal(new Date(ms).toISOString());
+  }
+  return inlineText(`${dateTime} (${timeZone})`);
+}
+
+function eventTimeLines({ start, end, isAllDay }) {
+  const lines = [];
+  if (start) lines.push(`**Start**: ${eventBoundary(start, isAllDay)}`);
+  if (end) {
+    lines.push(
+      `**End**: ${eventBoundary(end, isAllDay)}${isAllDay ? ' (exclusive)' : ''}`
+    );
+  }
+  return lines;
+}
+
+module.exports = { isEventTime, graphEventTime, eventTimeLines };

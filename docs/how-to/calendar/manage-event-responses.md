@@ -24,7 +24,7 @@ params:
 
 An update sends only the fields you pass. You can include `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
 
-For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in. Leave unchanged times out of the update.
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in. Leave unchanged times out of the update. The reply shows UTC and local times when available. For an all-day event, the end date is the first day after the event.
 
 To add **online meeting** details, pass `isOnlineMeeting: true` on the update. If the event stays offline, your account may have no online meeting provider. Try adding the online meeting in Outlook. Microsoft ignores `isOnlineMeeting: false` once a meeting is online. Remove the online meeting in Outlook. In that case the preview shows `false` in the PATCH and leaves it out of the list of changes.
 

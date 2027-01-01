@@ -25,6 +25,7 @@ const { compareHours, hourMinute } = require('./working-hours');
 const {
   codeBlock,
   codeSpan,
+  formatNumber,
   inlineText,
 } = require('../utils/response-formatter');
 
@@ -102,7 +103,7 @@ function storedReply(message) {
   const shown = clipText(message, { units: STORED_REPLY_CHARS });
   if (shown.length === message.length) return codeBlock(shown);
   const [first, all] = [shown, message].map((text) =>
-    characterCount(text).toLocaleString('en-AU')
+    formatNumber(characterCount(text))
   );
   return `${codeBlock(shown)}\n_Reply cut at ${first} of ${all} characters. Outlook has the rest, and a new message replaces all of it._`;
 }

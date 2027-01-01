@@ -11,7 +11,13 @@ const { resolveFolder } = require('./resolve');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const config = require('../config');
 const { toolError } = require('../utils/tool-error');
-const { tableCell } = require('../utils/response-formatter');
+const { parseIsoInstant } = require('../utils/datetime');
+const {
+  tableCell,
+  formatNumber,
+  formatDate,
+  formatDateRangeDay,
+} = require('../utils/response-formatter');
 const { graphFailureError, isOwnError } = require('../utils/graph-failure');
 
 /** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
@@ -194,13 +200,13 @@ function formatFolderStats(
     let text = `## ${path} Statistics\n\n`;
     text += `| Metric | Value |\n`;
     text += `|--------|-------|\n`;
-    text += `| Total Items | ${totalItems.toLocaleString()} |\n`;
-    text += `| Unread Items | ${unreadItems.toLocaleString()} |\n`;
+    text += `| Total Items | ${formatNumber(totalItems)} |\n`;
+    text += `| Unread Items | ${formatNumber(unreadItems)} |\n`;
     text += `| Pages (${pageSize}/page) | ${totalPages} |\n`;
 
     if (dateRange) {
-      const newest = new Date(dateRange.newest).toLocaleDateString('en-AU');
-      const oldest = new Date(dateRange.oldest).toLocaleDateString('en-AU');
+      const newest = tableCell(formatDateRangeDay(dateRange.newest));
+      const oldest = tableCell(formatDateRangeDay(dateRange.oldest));
       text += `| Date Range | ${oldest} to ${newest} |\n`;
     }
 
@@ -221,9 +227,9 @@ function formatFolderStats(
   text += `|--------|-------|\n`;
   text += `| Folder ID | \`${folder.id}\` |\n`;
   text += `| Display Name | ${tableCell(folder.displayName)} |\n`;
-  text += `| Total Items | ${totalItems.toLocaleString()} |\n`;
-  text += `| Unread Items | ${unreadItems.toLocaleString()} |\n`;
-  text += `| Read Items | ${(totalItems - unreadItems).toLocaleString()} |\n`;
+  text += `| Total Items | ${formatNumber(totalItems)} |\n`;
+  text += `| Unread Items | ${formatNumber(unreadItems)} |\n`;
+  text += `| Read Items | ${formatNumber(totalItems - unreadItems)} |\n`;
   text += `| Child Folders | ${folder.childFolderCount || 0} |\n`;
   text += `| Hidden | ${folder.isHidden ? 'Yes' : 'No'} |\n`;
 
@@ -242,8 +248,8 @@ function formatFolderStats(
       : `| Estimated API Calls | 1 (\`search-emails\` list mode, \`count\` up to 50) |\n`;
 
   if (dateRange) {
-    const newestDate = new Date(dateRange.newest);
-    const oldestDate = new Date(dateRange.oldest);
+    const newestDate = parseIsoInstant(dateRange.newest);
+    const oldestDate = parseIsoInstant(dateRange.oldest);
     const daysDiff = Math.ceil(
       (newestDate - oldestDate) / (1000 * 60 * 60 * 24)
     );
@@ -251,9 +257,9 @@ function formatFolderStats(
     text += `\n## Date Range\n\n`;
     text += `| Boundary | Date |\n`;
     text += `|----------|------|\n`;
-    text += `| Newest | ${newestDate.toLocaleString('en-AU')} |\n`;
-    text += `| Oldest | ${oldestDate.toLocaleString('en-AU')} |\n`;
-    text += `| Span | ${daysDiff} days |\n`;
+    text += `| Newest | ${tableCell(formatDate(dateRange.newest))} |\n`;
+    text += `| Oldest | ${tableCell(formatDate(dateRange.oldest))} |\n`;
+    text += `| Span | ${Number.isFinite(daysDiff) ? `${daysDiff} days` : 'Unknown'} |\n`;
 
     meta.dateRange = dateRange;
     meta.spanDays = daysDiff;

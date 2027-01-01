@@ -81,7 +81,7 @@ Add these to the same `env` block if needed:
 | Variable | Purpose |
 |----------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | `consumers` for Azure apps registered as personal-accounts-only (fixes `AADSTS9002331`); `organizations` or a tenant GUID for work-only apps. Default `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for calendar times, and for reading follow-up flag and automatic-reply times given without a zone (default `Australia/Melbourne`) |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for displayed dates and times and for events, follow-up flags and automatic replies given without a zone (default `Australia/Melbourne`) |
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event`, which includes `manage-event` updates that add attendees but not cancellations, declines or updates to people already on an event (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks only the actions counted towards that limit |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of recipient domains/addresses for sends, drafts, rule forwards and event attendees |
 | `OUTLOOK_READ_ONLY` | `true` refuses every tool call that would change something (sending, drafts, moves, deletes, rules, settings, file writes), dry runs included; reads and sign-in still work |

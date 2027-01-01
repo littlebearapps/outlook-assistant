@@ -30,6 +30,7 @@ const {
 } = require('../utils/recipients');
 const {
   codeSpan,
+  formatDate,
   inlineText,
   shortAddress,
 } = require('../utils/response-formatter');
@@ -242,7 +243,7 @@ function formatDraftResponse(
   }
   text += note;
   if (draft.lastModifiedDateTime) {
-    text += `**Modified**: ${draft.lastModifiedDateTime}\n`;
+    text += `**Modified**: ${formatDate(draft.lastModifiedDateTime)}\n`;
   }
   if (draft.hasAttachments) text += `**Attachments**: yes\n`;
 

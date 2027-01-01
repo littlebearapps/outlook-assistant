@@ -64,6 +64,13 @@ const EVERYTHING = {
   lastModifiedDateTime: '2026-06-07T08:09:10Z',
 };
 
+// The two instants are shown in Melbourne time. Birthdays stay dates (#587).
+const DISPLAYED = {
+  ...EVERYTHING,
+  createdDateTime: '2 Jan 2026, 2:04 pm GMT+11:00',
+  lastModifiedDateTime: '7 June 2026, 6:09 pm GMT+10:00',
+};
+
 const FULL = { id: 'c1', displayName: 'Dr Jane Smith', ...EVERYTHING };
 
 /** What Graph leaves in: the fields asked for, or all of them. */
@@ -136,7 +143,7 @@ const strings = (value) =>
 describe('get shows every field that is filled in', () => {
   test.each(Object.keys(EVERYTHING))('%s', async (field) => {
     const { text } = await get();
-    for (const value of strings(EVERYTHING[field])) {
+    for (const value of strings(DISPLAYED[field])) {
       expect(text).toContain(value);
     }
   });
@@ -360,7 +367,7 @@ describe('list and search', () => {
     'full %s shows every field',
     async (_label, args) => {
       const { text } = await run(args);
-      for (const value of strings(EVERYTHING)) expect(text).toContain(value);
+      for (const value of strings(DISPLAYED)) expect(text).toContain(value);
     }
   );
 });

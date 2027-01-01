@@ -5,9 +5,11 @@
  */
 const config = require('../config');
 const { toolError } = require('../utils/tool-error');
-const { toUtcIso, formatLocal } = require('../calendar/list');
+const { inlineText } = require('../utils/response-formatter');
+const { toUtcIso } = require('../calendar/list');
 const {
   parseIsoInstant,
+  withLocal,
   toGraphDateTimeTimeZone,
   zonedWallTimeToUtcMs,
 } = require('../utils/datetime');
@@ -22,11 +24,11 @@ const {
  */
 function formatScheduleTime(dtz) {
   try {
-    const utc = toUtcIso(dtz);
-    const local = formatLocal(utc, config.DEFAULT_TIMEZONE);
-    return local ? `${utc} (${local})` : utc;
+    return withLocal(toUtcIso(dtz));
   } catch (_error) {
-    return `${dtz?.dateTime} (${dtz?.timeZone || 'UTC'})`;
+    return dtz?.dateTime
+      ? inlineText(`${dtz.dateTime} (${dtz.timeZone || 'UTC'})`)
+      : 'Unknown';
   }
 }
 

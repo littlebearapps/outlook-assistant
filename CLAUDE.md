@@ -161,6 +161,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/safe-write.js` | Shared file writer (attachments, export): output-path confinement to the allowed folders, exclusive create, `overwrite`-gated replace of an explicit `savePath`, 0600/0700 modes |
 | `utils/file-name.js` | Server-chosen file names: at most 240 UTF-8 bytes, extension kept (#449) |
 | `utils/body-format.js` | `bodyFormat` for emails, drafts and events: the guess when it's omitted, its label, plain text as HTML for event bodies and draft comments (#404, #493) |
+| `utils/datetime.js` | Parse instants and wall times. Use `formatMoment` and `formatDay` for display in `OUTLOOK_DEFAULT_TIMEZONE`, or `formatDate` and `formatDateRangeDay` from the response formatter for Markdown. Keep paging arguments and machine-readable dates unchanged (#587) |
 | `utils/field-presets.js` | Optimised field selections per operation |
 
 ## Configuration

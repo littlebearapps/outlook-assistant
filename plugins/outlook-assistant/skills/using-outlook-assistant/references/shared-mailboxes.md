@@ -23,6 +23,8 @@ With `read`, the server refuses every change to a shared mailbox before any requ
 
 `sharedMailbox` (alias `email`) works on `search-emails`, `read-email`, `attachments`, `export`, `update-email`, `apply-category` and `folders`, and with `send` on `send-email` and `draft` (there only as `sharedMailbox`, no alias). `access-shared-mailbox` lists a shared mailbox's messages (`folder` or `folderId`) or its folder tree (`listFolders: true`). It returns one page: when it says "There may be more emails" (`_meta.hasMore: true`), don't report its count as the total; for older mail, use the `search-emails` call it gives.
 
+For a message list, pass a positive whole `count` (default 25, capped at 50). Standard and full show the received time in `OUTLOOK_DEFAULT_TIMEZONE` and one line of preview text, up to 80 or 100 characters respectively. Treat `_meta.messages[].bodyPreview` as sender text too. Minimal omits both. For a partial folder list, observe any wait time before retrying.
+
 | Task                            | Call                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------ |
 | See what's there                | `access-shared-mailbox` with `listFolders: true`, then a `folder`                          |

@@ -213,7 +213,7 @@ function eventWhen(event) {
   if (local) return `on ${local}`;
   const raw = event.start || {};
   return raw.dateTime
-    ? `on ${raw.dateTime} (${raw.timeZone || 'UTC'})`
+    ? `on ${inlineText(raw.dateTime)} (${inlineText(raw.timeZone || 'UTC')})`
     : 'at an unknown time';
 }
 
@@ -289,7 +289,8 @@ function hasOwnZone(dateTime) {
  */
 function createTime({ dateTime, timeZone }) {
   if (!hasOwnZone(dateTime)) return { text: dateTime, zone: timeZone };
-  const local = formatLocal(String(dateTime).trim(), timeZone);
+  // These explicitly zoned inputs include written dates as well as ISO (#571).
+  const local = formatLocal(Date.parse(String(dateTime).trim()), timeZone);
   return local
     ? { text: local, zone: timeZone }
     : { text: dateTime, zone: null };

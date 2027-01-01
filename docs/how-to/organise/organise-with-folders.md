@@ -133,6 +133,8 @@ params:
 
 This returns the total and unread counts, plus how many pages a listing would take — useful for planning pagination or understanding email volume.
 
+When both dates are available, the range shows local days in `OUTLOOK_DEFAULT_TIMEZONE`. With `outputVerbosity: "full"`, the oldest and newest messages show times too, for example `2 Mar 2026, 9:30 am GMT+11:00`.
+
 `folder` accepts a well-known alias (`inbox`, `sent`, …), a nested path (e.g. `Clients/Acme`), or a bare folder name. To target a folder by its ID instead, pass `folderId`.
 
 ## Delete a Folder

@@ -51,6 +51,8 @@ params:
   groupByConversation: true
 ```
 
+A thread’s date range uses local days such as `2 Mar 2026` in `OUTLOOK_DEFAULT_TIMEZONE`. Individual messages also show the time and offset.
+
 This groups the 200 newest messages in the folder into threads, most recently active first, with the subject, message and unread counts, participants, dates and conversation ID of each. Participants are the senders and then the To recipients, each once (the first five are shown). It lists 20 threads unless you pass `count` (up to 50). Add `outputVerbosity: "full"` for a preview of the latest message.
 
 To list only some threads, add the filters an ordinary search takes:

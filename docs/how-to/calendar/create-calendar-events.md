@@ -128,6 +128,8 @@ params:
 
 ## Timezone Handling
 
+The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone.
+
 Times are interpreted using the server's configured timezone (default: `Australia/Melbourne`). To ensure correct scheduling:
 
 - **Local time** — omit the `Z` suffix: `2026-03-10T10:00:00` → interpreted as your configured timezone

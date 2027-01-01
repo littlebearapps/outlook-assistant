@@ -90,7 +90,7 @@ const calendarTools = [
   {
     name: 'create-event',
     description:
-      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id` and `webLink`. Attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`), as do updates that add attendees; 0 refuses them all.",
+      "Create a new calendar event on the signed-in user's default calendar. Returns the created event with its `id` and `webLink`. Times show UTC and local time when available. Attendees receive invitations on save, so pass `dryRun: true` first to preview who would be invited (and how many are external) without creating anything. When `OUTLOOK_ALLOWED_RECIPIENTS` is set, every attendee must be allowed or nothing is created. Times use the configured timezone (default Australia/Melbourne; override with `OUTLOOK_DEFAULT_TIMEZONE`); omit the `Z` suffix to send local time. Use `manage-event` action=`update` to modify an event after creation, or `manage-event` action=`cancel`/`delete` to remove it. Real creates count against the session limit (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`), as do updates that add attendees; 0 refuses them all.",
     ...toolMetadata('create-event', 'Create Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -182,7 +182,7 @@ const calendarTools = [
         start: {
           ...EVENT_TIME_SCHEMA,
           description:
-            'New start as text or {dateTime, timeZone} (action=update only). ISO 8601 recommended. Leave out if unchanged. Blank times are refused.',
+            'New start as text or {dateTime, timeZone} (action=update only). The update reply shows times in UTC and local time when available. ISO 8601 recommended. Leave out if unchanged. Blank times are refused.',
         },
         end: {
           ...EVENT_TIME_SCHEMA,

@@ -44,7 +44,7 @@ params:
   sharedMailbox: "support@company.com"
 ```
 
-This returns the 25 most recent emails from the shared mailbox's inbox. `email` is accepted as an alias for `sharedMailbox`.
+This returns up to 25 recent emails from the shared mailbox's inbox. Each row shows the received time in `OUTLOOK_DEFAULT_TIMEZONE` (for example `2 Mar 2026, 9:30 am GMT+11:00` in Melbourne) and a one-line preview when available. The original preview is in `_meta.messages[].bodyPreview`. `email` is accepted as an alias for `sharedMailbox`.
 
 ## Discover the Folder Tree
 
@@ -57,7 +57,7 @@ params:
   listFolders: true
 ```
 
-This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). `folders action=list` with `sharedMailbox` gives the same tree.
+This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. If Microsoft throttles a branch, follow the wait time after the partial list before retrying. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). `folders action=list` with `sharedMailbox` gives the same tree.
 
 ## Browse a Specific Folder
 
@@ -91,7 +91,7 @@ params:
   outputVerbosity: "minimal"
 ```
 
-`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives (that second is included, so the last email may appear again). In the result's `_meta`, `hasMore` is `true` and `nextReceivedBefore` is that date. It is there only when a date can reach older mail without skipping any: when all the emails read arrived in the same second, or there was only one, follow what the text says.
+Give a positive whole number for `count`. Zero and fractions are refused before sign-in. A request above 50 is capped at 50 with a note. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives (that second is included, so the last email may appear again). In the result's `_meta`, `hasMore` is `true` and `nextReceivedBefore` is that date. It is there only when a date can reach older mail without skipping any: when all the emails read arrived in the same second, or there was only one, follow what the text says.
 
 ![Shared mailbox email list with mailbox name in header](../../assets/screenshots/access-shared-mailboxes-01.png)
 
@@ -193,8 +193,8 @@ Your Microsoft account must also have been granted access (Full Access / delegat
 | `folder` | Folder to read from: well-known name, display name or nested path | `inbox` |
 | `folderId` | Exact folder ID; takes precedence over `folder` | — |
 | `listFolders` | List the folder tree instead of messages | `false` |
-| `count` | Number of emails to return (max 50) | 25 |
-| `outputVerbosity` | `minimal`, `standard`, or `full` (also lists each message's ID) | `standard` |
+| `count` | Positive whole number of emails (max 50, unused with `listFolders`) | 25 |
+| `outputVerbosity` | `minimal` omits dates and previews. `standard` shows up to 80 preview characters. `full` shows up to 100 and lists message IDs | `standard` |
 
 The shared mailbox address must be a plain email address in printable ASCII (for example `team@contoso.com`). User GUIDs aren't accepted.
 

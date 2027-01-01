@@ -25,6 +25,19 @@ const FIELD_PRESETS = {
     'hasAttachments',
   ],
 
+  // Shared listings never need the message body or recipients (#587).
+  // Minimal still needs receivedDateTime for older-mail advice.
+  'shared-minimal': ['id', 'subject', 'from', 'receivedDateTime'],
+  'shared-list': [
+    'id',
+    'subject',
+    'from',
+    'receivedDateTime',
+    'isRead',
+    'hasAttachments',
+    'bodyPreview',
+  ],
+
   /**
    * Minimal fields for reading a single email
    * Use case: Quick read at minimal verbosity (bodyPreview instead of body)

@@ -71,7 +71,7 @@ Outlook Assistant connects AI assistants to your Microsoft Outlook account throu
 | **Settings** | 1 | `mailbox-settings` (get/set auto-replies/set working hours) |
 | **Folder** | 1 | `folders` (list/create/move/stats/delete) — nested folders addressable by path (`Parent/Child`) or ID |
 | **Rules** | 1 | `manage-rules` (list/create/update/reorder/delete) |
-| **Advanced** | 2 | `access-shared-mailbox` (messages or folder tree), `find-meeting-rooms` |
+| **Advanced** | 2 | `access-shared-mailbox` (messages with previews or folder tree), `find-meeting-rooms` |
 | **Auth** | 1 | `auth` (status/authenticate/device-code-complete/about) |
 
 **22 tools total** — consolidated from 55 for optimal AI performance. See the [Tools Reference](docs/quickrefs/tools-reference.md) for complete parameter details.
@@ -466,7 +466,7 @@ USE_TEST_MODE=false
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | OAuth audience: `common`, `consumers` (personal-only Azure apps), `organizations`, or single-tenant GUID. Use `consumers` for `AADSTS9002331`. Check the **Audience** row in `auth action=about`. | `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone applied to calendar events, follow-up flags and automatic-reply schedules when callers don't pass one (e.g. `Europe/London`, `America/New_York`). | `Australia/Melbourne` |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for all displayed local dates and times, including mail, folder statistics and readable exports (e.g. `3 Apr 2026, 9:00 am GMT+11:00`). Also used for events, flags and automatic replies given without a zone. | `Australia/Melbourne` |
 | `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap for each rate-limited tool, counted separately until the server restarts: `send-email` (including `draft action=send`), `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event` (including `manage-event` updates that add attendees; cancellations, declines and updates to people already on an event aren't limited). Dry runs, deleting drafts and listing rules never count. Override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`. Unset or empty means no limit; **`0` blocks the actions that count towards that limit** (before v3.14.1, `0` meant no limit), and so does any value that isn't a whole number. | no limit |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of domains/addresses for sends, drafts, rule forwards and calendar invitations (`create-event` and `manage-event` update attendees). Not applied to cancellation/decline messages or automatic replies. | unrestricted |
 | `OUTLOOK_SHARED_MAILBOX` | Opt-in shared-mailbox support (work/school only). `read` requests `Mail.Read.Shared` and refuses every change to a shared mailbox, whatever the token allows; `true` (or `readwrite`/`1`) also requests `Mail.ReadWrite.Shared`; `send` requests both plus `Mail.Send.Shared`, for sending and drafting as the mailbox. Unset leaves sign-in unchanged. After enabling, restart and run `auth action=authenticate force=true`. | unset (off) |

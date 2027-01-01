@@ -11,9 +11,12 @@
 const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
+const { withCount } = require('../email/count');
 const { FIELD_PRESETS } = require('../utils/field-presets');
 const {
   tableCell,
+  bodyPreviewLine,
+  formatDate,
   inlineText,
   shortAddress,
 } = require('../utils/response-formatter');
@@ -31,9 +34,10 @@ const {
 } = require('../folder/list');
 const {
   InvalidDateTimeError,
+  formatMoment,
   toGraphDateTimeTimeZone,
   zonedParts,
-  zonedWallTimeToUtcMs,
+  wallTimeMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
 const { clipText, clipWithMark } = require('../utils/clip-text');
@@ -149,6 +153,7 @@ function formatEmail(email, verbosity = 'standard') {
         }
       : null,
     receivedDateTime: email.receivedDateTime,
+    bodyPreview: email.bodyPreview,
     isRead: email.isRead,
     hasAttachments: email.hasAttachments,
     flag: email.flag,
@@ -181,7 +186,15 @@ function moreEmailsNote(pageSize, older) {
  * a mailbox. With it on, `folder` takes a well-known name, a custom/localized
  * name, a nested path or a folder ID, and `listFolders` is available.
  */
-async function handleAccessSharedMailbox(args) {
+function handleAccessSharedMailbox(args) {
+  // A folder walk ignores a valid count, even one over 50 (#587).
+  if (args.listFolders && Number.isSafeInteger(args.count) && args.count > 0) {
+    return readSharedMailbox(args);
+  }
+  return withCount(readSharedMailbox, args, ['count'], { whole: true });
+}
+
+async function readSharedMailbox(args) {
   // F-46: accept `email` as alias for `sharedMailbox`. The original
   // param name is awkward; most callers reach for `email` first.
   const { folder, folderId, count, outputVerbosity, listFolders } = args;
@@ -217,7 +230,7 @@ async function handleAccessSharedMailbox(args) {
   }
 
   const mailFolder = folder || 'inbox';
-  const pageSize = Math.min(count || 25, 50);
+  const pageSize = count ?? 25;
   const verbosity = outputVerbosity || 'standard';
 
   try {
@@ -267,7 +280,7 @@ async function handleAccessSharedMailbox(args) {
 
     // Build endpoint for shared mailbox
     const endpoint = `${mailboxPrefix}/mailFolders/${idSegment(resolvedFolder)}/messages`;
-    const fieldSet = verbosity === 'full' ? 'read' : 'list';
+    const fieldSet = verbosity === 'minimal' ? 'shared-minimal' : 'shared-list';
     const queryParams = {
       $top: pageSize.toString(),
       $orderby: 'receivedDateTime desc',
@@ -322,10 +335,14 @@ async function handleAccessSharedMailbox(args) {
         );
       });
     } else {
-      output.push('| # | Subject | From | Date | Read |');
-      output.push('|---|---------|------|------|------|');
+      output.push('| # | Subject | From | Date | Read | Preview |');
+      output.push('|---|---------|------|------|------|---------|');
       messages.forEach((msg, i) => {
-        const date = new Date(msg.receivedDateTime).toLocaleDateString();
+        const date = tableCell(formatDate(msg.receivedDateTime));
+        const preview = bodyPreviewLine(
+          msg.bodyPreview,
+          verbosity === 'full' ? config.DEFAULT_LIMITS.bodyPreviewLength : 80
+        );
         const from =
           msg.from?.emailAddress?.name ||
           msg.from?.emailAddress?.address ||
@@ -334,7 +351,7 @@ async function handleAccessSharedMailbox(args) {
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
         const subject = clipWithMark(msg.subject || '(no subject)', 40);
         output.push(
-          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} | ${tableCell(inlineText(preview))} |`
         );
       });
     }
@@ -513,16 +530,9 @@ function deriveFlagStart(due) {
     : { dateTime: nineAm, timeZone: DEFAULT_TIMEZONE };
 }
 
-function flagTimeMs({ dateTime, timeZone }) {
-  const utc = new Date(`${dateTime}Z`);
-  if (timeZone === 'UTC') return utc.getTime();
-  // The wall clock helper converts whole seconds (#585).
-  return zonedWallTimeToUtcMs(dateTime, timeZone) + utc.getUTCMilliseconds();
-}
-
 function startsAfterDue(start, due) {
-  const from = flagTimeMs(start);
-  const to = flagTimeMs(due);
+  const from = wallTimeMs(start);
+  const to = wallTimeMs(due);
   // An unknown zone still allows comparison of two local times (#585).
   if (Number.isNaN(from) && start.timeZone === due.timeZone) {
     return Date.parse(`${start.dateTime}Z`) > Date.parse(`${due.dateTime}Z`);
@@ -530,29 +540,13 @@ function startsAfterDue(start, due) {
   return from > to;
 }
 
-/**
- * Describe a flag dateTimeTimeZone envelope as UTC plus DEFAULT_TIMEZONE,
- * e.g. "2026-03-01 09:00 UTC (2026-03-01 20:00 Australia/Melbourne)".
- */
-function describeFlagTime(envelope) {
-  const { DEFAULT_TIMEZONE } = config;
-  const ms = flagTimeMs(envelope);
-  if (Number.isNaN(ms)) {
-    // DEFAULT_TIMEZONE isn't an IANA zone Intl knows; show it as given.
-    return `${envelope.dateTime.replace('T', ' ')} ${DEFAULT_TIMEZONE}`;
+// A refusal must still distinguish two instants in the same minute (#585).
+function describeFlagTime(envelope, precise = false) {
+  const ms = wallTimeMs(envelope);
+  if (!Number.isFinite(ms)) {
+    return inlineText(`${envelope.dateTime} ${envelope.timeZone}`);
   }
-  const iso = new Date(ms).toISOString();
-  // Two times in the same minute can still be out of order (#585).
-  const seconds = iso
-    .slice(16, -1)
-    .replace(/\.000$/, '')
-    .replace(/^:00$/, '');
-  const utc = `${iso.slice(0, 10)} ${iso.slice(11, 16)}${seconds} UTC`;
-  const parts =
-    DEFAULT_TIMEZONE === 'UTC' ? null : zonedParts(ms, DEFAULT_TIMEZONE);
-  return parts
-    ? `${utc} (${parts.date} ${parts.time.slice(0, 5)}${seconds} ${DEFAULT_TIMEZONE})`
-    : utc;
+  return formatMoment(new Date(ms).toISOString(), { precise });
 }
 
 // Graph replaces the date on every completion, even clearing it if omitted
@@ -681,8 +675,11 @@ async function handleSetMessageFlag(args) {
       if (!flag.startDateTime) {
         flag.startDateTime = deriveFlagStart(flag.dueDateTime);
       } else if (startsAfterDue(flag.startDateTime, flag.dueDateTime)) {
+        const precise =
+          describeFlagTime(flag.startDateTime) ===
+          describeFlagTime(flag.dueDateTime);
         return toolError(
-          `startDateTime (${describeFlagTime(flag.startDateTime)}) is after dueDateTime (${describeFlagTime(flag.dueDateTime)}).`,
+          `startDateTime (${describeFlagTime(flag.startDateTime, precise)}) is after dueDateTime (${describeFlagTime(flag.dueDateTime, precise)}).`,
           {
             nextStep:
               'Set startDateTime at or before dueDateTime, or omit startDateTime, then retry.',
@@ -1123,7 +1120,7 @@ const advancedTools = [
   {
     name: 'access-shared-mailbox',
     description:
-      "List emails or folders in a shared mailbox the signed-in user can access (read-only). Needs the server setting OUTLOOK_SHARED_MAILBOX (work/school only); while it is unset, every call is refused before any request to Microsoft Graph. Returns messages from `sharedMailbox` (alias `email`) and `folder` (default `inbox`) with id/subject/from/receivedDateTime/preview. `folder` takes a well-known name (inbox, sent, archive…), a custom/localized display name (e.g. `Archiv`), a nested path (e.g. `Inbox/Vendors/Acme`), or pass a raw `folderId`. `listFolders: true` enumerates the mailbox's folder tree (names, paths, IDs, counts). Needs the mailbox delegated to the signed-in user in Exchange (admin-configured). `outputVerbosity` sets field count and `count` (default 25, max 50) page size. `search-emails` with `sharedMailbox` searches and filters a shared mailbox.",
+      "List emails or folders in a shared mailbox the signed-in user can access (read-only). Needs the server setting OUTLOOK_SHARED_MAILBOX (work/school only); while it is unset, every call is refused before any request to Microsoft Graph. Returns messages from `sharedMailbox` (alias `email`) and `folder` (default `inbox`) with ID, subject and sender. Standard and full add the received time in OUTLOOK_DEFAULT_TIMEZONE and a one-line preview (original in `_meta.messages[].bodyPreview`). `folder` takes a well-known name (inbox, sent, archive…), a custom/localised display name (e.g. `Archiv`), a nested path (e.g. `Inbox/Vendors/Acme`), or pass a raw `folderId`. `listFolders: true` enumerates the mailbox's folder tree (names, paths, IDs, counts). Needs the mailbox delegated to the signed-in user in Exchange (admin-configured). `count` sets the page size (default 25, max 50). `search-emails` with `sharedMailbox` searches and filters a shared mailbox.",
     ...toolMetadata('access-shared-mailbox', 'Shared Mailbox'),
     inputSchema: {
       type: 'object',
@@ -1140,7 +1137,7 @@ const advancedTools = [
         folder: {
           type: 'string',
           description:
-            'Folder to read from (default: inbox). Accepts a well-known name, a custom/localized display name, or a nested path like `Inbox/Subfolder`.',
+            'Folder to read from (default: inbox). Accepts a well-known name, a custom/localised display name, or a nested path like `Inbox/Subfolder`.',
         },
         folderId: {
           type: 'string',
@@ -1153,14 +1150,15 @@ const advancedTools = [
             "Enumerate the shared mailbox's full folder tree (names, paths, IDs, item counts) in place of reading messages.",
         },
         count: {
-          type: 'number',
-          minimum: 0,
-          description: 'Number of emails to retrieve (default: 25, max: 50)',
+          type: 'integer',
+          description:
+            'Whole number of emails, at least 1 (default 25). Values over 50 are cut to 50 with a note. Unused with listFolders.',
         },
         outputVerbosity: {
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
-          description: 'Output detail level (default: standard)',
+          description:
+            'For messages, minimal omits previews. Standard (default) shows up to 80 characters. Full shows up to 100 and lists IDs.',
         },
       },
       additionalProperties: false,

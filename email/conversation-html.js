@@ -17,6 +17,7 @@
  * style overrides `pointer-events: none`, and `inert` also stops the reader
  * selecting text and hides the message from screen readers.
  */
+const { formatMoment } = require('../utils/datetime');
 const {
   formatEmailAddress,
   stripHtml,
@@ -130,7 +131,7 @@ function conversationHtml(messages, exportedAt) {
     `<style>${PAGE_STYLE}</style>`,
     '</head><body>',
     `<h1>${title}</h1>`,
-    `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${escapeHtml(exportedAt)}</p>`,
+    `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${escapeHtml(formatMoment(exportedAt))}</p>`,
     '<hr>',
   ];
   messages.forEach((msg, i) => {
@@ -141,7 +142,7 @@ function conversationHtml(messages, exportedAt) {
       ...(msg.from === undefined
         ? []
         : [`<strong>From:</strong> ${escapeHtml(from)}<br>`]),
-      `<strong>Date:</strong> ${escapeHtml(msg.receivedDateTime)}<br>`,
+      `<strong>Date:</strong> ${escapeHtml(formatMoment(msg.receivedDateTime))}<br>`,
       `<strong>Subject:</strong> ${escapeHtml(msg.subject || '(no subject)')}`,
       '</div>',
       `<div class="body">${bodyHtml(msg.body, i + 1)}</div>`,

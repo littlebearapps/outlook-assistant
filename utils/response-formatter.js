@@ -7,6 +7,7 @@
  * - Truncation with metadata
  * - Response metadata (_meta blocks)
  */
+const { formatMoment, formatDay } = require('./datetime');
 const { WINDOWS_1252 } = require('./windows-1252');
 const { characterCount, clipText, wellFormed } = require('./clip-text');
 
@@ -48,8 +49,7 @@ const DEFAULT_LIMITS = {
  * @returns {string}
  */
 function truncatedAt(shown, total) {
-  const count = (n) => n.toLocaleString('en-AU');
-  return `Body truncated at ${count(characterCount(shown))} of ${count(total)} characters.`;
+  return `Body truncated at ${formatNumber(characterCount(shown))} of ${formatNumber(total)} characters.`;
 }
 
 /**
@@ -70,7 +70,7 @@ function bodyTruncationNote(email, cutAt, body, { atFull, sharedMailbox }) {
   const exportHint = `For the whole message, call export with target=message, ${id}${mailbox} and format=markdown (or eml), which writes it to a file.`;
   let note = cutAt;
   if (!atFull) {
-    note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${DEFAULT_LIMITS.maxFullBodyChars.toLocaleString('en-AU')} characters).`;
+    note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${formatNumber(DEFAULT_LIMITS.maxFullBodyChars)} characters).`;
     // The limits themselves are in UTF-16 units, as `length` is
     if (body.length > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
   } else {
@@ -131,7 +131,7 @@ function formatEmailFull(email, index) {
     given(email.toRecipients, `To | ${tableCell(inlineText(to))}`),
     given(
       email.receivedDateTime,
-      `Date | ${formatDate(email.receivedDateTime)}`
+      `Date | ${tableCell(formatDate(email.receivedDateTime))}`
     ),
     given(email.isRead, `Status | ${email.isRead ? 'Read' : '**UNREAD**'}`),
     given(email.importance, `Importance | ${email.importance || 'normal'}`),
@@ -142,10 +142,7 @@ function formatEmailFull(email, index) {
     `ID | \`${email.id}\``,
     cc && `CC | ${tableCell(inlineText(cc))}`,
   ].filter(Boolean);
-  const bodyPreview = cleanBodyText(email.bodyPreview);
-  const preview = oneLine(
-    truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
-  );
+  const preview = bodyPreviewLine(email.bodyPreview);
 
   let output = `### ${index}. ${inlineText(email.subject) || '(no subject)'}
 
@@ -294,7 +291,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
       email.from?.emailAddress?.name ||
       email.from?.emailAddress?.address ||
       'Unknown';
-    const date = formatDateShort(email.receivedDateTime);
+    const date = tableCell(formatDate(email.receivedDateTime));
     const status = email.isRead ? '📖' : '📬';
     const subject = truncateText(email.subject || '(no subject)', 40);
     const shortId = `${clipText(email.id, { units: 20 })}...`;
@@ -614,33 +611,10 @@ function wrapMcpResponse(text, meta = null) {
 
 // ============ Helper Functions ============
 
-/**
- * Formats a date string
- */
-function formatDate(dateStr) {
-  if (!dateStr) return 'Unknown';
-  const date = new Date(dateStr);
-  return date.toLocaleString('en-AU', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
-/**
- * Formats a date string (short version for tables)
- */
-function formatDateShort(dateStr) {
-  if (!dateStr) return 'Unknown';
-  const date = new Date(dateStr);
-  return date.toLocaleDateString('en-AU', {
-    day: '2-digit',
-    month: 'short',
-  });
-}
+// A fallback can be arbitrary Graph text. Tables also need tableCell (#587).
+const formatDate = (value) => inlineText(formatMoment(value));
+const formatDateRangeDay = (value) => inlineText(formatDay(value));
+const formatNumber = (value) => value.toLocaleString('en-AU');
 
 /**
  * Formats an email address object
@@ -1999,6 +1973,11 @@ function cleanBodyText(text) {
     .trimEnd();
 }
 
+/** Cut before escaping, as the same preview can go in a quote or a table. */
+function bodyPreviewLine(text, limit = DEFAULT_LIMITS.bodyPreviewLength) {
+  return oneLine(truncateText(cleanBodyText(text), limit));
+}
+
 /**
  * Where a cell could start inside a value: after a semicolon or a tab when a
  * spreadsheet splits on those, or after a line break when it does (the quotes
@@ -2061,7 +2040,10 @@ module.exports = {
   createResponseMeta,
   wrapMcpResponse,
   formatDate,
-  formatDateShort,
+  formatDateShort: formatDate,
+  formatDateRangeDay,
+  formatNumber,
+  bodyPreviewLine,
   formatEmailAddress,
   shortAddress,
   formatRecipients,

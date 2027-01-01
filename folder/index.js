@@ -89,7 +89,8 @@ const folderTools = [
         outputVerbosity: {
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
-          description: 'Output detail level (action=stats, default: standard)',
+          description:
+            'For stats, standard (default) shows a date range and full shows the oldest and newest times in OUTLOOK_DEFAULT_TIMEZONE. Minimal gives counts only.',
         },
         // delete/stats params
         folderId: {

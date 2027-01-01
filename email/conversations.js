@@ -34,6 +34,8 @@ const { readReceivedWindow } = require('../utils/date-filter');
 const { nearerSpan, spanOf, olderMail } = require('../utils/older-mail');
 const {
   prepareEmailContent,
+  formatDate,
+  formatDateRangeDay,
   formatEmailAddress,
   shortAddress,
   codeSpan,
@@ -75,6 +77,8 @@ const CONVERSATION_ID_NEXT_STEP =
 function formatDateForFilename(isoDate) {
   if (!isoDate) return 'unknown-date';
   const date = new Date(isoDate);
+  // An unreadable date must not stop the export before it can show it (#587).
+  if (Number.isNaN(date.getTime())) return 'unknown-date';
   return date.toISOString().split('T')[0];
 }
 
@@ -331,7 +335,7 @@ async function handleListConversations(args) {
         `- **Participants**: ${inlineText(participants.slice(0, 5).join(', '))}${participants.length > 5 ? '...' : ''}`
       );
       output.push(
-        `- **Date Range**: ${formatDateForFilename(thread.at(-1).receivedDateTime)} → ${formatDateForFilename(latest.receivedDateTime)}`
+        `- **Date Range**: ${formatDateRangeDay(thread.at(-1).receivedDateTime)} → ${formatDateRangeDay(latest.receivedDateTime)}`
       );
       output.push(`- **Conversation ID**: \`${latest.conversationId}\``);
 
@@ -1056,7 +1060,7 @@ async function handleExportConversation(args) {
         mdContent.push(
           `# Email Conversation: ${inlineText(messages[0].subject) || '(no subject)'}\n`
         );
-        mdContent.push(`**Exported**: ${new Date().toISOString()}`);
+        mdContent.push(`**Exported**: ${formatDate(new Date().toISOString())}`);
         mdContent.push(`**Messages**: ${messages.length}`);
         mdContent.push(`**Conversation ID**: \`${conversationId}\`\n`);
         mdContent.push('---\n');
@@ -1079,7 +1083,7 @@ async function handleExportConversation(args) {
               `**CC**: ${inlineText(msg.ccRecipients.map(shortAddress).filter(Boolean).join(', '))}`
             );
           }
-          mdContent.push(`**Date**: ${msg.receivedDateTime}`);
+          mdContent.push(`**Date**: ${formatDate(msg.receivedDateTime)}`);
           mdContent.push(
             `**Subject**: ${inlineText(msg.subject) || '(no subject)'}\n`
           );

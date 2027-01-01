@@ -165,10 +165,10 @@ const flag = (startDateTime, dueDateTime) =>
   update({ action: 'flag', id: 'f', startDateTime, dueDateTime });
 
 test.each([
-  ['2026-03-01T23:59Z', '2026-03-01T23:00Z', '23:59', '23:00'],
-  ['2026-03-01T00:30Z', '2026-03-01T11:00', '11:30', '11:00'],
-  ['2026-06-01T10:30', '2026-06-01T00:00Z', '00:30', '00:00'],
-  ['2026-10-04T02:30', '2026-10-04T03:15', '03:30', '03:15'],
+  ['2026-03-01T23:59Z', '2026-03-01T23:00Z', '10:59 am', '10:00 am'],
+  ['2026-03-01T00:30Z', '2026-03-01T11:00', '11:30 am', '11:00 am'],
+  ['2026-06-01T10:30', '2026-06-01T00:00Z', '10:30 am', '10:00 am'],
+  ['2026-10-04T02:30', '2026-10-04T03:15', '3:30 am', '3:15 am'],
 ])('refuses %s after %s before sign-in', async (start, due, from, to) => {
   const result = await flag(start, due);
   expect(result.isError).toBe(true);
@@ -178,7 +178,9 @@ test.each([
   expect(text).toMatch(/startDateTime.*after.*dueDateTime/);
   expect(text).toContain(from);
   expect(text).toContain(to);
-  expect(text).toContain('Australia/Melbourne');
+  expect(text).toContain(
+    start.startsWith('2026-06') ? 'GMT+10:00' : 'GMT+11:00'
+  );
   expect(text).toContain('Next step:');
 });
 
@@ -211,8 +213,8 @@ test('fractional seconds in a wall time can put it after a UTC due time', async 
     '2026-03-01T11:00:00.500',
     '2026-03-01T00:00:00.100Z'
   );
-  expect(textOf(result)).toContain('00:00:00.500 UTC');
-  expect(textOf(result)).toContain('00:00:00.100 UTC');
+  expect(textOf(result)).toContain('11:00:00.500 am GMT+11:00');
+  expect(textOf(result)).toContain('11:00:00.100 am GMT+11:00');
   expect(result.isError).toBe(true);
   expect(graph).not.toHaveBeenCalled();
 });

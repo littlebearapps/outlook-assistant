@@ -36,6 +36,8 @@ This returns the full set of email headers instead of the message body. Each hea
 
 Line breaks inside a value become spaces, and a header with no value shows `(empty)`. Long values are cut: at 300 characters for the important headers, 200 for the others, and 500 with `groupByType`. Add `raw: true` for the complete values, as JSON.
 
+The **Received** summary shows the time in `OUTLOOK_DEFAULT_TIMEZONE`. The headers below it keep their original dates and zones.
+
 Filtering and grouping ignore capitalisation. For example, `Message-Id` and `message-id` both count as `Message-ID`. Each name keeps its original spelling, and the list shows every `Received` entry in the order it appears in the message. The `importantOnly` filter also applies to JSON.
 
 ## Show Only Important Headers

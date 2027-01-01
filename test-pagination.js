@@ -4,6 +4,7 @@
 const { callGraphAPIPaginated } = require('./utils/graph-api');
 const { ensureAuthenticated } = require('./auth');
 const config = require('./config');
+const { formatDate } = require('./utils/response-formatter');
 
 async function testPagination() {
   try {
@@ -83,7 +84,7 @@ async function testPagination() {
     // Show sample of latest emails
     console.log(`\n📧 Sample (Latest 3 emails):`);
     test1.value.slice(0, 3).forEach((email, i) => {
-      const date = new Date(email.receivedDateTime).toLocaleDateString();
+      const date = formatDate(email.receivedDateTime);
       const from = email.from?.emailAddress?.name || 'Unknown';
       console.log(`   ${i + 1}. [${date}] ${from}: ${email.subject}`);
     });

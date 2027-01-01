@@ -33,7 +33,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { graphEventTime } = require('./event-time');
+const { graphEventTime, eventTimeLines } = require('./event-time');
 const { inlineText } = require('../utils/response-formatter');
 const {
   normaliseAttendees,
@@ -462,16 +462,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (response.id) {
       output.push(`**ID**: \`${response.id}\``);
     }
-    if (response.start) {
-      output.push(
-        `**Start**: ${response.start.dateTime} (${response.start.timeZone})`
-      );
-    }
-    if (response.end) {
-      output.push(
-        `**End**: ${response.end.dateTime} (${response.end.timeZone})`
-      );
-    }
+    output.push(...eventTimeLines(response));
     if (format) {
       output.push(`**Body format**: ${bodyFormatLabel(format)}`);
     }

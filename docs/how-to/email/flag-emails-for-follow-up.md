@@ -78,8 +78,8 @@ params:
 The start may equal the due time. A later start stops the call before
 sign-in. The server compares the two instants, including daylight saving.
 If it doesn't recognise your timezone, it can only compare times in the
-same zone. The reply shows both times in UTC and in your configured
-timezone when available.
+same zone. The reply shows both times in your configured timezone with their
+offsets. In Melbourne the due time above appears as `6 Mar 2026, 5:00 pm GMT+11:00`.
 
 ## Mark a Flag as Complete
 

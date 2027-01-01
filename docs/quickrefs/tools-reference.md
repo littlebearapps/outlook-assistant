@@ -7,6 +7,8 @@ tags:
 
 Quick reference for all 22 MCP tools across 9 modules. Each tool includes MCP safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 
+Dates in results use `OUTLOOK_DEFAULT_TIMEZONE` (default `Australia/Melbourne`). For example, mail received at `2026-04-02T22:00:00Z` shows `3 Apr 2026, 9:00 am GMT+11:00`. Folder and conversation ranges show days such as `3 Apr 2026`. Timed calendar events and automatic-reply schedules also show UTC. Use `_meta` for exact values where available.
+
 ## Fields for another action
 
 `folders`, `manage-rules`, `manage-contact`, `manage-category`, `manage-focused-inbox`, `attachments` and `update-email` check which fields the action takes. A change, including a preview, refuses a misplaced field before sign-in and says which action takes it. A successful read names unused fields above the result and in `_meta.unappliedFields`. For example, `manage-contact` list leaves `query` unapplied and search cannot filter by `folderName`. Only `attachments` download saves a file. Two documented exceptions still work with a note. A folder move accepts `sourceFolder` but locates each message by ID. Contact changes accept `count` but always handle one contact.
@@ -87,7 +89,7 @@ A call that gives both `id` and `ids` is refused before anything is changed when
 
 `complete` reads each flag first. Messages already complete keep their date and count as successes with `alreadyComplete: true` in `_meta.results`. If a flag can't be read, that entry fails without a write. The others continue. On a personal account, Graph stored the UTC day of completion and cleared the start and due dates.
 
-For `flag`, give `startDateTime` and `dueDateTime` as ISO 8601 times. A `Z` or ±hh:mm offset pins an exact instant, sent to Graph in UTC. Times without a zone use `OUTLOOK_DEFAULT_TIMEZONE` (default Australia/Melbourne). Before sign-in the server refuses date-only or unparseable values and a start later than the due time. Equal times are allowed. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows both UTC and local times when the server recognises the configured timezone. Otherwise it can compare only two local times or two explicit instants.
+For `flag`, give `startDateTime` and `dueDateTime` as ISO 8601 times. A `Z` or ±hh:mm offset pins an exact instant, sent to Graph in UTC. Times without a zone use `OUTLOOK_DEFAULT_TIMEZONE` (default Australia/Melbourne). Before sign-in the server refuses date-only or unparseable values and a start later than the due time. Equal times are allowed. With only `dueDateTime`, the start defaults to 09:00 on the due date in the configured timezone, or the due time if earlier. The reply shows local times with their offsets when the server recognises the configured timezone. Otherwise it can compare only two local times or two explicit instants.
 
 > **`bodyFormat: text | html`** says how `body` is sent on `send-email`, `draft` (create, update, and the `body` or `comment` of reply, reply-all, forward), `create-event` and `manage-event` update. Left out, it's guessed: real HTML tags mean `html`; comparisons, addresses, code types and placeholders such as `<your name>` are `text`. Plain text keeps its line breaks, in event bodies and draft comments too. Dry runs and results show the format. It's refused on an update or a new draft without `body`, and on a reply or forward with neither `body` nor `comment`. See [Plain Text or HTML](../how-to/email/send-email-safely.md#plain-text-or-html).
 
@@ -191,7 +193,7 @@ The [working hours result](../how-to/settings/configure-working-hours.md#check-t
 
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
-| `access-shared-mailbox` | Read shared mailbox (incl. custom subfolders) or enumerate its folder tree (to send or draft as it, use `send-email`/`draft` with `sharedMailbox`) | read-only | `sharedMailbox` (or alias `email`), `folder` (name/path), `folderId`, `listFolders`, `count` (default 25, max 50), `outputVerbosity` |
+| `access-shared-mailbox` | Read shared mailbox (incl. custom subfolders) or enumerate its folder tree (to send or draft as it, use `send-email`/`draft` with `sharedMailbox`) | read-only | `sharedMailbox` (or alias `email`), `folder` (name/path), `folderId`, `listFolders`, `count` (positive integer, default 25, capped at 50), `outputVerbosity` (one-line preview up to 80 characters at standard or 100 at full, none at minimal) |
 | `find-meeting-rooms` | Search meeting rooms (Microsoft 365 work or school only). Reads up to 10 pages from Graph `places` (needs `Place.Read.All`, not requested yet, #337). If Graph denies that permission before returning any rooms, beta `findRooms` lists names and addresses for up to 100 rooms. Only `query` applies to that list. | read-only | `query`, `building`, `floor`, `capacity`, `outputVerbosity` |
 
 If a later page fails, the search keeps matches and sets `_meta.truncated: true` and `_meta.searchFailure` (for example, `500 InternalServerError`). The ten-page limit also sets `_meta.truncated` when more pages remain. In either case, zero matches means none of the rooms read matched. A 401 calls for sign-in and a 429 gives a wait time. Neither triggers the fallback.

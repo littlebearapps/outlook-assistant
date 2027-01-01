@@ -27,6 +27,8 @@ params:
 
 Attached files go in the same folder unless you pass `includeAttachments: false`. The result lists up to 50 names as saved on disk, including the message prefix and any number added to avoid a clash. `_meta.attachmentsSaved` gives the count and `_meta.attachmentPaths` gives every full path. The result names skipped forwarded items and cloud links, also listed in `_meta.attachmentsSkipped`.
 
+The result, Markdown files and HTML conversations show dates in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2 Mar 2026, 9:30 am GMT+11:00`. File names still use UTC. CSV, JSON and original mail files keep their source dates.
+
 ## Export as EML (For Archiving)
 
 EML is the standard email archive format, importable into any email client:

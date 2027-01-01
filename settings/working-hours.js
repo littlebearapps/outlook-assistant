@@ -1,4 +1,5 @@
 /** Compare the working hours sent to Graph with what it kept (#606). */
+const { ianaName } = require('../utils/datetime');
 const { inlineText } = require('../utils/response-formatter');
 
 // Graph accepts seconds but stores whole minutes.
@@ -12,15 +13,6 @@ function sameDays(asked, stored) {
   return (
     days.size === new Set(asked).size && asked.every((day) => days.has(day))
   );
-}
-
-function ianaName(timeZone) {
-  try {
-    return new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions()
-      .timeZone;
-  } catch {
-    return null;
-  }
 }
 
 function sameZone(asked, stored) {

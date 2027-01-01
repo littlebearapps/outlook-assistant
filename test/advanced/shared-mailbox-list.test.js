@@ -118,14 +118,16 @@ describe('odd subjects and senders', () => {
       const { text } = await list([
         message({
           subject: value,
+          bodyPreview: value,
           from: { emailAddress: { name: value, address: 'a@example.com' } },
         }),
       ]);
       const shown = value.replaceAll('\n', ' ');
       for (const cells of Object.values(rowCells(firstRow(text)))) {
-        expect(cells).toHaveLength(5);
+        expect(cells).toHaveLength(6);
         expect(cells.slice(1, 3).map(shownText)).toEqual([shown, shown]);
         expect(cells[4]).toBe('Y');
+        expect(shownText(cells[5])).toBe(shown);
       }
     }
   );

@@ -5,7 +5,8 @@
  * with their own `Z`/offset, and wall-clock values are read in an explicit IANA
  * zone through Intl, so results are the same on every machine.
  */
-const config = require('../config');
+// config loads the response formatter, which uses these helpers (#587).
+const defaultZone = () => require('../config').DEFAULT_TIMEZONE;
 const { clipText } = require('./clip-text');
 
 // An ISO 8601 instant with an explicit zone: `Z` or a ±hh:mm offset. A
@@ -147,11 +148,7 @@ function zonedWallTimeToUtcMs(wall, timeZone) {
  * @throws {InvalidDateTimeError} for anything else (date-only, impossible
  *   dates, free text)
  */
-function toGraphDateTimeTimeZone(
-  value,
-  paramName,
-  timeZone = config.DEFAULT_TIMEZONE
-) {
+function toGraphDateTimeTimeZone(value, paramName, timeZone = defaultZone()) {
   const instant = parseIsoInstant(value);
   if (!Number.isNaN(instant)) {
     return {
@@ -167,7 +164,77 @@ function toGraphDateTimeTimeZone(
   );
 }
 
+function ianaName(timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en', { timeZone }).resolvedOptions()
+      .timeZone;
+  } catch {
+    return null;
+  }
+}
+
+// A labelled moment or a calendar day. Always give Intl both locale and
+// zone. Unknown zones leave the caller its original value (#587).
+function formatLocal(instant, tz, { dayOnly = false, precise = false } = {}) {
+  if (!tz) return '';
+  const ms = typeof instant === 'number' ? instant : parseIsoInstant(instant);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  try {
+    return d.toLocaleString('en-AU', {
+      timeZone: tz,
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      ...(!dayOnly && {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZoneName: 'longOffset',
+        ...(precise && { second: '2-digit', fractionalSecondDigits: 3 }),
+      }),
+    });
+  } catch {
+    return '';
+  }
+}
+
+// Graph message timestamps are instants. Never let Date interpret a bare
+// wall time in the host zone. Escape the fallback for its destination.
+function displayDate(value, zone, options) {
+  if (!value) return 'Unknown';
+  return formatLocal(String(value), zone, options) || String(value);
+}
+
+function formatMoment(value, options) {
+  return displayDate(value, defaultZone(), options);
+}
+
+function formatDay(value, zone = defaultZone()) {
+  return displayDate(value, zone, { dayOnly: true });
+}
+
+function wallTimeMs({ dateTime, timeZone }) {
+  if (!parseWallTime(dateTime)) return NaN;
+  const utc = new Date(`${dateTime}Z`);
+  if (timeZone === 'UTC') return utc.getTime();
+  // The wall clock helper converts whole seconds (#585).
+  return zonedWallTimeToUtcMs(dateTime, timeZone) + utc.getUTCMilliseconds();
+}
+
+/** A UTC instant with its labelled local time: "…Z (3 Apr 2026, … GMT+11:00)". */
+function withLocal(utcIso) {
+  const local = formatLocal(utcIso, defaultZone());
+  return local ? `${utcIso} (${local})` : utcIso;
+}
+
 module.exports = {
+  withLocal,
+  wallTimeMs,
+  ianaName,
+  formatLocal,
+  formatMoment,
+  formatDay,
   InvalidDateTimeError,
   parseIsoInstant,
   zonedParts,

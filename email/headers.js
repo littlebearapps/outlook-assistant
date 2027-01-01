@@ -11,6 +11,7 @@ const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   codeSpan,
+  formatDate,
   headerKey,
   headerLine,
   jsonText,
@@ -256,7 +257,7 @@ async function handleGetEmailHeaders(args) {
       output.push(
         `**From**: ${inlineText(shortAddress(email.from)) || 'unknown'}`
       );
-      output.push(`**Received**: ${email.receivedDateTime || 'unknown'}`);
+      output.push(`**Received**: ${formatDate(email.receivedDateTime)}`);
       output.push(
         `**Message-ID**: ${codeSpan(email.internetMessageId || 'not available')}`
       );

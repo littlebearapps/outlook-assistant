@@ -14,6 +14,8 @@ const { currentCall, throwIfCancelled } = require('../utils/cancellation');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
+  formatDate,
+  formatNumber,
   formatEmailsAsCSV,
   codeSpan,
   inlineText,
@@ -79,7 +81,7 @@ function savedAttachmentLines(saved) {
     .slice(0, limit)
     .map(
       (att) =>
-        `- ${codeSpan(path.basename(att.path))} (${att.size.toLocaleString()} bytes)`
+        `- ${codeSpan(path.basename(att.path))} (${formatNumber(att.size)} bytes)`
     );
   if (saved.length > limit) {
     lines.push(`- ... and ${saved.length - limit} more`);
@@ -243,10 +245,10 @@ async function handleExportEmail(args) {
     resultText += `| File | ${tableCell(codeSpan(finalPath))} |\n`;
     if (replaced) resultText += `| Replaced | yes (existing file) |\n`;
     resultText += `| Format | ${format.toUpperCase()} |\n`;
-    resultText += `| Size | ${sizeBytes.toLocaleString()} bytes |\n`;
+    resultText += `| Size | ${formatNumber(sizeBytes)} bytes |\n`;
     resultText += `| Subject | ${tableCell(inlineText(email.subject) || '(no subject)')} |\n`;
     resultText += `| From | ${tableCell(inlineText(email.from?.emailAddress?.name || email.from?.emailAddress?.address || 'Unknown'))} |\n`;
-    resultText += `| Date | ${new Date(email.receivedDateTime).toLocaleString('en-AU')} |\n`;
+    resultText += `| Date | ${tableCell(formatDate(email.receivedDateTime))} |\n`;
 
     if (attachmentsSaved.length > 0) {
       resultText += `\n### Attachments (${attachmentsSaved.length})\n\n`;

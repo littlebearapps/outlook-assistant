@@ -165,6 +165,15 @@ Sign-in
 
 Reading and searching
 
+- **Shared mailbox listings include previews** (#587). Standard and
+  full show one line per message and keep the original preview in
+  `_meta.messages[].bodyPreview`. Neither downloads the body or recipients.
+  A page size above 50 now comes with a note about the limit.
+- **Dates follow your configured timezone** (#587). Mail, folder stats,
+  contacts, flags and readable exports now use the same local time and
+  offset as the calendar. A message received late on Sunday in UTC can
+  therefore appear in Monday's date range in Melbourne. Event creation
+  and updates show UTC alongside local time.
 - **Meeting room searches keep rooms already read** (#584). If a later
   page fails, `find-meeting-rooms` returns the matches and explains how
   to try again. When nothing matches, it says how many rooms it checked.
@@ -279,6 +288,13 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Dates in text** (#587). Expect `3 Apr 2026, 9:00 am GMT+11:00` for
+  a time and `3 Apr 2026` for a day in `OUTLOOK_DEFAULT_TIMEZONE`.
+  Flags now show local time alone. Use `_meta` where available instead
+  of parsing display text. Keep copying `nextReceivedBefore` unchanged.
+- **`access-shared-mailbox`** (#587). A `count` of zero or a fraction
+  now stops the call before sign-in. Pass a whole number from 1 to 50
+  or omit it for the default of 25.
 - **`find-meeting-rooms`** (#584). Before any rooms are read, a 401 or
   429 now stops the search. Sign in or wait as directed, then try again.
   A missing room list from the fallback now returns an error. Check

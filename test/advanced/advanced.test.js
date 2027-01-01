@@ -706,28 +706,24 @@ describe('handleSetMessageFlag', () => {
       expect(callGraphAPI).not.toHaveBeenCalled();
     });
 
-    it('reports a Z due in UTC and in the default timezone', async () => {
+    it('reports a Z due in the default timezone with its offset', async () => {
       const result = await handleSetMessageFlag({
         messageId: 'msg-1',
         dueDateTime: '2026-03-01T09:00:00Z',
       });
       const text = result.content[0].text;
-      expect(text).toContain(
-        '**Due**: 2026-03-01 09:00 UTC (2026-03-01 20:00 Australia/Melbourne)'
-      );
-      expect(text).toContain(
-        '**Start**: 2026-02-28 22:00 UTC (2026-03-01 09:00 Australia/Melbourne)'
-      );
+      expect(text).toContain('**Due**: 1 Mar 2026, 8:00 pm GMT+11:00');
+      expect(text).toContain('**Start**: 1 Mar 2026, 9:00 am GMT+11:00');
     });
 
-    it('reports a naive due in UTC and in the default timezone', async () => {
+    it('reports a naive due in the default timezone with its offset', async () => {
       // Melbourne is on AEST (+10:00) until 4 October 2026.
       const result = await handleSetMessageFlag({
         messageId: 'msg-1',
         dueDateTime: '2026-10-01T09:00:00',
       });
       expect(result.content[0].text).toContain(
-        '**Due**: 2026-09-30 23:00 UTC (2026-10-01 09:00 Australia/Melbourne)'
+        '**Due**: 1 Oct 2026, 9:00 am GMT+10:00'
       );
     });
   });

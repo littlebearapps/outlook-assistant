@@ -29,6 +29,7 @@ let draft;
 let requests;
 let writes;
 let readFailure;
+let readDelay;
 let controller;
 let onLookup;
 
@@ -45,26 +46,29 @@ function request(url, { method }, respond) {
   const req = new EventEmitter();
   req.write = jest.fn();
   req.end = () =>
-    setTimeout(() => {
-      let status = 200;
-      let body;
-      if (key === REPLY) body = draft;
-      else if (method !== 'GET') status = writes.shift() || 204;
-      else if (path === 'me' || path.startsWith('users/alias')) {
-        status = onLookup() || 200;
-        body = { mail: own.emailAddress.address };
-      } else {
-        status = readFailure || 200;
-        body = draft;
-      }
-      const res = new EventEmitter();
-      res.statusCode = status;
-      res.headers = { 'retry-after': '1' };
-      respond(res);
-      if (status >= 400) body = { error: { message: 'private detail' } };
-      if (body) res.emit('data', JSON.stringify(body));
-      res.emit('end');
-    }, 1);
+    setTimeout(
+      () => {
+        let status = 200;
+        let body;
+        if (key === REPLY) body = draft;
+        else if (method !== 'GET') status = writes.shift() || 204;
+        else if (path === 'me' || path.startsWith('users/alias')) {
+          status = onLookup() || 200;
+          body = { mail: own.emailAddress.address };
+        } else {
+          status = readFailure || 200;
+          body = draft;
+        }
+        const res = new EventEmitter();
+        res.statusCode = status;
+        res.headers = { 'retry-after': '1' };
+        respond(res);
+        if (status >= 400) body = { error: { message: 'private detail' } };
+        if (body) res.emit('data', JSON.stringify(body));
+        res.emit('end');
+      },
+      method === 'GET' ? readDelay : 1
+    );
   return req;
 }
 
@@ -82,6 +86,7 @@ beforeEach(() => {
   requests = [];
   writes = [429];
   readFailure = null;
+  readDelay = 1;
   onLookup = () => {};
   draft = {
     id: 'd',
@@ -130,19 +135,35 @@ async function waiting(action) {
   return { pending };
 }
 
+test('only the first send with From and Sender needs the account', async () => {
+  writes = [];
+  draft.from = draft.sender = own;
+  expect(await finish(start('send'))).toMatch(/sent successfully/);
+  expect(requests).toEqual([GET, 'GET me', GET, SEND]);
+  requests = [];
+  expect(await finish(start('send'))).toMatch(/sent successfully/);
+  expect(requests).toEqual([GET, SEND]);
+});
+
+test('without From or Sender a send needs only one read', async () => {
+  writes = [];
+  expect(await finish(start('send'))).toMatch(/sent successfully/);
+  expect(requests).toEqual([GET, SEND]);
+});
+
+const failedSend =
+  /^Draft not sent: it could not be checked again before the retry \(.+\)\. The draft is unchanged and still in Drafts\./;
+const failedDelete =
+  /^Draft not deleted: it could not be checked again before the retry \(.+\)\. The draft is unchanged and still in Drafts\./;
+
 test.each([
   ['a new Bcc', { bccRecipients: [blocked] }, null, /other@example.net/],
   ['an unread list', { ccRecipients: null }, null, /cc could not be read/i],
   ['sent elsewhere', { isDraft: false }, null, /not a draft/],
   ['removed', {}, 404, /Draft not found/],
-  ['throttled', {}, 429, /could not be checked again.*unchanged/i],
-  [
-    'missing draft status',
-    { isDraft: null },
-    null,
-    /could not be checked again.*unchanged/i,
-  ],
-  ['outage', {}, 503, /could not be checked again.*unchanged/i],
+  ['throttled', {}, 429, failedSend],
+  ['missing draft status', { isDraft: null }, null, failedSend],
+  ['outage', {}, 503, failedSend],
 ])('send stops after a 429: %s', async (_label, change, status, reason) => {
   const { pending } = await waiting('send');
   Object.assign(draft, change);
@@ -168,9 +189,7 @@ test('a throttled sender lookup on retry is tried only once', async () => {
   const { pending } = await waiting('send');
   draft.sender = own;
   onLookup = () => 429;
-  expect(await finish(pending)).toMatch(
-    /could not be checked again.*unchanged/i
-  );
+  expect(await finish(pending)).toMatch(failedSend);
   expect(requests).toEqual([GET, SEND, GET, 'GET me']);
   expect(slots()).toBe(0);
 });
@@ -185,16 +204,63 @@ test('a Bcc added during GET me is checked before the first send', async () => {
   expect(slots()).toBe(0);
 });
 
-test('a throttled read after GET me stops before taking a slot', async () => {
+test('persistent throttling after GET me stops before taking a slot', async () => {
   draft.from = own;
   onLookup = () => {
     readFailure = 429;
   };
-  expect(await finish(start('send'))).toMatch(
-    /could not be checked again.*unchanged/i
-  );
-  expect(requests).toEqual([GET, 'GET me', GET]);
+  expect(await finish(start('send'))).toContain('429');
+  expect(requests).toEqual([GET, 'GET me', GET, GET, GET, GET]);
   expect(slots()).toBe(0);
+});
+
+// The first POST takes 1 ms and asks for a 1 s wait.
+test.each([30000, 30001])(
+  'a send re-check finishes %i ms after the first POST',
+  async (elapsed) => {
+    const { pending } = await waiting('send');
+    readDelay = elapsed - 1001;
+    const text = await finish(pending);
+    if (elapsed === 30000) {
+      expect(text).toContain('sent successfully');
+      expect(requests).toEqual([GET, SEND, GET, SEND]);
+      expect(slots()).toBe(1);
+    } else {
+      expect((await pending).isError).toBe(true);
+      expect(text).toMatch(
+        /^Draft not sent: Microsoft is throttling.*took too long.*unchanged and still in Drafts/
+      );
+      expect(text).toContain('Next step: Wait a minute, then send it again.');
+      expect(requests).toEqual([GET, SEND, GET]);
+      expect(slots()).toBe(0);
+    }
+  }
+);
+
+test('the send deadline includes all retries', async () => {
+  writes = [429, 429];
+  const { pending } = await waiting('send');
+  readDelay = 15000;
+  expect(await finish(pending)).toMatch(/^Draft not sent: .*took too long/);
+  expect(requests).toEqual([GET, SEND, GET, SEND, GET]);
+  expect(slots()).toBe(0);
+});
+
+test('a slow read before the first POST does not count towards the deadline', async () => {
+  readDelay = 31000;
+  const pending = start('send');
+  await jest.advanceTimersByTimeAsync(31002);
+  readDelay = 1;
+  expect(await finish(pending)).toContain('sent successfully');
+  expect(requests).toEqual([GET, SEND, GET, SEND]);
+  expect(slots()).toBe(1);
+});
+
+test('a slow delete re-check can still proceed', async () => {
+  const { pending } = await waiting('delete');
+  readDelay = 31000;
+  expect(await finish(pending)).toContain('Recoverable Items');
+  expect(requests).toEqual([GET, DELETE, GET, DELETE]);
 });
 
 test('each retry uses the latest draft and remembers the account', async () => {
@@ -209,6 +275,32 @@ test('each retry uses the latest draft and remembers the account', async () => {
 const sharedMailbox = 'team@example.com';
 const sharedGet = `GET users/${sharedMailbox}/messages/d`;
 const aliasGet = (n) => `GET users/alias${n}@example.com/messages/d`;
+
+test.each([false, true])(
+  'a brief 429 after a sender lookup allows the first send (shared=%s)',
+  async (shared) => {
+    writes = [];
+    draft.from = shared ? person('alias1@example.com') : own;
+    onLookup = () => {
+      readFailure = 429;
+    };
+    const pending = start('send', shared ? { sharedMailbox } : {});
+    await jest.advanceTimersByTimeAsync(500);
+    expect(slots()).toBe(0);
+    readFailure = null;
+    expect(await finish(pending)).toContain('sent successfully');
+    const get = shared ? sharedGet : GET;
+    const send = shared ? `POST users/${sharedMailbox}/messages/d/send` : SEND;
+    expect(requests).toEqual([
+      get,
+      shared ? aliasGet(1) : 'GET me',
+      get,
+      get,
+      send,
+    ]);
+    expect(slots()).toBe(1);
+  }
+);
 
 test('a shared From lookup is followed by a fresh read and remembered', async () => {
   draft.from = person('alias1@example.com');
@@ -281,9 +373,14 @@ describe.each([false, true])('delete with immutable IDs %s', (immutable) => {
     [429, true, null, /Recoverable Items/],
     [429, false, null, /not a draft/],
     [429, true, 404, /Draft not found/],
-    [429, true, 429, /could not be checked again.*unchanged/i],
-    [503, false, null, /no longer a draft/i],
-    [503, true, 404, /may have been deleted.*first attempt/i],
+    [429, true, 429, failedDelete],
+    [
+      503,
+      false,
+      null,
+      /is not a draft, so draft action=delete refused it and nothing was changed/,
+    ],
+    [503, true, 404, /gone.*most likely deleted.*first attempt/i],
     [504, true, 503, /may have been deleted.*first attempt/i],
   ])(
     'after %i, isDraft=%s, read failure=%s',
@@ -304,6 +401,10 @@ describe.each([false, true])('delete with immutable IDs %s', (immutable) => {
       ]);
       expect(text).toMatch(reason);
       if (first >= 500) expect(text).not.toContain('ID is wrong');
+      if (first >= 500 && status === 404) expect(text).toMatch(/check Drafts/i);
+      if (!isDraft || status === 404) {
+        expect(text).not.toContain('could not be checked again');
+      }
       expect(slots('draft')).toBe(0);
       if (immutable) {
         expect(https.request.mock.calls.at(-1)[1].headers.Prefer).toContain(
@@ -326,21 +427,30 @@ test('cancelling the check after a 503 leaves the first delete uncertain', async
 });
 
 test.each([
-  ['still a draft', true, null, [GET, DELETE]],
-  ['sent', false, null, [GET]],
-  ['check failed', true, 429, [GET, DELETE]],
-  ['cancelled', true, null, [DELETE]],
-])('discard a refused reply: %s', async (label, isDraft, status, retry) => {
-  draft.toRecipients = [blocked];
-  const pending = start('reply', { id: 'original' });
-  await jest.advanceTimersByTimeAsync(500);
-  expect(requests).toEqual([REPLY, DELETE]);
-  draft.isDraft = isDraft;
-  readFailure = status;
-  if (label === 'cancelled') controller.abort();
-  const text = await finish(pending);
-  expect(requests).toEqual([REPLY, DELETE, ...retry]);
-  expect(text).toContain('OUTLOOK_ALLOWED_RECIPIENTS');
-  expect(text).toMatch(isDraft ? /was deleted/ : /no longer a draft/);
-  expect(slots('draft')).toBe(isDraft ? 0 : 1);
-});
+  [429, 'still a draft', true, null, [GET, DELETE], /was deleted/],
+  [429, 'sent', false, null, [GET], /is not a draft/],
+  [429, 'check failed', true, 429, [GET, DELETE], /was deleted/],
+  [429, 'cancelled', true, null, [DELETE], /was deleted/],
+  [503, 'sent', false, null, [GET], /is not a draft/],
+  [503, 'gone', true, 404, [GET], /gone.*most likely deleted.*first attempt/i],
+  [503, 'check failed', true, 503, [GET, DELETE], /was deleted/],
+  [503, 'cancelled', true, null, [DELETE], /was deleted/],
+])(
+  'discard a refused reply after %i: %s',
+  async (first, label, isDraft, status, retry, reason) => {
+    writes = [first];
+    draft.toRecipients = [blocked];
+    const pending = start('reply', { id: 'original' });
+    await jest.advanceTimersByTimeAsync(500);
+    expect(requests).toEqual([REPLY, DELETE]);
+    draft.isDraft = isDraft;
+    readFailure = status;
+    if (label === 'cancelled') controller.abort();
+    const text = await finish(pending);
+    expect(requests).toEqual([REPLY, DELETE, ...retry]);
+    expect(text).toContain('OUTLOOK_ALLOWED_RECIPIENTS');
+    expect(text).toMatch(reason);
+    if (status === 404) expect(text).toMatch(/check Drafts/i);
+    expect(slots('draft')).toBe(retry.includes(DELETE) ? 0 : 1);
+  }
+);

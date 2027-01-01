@@ -885,7 +885,6 @@ async function readForSend(accessToken, prefix, id, sharedMailbox, lookups) {
       refuseSendRecipients(draft, sharedMailbox) ||
       (await refuseOtherSender(accessToken, draft, sharedMailbox, id, lookups));
     if (error || !lookedUp) return { draft, error };
-    lookups.recheck = true;
   }
   return {
     error: toolError('Draft not sent. The draft keeps changing.', {
@@ -895,40 +894,44 @@ async function readForSend(accessToken, prefix, id, sharedMailbox, lookups) {
   };
 }
 
-// Only DELETE retries after a server error. A failed GET then says
-// nothing about whether the first DELETE worked (#572).
+const GONE_AFTER_DELETE =
+  'The draft is gone, most likely deleted on the first attempt.';
+
+// Only DELETE retries after a server error. A missing draft then has a
+// different meaning from a failed read or a message that was sent (#572).
 function recheckError(error, sharedMailbox, checkDelete) {
   if (error.refusal) return error.refusal;
-  const reason = isCancelled(error) ? 'call cancelled' : failureReason(error);
-  const failed = `The draft could not be checked again (${reason}).`;
-  if (checkDelete && error.afterServerError) {
-    if (error.notDraft) {
-      return toolError(
-        'The message is no longer a draft, so the delete was not repeated.',
-        {
-          nextStep: checkDelete,
-        }
-      );
+  const uncertain = checkDelete && error.afterServerError;
+  if (error instanceof DraftGuardError) {
+    if (uncertain && !error.notDraft) {
+      return toolError(GONE_AFTER_DELETE, {
+        nextStep: `If unsure, check ${draftsOf(sharedMailbox)} in Outlook.`,
+      });
     }
-    const problem =
-      error instanceof DraftGuardError
-        ? 'Draft not found on re-check.'
-        : failed;
+    return toolError(error.message, { nextStep: error.nextStep });
+  }
+  const reason = isCancelled(error) ? 'call cancelled' : failureReason(error);
+  const failed = `could not be checked again before the retry (${reason}).`;
+  if (uncertain) {
     return toolError(
-      `${problem} It may have been deleted on the first attempt.`,
+      `The draft ${failed} It may have been deleted on the first attempt.`,
       {
         nextStep: uncertainWriteStep(error, checkDelete, sharedMailbox),
       }
     );
   }
-  if (error instanceof DraftGuardError || isCancelled(error)) {
-    return toolError(error.message, { nextStep: error.nextStep });
-  }
+  const action = checkDelete ? 'deleted' : 'sent';
   const check = `Check the draft in ${draftsOf(sharedMailbox)} before trying again.`;
-  return toolError(`${failed} This call left it unchanged.`, {
-    nextStep: uncertainWriteStep(error, check, sharedMailbox),
-  });
+  return toolError(
+    `Draft not ${action}: it ${failed} The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+    {
+      nextStep: uncertainWriteStep(error, check, sharedMailbox),
+    }
+  );
 }
+
+// Slow re-checks can outlast the MCP client and lead to a duplicate send (#572).
+const SEND_RETRY_LIMIT_MS = 30_000;
 
 /**
  * Send an existing draft
@@ -952,19 +955,25 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     let checked = await check();
     if (checked.error) return checked.error;
 
-    const beforeRetry = async () => {
-      lookups.recheck = true;
-      checked = await check();
-      if (checked.error) {
-        throw Object.assign(new Error('Draft send refused'), {
-          refusal: checked.error,
-        });
-      }
-    };
-
     // Rate limit via send-email counter (shares limit with direct sends)
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
+
+    const firstPost = performance.now();
+    const beforeRetry = async () => {
+      lookups.recheck = true;
+      checked = await check();
+      let refusal = checked.error;
+      if (!refusal && performance.now() - firstPost > SEND_RETRY_LIMIT_MS) {
+        refusal = toolError(
+          `Draft not sent: Microsoft is throttling requests and checking the draft again took too long. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+          { nextStep: 'Wait a minute, then send it again.' }
+        );
+      }
+      if (refusal) {
+        throw Object.assign(new Error('Draft send refused'), { refusal });
+      }
+    };
 
     uncertainNextStep = draftSendRetryNextStep(sharedMailbox);
     await writeWithSlot('send-email', () =>
@@ -989,9 +998,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       ],
     };
   } catch (error) {
-    if (error.retryStopped || (!uncertainNextStep && lookups.recheck)) {
-      return recheckError(error, sharedMailbox);
-    }
+    if (error.retryStopped) return recheckError(error, sharedMailbox);
     return handleError('sending draft', error, {
       sharedMailbox,
       uncertainNextStep,
@@ -1007,7 +1014,7 @@ function deleteDraft(accessToken, prefix, id, discard = false) {
     try {
       await assertIsDraft(accessToken, prefix, id, 'delete', [], true);
     } catch (error) {
-      if (!discard || error.notDraft) throw error;
+      if (!discard || error instanceof DraftGuardError) throw error;
     }
   };
   return callGraphAPI(
@@ -1408,19 +1415,26 @@ async function discardDraft(
   try {
     await deleteDraft(accessToken, prefix, draft.id, true);
   } catch (error) {
-    if (error.notDraft) {
+    if (error instanceof DraftGuardError && error.notDraft) {
       return {
-        error: toolError(
-          `${reason} The message is no longer a draft, so the delete was not repeated.`,
-          {
-            nextStep: `Check the message in Outlook. ${nextStep}`,
-          }
-        ),
+        error: toolError(`${reason} ${error.message}`, {
+          nextStep: `Check the message in Outlook. ${nextStep}`,
+        }),
+      };
+    }
+    if (error instanceof DraftGuardError && error.afterServerError) {
+      return {
+        error: toolError(`${reason} ${GONE_AFTER_DELETE}`, {
+          nextStep: `If unsure, check ${draftsOf(sharedMailbox)} in Outlook. Do not send it. ${nextStep}`,
+        }),
       };
     }
     // Moving a draft changes its ID, so "not found" doesn't prove it is gone
     const refused = nothingWritten(error);
-    if (isDraftMissing(error, sharedMailbox)) {
+    if (
+      error instanceof DraftGuardError ||
+      isDraftMissing(error, sharedMailbox)
+    ) {
       const missing = refused
         ? 'was not there to delete: it may be gone already, or have been moved to another folder.'
         : 'may have been deleted on the first attempt. The retry could not find it.';

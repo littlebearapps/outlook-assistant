@@ -237,6 +237,8 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 
 The server checks the draft immediately before each send attempt. With an allowlist, this catches recipient edits made before the check, including during a retry wait. An edit at the very moment of sending can still get through because Microsoft Graph has no conditional send. With an allowlist set, the check covers To, Cc and Bcc. If the server needs to look up the sender, it reads the draft again afterwards.
 
+If Microsoft throttles a send, the server checks the draft again before retrying. If that check finishes more than 30 seconds after the first send attempt, the server leaves the draft unsent. Wait a minute, then send it again.
+
 `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message. If any of those are blocked or can't be checked, the server refuses the call and tries to delete the new draft. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
 
 ## Fields Each Action Takes

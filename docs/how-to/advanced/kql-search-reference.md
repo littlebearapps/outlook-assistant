@@ -96,6 +96,8 @@ Two terms on the same field with no operator between them (`subject:invoice subj
 
 ## Date Ranges
 
+A date alone in `searchExpression` means a UTC day, so use a full UTC time such as `invoice AND received>=2026-03-01T13:00:00Z` for the start of 2 March in Melbourne.
+
 ```
 searchExpression: "received>=2026-01-01 AND received<=2026-01-31"
 ```
@@ -146,7 +148,7 @@ Field names are case-insensitive (`hasAttachment:true` and `hasattachments:true`
 | `query` param | `$search` alone, date window inside it (v3.14.6), boolean filters applied to its results (at most 250 read); auto-fallback | Full support | Free-text search over subject, body and sender |
 | `searchExpression` param | With operators, comparisons or several words: KQL sent as one quoted string (v3.14.2), so `AND`/`OR`/`NOT`, dates and flags work. Only `from:`/`to:`/`subject:` terms: answered by OData filters, as before | Same requests; not yet verified live | Boolean logic, date ranges inside the expression, fields the filters don't have (`body:`, `cc:`) |
 
-If Graph refuses the dates or `query` contains a quote, bracket or backslash, Outlook Assistant checks dates locally. If that read leaves part of the window unchecked, even a newer match in the body can be missing. Put the dates in `searchExpression`, for example `invoice AND received<=2025-10-01`. For Junk Email or Deleted Items, name the `folder` as well.
+If Graph refuses the dates or `query` contains a quote, bracket or backslash, Outlook Assistant checks dates locally. If that read leaves part of the window unchecked, even a newer match in the body can be missing. Copy the suggested UTC bounds into `searchExpression`, for example `invoice AND received<=2025-10-01T00:00:02Z`. For Junk Email or Deleted Items, name the `folder` as well.
 
 > **Important**: Microsoft's `$search` takes no `$filter` or `$orderby`. Since v3.14.2 `query` sends `$search` on its own, with a date window inside it when possible (v3.14.6), and applies boolean filters to its results (reading at most 250; `partialCoverage` says when more remained), or with `from`, `to` or `subject` sends those as the filter and matches `query` locally; if nothing passes, it falls back to a subject match, then to a client-side scan unless `$search` already read every match. `searchExpression` falls back only for the expressions it can reproduce as filters (`from:`, `to:`, `subject:` — see below); anything else ends with an explicit "no results", never a broader search you didn't ask for.
 >

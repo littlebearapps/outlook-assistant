@@ -78,6 +78,13 @@ test.each([{ query: 'invoice' }, { to: 'me' }])(
   }
 );
 
+test('a date typed inside an expression goes to Graph unchanged', async () => {
+  const calls = mailbox([]);
+  const searchExpression = 'invoice AND received>=2026-03-02';
+  await search({ searchExpression });
+  expect(calls[0].$search).toBe(`"${searchExpression}"`);
+});
+
 test('body advice round trips as one raw expression even on a miss', async () => {
   const rows = Array.from({ length: 250 }, () =>
     msg({ date: '2026-03-03T00:00:00Z', body: 'invoice' })

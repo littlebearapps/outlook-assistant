@@ -4,6 +4,7 @@ jest.mock('../../utils/graph-api');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const config = require('../../config');
 const { tokenStorage } = require('../../auth');
 const { TOOLS } = require('../../tools');
 const graph = require('../../utils/graph-api');
@@ -197,6 +198,52 @@ test('IDs still require a valid date', () =>
     { emailIds: ['m1'], searchQuery: { receivedAfter: 'soon' } },
     /searchQuery\.receivedAfter.*not a valid date/
   ));
+
+describe('a search date in an unknown timezone (#587)', () => {
+  const searchQuery = { receivedAfter: '2026-03-02' };
+  beforeEach(() => {
+    jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Melbourne');
+  });
+
+  test('non-blank IDs need no timezone conversion', async () => {
+    const result = await batch({ emailIds: [' ', 'm1'], searchQuery });
+    expect(result.meta?.successful).toBe(1);
+    expect(graph.callGraphAPIPaginated).not.toHaveBeenCalled();
+    expect(graph.callGraphAPI.mock.calls.map((c) => c[2])).toEqual([
+      'me/messages/m1',
+    ]);
+  });
+
+  test('IDs still require the second date to be possible (#402)', () =>
+    refused(
+      {
+        emailIds: ['m1'],
+        searchQuery: { ...searchQuery, receivedBefore: '2026-02-30' },
+      },
+      /searchQuery\.receivedBefore.*not a valid date/
+    ));
+
+  test('blank IDs still need a usable search date', () =>
+    refused({ emailIds: [' '], searchQuery }, /OUTLOOK_DEFAULT_TIMEZONE/));
+});
+
+describe.each(['message', 'messages'])('export target=%s', (target) => {
+  test.each([null, undefined, 'bad'])(
+    'the filename treats %j as undated (#587)',
+    async (receivedDateTime) => {
+      serve(message({ receivedDateTime }));
+      const single = target === 'message';
+      const result = single
+        ? await run('export', { target, id: 'm1', outputDir })
+        : await batch({ emailIds: ['m1'], format: 'json' });
+      const file = single
+        ? result.meta.filePath
+        : result.meta.manifest[0].filePath;
+      expect(path.basename(file)).toMatch(/^undated_/);
+      expect(result.text).not.toContain('1970');
+    }
+  );
+});
 
 test('a failed batch still reports the blank it skipped', async () => {
   graph.callGraphAPI.mockRejectedValue(

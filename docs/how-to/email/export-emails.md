@@ -105,7 +105,7 @@ params:
   outputDir: "~/Downloads/batch-export/"
 ```
 
-The export skips blank entries in `emailIds` and reports how many it skipped. It counts repeated IDs once. If any IDs remain, only those messages are exported. A numeric search limit has no effect in that case, though an invalid date still stops the call.
+The export skips blank entries in `emailIds` and reports how many it skipped. It counts repeated IDs once. If any IDs remain, only those messages are exported. In that case the server ignores the search limit and needs no timezone for search dates. An invalid date such as `2026-02-30` still stops the call.
 
 If you omit `emailIds` or every ID is blank, give at least one search field. Empty text and whitespace alone count as blank. The export ignores blank text fields and stops before sign-in if nothing remains. You can pass `query: "budget"` as a subject search when `searchQuery.subject` is missing or blank. Spaces around the sender and the subject are ignored.
 

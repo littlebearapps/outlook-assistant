@@ -105,7 +105,6 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/logger.js` | Stderr logger: `log.info`/`log.debug`, per-call notes, `redact()`, `isDebugEnabled()` (`OUTLOOK_DEBUG`) |
 | `utils/tool-error.js` | `toolError(message, { nextStep })` and `authRequiredError()`: every handler error returns `isError: true` |
 | `utils/graph-failure.js` | What a failed Graph call means (`classifyFailure`, `failureLabel`: status + code, or a status name when Graph sent no code), `accessError()` for a 401 or 403, and `graphFailureError()` (#408): the tool error for any caught Graph failure, never the response body; `ownError(message, { nextStep })` marks our own text so it is still shown, guidance in its next step (#416) |
-| `utils/date-filter.js` | Normalises `receivedAfter`/`receivedBefore` to ISO 8601 before parsing and returns that text for search, conversations and export. Refuses impossible dates and offsets before sign-in (#402, #569) |
 | `config.js` | API endpoint, auth settings, defaults |
 | `utils/without-nulls.js` | Drops null fields at any depth (#494). Only parameters that take an object can drop one emptied this way (#545). The plugin hook uses the same rules |
 | `utils/validate-args.js` | Checks arguments against the published schema with Ajv, and turns each problem into a line naming the field (#288) |
@@ -161,7 +160,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `utils/safe-write.js` | Shared file writer (attachments, export): output-path confinement to the allowed folders, exclusive create, `overwrite`-gated replace of an explicit `savePath`, 0600/0700 modes |
 | `utils/file-name.js` | Server-chosen file names: at most 240 UTF-8 bytes, extension kept (#449) |
 | `utils/body-format.js` | `bodyFormat` for emails, drafts and events: the guess when it's omitted, its label, plain text as HTML for event bodies and draft comments (#404, #493) |
-| `utils/date-filter.js` | `readReceivedWindow` validates mail search, grouped listing and batch export dates before sign-in. `readDateFilter` converts them to UTC once, using `OUTLOOK_DEFAULT_TIMEZONE` for dates and times without a zone. Keep fractional digits for `receivedBeforeBound` (#530, #587). |
+| `utils/date-filter.js` | Validates received dates for search, grouped lists and batch exports before sign-in. Converts search bounds to UTC using `OUTLOOK_DEFAULT_TIMEZONE` when no zone is given (#402, #587) |
 | `utils/datetime.js` | Parse instants and wall times. Use `formatMoment` and `formatDay` for display in `OUTLOOK_DEFAULT_TIMEZONE`, or `formatDate` and `formatDateRangeDay` from the response formatter for Markdown. Keep paging arguments and machine-readable dates unchanged (#587) |
 | `utils/field-presets.js` | Optimised field selections per operation |
 

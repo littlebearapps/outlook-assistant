@@ -44,8 +44,6 @@ Set `OUTLOOK_DEFAULT_TIMEZONE` to an IANA name such as `Australia/Melbourne`. Wi
 
 A schedule needs both times. The call is refused, and nothing changes, when only one of `startDateTime` and `endDateTime` is given, when the end isn't later than the start, when a time can't be read, or when a schedule comes with `enabled: false`. You can leave `enabled` out when you give a schedule.
 
-The server compares the times to the millisecond. When it converts a local time to UTC for Outlook, it sends whole seconds. To keep milliseconds, give both times with `Z` or an offset. Long values of `OUTLOOK_DEFAULT_TIMEZONE` are shortened for display only.
-
 ## Set Separate Messages for Internal and External Senders
 
 > "Set different out-of-office messages for internal and external people"

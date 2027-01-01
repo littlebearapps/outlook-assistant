@@ -337,7 +337,9 @@ async function handleBatchExportEmails(args) {
   );
   const alias = args.query?.trim();
   if (!searchQuery.subject && alias) searchQuery.subject = alias;
-  const dates = readReceivedWindow(searchQuery, 'searchQuery.');
+  const dates = readReceivedWindow(searchQuery, 'searchQuery.', {
+    ignoreZoneError: emailIds.length > 0,
+  });
   if (dates.error) return dates.error;
   const format = (args.format || EXPORT_FORMATS.MARKDOWN).toLowerCase();
   const includeAttachments = args.includeAttachments === true; // Default false for batch
@@ -1376,7 +1378,8 @@ function attachmentProblemsText({
  * @returns {string} - e.g. `2023-06-15T01-26-00`
  */
 function filenameTimestamp(isoDateTime) {
-  const parsed = new Date(isoDateTime);
+  // A null date would otherwise name the file after the epoch (#587).
+  const parsed = new Date(isoDateTime ?? NaN);
   if (Number.isNaN(parsed.getTime())) return 'undated';
   return parsed.toISOString().slice(0, 19).replace(/[:.]/g, '-');
 }

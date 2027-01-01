@@ -83,10 +83,8 @@ Safety
 
 Tool arguments
 
-- **Automatic reply schedules compare milliseconds** (#444). A local
-  start at 09:00:00.900 could pass with an end at 09:00:00.100 in the
-  same zone when the end included an offset. The server now refuses
-  that schedule before sign-in, including in previews.
+- **Automatic reply schedules compare milliseconds** (#444). The server
+  used to accept some schedules that ended just before they started.
 - **Completed flags keep any existing date** (#585).
   `update-email` now checks each flag first. A message already marked
   complete counts as a success, even without a date. If the check fails,
@@ -182,7 +180,10 @@ Reading and searching
   without a zone in `OUTLOOK_DEFAULT_TIMEZONE`. A day, month or year
   alone starts at its first local instant. Suggested `searchExpression`
   filters now give the full UTC times with the same two-second margin
-  as a body search.
+  as a body search. A date alone in a raw `searchExpression` still
+  means a UTC day.
+- **Export by ID works with an unknown timezone** (#587). Unused
+  search dates still need to be valid, but need no conversion.
 - **Shared mailbox listings include previews** (#587). Standard and
   full show one line per message and keep the original preview in
   `_meta.messages[].bodyPreview`. Neither downloads the body or recipients.
@@ -203,6 +204,8 @@ Reading and searching
   on your calendar after the organiser cancels it. The result now says
   so below the title and sets `isCancelled: true` in `_meta.events`.
   The meeting keeps its place in the list and its ID.
+- **Missing received dates no longer give files a 1970 date** (#587).
+  Single and batch exports use `undated` when Graph returns `null`.
 - **Undated messages keep a valid `mbox` separator** (#562, #587).
   When the received time is missing or unreadable, the `From ` line
   uses the sent time or, if neither is readable, midnight UTC on
@@ -313,13 +316,9 @@ Reading and searching
 
 ### Upgrade notes
 
-- **Automatic replies** (#444). If you mix local times and offsets,
-  check the fractions of a second. `mailbox-settings` now refuses a
-  schedule whose end is at or before the start to the millisecond.
-  Use `Z` or an offset on both times to send milliseconds to Outlook.
-- **Mail search dates** (#587). The same search can return different
-  mail. A date alone changes for everyone whose configured zone isn't
-  UTC. For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.
+- **Mail search dates** (#587). A date alone in `receivedAfter` or
+  `receivedBefore` changes meaning if your configured zone isn't UTC.
+  For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.
   Times without a zone previously used the server's local time.
   If the server doesn't recognise `OUTLOOK_DEFAULT_TIMEZONE`, it now
   refuses dates without a zone before sign-in. Correct the setting and

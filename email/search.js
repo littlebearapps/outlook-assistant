@@ -261,13 +261,9 @@ async function finishRead(accessToken, response, maxCount) {
   };
 }
 
-// Upper bound on how many recent messages the client-side fallback scans
-// before giving up. Deliberately DECOUPLED from the requested result count so
-// that broadening the scope (searchAllFolders → me/messages) doesn't shrink
-// coverage — a maxCount*5 window spread across every folder used to drop inbox
-// matches that an inbox-only window retained. Surfaced as `truncated` in
-// searchMetadata when the budget is exhausted. Override with
-// OUTLOOK_SEARCH_SCAN_LIMIT. (#169 V37-F-2)
+// OUTLOOK_SEARCH_SCAN_LIMIT bounds the local scan independently of count.
+// Across all folders, newer mail elsewhere can push an Inbox match outside
+// that window. searchMetadata.truncated flags an incomplete scan (#554).
 const CLIENT_SCAN_LIMIT = readScanLimit().limit;
 
 /**

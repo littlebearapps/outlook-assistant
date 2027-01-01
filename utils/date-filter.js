@@ -100,11 +100,16 @@ function parseDateFilter(value) {
  * @param {object} [source] - The tool arguments, or export's `searchQuery`
  * @param {string} [prefix] - Prefix for the parameter names in the error,
  *   e.g. `searchQuery.`
+ * @param {{ignoreZoneError?: boolean}} [options] - For unused search dates only
  * @returns {{window: {receivedAfter: string, receivedBefore: string}} | {error: object}}
  *   The window, each value normalised or '' when not given; or the tool error
  *   for the first invalid one.
  */
-function readReceivedWindow(source = {}, prefix = '') {
+function readReceivedWindow(
+  source = {},
+  prefix = '',
+  { ignoreZoneError = false } = {}
+) {
   const window = {};
   for (const key of ['receivedAfter', 'receivedBefore']) {
     const raw = source?.[key];
@@ -117,7 +122,8 @@ function readReceivedWindow(source = {}, prefix = '') {
       typeof raw === 'string' ? raw.trim() : raw,
       name
     );
-    if (date?.error) return date;
+    // Export by ID needs no zone, but both dates must still be valid (#402, #587).
+    if (date?.error && !ignoreZoneError) return date;
     if (!date) {
       const shown = clipText(String(raw), { units: 40 });
       return {
@@ -126,7 +132,7 @@ function readReceivedWindow(source = {}, prefix = '') {
         }),
       };
     }
-    window[key] = date.text;
+    window[key] = date.text ?? '';
   }
   return { window };
 }

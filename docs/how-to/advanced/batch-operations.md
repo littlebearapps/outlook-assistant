@@ -87,7 +87,7 @@ params:
   outputDir: "~/Documents/finance-export/"
 ```
 
-A batch export takes at most 100 messages per call, and a search stops at `searchQuery.maxResults` (default 25, max 100). When either limit leaves messages out, the result says so; export the rest in another call, or split a search into date ranges with `receivedAfter`/`receivedBefore`.
+A batch export takes at most 100 messages per call. Blank IDs are skipped. Without a non-blank ID, [give a search](../email/export-emails.md#batch-export-multiple-emails) with at least one non-blank field. A folder or `searchQuery.maxResults` alone selects the newest messages. For a search, omit `maxResults` for 25 or pass a whole number of at least 1 (capped at 100). When either limit leaves messages out, the result says so. Export the rest in another call, or split a search into date ranges with `receivedAfter`/`receivedBefore`.
 
 One message that can't be read doesn't stop the export. It does stop early if your sign-in is refused, Microsoft throttles it or keeps failing, or you cancel. The result then says which messages it didn't try.
 

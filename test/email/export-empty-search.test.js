@@ -47,3 +47,22 @@ test('neither emailIds nor searchQuery is an error', async () => {
   expect(result.content[0].text).toMatch(/Provide emailIds or searchQuery/);
   expect(callGraphAPI).not.toHaveBeenCalled();
 });
+
+test.each([0, -1, 1.5])(
+  'the handler refuses maxResults %s before sign-in',
+  async (maxResults) => {
+    const result = await handleBatchExportEmails({
+      searchQuery: { maxResults },
+      outputDir: tmpDir,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(
+      /searchQuery\.maxResults.*whole number/
+    );
+    expect(result.content[0].text).toContain('Next step:');
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(callGraphAPI).not.toHaveBeenCalled();
+    expect(fs.readdirSync(tmpDir)).toEqual([]);
+  }
+);

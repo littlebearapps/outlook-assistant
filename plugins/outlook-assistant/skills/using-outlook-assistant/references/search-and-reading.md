@@ -87,6 +87,8 @@ On `update-email`, only `flag` takes `dueDateTime` and `startDateTime`. Giving a
 
 Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete; `mark-read` and `mark-unread` take one `id` per call), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. Flag, category and move calls name each by its place in the list you passed, counting from 1, and by its ID (after the first ten, by place only); `export` lists the IDs of the first ten and counts the rest. An item marked `unconfirmed: true` in `_meta` may have changed. After a timeout or outage you can set the same flag or categories again. If a retry was refused, check the affected messages first. Always check the target folder for an uncertain move. The message may have a new ID.
 
+For `export target=messages`, pass `outputDir` and the message IDs in `emailIds`. The tool skips blank IDs. If no IDs remain, it needs a non-blank field in `searchQuery` or a `query` (subject text). A folder or `maxResults` alone selects the newest messages, so use either alone only when the user wants recent mail. Omit `searchQuery.maxResults` for 25 or give a whole number of at least 1 (capped at 100). A search refuses zero.
+
 ## Attachments and headers
 
 - `attachments` action=`list` (metadata) before `view` (text, JSON or XML, shown in a fence) or `download` (writes a file; ask first).

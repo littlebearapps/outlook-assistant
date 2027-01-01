@@ -384,6 +384,7 @@ const EXPORTS = {
   messages: [
     [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
     [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
+    [{ emailIds: ['', 'm1', ' '], outputDir: at('given') }, `«${at('given')}»`],
     [
       { emailIds: ['m1'], outputDir: at('given'), savePath: at('d.md') },
       `«${at('given')}»`,

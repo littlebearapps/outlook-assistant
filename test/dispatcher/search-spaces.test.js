@@ -137,9 +137,12 @@ test.each([
   expect(JSON.parse(saved).id).toBe('hit');
 });
 
-test('a blank subject alone still searches for the literal spaces', async () => {
-  const { isError } = await batch({ subject: '  ' });
-  expect(isError).toBe(false);
-  expect(calls[0].$filter).toContain("contains(subject, '  ')");
-  expect(fs.readdirSync(outputDir)).toHaveLength(1);
+test('a blank subject alone refuses the export before sign-in', async () => {
+  const { text, isError } = await batch({ subject: '  ' });
+  expect(isError).toBe(true);
+  expect(text).toMatch(/No emails to export/);
+  expect(text).toContain('Next step:');
+  expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(0);
+  expect(fs.readdirSync(outputDir)).toHaveLength(0);
 });

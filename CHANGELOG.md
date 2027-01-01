@@ -119,6 +119,10 @@ Sign-in
 
 Reading and searching
 
+- **A blank search no longer exports the newest 25 Inbox messages** (#559).
+  Batch exports skip blank entries in `emailIds` and count them separately
+  from repeats. If every ID is blank, the export uses the supplied search.
+  Without a non-blank ID or search field it stops before sign-in.
 - **Text attachments keep their accents** (#564). `attachments` view
   recognises UTF-16 files from Excel, Windows-1252 and mixed-case file
   types. It distinguishes an empty file from missing content.
@@ -199,6 +203,12 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Batch exports** (#559). For `export target=messages`, replace a blank
+  search with a filter or message IDs. To save the newest mail, give
+  `searchQuery.folder` or `searchQuery.maxResults` alone. Searches now
+  refuse zero and fractional limits. Omit the limit for 25 messages or
+  pass a whole number from 1 to 100. A higher number still gives at most
+  100. When exporting by ID, a numeric limit has no effect.
 - **Missing attachment content** (#564). When Graph sends no file content,
   `attachments` view now returns an error and asks you to check the file
   in Outlook. It used to report a binary file. Empty files still open.

@@ -95,7 +95,9 @@ params:
   outputDir: "~/Downloads/batch-export/"
 ```
 
-Or export emails matching a search query (or pass `query: "budget"` as a shortcut for a subject search). Spaces around the sender and the subject are ignored:
+The export skips blank entries in `emailIds` and reports how many it skipped. It counts repeated IDs once. If any IDs remain, only those messages are exported. A numeric search limit has no effect in that case, though an invalid date still stops the call.
+
+If you omit `emailIds` or every ID is blank, give at least one search field. Empty text and whitespace alone count as blank. The export ignores blank text fields and stops before sign-in if nothing remains. You can pass `query: "budget"` as a subject search when `searchQuery.subject` is missing or blank. Spaces around the sender and the subject are ignored.
 
 ```
 tool: export
@@ -109,7 +111,9 @@ params:
   outputDir: "~/Documents/finance-export/"
 ```
 
-A batch export takes at most 100 messages per call, and a search stops at `maxResults` (default 25, max 100). When a limit leaves messages out, the result says so: export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date when some messages failed or weren't tried, or when a CSV export stopped before it had tried every message's attachments, because going on from there would skip them: export those by ID first. A search that matches nothing says "No emails matched the search query; nothing was exported."
+For the newest messages, give just `searchQuery.folder` (up to 25 messages from that folder) or just `searchQuery.maxResults` (from the Inbox). A search needs a whole number of at least 1 for `maxResults`. Zero, negative numbers, fractions and blank strings are refused. Omit it for 25. Higher limits are capped at 100.
+
+A batch export takes at most 100 messages per call. When a limit leaves messages out, the result says so. Export the remaining IDs in another call, or run the search again with the `searchQuery.receivedBefore` it gives (that second is included, so the last message may be exported again). It gives no date when some messages failed or weren't tried, or when a CSV export stopped before it had tried every message's attachments, because going on from there would skip them: export those by ID first. A search that matches nothing says "No emails matched the search query; nothing was exported."
 
 Overlapping search pages count each message ID once towards `maxResults`. If a search page fails, Graph repeats a page link or ten consecutive pages add no new IDs and still link onwards, the export saves the matches already found. The result says the search was cut short, gives the reason in `_meta.searchFailure` and sets `_meta.partialCoverage` to `true`. The total counts only the matches found so far. Repeating the search can save another copy of those messages. If the search stops before finding any matches, the call returns an error and writes nothing.
 
@@ -217,9 +221,9 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 | `savePath` | File path, or a folder (an existing directory, or, created if missing, a path ending in `/` or one of the [allowed folders](#where-exports-can-be-written) itself) for a single export | `message` |
 | `overwrite` | Replace an existing file at `savePath` (default: false) | `message` |
 | `outputDir` | Directory for the export (also accepted for `message`, where it is always treated as a directory) | `message`, `messages`, `conversation` |
-| `emailIds` | Array of email IDs | `messages` |
+| `emailIds` | Array of message IDs. Non-blank IDs take precedence over a search | `messages` |
 | `searchQuery` | Search criteria for batch export (`folder`, `from`, `subject`, `receivedAfter`, `receivedBefore`, `maxResults`; any other field is refused) | `messages` |
-| `query` | Shortcut for `searchQuery: { subject: … }` | `messages` |
+| `query` | Subject text when `searchQuery.subject` is missing or blank | `messages` |
 | `conversationId` | Thread ID | `conversation` |
 | `order` | `chronological` or `reverse` | `conversation` |
 | `includeAttachments` | Save attachments as separate files | `message` (default: true), `messages` (default: false), `conversation` (default: true, except `eml` and `mbox`, which contain them) |

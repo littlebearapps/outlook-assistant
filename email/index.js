@@ -651,7 +651,7 @@ const emailTools = [
   {
     name: 'export',
     description:
-      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (default: a private folder), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
+      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a folder (or path ending in `/`, created if missing) gets a unique file name. An existing file is replaced only with `overwrite: true`. target=`messages` needs non-blank IDs (`emailIds`) or search criteria (`searchQuery`/`query`). Up to 100 messages per call in `outputDir`. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (default: a private folder), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the IDs come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
     ...toolMetadata('export', 'Export Emails'),
     inputSchema: {
       type: 'object',
@@ -692,7 +692,7 @@ const emailTools = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Email IDs to export (target=messages). At most 100 per call: any beyond the first 100 are left out, and the result says how many.',
+            'Message IDs for target=messages. Blank entries are ignored. Non-blank IDs take precedence over a search. At most 100 per call, counted once each. The result says how many were left out.',
         },
         searchQuery: {
           type: 'object',
@@ -723,19 +723,18 @@ const emailTools = [
             },
             maxResults: {
               type: 'number',
-              minimum: 0,
               description:
-                'Most messages to export (default: 25, max: 100 per call), newest first.',
+                'For a search, give a whole number of at least 1 (default 25, capped at 100), newest messages first. Ignored when exporting by ID.',
             },
           },
           additionalProperties: false,
           description:
-            'Search to find emails (target=messages, alternative to emailIds)',
+            'Search for target=messages when no non-blank emailIds are given. Blank text fields are ignored. Give at least one field or a query. A folder or maxResults alone selects the newest mail (default folder Inbox).',
         },
         query: {
           type: 'string',
           description:
-            'Free-text search shortcut (target=messages). Equivalent to passing searchQuery: { subject: <query> }. Convenience alias for callers used to search-emails.',
+            'Subject text for target=messages when searchQuery.subject is blank or absent. A blank query is ignored.',
         },
         outputDir: {
           type: 'string',

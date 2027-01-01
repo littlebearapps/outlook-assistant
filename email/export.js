@@ -300,27 +300,27 @@ function outputPathError(error) {
  * @returns {object} - MCP response with batch export status
  */
 async function handleBatchExportEmails(args) {
-  // A repeated ID is exported, and counted, once (#458).
-  const emailIds = [...new Set(args.emailIds || [])];
-  const repeated = (args.emailIds || []).length - emailIds.length;
-  const searchQuery = { ...(args.searchQuery || {}) };
-  // An invalid date is refused before anything is created, signed in or
-  // requested, with the same error as search-emails. (#402)
+  // Drop blanks before counting repeats or choosing a search (#458, #559).
+  const given = args.emailIds || [];
+  const ids = given.filter((id) => id.trim());
+  const blanks = given.length - ids.length;
+  const emailIds = [...new Set(ids)];
+  const repeated = ids.length - emailIds.length;
+  const blankNote = blankIdNote(blanks);
+  const idNotes =
+    repeatedNote(repeated) + (blankNote ? `\n> ${blankNote}\n` : '');
+
+  // Keep the original text of invalid dates for the refusal, even when
+  // exporting by ID (#402). A whitespace-only date is absent (#559).
+  const searchQuery = Object.fromEntries(
+    Object.entries(args.searchQuery || {}).filter(
+      ([, value]) => typeof value !== 'string' || value.trim()
+    )
+  );
+  const alias = args.query?.trim();
+  if (!searchQuery.subject && alias) searchQuery.subject = alias;
   const dates = readReceivedWindow(searchQuery, 'searchQuery.');
   if (dates.error) return dates.error;
-  const { receivedAfter, receivedBefore } = dates.window;
-  const terms = trimSearchTerms(searchQuery);
-  const subject = terms.subject || args.query?.trim();
-  const folder = searchQuery.folder?.trim();
-  // Keep literal blanks when dropping them would export unfiltered mail,
-  // including the top-level alias for subject (#569, pending #559).
-  const filtered = terms.from || subject || receivedAfter || receivedBefore;
-  if (filtered || folder) searchQuery.folder = folder;
-  if (filtered) {
-    Object.assign(searchQuery, dates.window, { from: terms.from, subject });
-  } else if (args.query && !searchQuery.subject) {
-    searchQuery.subject = args.query;
-  }
   const format = (args.format || EXPORT_FORMATS.MARKDOWN).toLowerCase();
   const includeAttachments = args.includeAttachments === true; // Default false for batch
   // Scope the whole batch (search + per-message fetch + attachments) to a
@@ -340,12 +340,34 @@ async function handleBatchExportEmails(args) {
     });
   }
 
-  // Refused before the directory is created or anyone signs in (#288)
-  if (emailIds.length === 0 && Object.keys(searchQuery).length === 0) {
-    return toolError('No emails to export. Provide emailIds or searchQuery.', {
-      nextStep:
-        'Pass `emailIds` with message IDs from search-emails, or `searchQuery` with at least one of its fields, then retry.',
-    });
+  if (emailIds.length === 0) {
+    if (Object.keys(searchQuery).length === 0) {
+      const reason = blanks
+        ? 'All entries in `emailIds` were blank.'
+        : 'Provide emailIds or searchQuery.';
+      return toolError(`No emails to export. ${reason}`, {
+        nextStep:
+          'Pass `emailIds` with message IDs from search-emails or give a non-blank field in `searchQuery`. For the newest mail, use `folder` or `maxResults`.',
+      });
+    }
+
+    // Clients can fill an unused search limit with 0 beside IDs (#559).
+    const { maxResults } = searchQuery;
+    if (
+      maxResults !== undefined &&
+      (!Number.isInteger(maxResults) || maxResults < 1)
+    ) {
+      return toolError(
+        `\`searchQuery.maxResults\` must be a whole number of at least 1 (got ${maxResults}).`,
+        {
+          nextStep:
+            'Pass a whole number from 1 to 100, or leave it out for the default.',
+        }
+      );
+    }
+    const { from, subject } = trimSearchTerms(searchQuery);
+    Object.assign(searchQuery, dates.window, { from, subject });
+    searchQuery.folder = searchQuery.folder?.trim();
   }
 
   // Resolve and check the directory; write only to the resolved path. It is
@@ -355,13 +377,6 @@ async function handleBatchExportEmails(args) {
     outputDir = confineOutputDir(args.outputDir);
   } catch (error) {
     return outputPathError(error);
-  }
-
-  const searching = Object.keys(searchQuery).length > 0;
-  if (emailIds.length === 0 && !searching) {
-    return toolError('No emails to export.', {
-      nextStep: 'Provide emailIds or searchQuery.',
-    });
   }
 
   try {
@@ -457,7 +472,7 @@ async function handleBatchExportEmails(args) {
       // No message could be read: nothing to write, an error (#420).
       if (emails.length === 0) {
         return exportFailedError(
-          { failed, notTried, searchError },
+          { failed, notTried, searchError, blankNote },
           mailbox,
           { outputDir, format, total: messages.length, ...searchMeta },
           emailIds.length,
@@ -509,7 +524,7 @@ async function handleBatchExportEmails(args) {
         }
       }
       const run = { failed, notTried, attachments };
-      resultText += limitNote(run) + repeatedNote(repeated);
+      resultText += limitNote(run) + idNotes;
 
       if (attachments) resultText += batchAttachmentsText(attachments);
       resultText += failedExportsText(failed, notTried);
@@ -556,7 +571,7 @@ async function handleBatchExportEmails(args) {
     // No message could be exported: an error with a next step (#420).
     if (successful.length === 0) {
       return exportFailedError(
-        { failed, notTried, searchError },
+        { failed, notTried, searchError, blankNote },
         mailbox,
         { outputDir, format, total: messages.length, ...searchMeta },
         emailIds.length,
@@ -581,7 +596,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += limitNote({ failed, notTried }) + repeatedNote(repeated);
+    resultText += limitNote({ failed, notTried }) + idNotes;
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -832,7 +847,7 @@ function failedExportsText(failed, notTried) {
 
 /**
  * The tool error for a batch export that wrote nothing (#420).
- * @param {{failed: Array<{emailId: string, cause: unknown}>, notTried: string[], searchError?: Error}} run
+ * @param {{failed: Array<{emailId: string, cause: unknown}>, notTried: string[], searchError?: Error, blankNote: string}} run
  * @param {string|null} mailbox
  * @param {object} meta - `outputDir`, `format` and `total` for `_meta`
  * @param {number} requested - IDs the caller passed; past the 100-message
@@ -841,7 +856,7 @@ function failedExportsText(failed, notTried) {
  *   stopped at `searchQuery.maxResults` still says so (P7)
  */
 function exportFailedError(
-  { failed, notTried, searchError },
+  { failed, notTried, searchError, blankNote },
   mailbox,
   meta,
   requested = 0,
@@ -867,7 +882,9 @@ function exportFailedError(
     overLimit > 0
       ? `${covered} (limit 100 per call); the remaining ${overLimit} IDs need another call.`
       : searchNote;
-  const note = [notTriedText(notTried), limit].filter(Boolean).join('\n\n');
+  const note = [notTriedText(notTried), limit, blankNote]
+    .filter(Boolean)
+    .join('\n\n');
   const failures = failed.map((f) => ({
     label: `ID \`${f.emailId}\``,
     error: f.cause,
@@ -894,7 +911,7 @@ function exportFailedError(
 
 /** How many messages an export's search asks for, at most. */
 const exportSearchLimit = (searchQuery) =>
-  Math.min(searchQuery.maxResults || 25, 100);
+  Math.min(searchQuery.maxResults ?? 25, 100);
 
 /**
  * How to export what is older than a search that stopped at its limit (#530).
@@ -945,6 +962,12 @@ function batchLimitNote(found, emailIds, searchQuery, run, older) {
   const first =
     missed.length > 0 ? `first export ${missed.join(' and ')}, then ` : '';
   return `\n> The search stopped at ${searchLimit} messages, the \`searchQuery.maxResults\` limit (default 25, max 100 per call), so more may match. To get the rest, ${first}${raise}${next}.\n`;
+}
+
+function blankIdNote(blanks) {
+  if (blanks === 0) return '';
+  const were = blanks === 1 ? 'entry was' : 'entries were';
+  return `${blanks} blank ${were} ignored in \`emailIds\`.`;
 }
 
 /** Says that IDs given more than once were counted once, or ''. */

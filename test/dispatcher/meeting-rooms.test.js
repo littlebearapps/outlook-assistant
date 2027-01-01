@@ -39,7 +39,11 @@ async function search(args = {}, signal) {
 
 test.each([
   [500, 'PageFailed', /retry/i],
-  [403, 'ErrorAccessDenied', /retry/i],
+  [
+    403,
+    'ErrorAccessDenied',
+    /action=about.*permission or policy.*do not retry/i,
+  ],
   [401, 'Unauthorized', /sign in.*action=authenticate/i],
   [429, 'TooManyRequests', /wait.*125 seconds/i],
 ])(
@@ -149,6 +153,7 @@ test.each([403, 503, undefined])(
     expect(result._meta).toMatchObject({
       source: 'findRooms-beta',
       rooms: [atlas],
+      truncated: false,
     });
     expect(result.text).toContain('`capacity` was not applied');
     if (status === 403) expect(result.text).toContain('Place.Read.All');
@@ -229,3 +234,60 @@ test('test mode still returns a complete empty room list', async () => {
     truncated: false,
   });
 });
+
+test.each([2, 100, 101])(
+  'an incomplete fallback with %i rooms limits a miss to those read',
+  async (count) => {
+    const value = Array.from({ length: count }, (_, i) => ({
+      name: `East ${i}`,
+    }));
+    callGraphAPI
+      .mockRejectedValueOnce(failure(403))
+      .mockResolvedValueOnce(count < 100 ? linked(value) : { value });
+    const result = await search({ query: 'West' });
+    expect(result._meta).toMatchObject({ truncated: true, count: 0 });
+    expect(result.text).toContain(`None of the ${count} rooms read matches`);
+    expect(result.text).not.toMatch(/10 pages|broaden/);
+    expect(result.text.match(/first 100 rooms/g)).toHaveLength(1);
+    expect(paths()).toEqual([places, beta]);
+  }
+);
+
+test('a linked fallback keeps matches and escapes their text', async () => {
+  const name = 'Atlas\n<room>';
+  const address = 'mail\n<address>';
+  callGraphAPI
+    .mockRejectedValueOnce(failure(403))
+    .mockResolvedValueOnce(linked([{ name, address }]));
+  const result = await search({ query: 'atlas', outputVerbosity: 'minimal' });
+  expect(result.text).toContain('- Atlas &lt;room> (mail &lt;address>)');
+  expect(result._meta).toMatchObject({
+    truncated: true,
+    rooms: [{ displayName: name, emailAddress: address }],
+  });
+});
+
+test.each(['minimal', 'standard', 'full'])(
+  'room fields stay on one line at %s',
+  async (outputVerbosity) => {
+    const fields = [
+      'displayName',
+      'emailAddress',
+      'building',
+      'floorLabel',
+      'audioDeviceName',
+      'videoDeviceName',
+      'displayDeviceName',
+    ];
+    const room = Object.fromEntries(
+      fields.map((key) => [key, `${key}\n<room>`])
+    );
+    callGraphAPI.mockResolvedValueOnce({ value: [room] });
+    const result = await search({ outputVerbosity });
+    const shown = { minimal: 2, standard: 4, full: 7 };
+    for (const field of fields.slice(0, shown[outputVerbosity])) {
+      expect(result.text).toContain(`${field} &lt;room>`);
+    }
+    expect(result._meta.rooms).toEqual([room]);
+  }
+);

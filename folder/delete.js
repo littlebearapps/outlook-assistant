@@ -188,7 +188,7 @@ async function countSubfolders(accessToken, root, mailbox) {
       parent.id,
       `${COUNT_SELECT},isHidden`,
       mailbox,
-      { includeHiddenFolders: true }
+      { includeHiddenFolders: true, change: 'deleted' }
     );
     if (
       Number.isFinite(parent.childFolderCount) &&
@@ -338,6 +338,7 @@ async function handleDeleteFolder(args) {
         name: folderName,
         mailbox: sharedMailbox,
         forChange: true,
+        change: 'deleted',
         params: { path: 'folderName', id: 'folderId' },
         // A dry run by ID reads the counts in the same request.
         ...(dryRun && { extraSelect: COUNT_FIELDS }),

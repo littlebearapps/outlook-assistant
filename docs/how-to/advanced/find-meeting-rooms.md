@@ -83,7 +83,7 @@ If Graph denies that permission before returning any rooms, the tool uses the be
 
 ## Incomplete results
 
-If a later page fails after the search has read any rooms, the tool keeps matches and reports the failure in `_meta.searchFailure`. It skips the fallback. The result marks the list as incomplete (`_meta.truncated: true`), as it does when more pages remain after ten pages. If nothing matches, check how many rooms the search read. A room on an unread page could still match.
+If a later page fails after the search has read any rooms, the tool keeps matches and reports the failure in `_meta.searchFailure`. It skips the fallback. The result marks the list as incomplete (`_meta.truncated: true`), as it does when more pages remain after ten pages. The beta fallback also sets `_meta.truncated` if Graph links to another page or returns at least 100 rooms. If nothing matches, check how many rooms the search read. A room on an unread page could still match.
 
 ## Parameter Reference
 
@@ -101,6 +101,7 @@ If a later page fails after the search has read any rooms, the tool keeps matche
 |---------|-------|-----|
 | No matches in a complete list | No rooms configured, or filters too narrow | Check with your Exchange admin; drop `building`/`floor`/`capacity` |
 | "Listed with the beta `findRooms` call" note | `places` failed before returning any rooms, often because `Place.Read.All` is missing | Check the note for the reason. The list has names and addresses only. |
+| A later page failed (403) | Graph denied access | Check the account and permissions with `auth action=about` and report the refusal |
 | Sign-in required (401) | Graph refused the sign-in | Sign in with `auth action=authenticate` and retry |
 | Too many requests (429) | Graph is limiting requests | Wait the time shown before retrying |
 | "Couldn't list meeting rooms" error | Both `places` and the beta `findRooms` failed | Read the Graph error in the message; add the room by its email address if you know it |

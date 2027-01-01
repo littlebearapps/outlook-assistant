@@ -128,7 +128,7 @@ params:
 
 ## Timezone Handling
 
-The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone.
+The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone. An all-day result shows the day or range of days in the event’s own zone, for example `All day: 24 Dec 2026`.
 
 Times are interpreted using the server's configured timezone (default: `Australia/Melbourne`). To ensure correct scheduling:
 

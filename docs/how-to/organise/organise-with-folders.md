@@ -38,7 +38,7 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Folder listings omit hidden folders. If Graph returns a page without a folder list, a lookup by name stops. When this happens in a branch, `folders action=list` and `access-shared-mailbox` with `listFolders: true` keep the other branches and mark the listing as partial. If the top-level list fails, both tools return an error. Retry the listing before relying on it.
+Folder listings omit hidden folders. Listings and name lookups check for subfolders when Graph omits the child count. If Graph returns a page without a folder list, a lookup by name stops. When this happens in a branch, `folders action=list` and `access-shared-mailbox` with `listFolders: true` keep the other branches and mark the listing as partial. If the top-level list fails, both tools return an error. Retry the listing before relying on it. If a missing list stops a create or delete, nothing changed. Wait a minute and repeat the call.
 
 Without `includeChildren`, every visible folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
 

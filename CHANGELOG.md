@@ -13,9 +13,11 @@ Safety
 
 - **Folder deletion previews count hidden subfolders** (#586). The
   preview warns when Graph leaves out counts or lists fewer subfolders
-  than it counts. A missing folder list stops a lookup by name. Both
-  folder listings flag the unread branch and keep the others. If a batch
-  reply skips a move, check the target folder before moving it again.
+  than it counts. A missing child count now triggers a check for
+  subfolders during name lookups and listings. A missing folder list
+  stops a lookup by name. Both listings flag the unread branch and
+  keep the others. If a batch reply skips a move, check the target
+  folder before moving it again.
 - **Event updates say when the meeting stayed online** (#578).
   Microsoft ignores `isOnlineMeeting: false` once a meeting is online.
   The preview and result no longer list that as a change. If an event
@@ -75,11 +77,11 @@ Safety
 
 Tool arguments
 
-- **Completing a flag again keeps its original date** (#585).
+- **Completed flags keep any existing date** (#585).
   `update-email` now checks each flag first. A message already marked
-  complete counts as a success. If the check fails, the message stays
-  untouched and the others go ahead. A follow-up start after the due
-  time now stops the call before sign-in.
+  complete counts as a success, even without a date. If the check fails,
+  the message stays untouched and the others go ahead. A follow-up
+  start after the due time now stops the call before sign-in.
 - **Working hours keep overlapping changes and report what Outlook stored**
   (#581, #606). `9:00` now works like `09:00`. The server sends only the
   fields you give and checks each change before making the next one.
@@ -173,11 +175,13 @@ Reading and searching
   contacts, flags and readable exports now use the same local time and
   offset as the calendar. A message received late on Sunday in UTC can
   therefore appear in Monday's date range in Melbourne. Event creation
-  and updates show UTC alongside local time.
+  and updates show UTC alongside local time for timed events and the
+  first through last dates for all-day events.
 - **Meeting room searches keep rooms already read** (#584). If a later
-  page fails, `find-meeting-rooms` returns the matches and explains how
-  to try again. When nothing matches, it says how many rooms it checked.
-  The same count appears if the search stopped at ten pages.
+  page fails, `find-meeting-rooms` returns the matches and gives a next
+  step. A 403 calls for a permission check. When an incomplete search
+  finds no match, it says how many rooms it checked. That includes the
+  ten-page limit and incomplete results from the beta fallback.
 - **`list-events` marks cancelled meetings** (#580). A meeting can stay
   on your calendar after the organiser cancels it. The result now says
   so below the title and sets `isCancelled: true` in `_meta.events`.
@@ -290,8 +294,9 @@ Reading and searching
 
 - **Dates in text** (#587). Expect `3 Apr 2026, 9:00 am GMT+11:00` for
   a time and `3 Apr 2026` for a day in `OUTLOOK_DEFAULT_TIMEZONE`.
-  Flags now show local time alone. Use `_meta` where available instead
-  of parsing display text. Keep copying `nextReceivedBefore` unchanged.
+  Flags now show local time alone. All-day event replies include the
+  last day of the event. Use `_meta` where available instead of parsing
+  display text. Keep copying `nextReceivedBefore` unchanged.
 - **`access-shared-mailbox`** (#587). A `count` of zero or a fraction
   now stops the call before sign-in. Pass a whole number from 1 to 50
   or omit it for the default of 25.
@@ -299,10 +304,13 @@ Reading and searching
   429 now stops the search. Sign in or wait as directed, then try again.
   A missing room list from the fallback now returns an error. Check
   `_meta.truncated` before treating zero matches as a complete result.
+  The fallback sets it when Graph links to another page or returns
+  at least 100 rooms.
 - **`update-email` with `action=flag`** (#585). Graph accepted a
   `startDateTime` after `dueDateTime`. The server now refuses that
-  order, even across time zones. Give a start at or before the due
-  time, or leave out `startDateTime` to use the default.
+  order. It compares two local times as written and uses instants
+  across zones. Give a start at or before the due time, or leave out
+  `startDateTime` to use the default.
 - **`mailbox-settings` with `action=set-working-hours`** (#606). If
   Outlook kept none of the requested values, the call now reports an
   error. Check the stored hours in Outlook and don't repeat the same

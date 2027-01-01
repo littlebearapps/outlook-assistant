@@ -135,13 +135,13 @@ async function getAllFoldersHierarchy(
       idOnly,
     });
 
-    if (folder.childFolderCount > 0 && depth >= 20) {
+    // Only a numeric zero rules out children (#586).
+    if (folder.childFolderCount === 0) continue;
+    if (depth >= 20) {
       warnings.push(
         `Depth limit (20) reached at "${path}" [id: ${folder.id}] — its subfolders were not listed.`
       );
-    }
-
-    if (folder.childFolderCount > 0 && depth < 20) {
+    } else {
       let children;
       try {
         children = await listChildFolders(

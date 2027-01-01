@@ -181,7 +181,7 @@ function formatLocal(instant, tz, { dayOnly = false, precise = false } = {}) {
   if (!Number.isFinite(ms)) return '';
   const d = new Date(ms);
   try {
-    return d.toLocaleString('en-AU', {
+    const local = d.toLocaleString('en-AU', {
       timeZone: tz,
       year: 'numeric',
       month: 'short',
@@ -194,6 +194,8 @@ function formatLocal(instant, tz, { dayOnly = false, precise = false } = {}) {
         ...(precise && { second: '2-digit', fractionalSecondDigits: 3 }),
       }),
     });
+    // ICU versions differ on the space before am and pm (#587).
+    return local.replace(/[\u202f\u00a0]/g, ' ');
   } catch {
     return '';
   }

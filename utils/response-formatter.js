@@ -2040,7 +2040,6 @@ module.exports = {
   createResponseMeta,
   wrapMcpResponse,
   formatDate,
-  formatDateShort: formatDate,
   formatDateRangeDay,
   formatNumber,
   bodyPreviewLine,

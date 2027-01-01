@@ -116,6 +116,16 @@ function folderNextStep(kind, params = null) {
   return `Retry with ${where}; \`folders\` action=list shows both.`;
 }
 
+// A listing can also be a check before a change. Only a name lookup
+// can be bypassed with an ID (#586).
+function stoppedChange(message, change, idParam) {
+  let nextStep = 'Wait a minute and repeat the call.';
+  if (idParam) {
+    nextStep += ` If it happens again, retry with the folder's ID in \`${idParam}\` (take it from Outlook or an earlier listing).`;
+  }
+  return ownError(`${message} Nothing was ${change}.`, { nextStep });
+}
+
 /** An own error carrying the resolver's step of `kind`, re-worded per caller. */
 function resolverError(kind, message) {
   // Only resolveFolder can suggest an ID to skip the listing (#586).
@@ -308,7 +318,7 @@ async function listChildFolders(
   parentId,
   select = FOLDER_SELECT,
   mailbox = null,
-  { includeHiddenFolders = false } = {}
+  { includeHiddenFolders = false, change } = {}
 ) {
   const prefix = buildMailboxPrefix(mailbox);
   const all = [];
@@ -331,10 +341,9 @@ async function listChildFolders(
     const resp = await callGraphAPI(accessToken, 'GET', path, null, params);
     // An unread branch could hold another folder with the same name (#586).
     if (!Array.isArray(resp?.value)) {
-      throw resolverError(
-        'walk',
-        "Microsoft Graph didn't return a folder list."
-      );
+      const message = "Microsoft Graph didn't return a folder list.";
+      if (change) throw stoppedChange(message, change);
+      throw resolverError('walk', message);
     }
     all.push(...resp.value);
     path = resp['@odata.nextLink'] || null;
@@ -401,7 +410,8 @@ async function buildTree(accessToken, topLevel, mailbox = null) {
     }
     visited.add(folder.id);
     out.push(toRecord(folder, path));
-    if (folder.childFolderCount > 0) {
+    // Only a numeric zero rules out children (#586).
+    if (folder.childFolderCount !== 0) {
       // Refuse to return a "unique" bare-name result from a truncated scan —
       // a match could exist in the unexplored remainder. Ask for a path/ID.
       if (depth >= MAX_TREE_DEPTH) {
@@ -558,7 +568,7 @@ function looksLikeFolderId(value) {
 /**
  * Resolve a folder from a name/path and/or explicit ID.
  * @param {string} accessToken
- * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, forChange?: boolean, params?: {path: string, id?: string}}} spec
+ * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, forChange?: boolean, change?: 'created'|'deleted', params?: {path: string, id?: string}}} spec
  *   `extraSelect`: more fields to read when resolving by ID (e.g. item
  *   counts), returned as `fields` so the caller needn't read the folder again.
  *   `forChange`: the caller will write, so a shortcut that is also the name of
@@ -576,6 +586,9 @@ async function resolveFolder(accessToken, spec = {}) {
   } catch (error) {
     const stale = staleIdError(error, spec);
     if (stale) throw stale;
+    if (error?.stepKind === 'walk' && spec.change) {
+      throw stoppedChange(error.message, spec.change, spec.params?.id);
+    }
     // Name the caller's own parameters in the step (#416, live F5).
     if (error?.stepKind) {
       error.nextStep = folderNextStep(error.stepKind, spec.params);

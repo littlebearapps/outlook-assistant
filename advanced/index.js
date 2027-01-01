@@ -531,13 +531,11 @@ function deriveFlagStart(due) {
 }
 
 function startsAfterDue(start, due) {
-  const from = wallTimeMs(start);
-  const to = wallTimeMs(due);
-  // An unknown zone still allows comparison of two local times (#585).
-  if (Number.isNaN(from) && start.timeZone === due.timeZone) {
+  // Compare wall clocks as given, even in a skipped hour (#585).
+  if (start.timeZone === due.timeZone) {
     return Date.parse(`${start.dateTime}Z`) > Date.parse(`${due.dateTime}Z`);
   }
-  return from > to;
+  return wallTimeMs(start) > wallTimeMs(due);
 }
 
 // A refusal must still distinguish two instants in the same minute (#585).
@@ -560,6 +558,7 @@ async function checkCompletions(accessToken, messages) {
       queryParams: { $select: 'flag' },
     }))
   );
+  let kept = 0;
   reads.forEach(({ value, error }, index) => {
     const message = messages[index];
     const status = value?.flag?.flagStatus;
@@ -572,8 +571,10 @@ async function checkCompletions(accessToken, messages) {
         });
     } else if (status === 'complete') {
       message.alreadyComplete = true;
+      if (value.flag.completedDateTime?.dateTime) kept++;
     }
   });
+  return kept;
 }
 
 /**
@@ -585,9 +586,10 @@ async function patchFlags(accessToken, prefix, ids, flag, places) {
     id,
     path: `${prefix}/messages/${idSegment(id)}`,
   }));
-  if (flag.flagStatus === 'complete') {
-    await checkCompletions(accessToken, messages);
-  }
+  const kept =
+    flag.flagStatus === 'complete'
+      ? await checkCompletions(accessToken, messages)
+      : 0;
   const pending = messages.filter((m) => !m.error && !m.alreadyComplete);
   if (pending.length) {
     const writes = await callGraphAPIBatch(
@@ -623,7 +625,7 @@ async function patchFlags(accessToken, prefix, ids, flag, places) {
       readFailed,
     });
   });
-  return { results, errors, failures };
+  return { results, errors, failures, kept };
 }
 
 /**
@@ -774,7 +776,7 @@ async function handleClearMessageFlag(args) {
       );
     }
 
-    const { results, errors, failures } = await patchFlags(
+    const { results, errors, failures, kept } = await patchFlags(
       accessToken,
       prefix,
       ids,
@@ -785,13 +787,18 @@ async function handleClearMessageFlag(args) {
     const action = markComplete ? 'marked complete' : 'cleared';
     const output = [];
 
-    const kept = results.filter((r) => r.alreadyComplete).length;
-    if (results.length > kept) {
-      output.push(`${results.length - kept} message(s) ${action}`);
+    const skipped = results.filter((r) => r.alreadyComplete).length;
+    if (results.length > skipped) {
+      output.push(`${results.length - skipped} message(s) ${action}`);
     }
     if (kept) {
       output.push(
         `${kept} message(s) were already complete; the completion date was kept`
+      );
+    }
+    if (skipped > kept) {
+      output.push(
+        `${skipped - kept} message(s) were already complete; nothing was changed`
       );
     }
 
@@ -877,6 +884,7 @@ function throwIfRoomSearchStopped(error) {
 function roomNextStep(error) {
   const { status } = failureDetails(error);
   if (status === 401) return AUTH_NEXT_STEP;
+  if (status === 403) return batchNextSteps([error]);
   // Even a short wait can outlast the client's last retry (#584).
   if (status === 429 && error.retryAfter > 0 && !isLongThrottle(error)) {
     return `Wait at least ${throttleWait(error.retryAfter)}, then retry.`;
@@ -953,6 +961,8 @@ async function handleFindMeetingRooms(args) {
           emailAddress: r.address,
         }));
         source = 'findRooms-beta';
+        truncated =
+          Boolean(roomsResponse['@odata.nextLink']) || rooms.length >= 100;
         notes.push(
           `_Listed with the beta \`findRooms\` call (names and addresses only, at most the first 100 rooms in the organisation). ${placesWhy}_`
         );
@@ -1025,7 +1035,7 @@ async function handleFindMeetingRooms(args) {
         `The room list is incomplete because a page failed (${searchFailure}).`,
         nextStepText(roomNextStep(pageError))
       );
-    } else if (truncated) {
+    } else if (truncated && source === 'places') {
       const state = rooms.length ? 'may be' : 'is';
       notes.push(
         `_Only the first ${ROOM_PAGE_CAP} pages of rooms were read, so the list ${state} incomplete._`
@@ -1052,36 +1062,36 @@ async function handleFindMeetingRooms(args) {
     if (verbosity === 'minimal') {
       rooms.forEach((room) => {
         output.push(
-          `- ${room.displayName || room.name} (${room.emailAddress})`
+          `- ${inlineText(room.displayName || room.name)} (${inlineText(room.emailAddress)})`
         );
       });
     } else {
       rooms.forEach((room) => {
-        output.push(`## ${room.displayName || room.name}`);
-        output.push(`**Email**: ${room.emailAddress || 'N/A'}`);
+        output.push(`## ${inlineText(room.displayName || room.name)}`);
+        output.push(`**Email**: ${inlineText(room.emailAddress || 'N/A')}`);
 
         if (room.capacity) {
-          output.push(`**Capacity**: ${room.capacity}`);
+          output.push(`**Capacity**: ${inlineText(room.capacity)}`);
         }
         if (room.building) {
-          output.push(`**Building**: ${room.building}`);
+          output.push(`**Building**: ${inlineText(room.building)}`);
         }
         if (typeof room.floorNumber === 'number') {
           output.push(`**Floor**: ${room.floorNumber}`);
         }
         if (room.floorLabel) {
-          output.push(`**Floor Label**: ${room.floorLabel}`);
+          output.push(`**Floor Label**: ${inlineText(room.floorLabel)}`);
         }
 
         if (verbosity === 'full') {
           if (room.audioDeviceName) {
-            output.push(`**Audio**: ${room.audioDeviceName}`);
+            output.push(`**Audio**: ${inlineText(room.audioDeviceName)}`);
           }
           if (room.videoDeviceName) {
-            output.push(`**Video**: ${room.videoDeviceName}`);
+            output.push(`**Video**: ${inlineText(room.videoDeviceName)}`);
           }
           if (room.displayDeviceName) {
-            output.push(`**Display**: ${room.displayDeviceName}`);
+            output.push(`**Display**: ${inlineText(room.displayDeviceName)}`);
           }
           if (typeof room.isWheelChairAccessible === 'boolean') {
             output.push(
@@ -1169,7 +1179,7 @@ const advancedTools = [
   {
     name: 'find-meeting-rooms',
     description:
-      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads up to 10 pages from Graph `places` for names, addresses, buildings, floors, capacity and devices. This needs Place.Read.All, which the server doesn't request yet (#337). If Graph denies that permission before returning any rooms, the tool uses beta `findRooms` (User.Read, names and addresses only, first 100 rooms) and says so. A later page failure keeps rooms already read and marks the list incomplete. A 401 calls for sign-in and a 429 gives a wait time. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`. Only `query` applies to `findRooms` results. Personal Microsoft accounts (Outlook.com) get an error explaining that rooms require a work or school account. `outputVerbosity` controls field count.",
+      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads up to 10 pages from Graph `places` for names, addresses, buildings, floors, capacity and devices. This needs Place.Read.All, which the server doesn't request yet (#337). If Graph denies that permission before returning any rooms, the tool uses beta `findRooms` (User.Read, names and addresses only, first 100 rooms) and says so. A later page failure keeps rooms already read. `_meta.truncated` flags an incomplete list, including a fallback with a next page or at least 100 rooms. A 401 calls for sign-in and a 429 gives a wait time. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`. Only `query` applies to `findRooms` results. Personal Microsoft accounts (Outlook.com) get an error explaining that rooms require a work or school account. `outputVerbosity` controls field count.",
     ...toolMetadata('find-meeting-rooms', 'Meeting Rooms'),
     inputSchema: {
       type: 'object',

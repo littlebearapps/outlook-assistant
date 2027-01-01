@@ -180,6 +180,7 @@ describe('folders tool — sharedMailbox routing', () => {
       id: '',
       mailbox: MAILBOX,
       forChange: true,
+      change: 'created',
       params: { path: 'parentFolder', id: 'parentFolderId' },
     });
     expect(callGraphAPI.mock.calls[0][2]).toBe(

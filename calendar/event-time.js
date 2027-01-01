@@ -94,14 +94,24 @@ function graphEventTime(value) {
   };
 }
 
-// Unlike calendarView, a write can return wall times in the event's zone
-// (#587). An all-day boundary is a calendar date, wherever it is read.
+// A write can return the event's own zone. Use UTC only for arithmetic
+// on the given calendar dates. The end is the next midnight (#587).
+function allDayRange(start, end) {
+  const [first, after] = [start, end].map((boundary) => {
+    const value = boundary?.dateTime;
+    if (typeof value !== 'string') return NaN;
+    if (value.length > 10 && !validIsoTime(value.slice(10))) return NaN;
+    return parseIsoInstant(`${value.slice(0, 10)}T00:00:00Z`);
+  });
+  if (!(after > first)) return null;
+  const last = after - 24 * 60 * 60 * 1000;
+  const day = (ms) => formatDay(new Date(ms).toISOString(), 'UTC');
+  return first === last ? day(first) : `${day(first)} to ${day(last)}`;
+}
+
 function eventBoundary({ dateTime, timeZone = 'UTC' }, allDay) {
   if (!dateTime) return 'Unknown';
-  if (allDay) {
-    const day = `${String(dateTime).split('T', 1)[0]}T00:00:00Z`;
-    if (Number.isFinite(parseIsoInstant(day))) return formatDay(day, 'UTC');
-  } else {
+  if (!allDay) {
     let ms = parseIsoInstant(dateTime);
     if (!Number.isFinite(ms)) ms = wallTimeMs({ dateTime, timeZone });
     if (Number.isFinite(ms)) return withLocal(new Date(ms).toISOString());
@@ -110,13 +120,11 @@ function eventBoundary({ dateTime, timeZone = 'UTC' }, allDay) {
 }
 
 function eventTimeLines({ start, end, isAllDay }) {
+  const range = isAllDay && allDayRange(start, end);
+  if (range) return [`**All day**: ${range}`];
   const lines = [];
   if (start) lines.push(`**Start**: ${eventBoundary(start, isAllDay)}`);
-  if (end) {
-    lines.push(
-      `**End**: ${eventBoundary(end, isAllDay)}${isAllDay ? ' (exclusive)' : ''}`
-    );
-  }
+  if (end) lines.push(`**End**: ${eventBoundary(end, isAllDay)}`);
   return lines;
 }
 

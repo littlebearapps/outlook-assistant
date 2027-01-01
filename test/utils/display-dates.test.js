@@ -5,7 +5,6 @@ const config = require('../../config');
 const { formatLocal, formatDay } = require('../../utils/datetime');
 const {
   formatDate,
-  formatDateShort,
   formatEmailListAsTable,
 } = require('../../utils/response-formatter');
 
@@ -27,7 +26,7 @@ test('tables keep the full moment even west of UTC', () => {
   config.DEFAULT_TIMEZONE = 'America/Los_Angeles';
   const receivedDateTime = '2026-03-01T04:30:00Z';
   const expected = '28 Feb 2026, 8:30 pm GMT-08:00';
-  expect(formatDateShort(receivedDateTime)).toBe(expected);
+  expect(formatDate(receivedDateTime)).toBe(expected);
   expect(
     formatEmailListAsTable([{ id: 'm', receivedDateTime }], 'inbox')
   ).toContain(expected);
@@ -77,4 +76,13 @@ test('only the shared helpers make locale calls, always with a locale', () => {
     }
   }
   expect(unexpected).toEqual([]);
+});
+
+test('ICU spacing in local dates is normalised', () => {
+  jest
+    .spyOn(Date.prototype, 'toLocaleString')
+    .mockReturnValue('3 Apr 2026, 9:00\u202fam\u00a0GMT+11:00');
+  expect(formatLocal('2026-04-02T22:00:00Z', 'Australia/Melbourne')).toBe(
+    '3 Apr 2026, 9:00 am GMT+11:00'
+  );
 });

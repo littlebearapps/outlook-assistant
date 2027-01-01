@@ -76,7 +76,8 @@ params:
 ```
 
 The start may equal the due time. A later start stops the call before
-sign-in. The server compares the two instants, including daylight saving.
+sign-in. The server compares two local times as written, even if the clocks
+skip an hour. Across time zones it compares instants.
 If it doesn't recognise your timezone, it can only compare times in the
 same zone. The reply shows both times in your configured timezone with their
 offsets. In Melbourne the due time above appears as `6 Mar 2026, 5:00 pm GMT+11:00`.
@@ -93,8 +94,9 @@ params:
 ```
 
 The server checks each flag before marking it complete. An already completed
-message keeps its date and counts as a success. If the flag can't be read,
-that message stays unchanged and the result lists it as a failure.
+message counts as a success and keeps any existing date. If the flag
+can't be read, that message stays unchanged and the result lists it as
+a failure.
 
 On a personal Outlook account, Microsoft Graph dropped the start and due
 dates and kept only the UTC day of completion. For example, 8 am on

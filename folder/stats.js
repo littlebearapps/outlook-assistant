@@ -262,7 +262,7 @@ function formatFolderStats(
     text += `| Span | ${Number.isFinite(daysDiff) ? `${daysDiff} days` : 'Unknown'} |\n`;
 
     meta.dateRange = dateRange;
-    meta.spanDays = daysDiff;
+    if (Number.isFinite(daysDiff)) meta.spanDays = daysDiff;
   }
 
   text += `\n## Recommendations\n\n`;

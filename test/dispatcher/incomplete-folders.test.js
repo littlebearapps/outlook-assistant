@@ -161,6 +161,8 @@ describe('folder pages', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toMatch(/folder list/i);
       expect(result.content[0].text).toContain('folderId');
+      expect(result.content[0].text).toContain('Nothing was deleted');
+      expect(result.content[0].text).toMatch(/Wait a minute.*repeat the call/);
     }
   );
 
@@ -198,6 +200,65 @@ describe('folder pages', () => {
       expect(result.content[0].text).toMatch(/retry the folder listing/i);
     }
   );
+
+  test.each([undefined, null, '0'])(
+    'a child count of %j can hide a second match',
+    async (count) => {
+      replies.mailFolders.value[1].childFolderCount = count;
+      replies['B/children'] = { value: [{ ...folder('Y'), displayName: 'X' }] };
+      const result = await folders({ action: 'delete', folderName: 'X' });
+      expect(keys()).toEqual(['mailFolders', 'A/children', 'B/children']);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('B/X');
+    }
+  );
+
+  test.each([undefined, null, '0'])(
+    'both listings follow children with a count of %j',
+    async (count) => {
+      replies.mailFolders.value[1].childFolderCount = count;
+      replies['B/children'] = { value: [folder('Y')] };
+      for (const name of ['folders', 'access-shared-mailbox']) {
+        const shown = await list(name);
+        expect(shown._meta).toMatchObject({ partial: false, folderCount: 4 });
+      }
+    }
+  );
+
+  test.each([
+    ['create', 'created'],
+    ['delete', 'deleted'],
+  ])(
+    'a missing list during %s explains how to repeat the call',
+    async (action, verb) => {
+      replies.mailFolders = {};
+      replies.A = folder('A', 1);
+      replies['A/children'] = {};
+      const result =
+        action === 'create'
+          ? await folders({ action, name: 'New' })
+          : await preview();
+      expect(result.isError).toBe(true);
+      const text = result.content[0].text;
+      expect(text).toContain(`Nothing was ${verb}`);
+      expect(text).toMatch(/Next step: Wait a minute.*repeat the call/i);
+      expect(text).not.toMatch(/retry the folder listing/i);
+      expect(requests.every((r) => r.method === 'GET')).toBe(true);
+    }
+  );
+
+  test('a missing list while finding a parent also offers its ID', async () => {
+    const result = await folders({
+      action: 'create',
+      name: 'New',
+      parentFolder: 'X',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('parentFolderId');
+    expect(result.content[0].text).toContain('Nothing was created');
+    expect(result.content[0].text).toMatch(/Wait a minute.*repeat the call/);
+    expect(requests.every((r) => r.method === 'GET')).toBe(true);
+  });
 
   test('a bad top page stops the shortcut check', async () => {
     replies.mailFolders = {};

@@ -161,9 +161,45 @@ test('all-day boundaries stay on their calendar dates west of UTC', async () => 
     end: { dateTime: '2026-03-02T00:00:00', timeZone: 'UTC' },
   });
   const { text } = await call('manage-event', update);
-  expect(text).toContain('**Start**: 1 Mar 2026');
-  expect(text).toContain('**End**: 2 Mar 2026');
+  expect(text).toContain('**All day**: 1 Mar 2026');
+  expect(text).not.toMatch(/\*\*(Start|End)\*\*|1 Mar 2026 to/);
   expect(text).not.toContain('00:00');
+});
+
+test('all-day creation shows the first through last day in the event zone', async () => {
+  config.DEFAULT_TIMEZONE = 'America/Los_Angeles';
+  const timeZone = 'Australia/Melbourne';
+  const days = {
+    ...event,
+    isAllDay: true,
+    start: { dateTime: '2026-12-26T00:00:00.0000000', timeZone },
+    end: { dateTime: '2026-12-29T00:00:00', timeZone },
+  };
+  graph.mockReturnValue(days);
+  const { text, meta } = await call('create-event', create);
+  expect(text).toContain('**All day**: 26 Dec 2026 to 28 Dec 2026');
+  expect(text).not.toMatch(/\*\*(Start|End)\*\*|29 Dec/);
+  expect(meta).toMatchObject({ start: days.start, end: days.end });
+});
+
+test.each([
+  'bad\n<img>',
+  '2026-02-30T00:00:00',
+  '2026-03-02Tbad',
+  '2026-03-01T00:00:00',
+])('unusable all-day end %s keeps both raw boundaries', async (end) => {
+  graph.mockReturnValue({
+    ...event,
+    isAllDay: true,
+    start: { dateTime: '2026-03-01T00:00:00', timeZone: 'UTC' },
+    end: { dateTime: end, timeZone: 'UTC' },
+  });
+  const { text } = await call('manage-event', update);
+  expect(text).toContain('**Start**: 2026-03-01T00:00:00 (UTC)');
+  expect(text).toContain(
+    `**End**: ${end.startsWith('bad') ? 'bad &lt;img>' : end} (UTC)`
+  );
+  expect(text).not.toContain('**All day**');
 });
 
 test('unreadable event times keep the zone and stay on one line', async () => {
@@ -182,12 +218,13 @@ test('bad dates never become a false time, a broken table or a NaN span', async 
       ? { value: [{ receivedDateTime: 'odd|\n<img>' }] }
       : { id: 'p', totalItemCount: 1 }
   );
-  const { text } = await call('folders', {
+  const { text, meta } = await call('folders', {
     action: 'stats',
     outputVerbosity: 'full',
   });
   expect(text).toContain('odd\\| &lt;img>');
   expect(text).not.toMatch(/NaN|Invalid Date/);
+  expect(meta).not.toHaveProperty('spanDays');
 });
 
 // Start Node afresh so both Intl's default language and the host zone change.

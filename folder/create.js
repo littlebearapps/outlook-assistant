@@ -99,6 +99,7 @@ async function prepareFolder(accessToken, prefix, folderName, parentSpec) {
         parent = await resolveFolder(accessToken, {
           ...parentSpec,
           forChange: true,
+          change: 'created',
           params: { path: 'parentFolder', id: 'parentFolderId' },
         });
       } catch (resolveError) {
@@ -122,7 +123,8 @@ async function prepareFolder(accessToken, prefix, folderName, parentSpec) {
       accessToken,
       parent ? parent.id : null,
       undefined,
-      mailbox
+      mailbox,
+      { change: 'created' }
     );
     const lower = folderName.toLowerCase();
     if (siblings.some((f) => f.displayName.toLowerCase() === lower)) {

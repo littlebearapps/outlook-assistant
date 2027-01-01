@@ -101,7 +101,10 @@ test('reads the shared flags first and keeps places across skips, repeats and fa
   expect(result._meta.errors[1]).not.toHaveProperty('unconfirmed');
   const text = textOf(result);
   expect(text).toContain('2 message(s) marked complete');
-  expect(text).toMatch(/1 message\(s\) were already complete.*date was kept/);
+  expect(text).toContain(
+    '1 message(s) were already complete; nothing was changed'
+  );
+  expect(text).not.toContain('date was kept');
   const lines = text
     .split('\n')
     .filter((line) => line.startsWith('- Message '));
@@ -168,7 +171,7 @@ test.each([
   ['2026-03-01T23:59Z', '2026-03-01T23:00Z', '10:59 am', '10:00 am'],
   ['2026-03-01T00:30Z', '2026-03-01T11:00', '11:30 am', '11:00 am'],
   ['2026-06-01T10:30', '2026-06-01T00:00Z', '10:30 am', '10:00 am'],
-  ['2026-10-04T02:30', '2026-10-04T03:15', '3:30 am', '3:15 am'],
+  ['2026-10-04T02:30', '2026-10-03T16:15Z', '3:30 am', '3:15 am'],
 ])('refuses %s after %s before sign-in', async (start, due, from, to) => {
   const result = await flag(start, due);
   expect(result.isError).toBe(true);
@@ -188,6 +191,8 @@ test.each([
   ['2026-03-01T11:00', '2026-03-01T00:00Z'],
   ['2026-06-01T10:00+10:00', '2026-06-01T10:00'],
   [undefined, '2026-06-01T06:00'],
+  ['2026-10-04T02:30', '2026-10-04T03:15'],
+  ['2026-10-04T02:30:00', '2026-10-04T03:00:00'],
 ])('allows %s to %s without a read', async (start, due) => {
   expect((await flag(start, due)).isError).toBeFalsy();
   expect(graph.mock.calls.map(([method]) => method)).toEqual(['PATCH']);
@@ -216,5 +221,42 @@ test('fractional seconds in a wall time can put it after a UTC due time', async 
   expect(textOf(result)).toContain('11:00:00.500 am GMT+11:00');
   expect(textOf(result)).toContain('11:00:00.100 am GMT+11:00');
   expect(result.isError).toBe(true);
+  expect(graph).not.toHaveBeenCalled();
+});
+
+test('only completed flags with a date report keeping one', async () => {
+  graph.mockImplementation((_, path) => ({
+    flag: {
+      flagStatus: 'complete',
+      completedDateTime: path.endsWith('dated')
+        ? { dateTime: '2026-03-01T00:00:00', timeZone: 'UTC' }
+        : null,
+    },
+  }));
+  const result = await complete(['dated', 'a', 'b']);
+  expect(textOf(result)).toContain(
+    '1 message(s) were already complete; the completion date was kept'
+  );
+  expect(textOf(result)).toContain(
+    '2 message(s) were already complete; nothing was changed'
+  );
+  expect(result._meta.results).toEqual(
+    ['dated', 'a', 'b'].map((id) => ({
+      id,
+      success: true,
+      alreadyComplete: true,
+    }))
+  );
+  expect(graph.mock.calls.map(([method]) => method)).toEqual([
+    'GET',
+    'GET',
+    'GET',
+  ]);
+});
+
+test('two wall times in the skipped hour and the hour after it compare as written', async () => {
+  const result = await flag('2026-10-04T03:00', '2026-10-04T02:30');
+  expect(result.isError).toBe(true);
+  expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
   expect(graph).not.toHaveBeenCalled();
 });

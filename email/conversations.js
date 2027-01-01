@@ -638,6 +638,13 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
   return { ...run, folder, files, bytes };
 }
 
+// Shutdown can cut several archives short while downloads are pending (#560).
+const openArchives = new Set();
+function discardOpenArchives() {
+  // The first export into a shared folder removes it once the others are gone.
+  for (const discard of [...openArchives].reverse()) discard();
+}
+
 /**
  * The messages as one mbox: a "From " line, the message and a blank line
  * each. A message that can't be downloaded is left out (#510).
@@ -661,8 +668,8 @@ async function writeMbox(accessToken, prefix, messages, dir, base) {
       const opened = openOutputDir(dir);
       created = opened.created;
       file = openClaimedFile(opened.folder, base, 'mbox');
-      // Shutdown can end the process while the next download is pending.
-      process.once('exit', discard);
+      openArchives.add(discard);
+      if (openArchives.size === 1) process.once('exit', discardOpenArchives);
     }
     const from = msg.from?.emailAddress?.address || 'unknown@unknown.com';
     const msgDate = new Date(msg.receivedDateTime);
@@ -685,7 +692,8 @@ async function writeMbox(accessToken, prefix, messages, dir, base) {
     discard();
     throw error;
   } finally {
-    process.removeListener('exit', discard);
+    openArchives.delete(discard);
+    if (!openArchives.size) process.removeListener('exit', discardOpenArchives);
   }
 }
 

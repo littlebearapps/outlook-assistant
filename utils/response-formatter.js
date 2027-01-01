@@ -1042,11 +1042,15 @@ function tagEnd(html, pos, name) {
       // Stop before the next possible tag, so an unclosed value never
       // scans through later tags. Comparisons like "a < b" are fine (#564).
       let close = pos + 1;
+      let firstGt = -1;
       while (close < html.length && html[close] !== quote) {
         if (html[close] === '<' && /[a-z/!?]/i.test(html[close + 1])) break;
+        if (html[close] === '>' && firstGt === -1) firstGt = close;
         close++;
       }
       if (html[close] !== quote) break;
+      // A quote starting a word after '>' can belong to the link text (#564).
+      if (firstGt !== -1 && !endsTagName(html[close + 1])) return firstGt;
       pos = close + 1;
     } else {
       while (pos < html.length && !/[\s<>]/.test(html[pos])) pos++;

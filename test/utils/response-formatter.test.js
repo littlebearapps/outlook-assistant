@@ -854,6 +854,11 @@ describe('stripHtml drops non-content markup (#414)', () => {
 
   it.each([
     ['<img alt="a > b" src="x">T', 'T'],
+    ['<img alt="a > b"src="x">end', 'b"src="x">end'],
+    ['<img alt="a"src="a > b">end', 'end'],
+    ['<img alt="a > b"/>end', 'end'],
+    ['<a href="x>Click "here" now</a> more', 'Click "here" now more'],
+    ["<a title='x < 2 > Click 'here' now</a>", "Click 'here' now"],
     ['<span title="a < b and c > d">A\nB</span>', 'A B'],
     ['<div title="display:none >">Keep</div>', 'Keep'],
     ['<a href=page?q=">Open</a> "now"', 'Open "now"'],
@@ -948,6 +953,10 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ['alternating quotes (#564)', (n) => `<a b="><a b='>`.repeat(n)],
     ['broken closing tags (#564)', (n) => '</ '.repeat(n)],
     ['unclosed values (#564)', (n) => '<a b="x>'.repeat(n)],
+    [
+      'quotes in link text (#564)',
+      (n) => '<a href="x>Click "here" now</a>'.repeat(n),
+    ],
     [
       'unclosed values with comparisons (#564)',
       (n) => '<a b="x > y < 2 '.repeat(n),

@@ -429,13 +429,12 @@ function folderChangedError(folder) {
 const NO_FILE_ID = new Set([0n, -1n, 0xffffffffffffffffn]);
 
 /**
- * Whether the entry at `filePath` is the file open as `fd`.
- * @param {number} fd
+ * Whether the entry at `filePath` matches the file we opened.
+ * @param {fs.BigIntStats} opened
  * @param {string} filePath
  * @returns {boolean|null} null when the filesystem can't tell
  */
-function isOpenFile(fd, filePath) {
-  const opened = fs.fstatSync(fd, { bigint: true });
+function isSameFile(opened, filePath) {
   const entry = fs.lstatSync(filePath, {
     bigint: true,
     throwIfNoEntry: false,
@@ -457,7 +456,9 @@ function isOpenFile(fd, filePath) {
 function assertOpenedInPlace(fd, filePath) {
   const folder = path.dirname(filePath);
   assertInPlace(folder);
-  if (isOpenFile(fd, filePath) === false) throw folderChangedError(folder);
+  const opened = fs.fstatSync(fd, { bigint: true });
+  if (isSameFile(opened, filePath) === false) throw folderChangedError(folder);
+  return opened;
 }
 
 /** Stands for the private folder, where the caller gave no path (#589). */
@@ -759,21 +760,23 @@ function claimUniquePath(outputDir, base, extension, claimed) {
  *   the folder alone can't tell us whether the name is still ours (#560).
  */
 function discardOpenFile(fd, filePath, { requireFileId = false } = {}) {
-  let ours = false;
+  let opened;
   try {
     fs.ftruncateSync(fd, 0);
   } catch {
     // Best effort: the caller reports the original error.
   }
   try {
-    ours =
-      isOpenFile(fd, filePath) ??
-      (!requireFileId && isInPlace(path.dirname(filePath)));
+    opened = fs.fstatSync(fd, { bigint: true });
   } catch {
     // Can't tell: leave it.
   }
-  fs.closeSync(fd);
-  if (ours) removePartialFile(filePath);
+  try {
+    fs.closeSync(fd);
+  } catch {
+    // A close error mustn't hide the original write failure (#560).
+  }
+  if (opened) removePartialFile(filePath, opened, requireFileId);
 }
 
 /**
@@ -781,9 +784,17 @@ function discardOpenFile(fd, filePath, { requireFileId = false } = {}) {
  * (e.g. ENOSPC/EIO), so no truncated file is left under the claimed name.
  * Only called for non-EEXIST errors: with EEXIST the entry isn't ours.
  * @param {string} candidate
+ * @param {fs.BigIntStats} [opened] - Identity recorded before closing
+ * @param {boolean} [requireFileId] - Leave an unidentifiable file in place
  */
-function removePartialFile(candidate) {
+function removePartialFile(candidate, opened, requireFileId = true) {
   try {
+    if (opened) {
+      const ours =
+        isSameFile(opened, candidate) ??
+        (!requireFileId && isInPlace(path.dirname(candidate)));
+      if (!ours) return;
+    }
     fs.unlinkSync(candidate);
   } catch {
     // Already gone (ENOENT) or not removable; the original error matters more.
@@ -843,7 +854,7 @@ function openClaimedFile(outputDir, base, extension) {
   let closed = false;
   const check = () => {
     throwIfCancelled(currentCall());
-    assertOpenedInPlace(fd, filePath);
+    return assertOpenedInPlace(fd, filePath);
   };
   return {
     path: filePath,
@@ -854,9 +865,15 @@ function openClaimedFile(outputDir, base, extension) {
     },
     close() {
       if (closed) return;
-      check();
-      fs.closeSync(fd);
+      const opened = check();
+      // Even a failed close can release the descriptor for reuse (#560).
       closed = true;
+      try {
+        fs.closeSync(fd);
+      } catch (error) {
+        removePartialFile(filePath, opened);
+        throw error;
+      }
     },
     discard() {
       if (closed) return;

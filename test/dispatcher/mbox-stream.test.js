@@ -19,7 +19,7 @@ let messages;
 const raw = (id) => Buffer.from(`Subject: ${id}\r\n\r\nbody`);
 const missing = () => Object.assign(new Error('missing'), { status: 404 });
 
-function run(format = 'mbox', signal) {
+function run(format = 'mbox', signal, dir = outputDir) {
   return dispatch(
     {
       method: 'tools/call',
@@ -30,7 +30,7 @@ function run(format = 'mbox', signal) {
           target: 'conversation',
           conversationId: 'c',
           format,
-          outputDir,
+          outputDir: dir,
         },
       },
     },
@@ -221,6 +221,72 @@ test('a full disk halfway through message two ends the export and removes the fi
   expect(graph.callGraphAPIRaw.mock.calls.length).toBeLessThanOrEqual(5);
   closed();
   expect(fs.readdirSync(scratch)).toEqual([]);
+});
+
+test.each([
+  ['on close', false, false, 'EIO'],
+  ['on close with a replacement', false, true, 'EIO'],
+  ['during discard', true, false, 'ENOSPC'],
+  ['during discard with a replacement', true, true, 'ENOSPC'],
+])(
+  'a close error %s preserves the original failure',
+  async (_, failWrite, swap, code) => {
+    const replacement = path.join(scratch, 'replacement');
+    if (swap) fs.writeFileSync(replacement, 'keep');
+    const close = fs.closeSync;
+    const closed = checkClosed();
+    if (failWrite) {
+      jest.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+        throw Object.assign(new Error('write'), { code: 'ENOSPC' });
+      });
+    }
+    fs.closeSync.mockImplementationOnce((fd) => {
+      close(fd);
+      if (swap) fs.renameSync(replacement, archive);
+      throw Object.assign(new Error('close'), { code: 'EIO' });
+    });
+    const result = await run();
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain(
+      `Error exporting conversation (${code})`
+    );
+    expect(result.content[0].text).toContain('another disk');
+    closed();
+    if (swap) expect(fs.readFileSync(archive, 'utf8')).toBe('keep');
+    else expect(fs.readdirSync(scratch)).toEqual([]);
+  }
+);
+
+test('eleven open archives share one exit listener and discard only unfinished files', async () => {
+  const before = process.listeners('exit');
+  messages.length = 2;
+  let stop;
+  const held = new Promise((_, reject) => {
+    stop = reject;
+  });
+  graph.callGraphAPIRaw.mockImplementation((_t, id) =>
+    id === 'm2' ? held : Promise.resolve(raw(id))
+  );
+  const shared = path.join(scratch, 'threads');
+  const pending = Array.from({ length: 11 }, () =>
+    run('mbox', undefined, shared)
+  );
+  await tick();
+  const opened = fs.readdirSync(shared).length;
+  graph.callGraphAPIRaw.mockResolvedValue(raw('complete'));
+  const complete = await run();
+  const listeners = process
+    .listeners('exit')
+    .filter((fn) => !before.includes(fn));
+  for (const fn of listeners) fn();
+  const left = fs.readdirSync(scratch);
+  stop(cancelledError());
+  await Promise.all(pending);
+  expect(opened).toBe(11);
+  expect(listeners).toHaveLength(1);
+  expect(left).toEqual(['new']);
+  expect(fs.statSync(complete._meta.files[0]).size).toBe(complete._meta.bytes);
+  expect(process.listeners('exit')).toEqual(before);
 });
 
 test('a replacement survives a folder swap between downloads', async () => {

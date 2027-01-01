@@ -563,6 +563,20 @@ test('read-email keeps text after a missing attribute quote (#564)', async () =>
   expect(text).toContain('Click here to pay. Total $5 end');
 });
 
+test('read-email keeps quotes in link text after a missing quote (#564)', async () => {
+  serve(
+    message({
+      body: {
+        contentType: 'html',
+        content: '<a href="http://x.com>Click "here" now</a> more',
+      },
+    })
+  );
+  const { text } = await run('read-email', { id: 'm1' });
+  expect(text).toContain('Click "here" now more');
+  expect(text).not.toContain('href=');
+});
+
 test('a blank name or address does not leave empty brackets (#564)', async () => {
   serve(
     message({

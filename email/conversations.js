@@ -9,6 +9,7 @@ const { ensureAuthenticated } = require('../auth');
 const {
   getEmailFields,
   getReadFieldPreset,
+  mergeFields,
 } = require('../utils/field-presets');
 const { fitThread, threadCutNote } = require('./thread-fit');
 const { resolveFolderPath } = require('./folder-utils');
@@ -676,7 +677,10 @@ async function writeMbox(accessToken, prefix, messages, dir, base) {
       if (openArchives.size === 1) process.once('exit', discardOpenArchives);
     }
     const from = msg.from?.emailAddress?.address || 'unknown@unknown.com';
-    const msgDate = new Date(msg.receivedDateTime);
+    // Only the separator needs a date, even for undated mail (#562, #587).
+    let ms = Date.parse(msg.receivedDateTime);
+    if (Number.isNaN(ms)) ms = Date.parse(msg.sentDateTime);
+    const msgDate = new Date(Number.isNaN(ms) ? 0 : ms);
     const mboxDate = msgDate.toUTCString().replace('GMT', '+0000');
     append(Buffer.from(`From ${from} ${mboxDate}\n`));
     append(escapeFromLines(mime));
@@ -1002,7 +1006,9 @@ async function handleExportConversation(args) {
       accessToken,
       prefix,
       conversationId,
-      getEmailFields(attachmentsInside ? 'export-mime' : preset),
+      format === 'mbox'
+        ? mergeFields('export-mime', ['sentDateTime'])
+        : getEmailFields(attachmentsInside ? 'export-mime' : preset),
       {
         limit: EXPORT_CONVERSATION_MESSAGE_LIMIT,
         newestFirst: order === 'reverse',

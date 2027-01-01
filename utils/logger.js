@@ -48,11 +48,21 @@ const SECRET_KEY_RE = new RegExp(
 const QUERY_CODE_RE = /([?&]code=)[^&\s"']+/gi;
 const BEARER_RE = /\bBearer\s+[^\s"',]+/gi;
 const JWT_RE = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
-// Treat inspect's \' as one character. A failed match must not restart
-// at the quote or anywhere else inside a long name (#546).
+// Only a semicolon ending an entity joins two parts of a name (#546).
+// Check backwards from the semicolon, both to consume it and to prevent a
+// failed match restarting after it. Treat inspect's \' as one character too.
+// Check for a space only once we reach the &. Scanning leading zeroes
+// from every digit of a failed numeric reference would be quadratic.
+const SPACE = String.raw`&#(?:0*(?:32|160)|[xX]0*(?:20|[aA]0));`;
+const ENTITY = String.raw`(?!${SPACE})&(?:#(?:\d+|[xX][\da-fA-F]+)|apos|amp|AMP|rsquo|plus|period|lowbar);`;
 // Leave / out so users/<addr>/… keeps its path.
-const EMAIL_RE =
-  /(?<![\p{L}\p{N}\p{M}.!#$%&'’*+=?^_{|}~-])(?:[\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-]|\\'|(?<!\\)')+(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+/gu;
+const LOCAL = String.raw`\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-`;
+const EMAIL_RE = new RegExp(
+  String.raw`(?<!['${LOCAL}]|${ENTITY})` +
+    String.raw`(?:[${LOCAL}]|\\'|(?<!\\)'|;(?<=${ENTITY}))+` +
+    String.raw`(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`,
+  'gu'
+);
 // Graph IDs, GUIDs, trace IDs, hashes: 32+ URL-safe chars mixing letters and
 // digits. Plain kebab-case words have no digits, so they are left alone.
 const OPAQUE_RE = /[A-Za-z0-9=_-]{32,}/g;

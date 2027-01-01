@@ -124,6 +124,49 @@ test('a malformed date cannot prevent a readable conversation export', async () 
   );
 });
 
+test.each(['markdown', 'html', 'csv', 'json'])(
+  'conversation %s tolerates blank and unreadable dates (#587)',
+  async (format) => {
+    graph.mockReturnValue({
+      value: ['', 'unreadable'].map((date, index) => ({
+        ...message,
+        id: String(index),
+        receivedDateTime: date,
+      })),
+    });
+    const { text, meta } = await call('export', {
+      target: 'conversation',
+      conversationId: 'c',
+      format,
+    });
+    const file = fs.readFileSync(meta.files[0], 'utf8');
+    expect(meta.files[0]).toContain('unknown-date');
+    expect(file).toContain('unreadable');
+    expect(text + file).not.toMatch(/NaN|Invalid Date/);
+    if (format === 'markdown' || format === 'html') {
+      expect(file).toContain('Unknown');
+    }
+    if (format === 'json') {
+      expect(JSON.parse(file).messages.map((m) => m.receivedDateTime)).toEqual([
+        '',
+        'unreadable',
+      ]);
+    }
+  }
+);
+
+test.each([
+  ['', 'Unknown'],
+  ['bad <date>', 'bad &lt;date>'],
+])(
+  'a grouped thread keeps a readable range for %j (#587)',
+  async (date, shown) => {
+    graph.mockReturnValue({ value: [{ ...message, receivedDateTime: date }] });
+    const { text } = await call('search-emails', { groupByConversation: true });
+    expect(text).toContain(`**Date Range**: ${shown} → ${shown}`);
+  }
+);
+
 const create = {
   subject: 'Test',
   start: receivedDateTime,

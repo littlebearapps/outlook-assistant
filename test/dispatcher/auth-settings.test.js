@@ -113,3 +113,9 @@ test.each([
   expect(text).toContain(`| Audience | ${shown} |`);
   expect(text).not.toContain('example.org');
 });
+
+test('about clips and escapes the configured timezone in one cell (#444)', async () => {
+  process.env.OUTLOOK_DEFAULT_TIMEZONE = `<zone>|\n${'a'.repeat(50)}`;
+  const text = await auth({ action: 'about' });
+  expect(text).toContain(`| Timezone | &lt;zone>\\| ${'a'.repeat(32)} |`);
+});

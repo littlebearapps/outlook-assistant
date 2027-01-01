@@ -611,6 +611,12 @@ function wrapMcpResponse(text, meta = null) {
 
 // ============ Helper Functions ============
 
+// The configured zone can be arbitrary text. Cut it only for display (#444).
+function inlineTimeZone(zone) {
+  const configured = zone === require('../config').DEFAULT_TIMEZONE;
+  return inlineText(configured ? clipText(zone, { units: 40 }) : zone);
+}
+
 // A fallback can be arbitrary Graph text. Tables also need tableCell (#587).
 const formatDate = (value) => inlineText(formatMoment(value));
 const formatDateRangeDay = (value) => inlineText(formatDay(value));
@@ -2051,6 +2057,7 @@ module.exports = {
   codeSpan,
   codeBlock,
   inlineText,
+  inlineTimeZone,
   itemText,
   asStored,
   jsonText,

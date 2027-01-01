@@ -7,7 +7,7 @@
  */
 const { toolError } = require('./tool-error');
 const { clipText } = require('./clip-text');
-const { inlineText } = require('./response-formatter');
+const { inlineTimeZone } = require('./response-formatter');
 const { zonedParts, zonedWallTimeToUtcMs } = require('./datetime');
 
 const FIRST = Date.parse('0001-01-01T00:00:00Z');
@@ -66,7 +66,7 @@ function readDateFilter(value, name = 'receivedAfter') {
     const last = hour && name.endsWith('receivedBefore');
     ms = zonedWallTimeToUtcMs(wall, tz, last ? 'last' : 'first');
     if (Number.isNaN(ms)) {
-      const shown = inlineText(clipText(tz, { units: 40 }));
+      const shown = inlineTimeZone(tz);
       return {
         error: toolError(
           `OUTLOOK_DEFAULT_TIMEZONE is "${shown}", which isn't a time zone name this server recognises, so \`${name}\` can't be read without a time zone.`,

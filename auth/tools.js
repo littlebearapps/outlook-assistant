@@ -45,7 +45,11 @@ const {
 } = require('../utils/safety');
 const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
-const { tableCell, inlineText } = require('../utils/response-formatter');
+const {
+  tableCell,
+  inlineText,
+  inlineTimeZone,
+} = require('../utils/response-formatter');
 const {
   classifyFailure,
   failureLabel,
@@ -440,7 +444,7 @@ async function handleAbout() {
     `| Audience | ${tableCell(config.AUTH_CONFIG.shownAudience)} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
-    `| Timezone | ${tableCell(config.DEFAULT_TIMEZONE)} |`,
+    `| Timezone | ${tableCell(inlineTimeZone(config.DEFAULT_TIMEZONE))} |`,
     `| Test Mode | ${testMode} |`,
     `| Session limits | ${tableCell(rateLimit)} |`,
     `| Recipient Allowlist | ${tableCell(allowlist)} |`,

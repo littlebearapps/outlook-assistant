@@ -16,6 +16,7 @@ const { bodyFormatLabel } = require('../utils/body-format');
 const {
   codeBlock,
   inlineText,
+  inlineTimeZone,
   itemText,
 } = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
@@ -300,7 +301,7 @@ function createTime({ dateTime, timeZone }) {
 function createWhen(start, end) {
   const from = createTime(start);
   const to = createTime(end);
-  const label = (zone) => (zone ? ` (${zone})` : '');
+  const label = (zone) => (zone ? ` (${inlineTimeZone(zone)})` : '');
   return from.zone === to.zone
     ? `on ${from.text} to ${to.text}${label(from.zone)}`
     : `on ${from.text}${label(from.zone)} to ${to.text}${label(to.zone)}`;

@@ -46,6 +46,8 @@ describe('redact', () => {
     ['a long run of dotted words', 'ab.'.repeat(70000)],
     ['escaped apostrophes with no domain dot', `${"a\\'".repeat(50000)}@nodot`],
     ['many %40 with no domain dot', 'a%40'.repeat(50000)],
+    ['a long run of zeros before a semicolon', `a${'0'.repeat(24000)};`],
+    ['HTML entities with no domain dot', `${'a&#39;'.repeat(35000)}@nodot`],
     ['an @ before a long dotless domain', `a@${'b'.repeat(200000)}`],
   ])('stays fast on %s', (_label, input) => {
     const started = Date.now();
@@ -56,6 +58,44 @@ describe('redact', () => {
   test('keeps the quotes around a quoted address', () => {
     expect(redact("address eq 'jane@example.com'")).toBe(
       "address eq '<redacted-email>'"
+    );
+  });
+
+  test.each([
+    '&#39;',
+    '&#039;',
+    '&#x27;',
+    '&#X0027;',
+    '&apos;',
+    '&amp;',
+    '&plus;',
+    '&period;',
+  ])('masks the whole address across %s (#546)', (entity) => {
+    expect(redact(`mary.o${entity}brien${entity}jr%40example.org`)).toBe(
+      '<redacted-email>'
+    );
+  });
+
+  test('entities outside an address leave the sentence intact (#546)', () => {
+    for (const before of [
+      'Tom &amp; ',
+      'it&#39;s from ',
+      'Tom;',
+      'Tom&#32;&amp;&#x20;',
+    ]) {
+      for (const quote of ['&#39;', '&quot;', '']) {
+        const line = redact(`${before}${quote}mary@example.org${quote} today`);
+        const masked = `<redacted-email>${quote} today`;
+        expect([before + masked, before + quote + masked]).toContain(line);
+      }
+    }
+  });
+
+  test('an encoded name leaves the other masks and keepId intact (#546)', () => {
+    const keep = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+    const line = `mary.o&#39;brien@example.org ${keep} ${GRAPH_ID} ${JWT} password=test Bearer abc`;
+    expect(redact(line, { keepId: (id) => id === keep })).toBe(
+      `<redacted-email> ${keep} <id> <redacted-token> password=<redacted> Bearer <redacted-token>`
     );
   });
 

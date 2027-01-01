@@ -18,6 +18,7 @@ const {
   bodyPreviewLine,
   formatDate,
   inlineText,
+  inlineTimeZone,
   itemText,
   shortAddress,
 } = require('../utils/response-formatter');
@@ -543,7 +544,7 @@ function startsAfterDue(start, due) {
 function describeFlagTime(envelope, { precise, asWritten } = {}) {
   const ms = wallTimeMs(envelope);
   if (asWritten || !Number.isFinite(ms)) {
-    return inlineText(`${envelope.dateTime} ${envelope.timeZone}`);
+    return `${inlineText(envelope.dateTime)} ${inlineTimeZone(envelope.timeZone)}`;
   }
   return formatMoment(new Date(ms).toISOString(), { precise });
 }

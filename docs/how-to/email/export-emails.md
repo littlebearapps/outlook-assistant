@@ -86,7 +86,9 @@ Attached files are saved too, unless you pass `includeAttachments: false`. They 
 - **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
 - **Messages with only inline images** count as having no attachments, as Microsoft reports them.
 
-The server sets no byte limit on a conversation export. Allow time and disk space for the whole thread, including attachments. `eml` and `mbox` download up to four messages at once and write them in thread order. The server keeps only the ID, subject, sender, received time and attachment flag for each message in the thread list. Large individual messages can still use a lot of memory.
+The server sets no byte limit on a conversation export. Allow time and disk space for the whole thread, including attachments. `eml` and `mbox` download up to four messages at once and write them in thread order. The thread list keeps the ID, subject, sender, received time and attachment flag for each message. For `mbox`, it also keeps the sent time. Large individual messages can still use a lot of memory.
+
+If the received time is missing or unreadable, the `From ` line that separates messages in an `mbox` file uses the sent time. If both are missing or unreadable, it uses midnight UTC on 1 January 1970 as a placeholder. Messages without a readable received time still come last in either order.
 
 The `mbox` file grows one message at a time, so the whole archive no longer has to fit in memory. Wait for the export result before opening it. If a write fails, you cancel the call or the server shuts down while writing the archive, the server removes the unfinished file. If the file has moved or the filesystem cannot identify it, an empty file may remain. A forced kill or power loss can still leave an incomplete file.
 

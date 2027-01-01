@@ -200,8 +200,10 @@ function toGraphDateTimeTimeZone(value, paramName, timeZone = defaultZone()) {
   if (parseWallTime(value)) {
     return { dateTime: value.trim(), timeZone };
   }
+  // The formatter itself loads datetime.
+  const { inlineTimeZone } = require('./response-formatter');
   throw new InvalidDateTimeError(
-    `Invalid ${paramName}: expected an ISO 8601 date-time with a time, e.g. "2026-03-01T09:00:00Z" (UTC), "2026-03-01T09:00:00+10:00" (offset) or "2026-03-01T09:00:00" (read in ${timeZone}) (got ${JSON.stringify(clipText(String(value), { units: 40 }))}).`
+    `Invalid ${paramName}: expected an ISO 8601 date-time with a time, e.g. "2026-03-01T09:00:00Z" (UTC), "2026-03-01T09:00:00+10:00" (offset) or "2026-03-01T09:00:00" (read in ${inlineTimeZone(timeZone)}) (got ${JSON.stringify(clipText(String(value), { units: 40 }))}).`
   );
 }
 

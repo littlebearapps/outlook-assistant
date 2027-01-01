@@ -47,6 +47,12 @@ Safety
 - **Logs mask addresses with apostrophes** (#546). An address entered
   as the sign-in audience or request timeout is now masked in startup
   warnings and in the browser sign-in log.
+- **Logs mask the whole address in HTML** (#546). An apostrophe or
+  ampersand written as `&#39;`, `&apos;` or `&amp;` used to leave the
+  first part of the name visible.
+- **Long timezone settings stay on one line** (#444). Automatic reply
+  errors and previews now shorten and escape `OUTLOOK_DEFAULT_TIMEZONE`.
+  Calendar previews, flag errors and `auth` diagnostics do the same.
 - **The user decides what to do about blocked recipients** (#608).
   The next step tells the assistant to name the refused recipients and
   never look for a way round the allowlist. It explains where the user
@@ -77,6 +83,10 @@ Safety
 
 Tool arguments
 
+- **Automatic reply schedules compare milliseconds** (#444). A local
+  start at 09:00:00.900 could pass with an end at 09:00:00.100 in the
+  same zone when the end included an offset. The server now refuses
+  that schedule before sign-in, including in previews.
 - **Completed flags keep any existing date** (#585).
   `update-email` now checks each flag first. A message already marked
   complete counts as a success, even without a date. If the check fails,
@@ -193,6 +203,10 @@ Reading and searching
   on your calendar after the organiser cancels it. The result now says
   so below the title and sets `isCancelled: true` in `_meta.events`.
   The meeting keeps its place in the list and its ID.
+- **Undated messages keep a valid `mbox` separator** (#562, #587).
+  When the received time is missing or unreadable, the `From ` line
+  uses the sent time or, if neither is readable, midnight UTC on
+  1 January 1970. Message order stays the same.
 - **Empty downloads no longer replace archived mail** (#560). An empty
   message fails the export for that message alone. Batch and conversation
   exports list it and keep going. With `target=mime`, `headersOnly: true`
@@ -299,6 +313,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Automatic replies** (#444). If you mix local times and offsets,
+  check the fractions of a second. `mailbox-settings` now refuses a
+  schedule whose end is at or before the start to the millisecond.
+  Use `Z` or an offset on both times to send milliseconds to Outlook.
 - **Mail search dates** (#587). The same search can return different
   mail. A date alone changes for everyone whose configured zone isn't
   UTC. For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.

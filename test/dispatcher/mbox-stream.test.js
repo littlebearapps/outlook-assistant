@@ -81,11 +81,18 @@ test.each(['eml', 'mbox'])(
     );
     expect(
       graph.callGraphAPI.mock.calls[0][4].$select.split(',').sort()
-    ).toEqual(['from', 'hasAttachments', 'id', 'receivedDateTime', 'subject']);
+    ).toEqual([
+      'from',
+      'hasAttachments',
+      'id',
+      'receivedDateTime',
+      ...(format === 'mbox' ? ['sentDateTime'] : []),
+      'subject',
+    ]);
   }
 );
 
-test('same bytes as the old writer with a missing message, sender and date', async () => {
+test('keeps the original bytes except for the missing date (#562, #587)', async () => {
   delete messages[2].from;
   delete messages[3].receivedDateTime;
   graph.callGraphAPIRaw
@@ -105,7 +112,7 @@ test('same bytes as the old writer with a missing message, sender and date', asy
       '>From start\r\nSubject: Café\r\n\r\n>From one\n>From two\n\n\n' +
       'From unknown@unknown.com Sat, 03 Jan 2026 00:00:00 +0000\n' +
       'Subject: three\n\n>From déjà\n\n\n' +
-      'From a@example.org Invalid Date\nSubject: four\r\n\r\nlast\n\n',
+      'From a@example.org Thu, 01 Jan 1970 00:00:00 +0000\nSubject: four\r\n\r\nlast\n\n',
     'latin1'
   );
   const result = await run();
@@ -115,6 +122,35 @@ test('same bytes as the old writer with a missing message, sender and date', asy
     bytes: expected.length,
   });
   expect(fs.readFileSync(archive)).toEqual(expected);
+});
+
+test('only the mbox separator falls back to sent time, then the epoch', async () => {
+  const sentDateTime = '2025-12-31T23:45:00-01:00';
+  Object.assign(messages[0], { receivedDateTime: null, sentDateTime });
+  Object.assign(messages[1], { receivedDateTime: 'bad', sentDateTime });
+  Object.assign(messages[2], { receivedDateTime: '', sentDateTime: 'bad' });
+  messages[3].sentDateTime = sentDateTime;
+  const result = await run();
+  const file = fs.readFileSync(result._meta.files[0], 'utf8');
+  const entry = (id, date) => `From a@example.org ${date}\n${raw(id)}\n\n`;
+  expect(file).toBe(
+    entry('m4', 'Sun, 04 Jan 2026 00:00:00 +0000') +
+      entry('m1', 'Thu, 01 Jan 2026 00:45:00 +0000') +
+      entry('m2', 'Thu, 01 Jan 2026 00:45:00 +0000') +
+      entry('m3', 'Thu, 01 Jan 1970 00:00:00 +0000')
+  );
+});
+
+test('eml keeps undated messages last with unknown-date names', async () => {
+  messages[0].receivedDateTime = 'bad';
+  messages[1].receivedDateTime = '';
+  const { files } = (await run('eml'))._meta;
+  expect(files.map((file) => fs.readFileSync(file, 'utf8'))).toEqual(
+    ['m3', 'm4', 'm1', 'm2'].map((id) => raw(id).toString())
+  );
+  for (const file of files.slice(2)) {
+    expect(path.basename(file)).toContain('unknown-date');
+  }
 });
 
 function checkClosed() {

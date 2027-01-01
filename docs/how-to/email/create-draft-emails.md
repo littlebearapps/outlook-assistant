@@ -72,12 +72,17 @@ An update is refused, and the draft left as it was, when:
 
 - Outlook didn't return the current body as text or HTML. An empty body is fine
 - the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently)
+- the draft may quote a newer message above the Outlook thread. A line starting with `>`, a sender line such as “On Monday, Sam wrote:” or a block quote just after a colon can give this away, even without an email address. The server also checks for these signs in a reply or forward with no recognisable thread
+- a horizontal line followed by two or more bold labels such as **From:** and **Subject:** appears above the thread. Even a signature laid out this way can look like a message header
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
 - the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
+
+You can still update a draft with a block quote you introduced yourself, for example “From our contract:” or “Here is the clause you asked about:”. The line before the quote must contain a word such as “our”, “you” or “here” and have no digits, “wrote” or “writes”. If another quote looks like a previous message, the update still stops.
 
 What to do:
 
 - **Unreadable body** — Try again or edit the draft in Outlook. Only use `replaceThread: true` if the user agrees to lose any quoted thread.
+- **Unclear start of the thread** — Edit the text in Outlook. To change only the subject or recipients, leave `body` out.
 - **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
 - **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
 

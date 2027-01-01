@@ -5,7 +5,11 @@
  * certainty, nothing is guessed: the caller is told, and decides.
  */
 const { asHtml } = require('../utils/body-format');
-const { stripHtml } = require('../utils/response-formatter');
+const {
+  htmlTags,
+  layoutMark,
+  stripHtml,
+} = require('../utils/response-formatter');
 const { clipText } = require('../utils/clip-text');
 
 /** Graph fields `planBody` reads. */
@@ -32,8 +36,8 @@ function threadStart(html) {
 const LINE_BEFORE = /<hr\b[^<>]*>\s*$/i;
 
 /**
- * Other ways mail programs mark a quoted message, in HTML and in text. They
- * all put attributes on a <blockquote>; one without is the writer's own.
+ * Other ways mail programs mark a quoted message, in HTML and in text.
+ * A bare <blockquote> needs more context (#576).
  */
 const QUOTE_SIGNS = [
   /<blockquote\b(?!\s*>)/i,
@@ -69,6 +73,67 @@ const REPLY_QUOTE_SIGNS = [
   /^(?:[^\r\n:<>]{1,40}:[ \t][^\r\n]*\r?\n){3}/m,
   /<b>[^<>:]{1,40}:\s*<\/b>/i,
 ];
+
+// A signature can have several bold labels. After a rule we can't safely
+// tell it from a mail header, so even that signature stops the edit (#576).
+function hasHeaderAfterRule(html) {
+  if (!/<hr\b/i.test(html)) return false;
+  // Word wraps labels in spans and fonts. Strip inline formatting once,
+  // keeping bold and block boundaries so separate lines can't join (#576).
+  let at = -1;
+  let marked = '';
+  for (const { index, end, name, slash } of htmlTags(html)) {
+    if (!name) continue;
+    const tag = name.toLowerCase();
+    if (at === -1) {
+      if (tag === 'hr' && !slash) at = end;
+    } else if (tag !== 'b' && tag !== 'strong' && !layoutMark(slash, tag)) {
+      marked += html.slice(at, index);
+      at = end;
+    }
+  }
+  if (at === -1) return false;
+  marked += html.slice(at);
+  const label =
+    /<(b|strong)\b[^<>]*>[^<>:：]{1,40}(?:[:：]\s*<\/\1>|<\/\1>\s*[:：])/gi;
+  return label.test(marked) && label.test(marked);
+}
+
+// Use whole words even beside non-English letters (#576).
+const INTRODUCTION_WORD =
+  /(?<![\p{L}\p{M}\p{N}_])(?:you|your|we|our|us|my|me|i|here|this|these|below|following|regarding|about)(?![\p{L}\p{M}\p{N}_])/iu;
+
+// A date or a reporting verb outweighs a word like "you" (#576).
+function ownIntroduction(line) {
+  return !/\p{Nd}|wrote|writes/iu.test(line) && INTRODUCTION_WORD.test(line);
+}
+
+/** Keep source lines and block boundaries, but look through inline tags (#576). */
+function quotesInHtml(html) {
+  let visible = '';
+  let at = 0;
+  for (const { index, end, slash, name } of htmlTags(html)) {
+    visible += html.slice(at, index);
+    at = end;
+    if (!name) continue;
+    const tag = name.toLowerCase();
+    if (!slash && tag === 'blockquote') visible += '\n<blockquote>';
+    if (tag === 'body' || layoutMark(slash, tag)) visible += '\n';
+  }
+  visible = (visible + html.slice(at)).replace(/&nbsp;/gi, ' ');
+  let afterColon = false;
+  for (const line of visible.split(/[\r\n\u2028\u2029]/)) {
+    const text = line.trim();
+    if (!text) continue;
+    if (/^(?:>|&gt;|&#62;|&#x3e;)/i.test(text)) return true;
+    if (afterColon && text === '<blockquote>') return true;
+    afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
+  }
+  return false;
+}
+
+// A plain-text copy can lose even the '>' before the original (#576).
+const TEXT_ATTRIBUTION = /^.+ wrote[ \t]*[:：][ \t]*$/im;
 
 /** Length of a new message's conversation index; each reply adds 5 bytes. */
 const NEW_MESSAGE_INDEX_BYTES = 22;
@@ -209,6 +274,8 @@ function splitAtThread(html) {
   if (
     quotesMail(text) ||
     POSSIBLE_QUOTE_SIGNS.some((sign) => sign.test(text)) ||
+    hasHeaderAfterRule(text) ||
+    quotesInHtml(text) ||
     fragmentProblem(text, { anyTag: true })
   ) {
     return null;
@@ -227,6 +294,7 @@ function splitTextAtThread(content) {
   const text = content.slice(0, start.index);
   const quoted = [
     quotesMail(text),
+    TEXT_ATTRIBUTION.test(text),
     ...REPLY_QUOTE_SIGNS.map((s) => s.test(text)),
   ];
   return quoted.includes(true) ? null : { thread: content.slice(start.index) };
@@ -249,7 +317,7 @@ function isEmpty(content) {
  * signs than a new message; one with none holds only the writer's own text,
  * as a reply created with `body` does.
  */
-function mayHaveThread({ conversationIndex }, content) {
+function mayHaveThread({ conversationIndex }, content, isHtml) {
   if (quotesMail(content)) return true;
   // Only a new message can skip the extra reply checks (#573).
   const index =
@@ -258,7 +326,8 @@ function mayHaveThread({ conversationIndex }, content) {
       : null;
   return (
     index?.length !== NEW_MESSAGE_INDEX_BYTES &&
-    REPLY_QUOTE_SIGNS.some((sign) => sign.test(content))
+    (REPLY_QUOTE_SIGNS.some((sign) => sign.test(content)) ||
+      (isHtml ? quotesInHtml(content) : TEXT_ATTRIBUTION.test(content)))
   );
 }
 
@@ -292,7 +361,7 @@ function planBody(draft, text, bodyFormat) {
   const isHtml = type === 'html';
   const split = isHtml ? splitAtThread(content) : splitTextAtThread(content);
   if (!split) {
-    if (!mayHaveThread(draft, content)) {
+    if (!mayHaveThread(draft, content, isHtml)) {
       return {
         body: whole,
         note: '**Old body**: replaced (no quoted thread was found in it)\n',

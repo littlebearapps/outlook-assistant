@@ -141,6 +141,7 @@ const replyBody = (above) => ({
   contentType: 'html',
   content: `${HEAD}${above}${THREAD}`,
 });
+const OLDER_TEXT = `${'_'.repeat(32)}\nFrom: Pat\nSent: Friday\nSubject: Plans\nOlder`;
 
 describe('a new body on a reply or forward draft (#507)', () => {
   beforeEach(() => {
@@ -345,6 +346,140 @@ describe('a new body on a reply or forward draft (#507)', () => {
     expect((await update({ body: 'Two' })).isError).toBeUndefined();
   });
 
+  describe('a quote without a sender address (#576)', () => {
+    const older = '<hr><div id="divRplyFwdMsg">Older</div>';
+    const quote =
+      '<p>On Monday, Sam wrote:</p><blockquote>Original</blockquote>';
+    const signature = '<b>Phone:</b> 123<br><strong>Office</strong>: Perth';
+
+    async function refused(content, contentType = 'html') {
+      stored.body = { contentType, content };
+      const { isError, text } = await update({ body: 'New' });
+      expect(text).not.toMatch(/Quoted thread\*\*: kept/);
+      expect(patches()).toEqual([]);
+      expect(isError).toBe(true);
+      expect(text).toMatch(/quoted thread.*Nothing was changed/);
+      expect(text).toContain('replaceThread: true');
+    }
+
+    const introduced = (line) =>
+      `<p>${line}</p><blockquote>Clause</blockquote>`;
+
+    test.each([
+      'As you said:',
+      'Here is the clause you asked about:',
+      'From our contract:',
+      'The FOLLOWING:',
+      'What I meant:',
+    ])('the writer’s own introduction stays editable: %s', async (line) => {
+      for (const thread of ['', older]) {
+        stored.body = {
+          contentType: 'html',
+          content: introduced(line) + thread,
+        };
+        const { isError } = await update({ body: 'New' });
+        expect(isError).toBeUndefined();
+        expect(stored.body.content).toBe(
+          thread ? `<div>New</div>${thread}` : 'New'
+        );
+      }
+    });
+
+    const parts = [
+      quote,
+      introduced('Sam said:'),
+      introduced('You wrote:'),
+      introduced('She WRITES about:'),
+      introduced('On 3 May you said:'),
+      introduced('Young said:'),
+      introduced('李明写道：'),
+      introduced('From our contract:') + quote,
+      '<br>On Monday, Sam wrote:<br>&gt; Original',
+      '<p>李明写道：</p> &nbsp;<div><blockquote>原文</blockquote></div>',
+      '<p>Sam wrote:</p><br>\n<span>&nbsp;</span><blockquote>Hi</blockquote>',
+      '<br/> &nbsp;<span><font>&#62; Original</font></span>',
+      '<DIV> <span title="a>b">&#x3e; Original</span></DIV>',
+      '<p>Sam</p>&nbsp;> Original',
+      '<br> &nbsp;<font>&gt; Original</font>',
+      '<ul><li>&gt; Original</li></ul>',
+      '\n  <font>&GT; Original</font>',
+      '\n > Original',
+    ];
+
+    test.each(parts)('without a marker: %s', async (part) => {
+      await refused(`Old${part}`);
+    });
+
+    test.each(parts)('above an older marker: %s', async (part) => {
+      // The marker alone is enough to check for a newer quote.
+      stored.conversationIndex = conversationIndex(0);
+      await refused(`Old${part}${older}`);
+    });
+
+    test.each([
+      '<hr><b>From:</b> Sam<br><b>Subject:</b> Reply<p>Newest</p>',
+      '<HR/><strong>Von</strong>: Sam<br><b>Betreff</b>: Antwort',
+      '<hr><strong>姓名：</strong>李明<br><strong>主题</strong>：回复',
+      '<hr><b><span lang=EN-US>From:</span></b> Sam<br><b><span>Subject:</span></b> Reply',
+      '<hr><b><font size=2>From:</font></b> Sam<br><strong><font>Subject</font></strong>: Reply',
+      '<hr><b><span><font>From:</font></span></b> Sam<br><b><em>Subject:</em></b> Reply',
+      `<hr>${signature}`,
+    ])('two bold labels after a rule: %s', async (part) => {
+      await refused(`Old${part}${older}`);
+    });
+
+    test.each([
+      signature,
+      '<hr><b>Phone:</b> 123',
+      '<b><span>Office:</span></b> Perth<hr><b><font>Phone:</font></b> 123',
+      '<br>-> next<p>=> yes</p><div>a > b</div><br>→',
+      '<br>Compare <span>&gt;</span> 5',
+      '<p>Notes:</p>My favourite line<blockquote>text</blockquote>',
+      '<p>As you said:</p><blockquote>text</blockquote>',
+    ])('keeps the whole thread below %s', async (part) => {
+      stored.body.content = `Old${part}${older}`;
+      const { isError, text } = await update({ body: 'New' });
+      expect(isError).toBeUndefined();
+      expect(stored.body.content).toBe(`<div>New</div>${older}`);
+      expect(text).toMatch(/Quoted thread\*\*: kept/);
+    });
+
+    test('a deliberate replacement still works', async () => {
+      stored.body.content = `Old${quote}${older}`;
+      const { text } = await update({ body: 'New', replaceThread: true });
+      expect(stored.body.content).toBe('New');
+      expect(text).toMatch(/Quoted thread\*\*: not kept/);
+    });
+
+    test('a new message without a thread skips the reply checks', async () => {
+      stored.conversationIndex = conversationIndex(0);
+      stored.body.content = quote;
+      expect((await update({ body: 'New' })).isError).toBeUndefined();
+    });
+
+    test('direct address also works on a reply without a marker', async () => {
+      stored.body.content =
+        '<p>As you said:</p><blockquote>Good things take time</blockquote>';
+      expect((await update({ body: 'New' })).isError).toBeUndefined();
+    });
+
+    test.each([
+      'Old\nOn Monday, Sam wrote:\nOriginal',
+      'Old\nOn Monday, Sam wrote:\n> Original',
+      `Old\nOn Monday, Sam wrote:\nOriginal\n${OLDER_TEXT}`,
+    ])('plain text: %j', async (content) => {
+      await refused(content, 'text');
+    });
+
+    test('an ordinary plain-text introduction is still editable', async () => {
+      stored.body = {
+        contentType: 'text',
+        content: 'Old\nNext steps:\nCall Sam',
+      };
+      expect((await update({ body: 'New' })).isError).toBeUndefined();
+    });
+  });
+
   test('a forward draft keeps its thread too', async () => {
     stored.subject = 'FW: Plans';
     stored.toRecipients = [];
@@ -369,17 +504,40 @@ describe('a new body on a reply or forward draft (#507)', () => {
     ['short openings', '<'.repeat(19_000)],
     ['short styles', '<style>'.repeat(2500)],
     ['colons', 'a: '.repeat(1e5)],
-  ])('hostile %s are searched quickly', async (_what, hostile) => {
-    for (const content of [
-      `${HEAD}${hostile}<">`,
-      `${HEAD}<p>${hostile}</p>${THREAD}`,
-    ]) {
-      stored.body = { contentType: 'html', content };
-      const startedAt = performance.now();
-      await update({ body: 'New' });
-      expect(performance.now() - startedAt).toBeLessThan(1500);
+    ['breaks', '<br>'.repeat(1e5)],
+    ['indented breaks', '<br>&nbsp;'.repeat(5e4)],
+    ['paragraphs after colons', ':<p>'.repeat(1e5)],
+    ['rules before bold', '<hr><b>'.repeat(7e4)],
+    ['rules before nested labels', '<hr><b><span>'.repeat(4e4)],
+    [
+      'long introductions',
+      `<p>${'young '.repeat(8e4)}us:</p><blockquote>x</blockquote>`,
+    ],
+    [
+      'many quotes',
+      '<p>From our contract:</p><blockquote>x</blockquote>'.repeat(1e4),
+    ],
+    ['unclosed openings', '<'.repeat(5e5)],
+    ['indented lines', '\n &nbsp;<span></span>'.repeat(25_000)],
+    ['attributions', 'On Monday, Sam wrote'.repeat(25_000), 'text'],
+    ['direct addresses', 'As you said:\n'.repeat(4e4)],
+    ['line separators', '\u2028'.repeat(1e5)],
+    ['unfinished labels', '<hr><strong>From</strong> '.repeat(2e4)],
+  ])(
+    'hostile %s are searched quickly',
+    async (_what, hostile, type = 'html') => {
+      const bodies =
+        type === 'text'
+          ? [hostile, `${hostile}\n${OLDER_TEXT}`]
+          : [`${HEAD}${hostile}<">`, `${HEAD}<p>${hostile}</p>${THREAD}`];
+      for (const content of bodies) {
+        stored.body = { contentType: type, content };
+        const startedAt = performance.now();
+        await update({ body: 'New' });
+        expect(performance.now() - startedAt).toBeLessThan(1500);
+      }
     }
-  });
+  );
 
   test.each([
     'Old\r\n\r\nFrom: Ann\r\nSent: Monday\r\nSubject: Plans\r\n\r\nHi',

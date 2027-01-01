@@ -2077,6 +2077,8 @@ module.exports = {
   headerKey,
   headerLine,
   tableCell,
+  htmlTags: tags,
+  layoutMark,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

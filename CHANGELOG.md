@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Draft updates protect the newest quoted message** (#576). A reply
+  started in another mail app could lose its quote if the sender line
+  had no email address. If an older Outlook message was below it, the
+  result even said the thread was kept. The server now refuses the edit
+  when it sees signs of a quote it can't safely keep.
 - **Missing draft details no longer count as empty** (#573). With a
   recipient allowlist, a missing To, Cc or Bcc list stops a send. A new
   reply whose recipients can't be checked is discarded. Adding people to
@@ -233,6 +238,11 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`draft` update with `body`** (#576). A quote above the Outlook thread
+  can now stop the update. So can a signature with two or more bold
+  labels below a horizontal line. Edit the draft in Outlook or leave
+  `body` out. Use `replaceThread: true` only if you want to replace the
+  entire body, including the thread.
 - **Drafts** (#573). If a recipient check fails, check whether the draft
   was kept before trying again. Read an unfinished reply before completing
   it with `update`. If the old body can't be read, retry or edit it in

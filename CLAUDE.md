@@ -145,7 +145,7 @@ File tree, request flow, the v1→v3 tool map and what each release added: [`doc
 | `calendar/preview.js` | `dryRun` previews for `create-event` and `manage-event` update/cancel/decline/delete (attendees, external count; update adds who is added/removed) |
 | `email/sender.js` | Who a draft goes out as: From and Sender against the signed-in account's addresses (#476) |
 | `utils/action-fields.js` | Refusal and read note for misplaced fields. `DISPATCH_FIELDS` (#605) loads `rules/action-fields.js`, `contacts/action-fields.js`, `folder/action-fields.js`, `categories/category-fields.js`, `categories/focused-inbox-fields.js`, `email/attachment-fields.js` and `email/update-email-fields.js`. Handler tables (#505, #536) live in `email/draft-fields.js`, `calendar/event-fields.js` and `settings/action-fields.js` |
-| `email/quoted-thread.js` | Keeps the quoted thread when a draft's body is updated, or refuses (#507); its patterns run on received HTML, so they must stay linear |
+| `email/quoted-thread.js` | Keeps the quoted thread when a draft's body is updated, or refuses (#507). Check for a newer quote above the marker even without a sender address (#576). Patterns on received HTML must stay linear |
 | `email/copied-text.js` | Trims surrounding spaces from search terms (#569). Searches for the trimmed text first, then with the characters `inlineText` writes read back (`asStored`) |
 | `email/unapplied-filters.js` | The note naming the filters a `conversationId`, `internetMessageId` or `deltaMode` call didn't apply |
 | `email/thread-fit.js` | Fits a thread read in its limit: cuts the longest bodies, then recipient and header lists, then the oldest messages (#526) |

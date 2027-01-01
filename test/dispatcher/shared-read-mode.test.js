@@ -166,6 +166,7 @@ const message = (id) => ({
   ccRecipients: [],
   bccRecipients: [],
   categories: ['Blue'],
+  flag: { flagStatus: 'flagged' },
   body: { contentType: 'text', content: 'Hello' },
   bodyPreview: 'Hello',
   internetMessageHeaders: [{ name: 'Received', value: 'x' }],

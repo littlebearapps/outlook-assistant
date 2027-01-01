@@ -492,7 +492,7 @@ const emailTools = [
   {
     name: 'update-email',
     description:
-      'Update message state without modifying content (idempotent — safe to retry). action=`mark-read`/`mark-unread` sets `isRead` on a single message by `id`. action=`flag` sets a follow-up flag with optional `dueDateTime`/`startDateTime`: ISO 8601 with a time, kept as that exact instant when it has `Z` or a ±hh:mm offset and read in OUTLOOK_DEFAULT_TIMEZONE when it has none; date-only or unparseable values are refused before any change. With only `dueDateTime`, the start is 09:00 on the due date, or the due time if earlier. action=`unflag` clears the flag; action=`complete` marks it done. Flag/unflag/complete take `id` (single) or `ids` (batch: up to 20 messages per Graph `$batch` request). `sharedMailbox` (alias `email`) updates messages in a shared/delegated mailbox (default: the signed-in account; needs Mail.ReadWrite.Shared and delegate access). Returns a status per message.',
+      'Update message state without modifying content (idempotent — safe to retry). action=`mark-read`/`mark-unread` sets `isRead` on a single message by `id`. action=`flag` sets a follow-up flag with optional `dueDateTime` and `startDateTime`. Give ISO 8601 times. `Z` and ±hh:mm offsets specify an instant. Times without a zone use OUTLOOK_DEFAULT_TIMEZONE. Invalid or date-only values and a start after the due time are refused before sign-in. With only `dueDateTime`, the start is 09:00 on the due date, or the due time if earlier. action=`unflag` clears the flag. action=`complete` checks each flag before marking it done. It keeps the date if already complete and reports unreadable flags as failures. Flag/unflag/complete take `id` (single) or `ids` (batch: up to 20 messages per Graph `$batch` request). `sharedMailbox` (alias `email`) updates messages in a shared/delegated mailbox (default: the signed-in account; needs Mail.ReadWrite.Shared and delegate access). Returns a status per message.',
     ...toolMetadata('update-email', 'Update Email'),
     inputSchema: {
       type: 'object',
@@ -522,7 +522,7 @@ const emailTools = [
         startDateTime: {
           type: 'string',
           description:
-            'Start date/time for follow-up (action=flag), same format as dueDateTime. Defaults to 09:00 on the due date in the default timezone (capped at the due time) when only dueDateTime is given.',
+            'Start date/time for follow-up (action=flag), at or before dueDateTime in the same format. Defaults to 09:00 on the due date in the default timezone (capped at the due time) when only dueDateTime is given.',
         },
         sharedMailbox: {
           type: 'string',

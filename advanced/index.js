@@ -18,7 +18,6 @@ const {
   shortAddress,
 } = require('../utils/response-formatter');
 const config = require('../config');
-const { DEFAULT_TIMEZONE } = config;
 const {
   buildMailboxPrefix,
   buildWriteMailboxPrefix,
@@ -47,8 +46,10 @@ const {
   graphFailureError,
   batchNextSteps,
   failedItem,
+  positionRanges,
   failureLines,
   batchFailureError,
+  ownError,
   isOwnError,
   isUnknownMailbox,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -79,21 +80,29 @@ function noMessageUpdated(verb, count, after = '') {
  */
 function flagBatchResult(output, results, errors, failures, meta, opts) {
   const { summary } = opts;
-  const failureOptions = {
+  const writeOptions = {
     ...opts.failureOptions,
     safeToRepeat: true,
     uncertainNextStep:
       'The flag may have been changed. Check the flag on each affected message in Outlook before trying again.',
   };
+  // A retried GET can have the same status as an uncertain PATCH (#585).
+  const failureOptions = (i) =>
+    failures[i].readFailed ? opts.failureOptions : writeOptions;
+  const unread = failures.filter((f) => f.readFailed).map((f) => f.position);
+  const note = unread.length
+    ? `Couldn't read the flag on message(s) ${positionRanges(unread)}. Nothing was changed for those entries.`
+    : '';
   if (results.length === 0 && failures.length > 0) {
     return {
-      ...batchFailureError(summary, failures, failureOptions),
+      ...batchFailureError(summary, failures, failureOptions, note),
       _meta: meta,
     };
   }
   if (errors.length > 0) {
     output.push(`\n${errors.length} error(s):`);
     output.push(...failureLines(failures));
+    if (note) output.push(note);
     const step = nextStepText(
       batchNextSteps(
         failures.map((f) => f.error),
@@ -478,6 +487,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
  * earlier than that (a start after the due would be nonsense).
  */
 function deriveFlagStart(due) {
+  const { DEFAULT_TIMEZONE } = config;
   let wall;
   if (due.timeZone === DEFAULT_TIMEZONE) {
     wall = due.dateTime;
@@ -493,49 +503,108 @@ function deriveFlagStart(due) {
     : { dateTime: nineAm, timeZone: DEFAULT_TIMEZONE };
 }
 
+function flagTimeMs({ dateTime, timeZone }) {
+  const utc = new Date(`${dateTime}Z`);
+  if (timeZone === 'UTC') return utc.getTime();
+  // The wall clock helper converts whole seconds (#585).
+  return zonedWallTimeToUtcMs(dateTime, timeZone) + utc.getUTCMilliseconds();
+}
+
+function startsAfterDue(start, due) {
+  const from = flagTimeMs(start);
+  const to = flagTimeMs(due);
+  // An unknown zone still allows comparison of two local times (#585).
+  if (Number.isNaN(from) && start.timeZone === due.timeZone) {
+    return Date.parse(`${start.dateTime}Z`) > Date.parse(`${due.dateTime}Z`);
+  }
+  return from > to;
+}
+
 /**
  * Describe a flag dateTimeTimeZone envelope as UTC plus DEFAULT_TIMEZONE,
  * e.g. "2026-03-01 09:00 UTC (2026-03-01 20:00 Australia/Melbourne)".
  */
 function describeFlagTime(envelope) {
-  const ms =
-    envelope.timeZone === 'UTC'
-      ? Date.parse(`${envelope.dateTime}Z`)
-      : zonedWallTimeToUtcMs(envelope.dateTime, envelope.timeZone);
-  const local = (date, time) =>
-    `${date} ${time.slice(0, 5)} ${DEFAULT_TIMEZONE}`;
+  const { DEFAULT_TIMEZONE } = config;
+  const ms = flagTimeMs(envelope);
   if (Number.isNaN(ms)) {
     // DEFAULT_TIMEZONE isn't an IANA zone Intl knows; show it as given.
-    return local(envelope.dateTime.slice(0, 10), envelope.dateTime.slice(11));
+    return `${envelope.dateTime.replace('T', ' ')} ${DEFAULT_TIMEZONE}`;
   }
   const iso = new Date(ms).toISOString();
-  const utc = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+  // Two times in the same minute can still be out of order (#585).
+  const seconds = iso
+    .slice(16, -1)
+    .replace(/\.000$/, '')
+    .replace(/^:00$/, '');
+  const utc = `${iso.slice(0, 10)} ${iso.slice(11, 16)}${seconds} UTC`;
   const parts =
     DEFAULT_TIMEZONE === 'UTC' ? null : zonedParts(ms, DEFAULT_TIMEZONE);
-  return parts ? `${utc} (${local(parts.date, parts.time)})` : utc;
+  return parts
+    ? `${utc} (${parts.date} ${parts.time.slice(0, 5)}${seconds} ${DEFAULT_TIMEZONE})`
+    : utc;
+}
+
+// Graph replaces the date on every completion, even clearing it if omitted
+// (#585). Keep one outcome per position because IDs can repeat.
+async function checkCompletions(accessToken, messages) {
+  const reads = await callGraphAPIBatch(
+    accessToken,
+    messages.map(({ path }) => ({
+      method: 'GET',
+      path,
+      queryParams: { $select: 'flag' },
+    }))
+  );
+  reads.forEach(({ value, error }, index) => {
+    const message = messages[index];
+    const status = value?.flag?.flagStatus;
+    if (error || typeof status !== 'string' || !status.trim()) {
+      message.readFailed = true;
+      message.error =
+        error ||
+        ownError("its flag status couldn't be read", {
+          nextStep: 'Retry the messages listed.',
+        });
+    } else if (status === 'complete') {
+      message.alreadyComplete = true;
+    }
+  });
 }
 
 /**
- * Set the same flag on every message (#245). Each ID is reported once, in
- * order, whether it worked or not.
+ * Report each entry in order, whether it worked or not (#245, #585).
  * @param {number[]} [places] - Where each ID was in the caller's list, from 1
  */
 async function patchFlags(accessToken, prefix, ids, flag, places) {
-  const answers = await callGraphAPIBatch(
-    accessToken,
-    ids.map((id) => ({
-      method: 'PATCH',
-      path: `${prefix}/messages/${idSegment(id)}`,
-      body: { flag },
-    }))
-  );
+  const messages = ids.map((id) => ({
+    id,
+    path: `${prefix}/messages/${idSegment(id)}`,
+  }));
+  if (flag.flagStatus === 'complete') {
+    await checkCompletions(accessToken, messages);
+  }
+  const pending = messages.filter((m) => !m.error && !m.alreadyComplete);
+  if (pending.length) {
+    const writes = await callGraphAPIBatch(
+      accessToken,
+      pending.map(({ path }) => ({ method: 'PATCH', path, body: { flag } }))
+    );
+    writes.forEach(({ error, unconfirmed }, index) => {
+      if (error) Object.assign(pending[index], { error, unconfirmed });
+    });
+  }
   const results = [];
   const errors = [];
   const failures = [];
-  answers.forEach(({ error, unconfirmed }, index) => {
-    const id = ids[index];
+  messages.forEach((message, index) => {
+    const { id, error, unconfirmed, alreadyComplete, readFailed } = message;
     if (!error) {
-      results.push({ id, success: true });
+      results.push({
+        id,
+        success: true,
+        ...(alreadyComplete && { alreadyComplete }),
+      });
       return;
     }
     // Status and code only, never the Graph body (#408).
@@ -545,7 +614,10 @@ async function patchFlags(accessToken, prefix, ids, flag, places) {
       ...(unconfirmed && { unconfirmed }),
     });
     const place = places?.[index] ?? index + 1;
-    failures.push(failedItem('Message', place, id, error, unconfirmed));
+    failures.push({
+      ...failedItem('Message', place, id, error, unconfirmed),
+      readFailed,
+    });
   });
   return { results, errors, failures };
 }
@@ -598,6 +670,14 @@ async function handleSetMessageFlag(args) {
       // Graph requires startDateTime when dueDateTime is set.
       if (!flag.startDateTime) {
         flag.startDateTime = deriveFlagStart(flag.dueDateTime);
+      } else if (startsAfterDue(flag.startDateTime, flag.dueDateTime)) {
+        return toolError(
+          `startDateTime (${describeFlagTime(flag.startDateTime)}) is after dueDateTime (${describeFlagTime(flag.dueDateTime)}).`,
+          {
+            nextStep:
+              'Set startDateTime at or before dueDateTime, or omit startDateTime, then retry.',
+          }
+        );
       }
     }
   } catch (error) {
@@ -679,12 +759,12 @@ async function handleClearMessageFlag(args) {
       flagStatus: markComplete ? 'complete' : 'notFlagged',
     };
 
-    // Clear completion date if marking complete
+    // Graph keeps only the UTC day. Use one instant for the batch (#585).
     if (markComplete) {
-      flag.completedDateTime = {
-        dateTime: new Date().toISOString(),
-        timeZone: 'UTC',
-      };
+      flag.completedDateTime = toGraphDateTimeTimeZone(
+        new Date().toISOString(),
+        'completedDateTime'
+      );
     }
 
     const { results, errors, failures } = await patchFlags(
@@ -698,8 +778,14 @@ async function handleClearMessageFlag(args) {
     const action = markComplete ? 'marked complete' : 'cleared';
     const output = [];
 
-    if (results.length > 0) {
-      output.push(`${results.length} message(s) ${action}`);
+    const kept = results.filter((r) => r.alreadyComplete).length;
+    if (results.length > kept) {
+      output.push(`${results.length - kept} message(s) ${action}`);
+    }
+    if (kept) {
+      output.push(
+        `${kept} message(s) were already complete; the completion date was kept`
+      );
     }
 
     return flagBatchResult(

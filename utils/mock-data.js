@@ -85,6 +85,8 @@ const WELL_KNOWN_FOLDER_PATH =
 
 // Draft actions look up the message saved by the previous call (#573).
 const drafts = new Map();
+// A repeat completion reads the previous flag in this mailbox (#585).
+const flags = new Map();
 let nextDraft = 0;
 let version = 0;
 
@@ -109,6 +111,7 @@ function createDraft(messages, source, endpoint, data) {
   return saveDraft(`${messages}/${id}`, {
     id,
     isDraft: true,
+    flag: { flagStatus: 'notFlagged' },
     subject: original ? `${forward ? 'FW' : 'RE'}: ${original.subject}` : '',
     body: { contentType: 'html', content: data?.comment || '' },
     toRecipients: forward ? data.toRecipients : recipients,
@@ -150,6 +153,7 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
     return {};
   }
   if (method === 'PATCH' && /\/messages\/[^/]+$/.test(path)) {
+    if (data?.flag) flags.set(path, data.flag);
     return { ...simulateGraphAPIResponse('GET', path), ...data };
   }
 
@@ -166,12 +170,14 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
     if (path.includes('messages') && !path.includes('sendMail')) {
       // Simulate a successful email list/search response
       if (path.includes('/messages/')) {
+        const flag = flags.get(path) || { flagStatus: 'notFlagged' };
         const injected = INJECTED_MESSAGES.find((m) =>
           path.includes(`/messages/${m.id}`)
         );
         if (injected) {
           return {
             ...summary(injected),
+            flag,
             body: injected.body,
             isDraft: false,
             internetMessageHeaders: [],
@@ -180,6 +186,7 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
         // Single email response
         return {
           id: 'simulated-email-id',
+          flag,
           '@odata.etag': 'W/"simulated"',
           subject: 'Simulated Email Subject',
           from: {

@@ -36,7 +36,9 @@ beforeEach(() => {
     const req = new EventEmitter();
     req.write = () => {};
     req.end = () => {
-      const body = replies[key] ?? wellKnownFolder(method, pathname) ?? {};
+      const body = Array.isArray(replies[key])
+        ? replies[key].shift()
+        : (replies[key] ?? wellKnownFolder(method, pathname) ?? {});
       if (body === 'lost') return req.emit('error', new Error('lost'));
       const res = new EventEmitter();
       res.statusCode = body.status || 200;
@@ -244,6 +246,14 @@ describe('unanswered requests', () => {
     '%s keeps the check for repeatable writes',
     async (action) => {
       const ids = ['m1', 'm2'];
+      if (action === 'complete') {
+        const responses = ids.map((_, i) => ({
+          id: String(i),
+          status: 200,
+          body: { flag: { flagStatus: 'flagged' } },
+        }));
+        replies.$batch = [{ responses }, replies.$batch];
+      }
       const result =
         action === 'set'
           ? await call('apply-category', {

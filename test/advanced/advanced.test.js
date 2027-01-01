@@ -830,7 +830,7 @@ describe('handleClearMessageFlag', () => {
   });
 
   it('should mark messages as complete', async () => {
-    callGraphAPI.mockResolvedValue({});
+    callGraphAPI.mockResolvedValue({ flag: { flagStatus: 'flagged' } });
 
     const result = await handleClearMessageFlag({
       messageIds: ['msg-1', 'msg-2'],

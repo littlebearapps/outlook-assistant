@@ -83,7 +83,9 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 ## Batches
 
-On `update-email`, only `flag` takes `dueDateTime` and `startDateTime`. Giving a date on any other action stops the change.
+On `update-email`, only `flag` takes `dueDateTime` and `startDateTime`. Giving a date on any other action stops the change. Set the start at or before the due time, or omit it. Times without a zone use `OUTLOOK_DEFAULT_TIMEZONE`. The server compares instants across zones when it recognises the configured zone.
+
+`complete` checks each flag first. Report messages already complete separately from newly completed ones. They count as successes and keep their original dates (`alreadyComplete: true` in `_meta.results`). If a flag can't be read, that entry fails without a change. The rest continue.
 
 Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, complete; `mark-read` and `mark-unread` take one `id` per call), `apply-category` `messageIds`, `folders` action=`move` `emailIds` (comma-separated), `export` `emailIds` (at most 100 per call). Batch changes still need the user's go-ahead where the single change would. Report the messages a batch lists as failed. Flag, category and move calls name each by its place in the list you passed, counting from 1, and by its ID (after the first ten, by place only); `export` lists the IDs of the first ten and counts the rest. An item marked `unconfirmed: true` in `_meta` may have changed. After a timeout or outage you can set the same flag or categories again. If a retry was refused, check the affected messages first. Always check the target folder for an uncertain move. The message may have a new ID.
 

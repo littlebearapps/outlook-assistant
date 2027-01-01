@@ -39,7 +39,15 @@ function answerOne({ method, path }, times) {
     return { status, headers, body: { error: { code, message: 'secret' } } };
   }
   if (method === 'POST') return { status: 201, body: { id: `new-${id}` } };
-  return { status: 200, body: { id, categories: [], '@odata.etag': 'W/"1"' } };
+  return {
+    status: 200,
+    body: {
+      id,
+      flag: { flagStatus: 'flagged' },
+      categories: [],
+      '@odata.etag': 'W/"1"',
+    },
+  };
 }
 
 beforeEach(async () => {

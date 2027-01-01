@@ -75,6 +75,11 @@ Safety
 
 Tool arguments
 
+- **Completing a flag again keeps its original date** (#585).
+  `update-email` now checks each flag first. A message already marked
+  complete counts as a success. If the check fails, the message stays
+  untouched and the others go ahead. A follow-up start after the due
+  time now stops the call before sign-in.
 - **Working hours keep overlapping changes and report what Outlook stored**
   (#581, #606). `9:00` now works like `09:00`. The server sends only the
   fields you give and checks each change before making the next one.
@@ -270,6 +275,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`update-email` with `action=flag`** (#585). Graph accepted a
+  `startDateTime` after `dueDateTime`. The server now refuses that
+  order, even across time zones. Give a start at or before the due
+  time, or leave out `startDateTime` to use the default.
 - **`mailbox-settings` with `action=set-working-hours`** (#606). If
   Outlook kept none of the requested values, the call now reports an
   error. Check the stored hours in Outlook and don't repeat the same

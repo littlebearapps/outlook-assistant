@@ -28,6 +28,7 @@ const MARK = 'IDUNDERTEST';
 const OTHER = 'OTHERVALUE';
 
 const ANSWER = {
+  flag: { flagStatus: 'flagged' },
   id: 'AAMkAGI2THVSAAA=',
   isDraft: true,
   displayName: 'Inbox',

@@ -59,6 +59,7 @@ function answerOne({ method, path: p, body, headers }) {
     const read = {
       id,
       '@odata.etag': etagOf(id),
+      flag: { flagStatus: 'flagged' },
       categories: mailbox[id] ?? [],
     };
     afterRead(id);
@@ -124,7 +125,6 @@ const BULK = {
   ],
 };
 const bulk = (action, ids) => run(BULK[action][0], BULK[action][1](ids));
-const readsFirst = (action) => action === 'add' || action === 'remove';
 
 /** The IDs reported as done and as failed, whatever the tool calls them. */
 const reported = ({ _meta }) => ({
@@ -139,9 +139,21 @@ describe.each(Object.keys(BULK))('%s', (action) => {
     const result = await bulk(action, many(45));
     expect(result.isError).toBeFalsy();
     expect(reported(result)).toEqual({ done: many(45), failed: [] });
-    expect(sizes()).toEqual(
-      readsFirst(action) ? [20, 20, 20, 20, 5, 5] : [20, 20, 5]
-    );
+    if (action === 'complete') {
+      expect(sizes()).toEqual([20, 20, 5, 20, 20, 5]);
+      expect(server.batches.map(([r]) => r.method)).toEqual([
+        'GET',
+        'GET',
+        'GET',
+        'PATCH',
+        'PATCH',
+        'PATCH',
+      ]);
+    } else if (action === 'add' || action === 'remove') {
+      expect(sizes()).toEqual([20, 20, 20, 20, 5, 5]);
+    } else {
+      expect(sizes()).toEqual([20, 20, 5]);
+    }
     expect(sentAlone(write)).toEqual([]);
   });
 
@@ -502,7 +514,7 @@ test('a shared mailbox is in every sub-request', async () => {
     await run(tool, { ...args(['m1', 'm2']), sharedMailbox: 'team@x.com' });
   }
   const paths = server.batches.flat().map((r) => r.path);
-  expect(paths).toHaveLength(18);
+  expect(paths).toHaveLength(20); // Includes two flag reads for complete (#585).
   for (const p of paths) {
     expect(p).toMatch(/^users\/team@x\.com\/messages\/m[12](\/move)?$/);
   }

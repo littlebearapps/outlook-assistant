@@ -49,6 +49,7 @@ let failing = { ids: new Set(), make: null };
 
 const MESSAGE = (id) => ({
   id,
+  flag: { flagStatus: 'flagged' },
   subject: `Subject ${id}`,
   receivedDateTime: '2026-01-01T09:00:00Z',
   from: { emailAddress: { address: 'a@example.com', name: 'A' } },

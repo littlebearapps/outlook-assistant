@@ -30,7 +30,9 @@ beforeEach(() => {
   signIn = jest
     .spyOn(tokenStorage, 'getValidAccessToken')
     .mockResolvedValue('token');
-  graph.callGraphAPI.mockReset().mockResolvedValue({});
+  graph.callGraphAPI
+    .mockReset()
+    .mockResolvedValue({ flag: { flagStatus: 'flagged' } });
   graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
 });
 afterEach(() => jest.restoreAllMocks());
@@ -42,9 +44,15 @@ async function update(args) {
     params: { name: 'update-email', arguments: args },
     id: 1,
   });
-  const changed = graph.callGraphAPI.mock.calls.map(
-    ([, , path]) => /messages\/(.*)$/.exec(path)[1]
-  );
+  const calls = graph.callGraphAPI.mock.calls;
+  const idsFor = (method) =>
+    calls
+      .filter(([, verb]) => verb === method)
+      .map(([, , path]) => /messages\/(.*)$/.exec(path)[1]);
+  const changed = idsFor('PATCH');
+  const reads = args.action === 'complete' ? changed : [];
+  expect(idsFor('GET')).toEqual(reads);
+  expect(calls).toHaveLength(reads.length + changed.length);
   return { isError: Boolean(isError), text: content[0].text, changed };
 }
 
@@ -115,14 +123,14 @@ describe('the IDs compared are the IDs sent', () => {
   test.each(FLAG)(
     '%s: a failure is named by its place in the list given',
     async (action) => {
-      graph.callGraphAPI.mockImplementation((_token, _method, path) =>
-        path.endsWith('m3')
+      graph.callGraphAPI.mockImplementation((_token, method, path) =>
+        method === 'PATCH' && path.endsWith('m3')
           ? Promise.reject(
               Object.assign(new Error('API call failed with status 404: {}'), {
                 status: 404,
               })
             )
-          : Promise.resolve({})
+          : Promise.resolve({ flag: { flagStatus: 'flagged' } })
       );
       const { text } = await update({ action, ids: ['m1', '', ' m3 ', 'm4'] });
       expect(text).toContain('- Message 3 (ID `m3`): 404');

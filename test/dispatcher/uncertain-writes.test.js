@@ -342,6 +342,11 @@ test.each(['flag', 'unflag', 'complete', 'set', 'add', 'remove'])(
   async (action) => {
     const ids = ['m1', 'm2'];
     const flags = ['flag', 'unflag', 'complete'].includes(action);
+    if (action === 'complete') {
+      callGraphAPIBatch.mockResolvedValueOnce(
+        ids.map(() => ({ value: { flag: { flagStatus: 'flagged' } } }))
+      );
+    }
     if (['add', 'remove'].includes(action)) {
       callGraphAPIBatch.mockResolvedValueOnce(
         ids.map(() => ({ value: { categories: [] } }))
@@ -534,6 +539,11 @@ test.each(['flag', 'unflag', 'complete', 'set', 'add', 'remove'])(
   '%s keeps ordinary batch advice and uncertainty metadata',
   async (action) => {
     const flags = ['flag', 'unflag', 'complete'].includes(action);
+    if (action === 'complete') {
+      callGraphAPIBatch.mockResolvedValueOnce([
+        { value: { flag: { flagStatus: 'flagged' } } },
+      ]);
+    }
     if (['add', 'remove'].includes(action)) {
       callGraphAPIBatch.mockResolvedValueOnce([
         { value: { categories: ['X'] } },

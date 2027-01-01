@@ -505,8 +505,8 @@ function failureNextStep(error) {
  * @param {string} [options.uncertainNextStep] - Next step when the request
  *   may have taken effect (5xx, 408, network error, unreadable answer or
  *   refusal after a 5xx). Pass only for a write that was attempted.
- * @param {boolean} [options.safeToRepeat] - Setting the same value again is
- *   safe. Use uncertainNextStep only for a 4xx after a server error (#570).
+ * @param {boolean} [options.safeToRepeat] - Repeating the call is safe.
+ *   Use uncertainNextStep only for a 4xx after a server error (#570).
  * @param {Object<number, string>} [options.byStatus] - Next step per HTTP status
  * @param {Object<string, string>} [options.byCode] - Next step per Graph code
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
@@ -871,6 +871,7 @@ module.exports = {
   batchNextSteps,
   itemLabel,
   failedItem,
+  positionRanges,
   failureLines,
   batchFailureError,
   ownError,

@@ -264,6 +264,7 @@ describe('shared mailbox permissions (#564)', () => {
     return Promise.resolve({
       id: path.split('/').pop(),
       displayName: 'Projects',
+      flag: { flagStatus: 'flagged' },
       categories: [],
     });
   };

@@ -19,6 +19,7 @@ const mockPlan = { failAt: 0, make: null, calls: 0 };
 
 /** One answer that satisfies the common success paths well enough. */
 const MOCK_OK = {
+  flag: { flagStatus: 'flagged' },
   id: 'AAMkAGI2THVSAAA=',
   isDraft: true,
   displayName: 'Inbox',

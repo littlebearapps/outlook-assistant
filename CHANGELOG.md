@@ -145,7 +145,8 @@ Reading and searching
   types. It distinguishes an empty file from missing content.
 - **Comparisons survive in HTML mail** (#564). Text such as `1 < 2` stays
   intact. A `>` inside a quoted attribute no longer leaves part of the tag
-  in the message.
+  in the message, provided the value contains no `<`. A quote in a later
+  tag can no longer hide the text between tags.
 - **Lists and exports show the sender's name or address** (#564) when
   only one is available. The same applies to recipients. Conversation
   exports omit the From line in Markdown and HTML when Graph leaves out

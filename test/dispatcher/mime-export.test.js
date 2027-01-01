@@ -66,8 +66,9 @@ afterEach(() => {
 test('inline MIME reports an empty download once with a next step', async () => {
   const result = await mime();
   expect(result.isError).toBe(true);
-  expect(result.content[0].text.match(/empty/gi)).toHaveLength(1);
-  expect(result.content[0].text).toMatch(/^Next step: .*search-emails/m);
+  expect(result.content[0].text).not.toContain('search-emails');
+  expect(result.content[0].text.match(/empty message/gi)).toHaveLength(1);
+  expect(result.content[0].text).toMatch(/Next step: Retry.*open .*Outlook/i);
 });
 
 test.each(['mime', 'eml'])(
@@ -122,7 +123,7 @@ describe.each([
     expect(result.isError).toBe(true);
     expect(result._meta).toMatchObject({ successful: 0, failed: ids.length });
     expect(result._meta.failures.map((f) => f.emailId)).toEqual(ids);
-    expect(result.content[0].text).toMatch(/Next step: .*search-emails/);
+    expect(result.content[0].text).toMatch(/Next step: Retry.*open .*Outlook/i);
     expect(fs.readdirSync(scratch)).toEqual([]);
   });
 

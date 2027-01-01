@@ -35,7 +35,7 @@ afterEach(() => {
 
 async function run(
   format,
-  { failures = {}, bare = [], slow = [], stopAt, cancel }
+  { failures = {}, bare = [], slow = [], slowMessage, stopAt, cancel }
 ) {
   graph.callGraphAPIRaw.mockImplementation((_token, id) =>
     Promise.resolve(Buffer.from(`Subject: ${id}\r\n\r\n`))
@@ -43,6 +43,7 @@ async function run(
   graph.callGraphAPI.mockImplementation(async (_token, _method, endpoint) => {
     const [, , id, list] = endpoint.split('/');
     if (!list) {
+      if (id === slowMessage) await later();
       if (id === stopAt) throw refused(401);
       return msg({ id, subject: id, att: !bare.includes(id) });
     }
@@ -98,9 +99,26 @@ test.each([
   expect(meta.attachmentsNotTried).toEqual(missed);
   expect(text).toContain('## Batch Export Stopped Early');
   expect(text).toContain(
-    `attachments of ${missed.length} message(s), from ID \`${missed[0]}\` on, were not tried`
+    `attachments of ${missed.length} message(s) were not tried`
   );
+  expect(text).toContain(missed.map((id) => `> - ID \`${id}\``).join('\n'));
   expect(text).toContain(step);
+});
+
+test('a later list already on its way is not among the missing IDs', async () => {
+  const { text, meta } = await run('json', {
+    failures: { m1: 429, m4: 404 },
+    slowMessage: 'm2',
+    slow: ['m3', 'm4'],
+  });
+  const missed = ['m2', ...ids.slice(4)];
+  expect(meta.attachmentsNotTried).toEqual(missed);
+  expect(meta.attachmentsSaved).toBe(1);
+  expect(meta.attachmentErrors.map((e) => e.emailId)).toEqual(['m1', 'm4']);
+  expect(text).not.toContain('from ID');
+  expect(text.match(/^> - ID `[^\n]+`$/gm)).toEqual(
+    missed.map((id) => `> - ID \`${id}\``)
+  );
 });
 
 test('cancelling the first list starts no more lists or files', async () => {

@@ -540,7 +540,7 @@ const isConflict = ({ error, categories }) =>
  * and whether it may have been all the same.
  * @returns {{error: Error, unconfirmed?: boolean}}
  */
-function secondFailure(first, second) {
+function secondFailure(first, second, mailbox) {
   const { error, unconfirmed } = second;
   if (second.categories && isStaleWrite(error) && !first.unconfirmed) {
     return {
@@ -564,7 +564,8 @@ function secondFailure(first, second) {
         {
           nextStep: uncertainWriteStep(
             error,
-            'Check whether the change was made before repeating the call.'
+            'Check whether the change was made before repeating the call.',
+            mailbox
           ),
         }
       ),
@@ -581,7 +582,13 @@ function secondFailure(first, second) {
  * change can also be this call's own, when the first attempt took effect but
  * was answered with a 5xx and sent again; then the second read shows it done.
  */
-async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
+async function writeCategoryBatch(
+  accessToken,
+  prefix,
+  mailbox,
+  ids,
+  ...change
+) {
   const messages = await wantedCategories(accessToken, prefix, ids, ...change);
   await patchCategories(
     accessToken,
@@ -607,7 +614,9 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
       const second = again[index];
       return [
         first,
-        second.error ? { ...second, ...secondFailure(first, second) } : second,
+        second.error
+          ? { ...second, ...secondFailure(first, second, mailbox) }
+          : second,
       ];
     })
   );
@@ -621,13 +630,21 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
  *   One per ID, in order; with an `error`, the message wasn't updated or may
  *   not have been
  */
-async function writeCategories(accessToken, prefix, ids, categories, action) {
+async function writeCategories(
+  accessToken,
+  prefix,
+  mailbox,
+  ids,
+  categories,
+  action
+) {
   const outcomes = [];
   for (let start = 0; start < ids.length; start += MAX_BATCH_REQUESTS) {
     outcomes.push(
       ...(await writeCategoryBatch(
         accessToken,
         prefix,
+        mailbox,
         ids.slice(start, start + MAX_BATCH_REQUESTS),
         categories,
         action
@@ -682,6 +699,7 @@ async function handleApplyCategory(args) {
     const outcomes = await writeCategories(
       accessToken,
       prefix,
+      mailbox,
       ids,
       categories,
       applyAction

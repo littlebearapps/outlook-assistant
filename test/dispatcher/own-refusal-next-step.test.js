@@ -583,7 +583,11 @@ test.each([
   expect(result.content[0].text).toMatch(
     args.target === 'mime' ? /empty message/ : /not found|Failed to retrieve/
   );
-  expect(result.content[0].text).toMatch(/^Next step: .*search-emails/m);
+  expect(result.content[0].text).toMatch(
+    args.target === 'mime'
+      ? /^Next step: Retry.*Outlook/m
+      : /^Next step: .*search-emails/m
+  );
 });
 
 const client = '11111111-2222-3333-4444-555555555555';

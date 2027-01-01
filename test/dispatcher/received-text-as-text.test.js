@@ -548,6 +548,20 @@ test('read-email keeps comparisons and text hidden by an inline style (#564)', a
   expect(text).not.toContain('now');
 });
 
+test('read-email keeps text after a missing attribute quote (#564)', async () => {
+  serve(
+    message({
+      body: {
+        contentType: 'html',
+        content:
+          '<a href="http://x.com>Click here</a> to pay. <b>Total $5</b> <img src="y">end',
+      },
+    })
+  );
+  const { text } = await run('read-email', { id: 'm1' });
+  expect(text).toContain('Click here to pay. Total $5 end');
+});
+
 test('a blank name or address does not leave empty brackets (#564)', async () => {
   serve(
     message({

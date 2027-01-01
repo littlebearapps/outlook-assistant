@@ -278,9 +278,30 @@ test.each([
   expect(_meta.attachmentsNotTried).toEqual(ids(12).slice(last));
   expect(text).toContain('Stopped Early');
   expect(text).toContain(
-    `attachments of ${12 - last} message(s), from ID \`m${last + 1}\` on, were not tried`
+    `attachments of ${12 - last} message(s) were not tried`
+  );
+  expect(text).toContain(
+    ids(12)
+      .slice(last)
+      .map((id) => `> - ID \`${id}\``)
+      .join('\n')
   );
   expect(text).toContain('Next step');
+});
+
+test('only the first ten untried IDs are listed, with the rest in metadata', async () => {
+  mailbox([
+    graphError(429),
+    ...Array.from({ length: 12 }, () => [file('a.pdf')]),
+  ]);
+  const { text, _meta } = await run(13);
+  expect(_meta.attachmentsNotTried).toEqual(ids(13).slice(1));
+  expect(text.match(/^> - ID `[^\n]+`$/gm)).toEqual(
+    ids(13)
+      .slice(1, 11)
+      .map((id) => `> - ID \`${id}\``)
+  );
+  expect(text).toContain('> - ... and 2 more');
 });
 
 test('messages that had to stop: no attachment request at all', async () => {

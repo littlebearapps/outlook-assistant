@@ -730,7 +730,14 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
     }
   }
   if (notTried.length > 0) {
-    text += `\n> The attachments of ${notTried.length} message(s), from ID \`${notTried[0]}\` on, were not tried, because the export stopped early. To get them, export those messages again (\`_meta.attachmentsNotTried\` has their IDs).\n`;
+    // A later list may already have been on its way (#562).
+    text += `\n> The attachments of ${notTried.length} message(s) were not tried because the export stopped early. Export these messages again (\`_meta.attachmentsNotTried\` has all their IDs).\n`;
+    for (const id of notTried.slice(0, 10)) {
+      text += `> - ID ${codeSpan(id)}\n`;
+    }
+    if (notTried.length > 10) {
+      text += `> - ... and ${notTried.length - 10} more\n`;
+    }
   }
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`;

@@ -23,7 +23,11 @@ const {
 } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
-const { failureDetails, graphFailureError } = require('../utils/graph-failure');
+const {
+  failureDetails,
+  graphFailureError,
+  isUnknownMailbox,
+} = require('../utils/graph-failure');
 
 /** A mailbox named by object ID, as in Graph's own `users('<guid>@<tenant>')`. */
 const MAILBOX_ID = /^[A-Za-z0-9_-]+(@[A-Za-z0-9-]+)?$/;
@@ -307,8 +311,8 @@ async function handleListEmailsDelta(args) {
   const prefix = buildMailboxPrefix(sharedMailbox);
   // An object ID can't be matched to the supplied address (#564).
   let mailbox = sharedMailbox || 'me';
+  const tokenMailbox = deltaToken && deltaTokenMailbox(deltaToken);
   if (deltaToken) {
-    const tokenMailbox = deltaTokenMailbox(deltaToken);
     const refusal = deltaTokenRefusal(tokenMailbox, prefix);
     if (refusal) return refusal;
     mailbox = tokenMailbox.id || tokenMailbox.address || 'me';
@@ -563,6 +567,18 @@ async function handleListEmailsDelta(args) {
       );
     }
 
+    // Only a new sync can change the object ID in the token (#564).
+    if (tokenMailbox?.id && isUnknownMailbox(error, mailbox)) {
+      let nextStep = 'Start a new sync without `deltaToken`.';
+      if (sharedMailbox) {
+        nextStep += ' Check `sharedMailbox` with the user before starting it.';
+      }
+      return graphFailureError(
+        error,
+        'Delta sync failed for the mailbox in `deltaToken`',
+        { nextStep }
+      );
+    }
     return graphFailureError(error, 'Delta sync failed', {
       sharedMailbox: mailbox === 'me' ? null : mailbox,
       refused: 'sync',

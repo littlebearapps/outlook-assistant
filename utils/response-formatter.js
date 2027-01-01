@@ -1017,7 +1017,7 @@ function semicolonOptional(name) {
 }
 
 /** Only these '<'s can start a tag. Keep comparisons and hearts (#564). */
-const TAG_RE = /<(?:(\/?)([a-z][^\s/<>]*)|[!?])/gi;
+const TAG_RE = /<(?:(\/?)([a-z][^\s/<>]*)|[!?]|\/(?=[^<>]*>))/gi;
 
 function nextTag(text, pos) {
   TAG_RE.lastIndex = pos;
@@ -1025,26 +1025,30 @@ function nextTag(text, pos) {
 }
 
 /** Only a quote opening an attribute value can protect a '>' (#564). */
-function tagEnd(html, pos, find) {
-  while (pos < html.length) {
-    const ch = html[pos];
-    if (ch === '>' || ch === '<') break;
+function tagEnd(html, pos, find, name) {
+  // Declarations and malformed closing tags have no attributes.
+  while (name && pos < html.length) {
+    while (pos < html.length && /[\s/]/.test(html[pos])) pos++;
+    if (pos === html.length || /[<>]/.test(html[pos])) return pos;
+    // The first character belongs to the name, even '=' (as in tagAttributes).
     pos++;
-    if (ch !== '=') continue;
+    while (pos < html.length && !/[\s/=<>]/.test(html[pos])) pos++;
+    while (pos < html.length && /\s/.test(html[pos])) pos++;
+    if (html[pos] !== '=') continue;
+    pos++;
     while (pos < html.length && /\s/.test(html[pos])) pos++;
     const quote = html[pos];
     if (quote === '"' || quote === "'") {
       const close = find(quote, pos + 1);
-      // An unmatched quote mustn't eat the rest of the message.
-      if (close === -1) {
-        while (pos < html.length && !/[<>]/.test(html[pos])) pos++;
-        return pos;
-      }
+      const lt = find('<', pos + 1);
+      // A quote in a later tag mustn't swallow intervening text (#564).
+      if (close === -1 || (lt !== -1 && lt < close)) break;
       pos = close + 1;
     } else {
       while (pos < html.length && !/[\s<>]/.test(html[pos])) pos++;
     }
   }
+  while (pos < html.length && !/[<>]/.test(html[pos])) pos++;
   return pos;
 }
 
@@ -1055,7 +1059,7 @@ function* tags(text) {
   let match;
   while ((match = nextTag(text, pos))) {
     const { index } = match;
-    const gt = tagEnd(text, index + match[0].length, find);
+    const gt = tagEnd(text, index + match[0].length, find, match[2]);
     if (text[gt] === '>') {
       pos = gt + 1;
       yield { index, end: pos, slash: match[1], name: match[2] };
@@ -1187,7 +1191,10 @@ function removeHiddenMarkup(html) {
       if (body !== -1 && (close === -1 || body < close)) return body;
     }
     if (close === -1) return gt + 1; // unclosed: drop the opening tag only
-    const closeGt = find('>', tagEnd(lower, close + 2 + name.length, find));
+    const closeGt = find(
+      '>',
+      tagEnd(lower, close + 2 + name.length, find, name)
+    );
     return closeGt === -1 ? lower.length : closeGt + 1;
   };
 
@@ -1203,7 +1210,7 @@ function removeHiddenMarkup(html) {
     } else {
       const [, slash, name] = match;
       const afterName = lt + match[0].length;
-      pos = tagEnd(lower, afterName, find);
+      pos = tagEnd(lower, afterName, find, name);
       // A script or style can itself contain what looks like a tag or
       // comment. Jump straight to its close (#414, #564).
       if (

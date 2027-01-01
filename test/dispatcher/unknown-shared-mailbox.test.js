@@ -328,6 +328,45 @@ test('a refused shared change on retry keeps both checks (#564)', async () => {
   expect(text).toContain('Mail.ReadWrite.Shared');
 });
 
+test('a 403 after an uncertain category change names the write scope (#564)', async () => {
+  graphApi.callGraphAPIBatch.mockResolvedValueOnce([
+    {
+      error: Object.assign(new Error('conflict'), { status: 412 }),
+      unconfirmed: true,
+    },
+  ]);
+  graphApi.callGraphAPI.mockRejectedValueOnce(
+    Object.assign(new Error('private detail'), { status: 403 })
+  );
+  const text = await run('apply-category', {
+    action: 'set',
+    messageId: ID,
+    categories: ['Red'],
+    sharedMailbox: TYPO,
+  });
+  expect(text).toContain('may or may not have been made');
+  expect(text).toContain('Mail.ReadWrite.Shared');
+  expect(text).not.toContain('private detail');
+});
+
+test.each([undefined, TYPO])(
+  'unknown delta object ID with sharedMailbox=%s (#564)',
+  async (sharedMailbox) => {
+    failWith('ErrorInvalidUser');
+    const text = await run('search-emails', {
+      deltaMode: true,
+      deltaToken:
+        'https://graph.microsoft.com/v1.0/users/object-id/messages/delta?$deltatoken=a',
+      sharedMailbox,
+    });
+    expect(text).toContain('404 ErrorInvalidUser');
+    expect(text).toMatch(/Next step: .*new .*sync.*without .*deltaToken/i);
+    if (sharedMailbox) expect(text).toMatch(/check .*sharedMailbox/i);
+    else expect(text).not.toContain('sharedMailbox');
+    expect(text).not.toContain('secret body text');
+  }
+);
+
 test('a refused delta page names the token mailbox (#564)', async () => {
   graphApi.callGraphAPI.mockRejectedValue(
     Object.assign(new Error('refused'), { status: 403 })

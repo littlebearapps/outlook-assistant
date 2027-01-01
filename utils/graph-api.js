@@ -12,7 +12,6 @@ const { currentCall, throwIfCancelled } = require('./cancellation');
 const { clipText } = require('./clip-text');
 const {
   cancelledError,
-  FRESH_MESSAGE_ID_NEXT_STEP,
   isCancelled,
   isOwnError,
   nothingWritten,
@@ -1201,7 +1200,8 @@ async function callGraphAPIBatch(accessToken, requests) {
 function nonEmptyMime(bytes) {
   if (!bytes.length) {
     throw ownError('Microsoft Graph returned an empty message.', {
-      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+      nextStep:
+        'Retry the download. If it is still empty, open the message in Outlook.',
     });
   }
   return bytes;

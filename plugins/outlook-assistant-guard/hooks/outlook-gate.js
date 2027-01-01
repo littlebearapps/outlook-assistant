@@ -990,6 +990,16 @@ function checkWindow(start, end) {
   }
   const [from, to] = times;
   const length = to.ms - from.ms;
+  // Only the server knows whether it can convert local times to UTC.
+  // If it can, it sends whole seconds and this window disappears (#444).
+  if (
+    !from.zoned &&
+    !to.zoned &&
+    length > 0 &&
+    Math.floor(from.ms / 1000) === Math.floor(to.ms / 1000)
+  ) {
+    return { unsure: true };
+  }
   const comparable =
     (from.zoned && to.zoned) ||
     Math.abs(length) > DAY_MS ||

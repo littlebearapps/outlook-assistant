@@ -48,19 +48,22 @@ const SECRET_KEY_RE = new RegExp(
 const QUERY_CODE_RE = /([?&]code=)[^&\s"']+/gi;
 const BEARER_RE = /\bBearer\s+[^\s"',]+/gi;
 const JWT_RE = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
-// Only a semicolon ending an entity joins two parts of a name (#546).
-// Check backwards from the semicolon, both to consume it and to prevent a
-// failed match restarting after it. Treat inspect's \' as one character too.
+// Check backwards from a semicolon so an entity can join parts of a name
+// without restarting a failed match inside it. Treat inspect's \' as one
+// character too. Include the twice-escaped apostrophe &amp;#39; (#546).
 // Check for a space only once we reach the &. Scanning leading zeroes
 // from every digit of a failed numeric reference would be quadratic.
 const SPACE = String.raw`&#(?:0*(?:32|160)|[xX]0*(?:20|[aA]0));`;
-const ENTITY = String.raw`(?!${SPACE})&(?:#(?:\d+|[xX][\da-fA-F]+)|apos|amp|AMP|rsquo|plus|period|lowbar);`;
+const ENTITY = String.raw`(?!${SPACE})&(?:#(?:\d+|[xX][\da-fA-F]+)|apos|amp|amp;#39|AMP|rsquo|plus|period|lowbar);`;
 // Leave / out so users/<addr>/… keeps its path.
 const LOCAL = String.raw`\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-`;
+const ADDRESS =
+  String.raw`(?:[${LOCAL}]|\\'|(?<!\\)'|;(?<=${ENTITY}))+` +
+  String.raw`(?:@|%40|&#64;|&#x40;|&commat;)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`;
+// Apply the start guard once per run. Match adjacent addresses together
+// because the guard blocks a restart at an & or apostrophe after a domain (#546).
 const EMAIL_RE = new RegExp(
-  String.raw`(?<!['${LOCAL}]|${ENTITY})` +
-    String.raw`(?:[${LOCAL}]|\\'|(?<!\\)'|;(?<=${ENTITY}))+` +
-    String.raw`(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`,
+  String.raw`(?<!['${LOCAL}]|${ENTITY})(?:${ADDRESS})+`,
   'gu'
 );
 // Graph IDs, GUIDs, trace IDs, hashes: 32+ URL-safe chars mixing letters and

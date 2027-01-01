@@ -62,6 +62,8 @@ describe('redact', () => {
       35000,
       (n) => `${'a&#39;'.repeat(n)}@nodot`,
     ],
+    ['many encoded @ signs without a dot', 35000, (n) => 'a&#64;'.repeat(n)],
+    ['many adjacent addresses', 30000, (n) => "a@b.co'".repeat(n)],
     ['an @ before a long dotless domain', 200000, (n) => `a@${'b'.repeat(n)}`],
   ])('stays fast on %s', async (_label, size, make) => {
     await expectLinear(make, size, redact);
@@ -80,12 +82,91 @@ describe('redact', () => {
     '&#X0027;',
     '&apos;',
     '&amp;',
+    '&amp;#39;',
     '&plus;',
     '&period;',
   ])('masks the whole address across %s (#546)', (entity) => {
     expect(redact(`mary.o${entity}brien${entity}jr%40example.org`)).toBe(
       '<redacted-email>'
     );
+  });
+
+  test.each(['&#64;', '&#x40;', '&commat;'])('masks @ written as %s', (at) => {
+    expect(redact(`o&amp;#39;neil${at}example.org`)).toBe('<redacted-email>');
+  });
+
+  test.each([
+    'to=ann@example.org&amp;cc=bob@example.net',
+    '&#60;ann@example.org&#62;&#60;bob@example.net&#62;',
+    ...['&#10;', '&#44;', '&#59;', '&#39;', '&', "'"].map(
+      (sep) => `ann@example.org${sep}bob@example.net`
+    ),
+  ])('masks both addresses in %s (#546)', (line) => {
+    expect(redact(line)).not.toMatch(/ann|bob|example/);
+  });
+
+  test('keeps the words and entities either side of an address', () => {
+    expect(redact('Tom &amp; mary@example.org&#39;s note')).toBe(
+      'Tom &amp; <redacted-email>&#39;s note'
+    );
+  });
+
+  test('no name or domain survives random address separators (#546)', () => {
+    // The pattern before 882ab847 (55b7462a), independent of git at test time.
+    const previous =
+      /(?<![\p{L}\p{N}\p{M}.!#$%&'’*+=?^_{|}~-])(?:[\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-]|\\'|(?<!\\)')+(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+/gu;
+    let seed = 546;
+    const pick = (items) => {
+      seed = (seed * 48271) % 2147483647;
+      return items[Math.floor((seed / 2147483647) * items.length)];
+    };
+    const separators = [
+      '&#10;',
+      '&#44;',
+      '&#59;',
+      '&#39;',
+      '&#62;&#60;',
+      '&amp;cc=',
+      '&amp;',
+      '&',
+      "'",
+      ';',
+      ',',
+      '<',
+      '>',
+      '"',
+      '=',
+      ' ',
+      "\\'",
+      '\n',
+    ];
+    const leaks = [];
+    const regressions = [];
+    for (let i = 0; i < 4000; i++) {
+      const count = pick([1, 2, 3, 4]);
+      let input = '';
+      const parts = [];
+      for (let j = 0; j < count; j++) {
+        const id = seed.toString(36);
+        const join = pick(['', "'", '&#39;', '&amp;']);
+        const first = `first${id}`;
+        const last = `last${id}`;
+        const host = `host${id}`;
+        const domain = `domain${id}`;
+        parts.push(first, last, host, domain);
+        if (j) input += pick(separators);
+        input += `${first}${join}${last}@${host}.${domain}`;
+      }
+      const old = input.replace(previous, '');
+      const output = redact(input);
+      for (const part of parts) {
+        if (!output.includes(part)) continue;
+        if (!old.includes(part)) regressions.push({ input, output, part });
+        leaks.push({ input, output, part });
+      }
+    }
+    expect(regressions.slice(0, 3)).toEqual([]);
+    expect(leaks.slice(0, 3)).toEqual([]);
   });
 
   test('entities outside an address leave the sentence intact (#546)', () => {

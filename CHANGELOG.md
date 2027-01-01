@@ -19,6 +19,9 @@ Safety
   explains how to check your sign-in without deleting the token file.
   The search and folder notes clarify scan limits, delta labels and
   which settings show paths, IDs and counts.
+- **A folder at the token file path** (#547). The connection and
+  troubleshooting guides now explain that `EISDIR` means you need to
+  move the folder aside or correct the Docker mount.
 - **Folder deletion previews count hidden subfolders** (#586). The
   preview warns when Graph leaves out counts or lists fewer subfolders
   than it counts. A missing child count now triggers a check for
@@ -55,9 +58,10 @@ Safety
 - **Logs mask addresses with apostrophes** (#546). An address entered
   as the sign-in audience or request timeout is now masked in startup
   warnings and in the browser sign-in log.
-- **Logs mask the whole address in HTML** (#546). An apostrophe or
-  ampersand written as `&#39;`, `&apos;` or `&amp;` used to leave the
-  first part of the name visible.
+- **Logs mask adjacent addresses** (#546). An ampersand, apostrophe or
+  HTML entity between addresses could leave the next address visible.
+  The mask also covers names containing `&#39;`, `&apos;`, `&amp;` or
+  `&amp;#39;` and addresses with `@` written as `&#64;`, `&#x40;` or `&commat;`.
 - **Long timezone settings stay on one line** (#444). Automatic reply
   errors and previews now shorten and escape `OUTLOOK_DEFAULT_TIMEZONE`.
   Calendar previews, flag errors and `auth` diagnostics do the same.
@@ -333,6 +337,8 @@ Development
   stops if the release payload could not be built. The end-to-end
   script reports tool and JSON-RPC errors through its exit code and
   keeps large replies and split UTF-8 characters intact through a pipe.
+  Both scripts now stop waiting for output a second after killing the
+  server, even if another process still has the pipes open.
 
 ### Upgrade notes
 

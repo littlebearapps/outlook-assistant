@@ -13,6 +13,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const { createInterface } = require('readline');
+const { killAndDrain } = require('./docker-smoke');
 
 const args = process.argv.slice(2);
 const expectError = args[0] === '--expect-error';
@@ -86,7 +87,7 @@ function run() {
     process.exitCode = code;
     clearTimeout(timer);
     child.stdin.end();
-    killTimer = setTimeout(() => child.kill('SIGKILL'), 1000);
+    killTimer = setTimeout(() => killAndDrain(child), 1000);
   }
 
   child.on('error', (error) => console.error(error.message));

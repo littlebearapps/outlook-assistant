@@ -145,9 +145,23 @@ function checkResponses(init, list, expected) {
   return problems;
 }
 
+// A wrapper's descendants can keep its pipes open after SIGKILL. Give
+// buffered output a second to drain, then stop waiting for 'close' (#555).
+function killAndDrain(child, onTimeout) {
+  child.kill('SIGKILL');
+  const timer = setTimeout(() => {
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    onTimeout?.();
+  }, 1000);
+  child.once('close', () => clearTimeout(timer));
+}
+
 /**
- * Start `command`, send the requests and collect the two responses. Resolves
- * after the server and its output streams have closed (#555).
+ * Start `command`, send the requests and collect the two responses. Wait
+ * for the last output unless the pipes stay open after our kill (#555).
  * @param {string[]} command - Program and arguments
  * @param {{timeoutMs?: number, env?: object}} [options]
  * @returns {Promise<{init?: object, list?: object, stderr: string, exitCode: number|null, signal?: string, timedOut: boolean, spawnError?: string}>}
@@ -164,14 +178,20 @@ function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
 
     const timer = setTimeout(() => {
       outcome.timedOut = true;
-      child.kill('SIGKILL');
+      stop();
     }, timeoutMs);
+
+    function stop() {
+      killAndDrain(child, () => finish(child.exitCode, child.signalCode));
+    }
 
     child.on('error', (error) => {
       outcome.spawnError = error.message;
     });
     // 'exit' can arrive before the last answer. Ignore only our own kill.
-    child.on('close', (code, signal) => {
+    child.on('close', finish);
+    function finish(code, signal) {
+      child.off('close', finish);
       clearTimeout(timer);
       clearTimeout(exitTimer);
       outcome.exitCode = code;
@@ -179,7 +199,7 @@ function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
         outcome.signal = signal;
       }
       resolve(outcome);
-    });
+    }
     child.stdin.on('error', () => {}); // the process may already be gone
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
@@ -201,12 +221,12 @@ function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
         if (message?.id === 1) outcome.init = message;
         if (message?.id === 2) outcome.list = message;
       }
-      if (outcome.init && outcome.list && !exitTimer) {
+      if (outcome.init && outcome.list && !exitTimer && !outcome.timedOut) {
         // The server exits when stdin closes; give it a moment to do so, so
         // a container is gone before the cleanup command runs.
         clearTimeout(timer);
         child.stdin.end();
-        exitTimer = setTimeout(() => child.kill('SIGKILL'), 3000);
+        exitTimer = setTimeout(stop, 3000);
       }
     });
 
@@ -308,6 +328,7 @@ module.exports = {
   parseArgs,
   containerCommand,
   checkResponses,
+  killAndDrain,
   exchange,
   runSmoke,
 };

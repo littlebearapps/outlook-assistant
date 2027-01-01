@@ -57,21 +57,22 @@ const WINDOWS_ZONE = /^(?:\S.* Standard Time(?: \([^()]+\))?|UTC[+-]\d{2})$/i;
  * Time"), which Graph knows: then it goes as given, with the zone.
  * @param {string} value
  * @param {string} param - The parameter, as the error names it
- * @returns {{zoned: boolean, ms: number, clockMs: number, envelope: object}}
- *   `ms` is the instant (NaN when the zone can't be converted), `clockMs`
- *   the clock time read as UTC, to compare two times in one unknown zone
+ * @returns {{zoned: boolean, ms: number, sentMs: number, clockMs: number, envelope: object}}
+ *   `ms` and `sentMs` are the instants as given and as sent (NaN when
+ *   the zone can't be converted). Use `clockMs` to compare clock times
+ *   in the same unknown zone.
  * @throws {InvalidDateTimeError}
  */
 function readTime(value, param) {
   const envelope = toGraphDateTimeTimeZone(value, param);
   const instant = parseIsoInstant(value);
   const zoned = !Number.isNaN(instant);
-  // Compare milliseconds, but keep sending whole seconds for local times (#444).
   const ms = zoned ? instant : wallTimeMs(envelope);
   const sentMs = zoned ? ms : Math.floor(ms / 1000) * 1000;
   return {
     zoned,
     ms,
+    sentMs,
     clockMs: Date.parse(`${envelope.dateTime}Z`),
     envelope: Number.isNaN(ms)
       ? envelope
@@ -164,6 +165,16 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
     return refuse(
       `The schedule ${length === 0 ? 'ends when it starts' : 'ends before it starts'}: ${window}.${zoneNote ? ` ${zoneNote}` : ''}`,
       'Check both times with the user, then retry with an `endDateTime` later than `startDateTime`.'
+    );
+  }
+
+  // Dropping fractions from a local end can erase or reverse the window.
+  // Unconverted Windows times are sent as given (#444).
+  if (!zoneUnknown && end.sentMs <= start.sentMs) {
+    const when = end.sentMs === start.sentMs ? 'when' : 'before';
+    return refuse(
+      `The schedule ends ${when} it starts once local times are cut to whole seconds. ${zoneNote}`,
+      'Use whole seconds or include `Z` or an offset on both times, with `endDateTime` later than `startDateTime`.'
     );
   }
 

@@ -44,9 +44,28 @@ test.each([
 );
 
 test.each([
-  [`${local}.1`, `${local}.2`, '000', '000'],
-  [`${utc}.100Z`, `${local}.101`, '100', '000'],
+  [local, `${local}.900`, 'when'],
+  [`${local}.100+11:00`, `${local}.900`, 'before'],
+  [`${local}.1`, `${local}.2`, 'when'],
+  [`${utc}.100Z`, `${local}.101`, 'before'],
+])(
+  'refuses %s to %s as sent (#444)',
+  async (startDateTime, endDateTime, reason) => {
+    for (const dryRun of [false, true]) {
+      const result = await schedule({ startDateTime, endDateTime, dryRun });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain(`ends ${reason} it starts`);
+      expect(result.content[0].text).toContain('whole seconds');
+      expect(result.content[0].text).toContain('Next step:');
+      expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  }
+);
+
+test.each([
   [`${local}.1`, `${local}.200+11:00`, '000', '200'],
+  [`${utc}.100Z`, `${utc}.101Z`, '100', '101'],
 ])(
   'compares fractions without changing the PATCH for %s to %s',
   async (startDateTime, endDateTime, startMs, endMs) => {

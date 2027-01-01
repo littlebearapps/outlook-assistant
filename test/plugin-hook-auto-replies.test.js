@@ -137,6 +137,19 @@ test.each([
   ]);
 });
 
+test('a local fraction may be lost when sent to Outlook (#444)', async () => {
+  const args = {
+    action: 'set-auto-replies',
+    startDateTime: '2026-03-10T09:00:00',
+    endDateTime: '2026-03-10T09:00:00.900',
+  };
+  config.DEFAULT_TIMEZONE = 'Australia/Melbourne';
+  expect(await serverOutcome(args)).toBe('refused');
+  config.DEFAULT_TIMEZONE = 'AUS Eastern Standard Time';
+  expect(await serverOutcome(args)).toBe('scheduled');
+  expect(hookOutcome(args)).toBe('scheduled or refused');
+});
+
 const MESSAGES = [undefined, null, 0, false, '', 'Away'];
 const AUDIENCES = [undefined, null, 'none', 'contactsOnly', 'all'];
 const WINDOW = {

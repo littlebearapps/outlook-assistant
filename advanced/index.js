@@ -18,6 +18,7 @@ const {
   bodyPreviewLine,
   formatDate,
   inlineText,
+  itemText,
   shortAddress,
 } = require('../utils/response-formatter');
 const config = require('../config');
@@ -539,9 +540,9 @@ function startsAfterDue(start, due) {
 }
 
 // A refusal must still distinguish two instants in the same minute (#585).
-function describeFlagTime(envelope, precise = false) {
+function describeFlagTime(envelope, { precise, asWritten } = {}) {
   const ms = wallTimeMs(envelope);
-  if (!Number.isFinite(ms)) {
+  if (asWritten || !Number.isFinite(ms)) {
     return inlineText(`${envelope.dateTime} ${envelope.timeZone}`);
   }
   return formatMoment(new Date(ms).toISOString(), { precise });
@@ -677,11 +678,14 @@ async function handleSetMessageFlag(args) {
       if (!flag.startDateTime) {
         flag.startDateTime = deriveFlagStart(flag.dueDateTime);
       } else if (startsAfterDue(flag.startDateTime, flag.dueDateTime)) {
-        const precise =
-          describeFlagTime(flag.startDateTime) ===
-          describeFlagTime(flag.dueDateTime);
+        const { startDateTime: start, dueDateTime: due } = flag;
+        // A skipped hour can reverse or erase the order on display (#585).
+        const display = {
+          asWritten: wallTimeMs(start) <= wallTimeMs(due),
+          precise: describeFlagTime(start) === describeFlagTime(due),
+        };
         return toolError(
-          `startDateTime (${describeFlagTime(flag.startDateTime, precise)}) is after dueDateTime (${describeFlagTime(flag.dueDateTime, precise)}).`,
+          `startDateTime (${describeFlagTime(start, display)}) is after dueDateTime (${describeFlagTime(due, display)}).`,
           {
             nextStep:
               'Set startDateTime at or before dueDateTime, or omit startDateTime, then retry.',
@@ -1062,12 +1066,14 @@ async function handleFindMeetingRooms(args) {
     if (verbosity === 'minimal') {
       rooms.forEach((room) => {
         output.push(
-          `- ${inlineText(room.displayName || room.name)} (${inlineText(room.emailAddress)})`
+          `- ${itemText(room.displayName || room.name) || '(no name)'} (${inlineText(room.emailAddress)})`
         );
       });
     } else {
       rooms.forEach((room) => {
-        output.push(`## ${inlineText(room.displayName || room.name)}`);
+        output.push(
+          `## ${inlineText(room.displayName || room.name) || '(no name)'}`
+        );
         output.push(`**Email**: ${inlineText(room.emailAddress || 'N/A')}`);
 
         if (room.capacity) {

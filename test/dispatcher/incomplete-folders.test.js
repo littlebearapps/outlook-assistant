@@ -226,14 +226,18 @@ describe('folder pages', () => {
   );
 
   test.each([
-    ['create', 'created'],
-    ['delete', 'deleted'],
+    ['create', 'created', false],
+    ['delete', 'deleted', false],
+    ['create', 'created', true],
+    ['delete', 'deleted', true],
   ])(
-    'a missing list during %s explains how to repeat the call',
-    async (action, verb) => {
-      replies.mailFolders = {};
+    'a broken list during %s says nothing was %s (repeated link %s)',
+    async (action, verb, repeated) => {
+      const page = repeated ? { value: [], '@odata.nextLink': next } : {};
+      replies.mailFolders = page;
       replies.A = folder('A', 1);
-      replies['A/children'] = {};
+      replies['A/children'] = page;
+      replies.next = page;
       const result =
         action === 'create'
           ? await folders({ action, name: 'New' })

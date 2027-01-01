@@ -260,3 +260,17 @@ test('two wall times in the skipped hour and the hour after it compare as writte
   expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
   expect(graph).not.toHaveBeenCalled();
 });
+
+test.each(['03:10:00', '03:30:00'])(
+  'a skipped due hour obscures the order at %s',
+  async (time) => {
+    const start = `2026-10-04T${time}`;
+    const due = '2026-10-04T02:30:00';
+    const result = await flag(start, due);
+    expect(result.isError).toBe(true);
+    for (const value of [start, due]) {
+      expect(textOf(result)).toContain(`${value} Australia/Melbourne`);
+    }
+    expect(graph).not.toHaveBeenCalled();
+  }
+);

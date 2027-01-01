@@ -329,11 +329,12 @@ async function listChildFolders(
   if (includeHiddenFolders) params.includeHiddenFolders = 'true';
   // Follow pagination; nextLink already encodes params. Guard against a
   // repeated/malformed nextLink so a bad server response can't loop forever.
+  const walkError = (message) =>
+    change ? stoppedChange(message, change) : resolverError('walk', message);
   const seen = new Set();
   while (path) {
     if (seen.has(path)) {
-      throw resolverError(
-        'walk',
+      throw walkError(
         'Graph returned a repeated folder pagination link — aborting to avoid a loop.'
       );
     }
@@ -341,9 +342,7 @@ async function listChildFolders(
     const resp = await callGraphAPI(accessToken, 'GET', path, null, params);
     // An unread branch could hold another folder with the same name (#586).
     if (!Array.isArray(resp?.value)) {
-      const message = "Microsoft Graph didn't return a folder list.";
-      if (change) throw stoppedChange(message, change);
-      throw resolverError('walk', message);
+      throw walkError("Microsoft Graph didn't return a folder list.");
     }
     all.push(...resp.value);
     path = resp['@odata.nextLink'] || null;

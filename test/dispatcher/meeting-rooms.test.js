@@ -282,12 +282,23 @@ test.each(['minimal', 'standard', 'full'])(
     const room = Object.fromEntries(
       fields.map((key) => [key, `${key}\n<room>`])
     );
-    callGraphAPI.mockResolvedValueOnce({ value: [room] });
+    callGraphAPI.mockResolvedValueOnce({ value: [room, {}] });
     const result = await search({ outputVerbosity });
     const shown = { minimal: 2, standard: 4, full: 7 };
     for (const field of fields.slice(0, shown[outputVerbosity])) {
       expect(result.text).toContain(`${field} &lt;room>`);
     }
-    expect(result._meta.rooms).toEqual([room]);
+    expect(result.text).toContain(
+      outputVerbosity === 'minimal' ? '- (no name)' : '## (no name)'
+    );
+    expect(result._meta.rooms).toEqual([room, {}]);
   }
 );
+
+test('a minimal room name cannot define a Markdown link', async () => {
+  const displayName = '[map]: https://example.com';
+  callGraphAPI.mockResolvedValueOnce({ value: [{ ...atlas, displayName }] });
+  const result = await search({ outputVerbosity: 'minimal' });
+  expect(result.text).toContain('- [map]\\: https://example.com');
+  expect(result._meta.rooms[0].displayName).toBe(displayName);
+});

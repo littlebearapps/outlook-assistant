@@ -270,8 +270,9 @@ function hasOwnZone(dateTime) {
   const text = String(dateTime).trim();
   return (
     /(?:Z|GMT)$/i.test(text) ||
-    // After a date alone. The year in 01-03-2027 isn't an offset.
-    /(?:^\d{4}-\d{2}-\d{2}|\d\s+)[+-]\d{2}:?\d{2}$/.test(text) ||
+    // The year in 01-03-2027 isn't an offset.
+    (/[+-]\d{2}:?\d{2}$/.test(text) &&
+      !/\d-(?:\d{1,2}|[a-z]+)-\d{4}$/i.test(text)) ||
     /(?:\d:\d{2}(?:[.,]\d+)?|[ap]m)\s*(?:GMT\s*)?[+-]\d{1,2}(?::?\d{2})?$/i.test(
       text
     )

@@ -302,6 +302,8 @@ describe('create-event preview time zones (#571)', () => {
     ['March 1, 2027 09:00:00 GMT+1000', '10:00 am'],
     ['2027-03-01 09:00 GMT +10', '10:00 am'],
     ['2027-03-01+10:00', null],
+    ['1 March 2027 GMT+10:00', '1:00 am'],
+    ['09:00 1 March 2027+10:00', '10:00 am'],
     ['2027-03-01 09:00:00 GMT', '8:00 pm'],
     ['Mon, 01 Mar 2027 09:00:00 GMT', '8:00 pm'],
     ['Mon, 01 Mar 2027 09:00:00 +0000', '8:00 pm'],
@@ -319,7 +321,7 @@ describe('create-event preview time zones (#571)', () => {
     expect(signIn).not.toHaveBeenCalled();
   });
 
-  test.each(['2027-03-01', '09:00 2027-03-01', '01-03-2027'])(
+  test.each(['2027-03-01', '09:00 2027-03-01', '01-03-2027', '1-Mar-2027'])(
     'keeps the zone for %s',
     async (dateTime) => {
       const start = { dateTime, timeZone: zone };

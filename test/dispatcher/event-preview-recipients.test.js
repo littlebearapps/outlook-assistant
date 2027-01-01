@@ -174,6 +174,7 @@ test.each([
   ['resource', 'optional', 'optional'],
   ['required', 'optional', 'required'],
   ['optional', 'required', 'optional'],
+  [undefined, 'resource', 'required'],
 ])(
   'omitting the type keeps the first person in %s, %s',
   async (first, second, type) => {

@@ -98,11 +98,13 @@ function buildAttendees(list, current = []) {
   const currentTypes = new Map();
   for (const attendee of current || []) {
     const address = attendee?.emailAddress?.address;
-    if (typeof address === 'string' && ATTENDEE_TYPES.includes(attendee.type)) {
-      const key = address.toLowerCase();
-      if (preferAttendeeType(attendee.type, currentTypes.get(key))) {
-        currentTypes.set(key, attendee.type);
-      }
+    if (typeof address !== 'string') continue;
+    const key = address.toLowerCase();
+    const type = ATTENDEE_TYPES.includes(attendee.type)
+      ? attendee.type
+      : 'required';
+    if (preferAttendeeType(type, currentTypes.get(key))) {
+      currentTypes.set(key, type);
     }
   }
 

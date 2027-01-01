@@ -510,3 +510,61 @@ describe('a new body on an ordinary draft (#507)', () => {
     expect(patches()).toEqual([]);
   });
 });
+
+describe('incomplete Graph answers (#573)', () => {
+  test.each([
+    undefined,
+    null,
+    { contentType: 'text' },
+    { contentType: 'html', content: 0 },
+    { contentType: 'rtf', content: 'Old' },
+    { content: '' },
+  ])('cannot check the old body %j', async (body) => {
+    stored.body = body;
+    stored.conversationIndex = conversationIndex(1);
+    const result = await update({ body: 'New' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/body.*Nothing was changed/);
+    expect(result.text).toMatch(
+      /Next step: .*ask the user.*replaceThread: true/
+    );
+    expect(patches()).toEqual([]);
+    expect(
+      (await update({ body: 'New', replaceThread: true })).isError
+    ).toBeUndefined();
+    expect(stored.body.content).toBe('New');
+  });
+
+  test.each(['TeXt', 'HTML'])(
+    'without an index, check reply signs in %s',
+    async (contentType) => {
+      delete stored.conversationIndex;
+      stored.body = { contentType, content: '> Original' };
+      expect((await update({ body: 'New' })).isError).toBe(true);
+      expect(patches()).toEqual([]);
+      stored.body.content = 'Old';
+      expect((await update({ body: 'New' })).isError).toBeUndefined();
+      expect(stored.body.content).toBe('New');
+    }
+  );
+
+  test.each([
+    ['looked-up', {}, 'looked-up'],
+    [undefined, null, 'd-1'],
+    [' ', { id: null }, 'd-1'],
+    [null, { id: ' ' }, 'd-1'],
+    [undefined, { id: 2 }, 'd-1'],
+  ])('lookup ID %j and PATCH answer %j', async (id, answer, expected) => {
+    callGraphAPI
+      .mockResolvedValueOnce({ isDraft: true, id })
+      .mockResolvedValueOnce(answer);
+    const result = await update({ subject: 'New' });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).not.toContain('undefined');
+    expect(result._meta).toMatchObject({ draftId: expected, confirmed: false });
+    expect(result.text).toContain(`\`${expected}\``);
+    expect(result.text).toMatch(/accepted.*could not be confirmed/);
+    expect(result.text).toMatch(/Next step: .*read-email/);
+    expect(patches()).toEqual([['PATCH', { subject: 'New' }]]);
+  });
+});

@@ -15,6 +15,7 @@ const TO = 'ann@example.com';
 const DRAFT = {
   id: 'd-1',
   isDraft: true,
+  body: { contentType: 'text', content: '' },
   subject: 'Hi',
   toRecipients: [{ emailAddress: { address: TO } }],
 };

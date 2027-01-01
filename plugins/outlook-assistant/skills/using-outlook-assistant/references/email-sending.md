@@ -27,7 +27,7 @@ Default to `draft`. Use `send-email` only when the user has seen the exact recip
 
 ### Which fields each action takes
 
-Every field you give is applied, or the call is refused by name and nothing is changed.
+If you pass a field the action doesn't take, the server names it and refuses the call before making any change.
 
 | Action                | Fields besides `id` and `sharedMailbox`                                                  |
 | --------------------- | ---------------------------------------------------------------------------------------- |
@@ -38,14 +38,15 @@ Every field you give is applied, or the call is refused by name and nothing is c
 | `send`, `delete`      | none: make changes with `update` first                                                   |
 
 - On `reply` and `reply-all`, `to`, `cc` and `bcc` **add** people to the ones Outlook fills in from the message. To drop someone, `update` the new draft. A blank value there counts as left out, unlike on `update`.
-- Read the To, Cc and Bcc lines of the result: they are who the draft is addressed to now.
+- Check To, Cc and Bcc before sending. A missing line doesn't prove a list is empty. If a reply can't read a list it needs to add to, it leaves that list alone.
 - `The reply draft was created, but … could not be set on it`: the draft exists, probably without those fields. Don't repeat the reply, which would make a second draft. Read the draft first: the recipients in the message are the ones last read, and it may have changed. Then finish it with `update` and the ID given, passing everyone who should be on a list you change. If the session limit refuses that, ask the user to finish it in Outlook.
 
 ### Changing a draft
 
 - `to`, `cc` and `bcc` each **replace** the whole list: pass everyone who should stay. **A blank value clears that list** (`cc: ""`), so never fill in unused fields with `""`: leave them out, or pass `null`. A blank `subject` or `body` empties those too. `none (cleared)` in the result means the list is now empty. If the user didn't ask for that, put the people back with another `update` and tell them.
 - `body` on a reply or forward draft: pass only the user's own text. It replaces the text above the quoted thread, and the thread stays. Never paste the thread back in.
-- `Draft not updated: … quoted thread …`: nothing was changed. If your HTML is the problem, close every tag and leave out `<html>`, `<body>` and `<style>`, or use `bodyFormat: "text"` (a reply to a plain-text email made without a `comment` is plain text, and takes only that). Pass `replaceThread: true` only when the user agrees to lose the thread: it replaces the whole body.
+- If an update returns `_meta.confirmed: false`, use `read-email` with the draft ID shown to check the saved changes.
+- `Draft not updated: … quoted thread …` means nothing changed. If the old body or format couldn't be read, retry or ask the user to edit the draft in Outlook. If your HTML is the problem, close every tag and leave out `<html>`, `<body>` and `<style>`, or use `bodyFormat: "text"` (a reply to a plain-text email made without a `comment` is plain text, and takes only that). Pass `replaceThread: true` only when the user agrees to lose the thread: it replaces the whole body.
 - `Old body: replaced` in the result means no quoted thread was found, and everything in the old body is gone, a signature included.
 - An update with nothing to change is refused. `sharedMailbox` alone is enough: it sets the From.
 
@@ -124,8 +125,8 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 
 - `send-email`: to, cc and bcc.
 - `draft` create, update and forward: the addresses you pass.
-- `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If any is blocked, the new draft is deleted and the call refused.
-- `draft` send: the draft's to, cc and bcc as they are now, including changes made in Outlook.
+- `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If a recipient is blocked or the lists can't be checked, the server refuses the call and tries to delete the new draft. Tell the user and follow any cleanup advice.
+- `draft` send: the draft's to, cc and bcc as they are now, including changes made in Outlook. If any list is unreadable, the draft stays unsent. Tell the user and let them decide.
 
 Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 

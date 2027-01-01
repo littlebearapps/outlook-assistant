@@ -57,7 +57,7 @@ const POSSIBLE_QUOTE_SIGNS = [
 ];
 
 /**
- * Further signs of a quote in a draft known to be a reply or forward: a line,
+ * Further signs of a quote in a draft that could be a reply or forward: a line,
  * names Exchange renamed, `>` lines, an address in brackets, a mail header.
  */
 const REPLY_QUOTE_SIGNS = [
@@ -251,9 +251,13 @@ function isEmpty(content) {
  */
 function mayHaveThread({ conversationIndex }, content) {
   if (quotesMail(content)) return true;
-  const index = Buffer.from(conversationIndex || '', 'base64');
+  // Only a new message can skip the extra reply checks (#573).
+  const index =
+    typeof conversationIndex === 'string'
+      ? Buffer.from(conversationIndex, 'base64')
+      : null;
   return (
-    index.length > NEW_MESSAGE_INDEX_BYTES &&
+    index?.length !== NEW_MESSAGE_INDEX_BYTES &&
     REPLY_QUOTE_SIGNS.some((sign) => sign.test(content))
   );
 }
@@ -274,9 +278,18 @@ const REPLACE_STEP =
 function planBody(draft, text, bodyFormat) {
   const whole = { contentType: bodyFormat.format, content: text };
   const { contentType, content } = draft.body || {};
-  if (!content || isEmpty(content)) return { body: whole, note: '' };
+  // An unread body could hold a whole thread (#573).
+  const type = typeof contentType === 'string' && contentType.toLowerCase();
+  if (typeof content !== 'string' || (type !== 'html' && type !== 'text')) {
+    return {
+      problem:
+        'the old body or its format could not be read, so a new body might remove a quoted thread',
+      nextStep: `Try again or edit the draft in Outlook. If you want ${REPLACE_STEP}`,
+    };
+  }
+  if (isEmpty(content)) return { body: whole, note: '' };
 
-  const isHtml = String(contentType).toLowerCase() === 'html';
+  const isHtml = type === 'html';
   const split = isHtml ? splitAtThread(content) : splitTextAtThread(content);
   if (!split) {
     if (!mayHaveThread(draft, content)) {

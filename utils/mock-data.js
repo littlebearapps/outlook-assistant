@@ -83,6 +83,42 @@ function summary({ body: _body, ...message }) {
 const WELL_KNOWN_FOLDER_PATH =
   /\/mailFolders\/(?:inbox|drafts|sentitems|deleteditems|junkemail|archive|outbox)$/;
 
+// Draft actions look up the message saved by the previous call (#573).
+const drafts = new Map();
+let nextDraft = 0;
+let version = 0;
+
+function saveDraft(path, message) {
+  const draft = {
+    ...message,
+    '@odata.etag': `W/"${++version}"`,
+    lastModifiedDateTime: new Date().toISOString(),
+  };
+  drafts.set(path, draft);
+  return draft;
+}
+
+function createDraft(messages, source, endpoint, data) {
+  const id = `simulated-item-id-${++nextDraft}`;
+  const forward = endpoint === 'createForward';
+  const original = source
+    ? simulateGraphAPIResponse('GET', `${messages}/${source}`)
+    : null;
+  const message = original ? data?.message : data;
+  const recipients = original?.from ? [original.from] : [];
+  return saveDraft(`${messages}/${id}`, {
+    id,
+    isDraft: true,
+    subject: original ? `${forward ? 'FW' : 'RE'}: ${original.subject}` : '',
+    body: { contentType: 'html', content: data?.comment || '' },
+    toRecipients: forward ? data.toRecipients : recipients,
+    ccRecipients: [],
+    bccRecipients: [],
+    conversationIndex: Buffer.alloc(original ? 27 : 22, 1).toString('base64'),
+    ...message,
+  });
+}
+
 /**
  * Simulates Microsoft Graph API responses for testing
  * @param {string} method - HTTP method
@@ -93,6 +129,29 @@ const WELL_KNOWN_FOLDER_PATH =
  */
 function simulateGraphAPIResponse(method, path, data, _queryParams) {
   log.debug(`Simulating response for: ${method} ${path}`);
+
+  if (method === 'POST') {
+    const create =
+      /^(me\/messages|users\/[^/]+\/messages)(?:\/([^/]+)\/(createReply|createReplyAll|createForward))?$/.exec(
+        path
+      );
+    if (create) return createDraft(create[1], create[2], create[3], data);
+  }
+  if (/\/messages\/simulated-item-id-\d+(?:\/send)?$/.test(path)) {
+    const key = path.replace(/\/send$/, '');
+    const draft = drafts.get(key);
+    if (!draft) {
+      throw Object.assign(new Error('Draft not found'), { status: 404 });
+    }
+    if (method === 'GET') return draft;
+    if (method === 'PATCH') return saveDraft(key, { ...draft, ...data });
+    if (method === 'DELETE') drafts.delete(key);
+    if (method === 'POST') saveDraft(key, { ...draft, isDraft: false });
+    return {};
+  }
+  if (method === 'PATCH' && /\/messages\/[^/]+$/.test(path)) {
+    return { ...simulateGraphAPIResponse('GET', path), ...data };
+  }
 
   if (method === 'GET') {
     if (path === 'me') {
@@ -264,10 +323,6 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
   } else if (
     method === 'POST' &&
     [
-      'messages',
-      'createReply',
-      'createReplyAll',
-      'createForward',
       'events',
       'contacts',
       'mailFolders',

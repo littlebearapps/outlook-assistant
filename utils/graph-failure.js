@@ -569,9 +569,13 @@ function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
   };
 }
 
+function usableId(item) {
+  return typeof item?.id === 'string' && item.id.trim() ? item.id : null;
+}
+
 /** A successful create without a usable ID may still have worked (#570). */
 function missingIdError(item, what, nextStep) {
-  if (typeof item?.id === 'string' && item.id.trim()) return null;
+  if (usableId(item)) return null;
   return toolError(`Microsoft Graph didn't return ${what} ID.`, { nextStep });
 }
 
@@ -852,6 +856,7 @@ module.exports = {
   graphFailureError,
   uncertainWriteStep,
   acceptedUnconfirmed,
+  usableId,
   missingIdError,
   batchNextSteps,
   itemLabel,

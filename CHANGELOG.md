@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Missing draft details no longer count as empty** (#573). With a
+  recipient allowlist, a missing To, Cc or Bcc list stops a send. A new
+  reply whose recipients can't be checked is discarded. Adding people to
+  a reply never overwrites a list Outlook didn't return. A body update
+  stops if the old body or its format can't be read. If Outlook accepts
+  an update without returning an ID, the result gives the known draft
+  ID and marks the update as unconfirmed. Test mode now remembers each
+  draft and its edits by ID.
 - **Session limits name the actions they block** (#546). A draft limit
   of zero still lets you send a draft if the `send-email` limit allows it.
   Session limits never block dry runs, deleting drafts or listing rules.
@@ -225,6 +233,12 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Drafts** (#573). If a recipient check fails, check whether the draft
+  was kept before trying again. Read an unfinished reply before completing
+  it with `update`. If the old body can't be read, retry or edit it in
+  Outlook. Use `replaceThread: true` only with the user's agreement to
+  lose the quoted thread. If `_meta.confirmed` is `false`, check the draft
+  with `read-email` before making another change.
 - **MIME exports** (#560). If Microsoft returns zero bytes, `eml`,
   `mime` and `mbox` exports now count that message as failed. Check
   `_meta.failures` for the IDs to retry in a batch or conversation.

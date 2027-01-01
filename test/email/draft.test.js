@@ -251,7 +251,11 @@ describe('action=create with checkRecipients (#272)', () => {
 describe('action=update', () => {
   it('should update a draft', async () => {
     callGraphAPI
-      .mockResolvedValueOnce({ id: 'draft-123', isDraft: true })
+      .mockResolvedValueOnce({
+        id: 'draft-123',
+        isDraft: true,
+        body: { contentType: 'text', content: '' },
+      })
       .mockResolvedValueOnce({
         ...mockDraftResponse,
         subject: 'Updated Subject',

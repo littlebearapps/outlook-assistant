@@ -64,16 +64,20 @@ You can update any combination of subject, body, recipients (to/cc/bcc), and imp
 
 > **Blank recipients:** some AI clients fill every unused field with an empty string. On `update`, that clears the draft's `to`, `cc` and `bcc` (a blank `subject` or `body` empties those too). Read the **To**, **Cc** and **Bcc** lines of the result before you send. Nothing is sent by an update, so a list cleared by mistake can be put back with another one.
 
+If Outlook accepts the update but returns no draft ID, the result gives the last known ID and sets `_meta.confirmed: false`. Use `read-email` with that ID to check what was saved before you make another change.
+
 ### When the Quoted Thread Can't Be Kept
 
 An update is refused, and the draft left as it was, when:
 
+- Outlook didn't return the current body as text or HTML. An empty body is fine
 - the server can't tell where the quoted thread starts (drafts written in some Outlook versions and other mail apps mark it differently)
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
 - the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
 
 What to do:
 
+- **Unreadable body** — Try again or edit the draft in Outlook. Only use `replaceThread: true` if the user agrees to lose any quoted thread.
 - **HTML that would run into the thread**: send only the new text, with every tag closed and no `<html>`, `<body>` or `<style>`, or as plain text with `bodyFormat: "text"`.
 - **A plain-text draft**: send plain text with `bodyFormat: "text"`. Closing tags doesn't help here.
 
@@ -114,7 +118,7 @@ The draft is sent and moved to Sent Items. The result's **From** line says who i
 - **By default**, the draft ID stops working. The message gets a new ID in Sent Items.
 - **With `OUTLOOK_IMMUTABLE_IDS=true`**, the note normally gives an ID that should find the message in Sent Items, though it can take a moment to appear there. Use that ID, not one you saved before turning the setting on: turning it on doesn't convert older IDs. If the note says the ID may no longer work, look for the message in Sent Items.
 
-The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first; if any isn't allowed, nothing is sent and the draft stays in Drafts.
+The send action counts towards the `send-email` rate limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION` when that isn't set). If the server has a recipient allowlist, the draft's current to, cc and bcc are checked first. If a list can't be read or a recipient isn't allowed, nothing is sent and the draft stays in Drafts.
 
 A draft goes out as whoever its From says, which can be changed in Outlook. `send` therefore refuses a draft in your own mailbox whose From or Sender isn't an address of your account (aliases count as yours), names that address, and leaves the draft in Drafts. Set the From back to yours in Outlook, or send it from there. To send as a shared mailbox, create the draft with `sharedMailbox` instead. On personal Outlook.com accounts nothing is refused, because those can only send from their own addresses: the **From** line just shows which one was used.
 
@@ -173,7 +177,9 @@ params:
 
 `to`, `cc` and `bcc` are added to the people Outlook fills in from the original message. `subject` replaces the `RE:` subject. To take someone off, `update` the draft afterwards. A blank value counts as left out.
 
-These are set in a second step, once Outlook has created the draft. If that step fails, the draft is kept: the result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If Outlook answers that the draft wasn't found, the result says it may have been moved or deleted, and how to look for it. After a timeout or a server error it can't tell, so if the draft isn't in Drafts, search your other folders.
+These are set in a second step, once Outlook has created the draft. The server must read each list it adds to. With an allowlist, it must also check all three lists. If it can't check the recipients, it tries to delete the new reply and tells you whether that worked.
+
+If the recipients passed the check or there's no allowlist, a failed second step leaves the draft in place. The result gives its ID, the fields that couldn't be set and the recipients as last read. Check the draft first, because someone may have changed it or the fields may have been set after all. Then finish it in Outlook or with `update`, or delete it. If Outlook answers that the draft wasn't found, the result says it may have been moved or deleted, and how to look for it. After a timeout or a server error it can't tell, so if the draft isn't in Drafts, search your other folders.
 
 ### Comment vs Body
 
@@ -224,11 +230,11 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 
 `create` with `checkRecipients: true` returns the mail tips with the saved draft and never refuses because of them, since nothing is sent. If the check itself fails, a draft in your own mailbox is still saved, but one as a shared mailbox isn't. `send` doesn't check mail tips at all, so it won't stop for an out-of-office reply, a full mailbox or an external recipient the way `send-email` does with `checkRecipients: true`. Run [`get-mail-tips`](check-recipients-before-sending.md) on the draft's recipients before you send it.
 
-With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message; if any of those isn't allowed, the new draft is deleted and the call is refused. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
+With an allowlist set, `send` checks the draft's to, cc and bcc as they are at send time, so a recipient added later (including in Outlook) is caught before anything goes out. `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message. If any of those are blocked or can't be checked, the server refuses the call and tries to delete the new draft. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
 
 ## Fields Each Action Takes
 
-Every field is either applied or refused by name, before anything is changed.
+A field the action doesn't take is refused by name before anything is changed.
 
 | Action | Fields |
 |--------|--------|

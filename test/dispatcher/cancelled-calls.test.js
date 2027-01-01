@@ -203,8 +203,12 @@ describe('a write already sent', () => {
   test('is the last one of a call with several', async () => {
     // Twenty go in the first $batch; the rest would need a second (#245).
     const ids = Array.from({ length: 25 }, (_, i) => `m${i + 1}`);
-    stub.answer = (req, res) =>
-      req.path === '$batch' ? hold(req, res) : json(res, { id: 'folder' });
+    stub.answer = (req, res) => {
+      if (req.path === '$batch') return hold(req, res);
+      // The list of folders, then the archive itself (#586).
+      const isList = /mailFolders(\?|$)/.test(req.path);
+      return json(res, isList ? { value: [] } : { id: 'folder' });
+    };
     const { result, cancel } = start('folders', {
       action: 'move',
       emailIds: ids.join(','),

@@ -34,6 +34,7 @@ describe('stripHtml (CodeQL js/double-escaping, js/incomplete-multi-character-sa
 
   test.each([
     '<scr<script>ipt>alert(1)</script>',
+    '<<<b>script>x',
     '<<script>script>alert(1)<</script>/script>',
     '<img src=x onerror=alert(1)//',
     '<!-- <script> -->x',
@@ -48,7 +49,7 @@ describe('stripHtml (CodeQL js/double-escaping, js/incomplete-multi-character-sa
     const started = Date.now();
     const text = stripHtml(html);
     expect(Date.now() - started).toBeLessThan(500);
-    expect(text).not.toContain('<');
+    expect(text).toBe('<'.repeat(n - 1) + '>'.repeat(n - 1));
   });
 
   test('many unterminated tags are handled in linear time', () => {
@@ -848,9 +849,35 @@ describe('stripHtml drops non-content markup (#414)', () => {
   });
 
   it('leaves text after a lone "<" or "<!" in place', () => {
-    // removeTags drops the lone "<" itself, as before; the spaces either
-    // side of it collapse to one (N1).
-    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a b and c ! d');
+    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a < b and c ! d');
+  });
+
+  it.each([
+    ['<img alt="a > b" src="x">T', 'T'],
+    ['<span title="a < b and c > d">A\nB</span>', 'A B'],
+    ['<div title="display:none >">Keep</div>', 'Keep'],
+    ['<a href=page?q=">Open</a> "now"', 'Open "now"'],
+    ['<p>Limit: 1 < 2 and 3 > 2</p>', 'Limit: 1 < 2 and 3 > 2'],
+    ['1 <2 > 0 </3 > 1 <', '1 <2 > 0 </3 > 1 <'],
+    ["<p title=it's>One</p><a don't>Two</a>", 'One\n\nTwo'],
+    ['<a title="never closed>Keep <b>this</b>', 'Keep this'],
+    [`<p title = 'a > b'>One</p title="x > y">Two`, 'One\n\nTwo'],
+    ['<ol reversed title=">"><li title=">">A<li>B</ol>', '2. A\n1. B'],
+    ['<span title="<style>">Keep</span><style>x</style>', 'Keep'],
+    ['<style title=">">css</style title=">">Visible', 'Visible'],
+    ['<p>a < b, 1<2, <3, <-</p>', 'a < b, 1<2, <3, <-'],
+    ['<p>Email <foo@example.org> or <https://example.org></p>', 'Email or'],
+    ['Start <a href=x', 'Start a href=x'],
+    ['<a title="open</body></html>', 'a title="open'],
+    ['<style x<p>A</p>', 'A'],
+    ['<style>css</style unfinished<p>Keep</p>', 'Keep'],
+    ['<style><!-- p{} </style>Text', 'Text'],
+    ['<script>if (a<b) x="</script>Text', 'Text'],
+    ['<head title=">"><!-- <body>Body', 'Body'],
+    ['<title title=">">only the tag goes', 'only the tag goes'],
+    ['<!-- <style> -->Keep</style>', 'Keep'],
+  ])('tag boundaries (#564): %s', (html, expected) => {
+    expect(stripHtml(html)).toBe(expected);
   });
 
   /** Milliseconds one run of `fn` takes. */
@@ -898,6 +925,10 @@ describe('stripHtml drops non-content markup (#414)', () => {
   });
 
   it.each([
+    ['quoted tag openers (#564)', (n) => '<a b="'.repeat(n)],
+    ['literal less-than signs (#564)', (n) => '<'.repeat(n * 7)],
+    ['alternating quotes (#564)', (n) => `<a b="><a b='>`.repeat(n)],
+    ['unclosed values (#564)', (n) => '<a b="x>'.repeat(n)],
     ['unterminated comments', (n) => '<!--'.repeat(n)],
     ['comments with no ">"', (n) => '<!-- -'.repeat(n)],
     ['comments with no end but "--!"', (n) => '<!-- --!'.repeat(n)],
@@ -1286,7 +1317,7 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
     // A comment or a <style> block removed first still leaves no tags.
     expect(stripHtml('<!-- x -->a\nb')).toBe('a\nb');
     // "<" that opens no tag is text.
-    expect(stripHtml('if a < b\nthen c')).toBe('if a b\nthen c');
+    expect(stripHtml('if a < b\nthen c')).toBe('if a < b\nthen c');
   });
 
   test('one tag is enough for the browser rules', () => {

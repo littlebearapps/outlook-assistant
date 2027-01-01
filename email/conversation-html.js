@@ -17,7 +17,10 @@
  * style overrides `pointer-events: none`, and `inert` also stops the reader
  * selecting text and hides the message from screen readers.
  */
-const { stripHtml } = require('../utils/response-formatter');
+const {
+  formatEmailAddress,
+  stripHtml,
+} = require('../utils/response-formatter');
 
 const CSP_META =
   '<meta http-equiv="Content-Security-Policy" content="' +
@@ -131,11 +134,13 @@ function conversationHtml(messages, exportedAt) {
     '<hr>',
   ];
   messages.forEach((msg, i) => {
-    const from = msg.from?.emailAddress;
+    const from = formatEmailAddress(msg.from?.emailAddress);
     page.push(
       '<div class="message">',
       '<div class="header">',
-      `<strong>From:</strong> ${escapeHtml(from?.name)} &lt;${escapeHtml(from?.address)}&gt;<br>`,
+      ...(msg.from === undefined
+        ? []
+        : [`<strong>From:</strong> ${escapeHtml(from)}<br>`]),
       `<strong>Date:</strong> ${escapeHtml(msg.receivedDateTime)}<br>`,
       `<strong>Subject:</strong> ${escapeHtml(msg.subject || '(no subject)')}`,
       '</div>',

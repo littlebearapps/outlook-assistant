@@ -449,3 +449,113 @@ test('a text attachment is shown in a fence', async () => {
   expect(linesLike(text, /^Size: /)).toEqual(['Size: 1.0 KB']);
   expectNothingLive(text);
 });
+
+describe('incomplete names and addresses (#564)', () => {
+  const incomplete = message({
+    from: { emailAddress: { address: 'sam@example.com' } },
+    toRecipients: [person('Jo', null), { emailAddress: null }],
+    ccRecipients: [person(null, 'pat@example.com')],
+  });
+
+  const serveList = () =>
+    serve(
+      incomplete,
+      message({ id: 'm2', from: person('Kim', null) }),
+      message({ id: 'm3', from: { emailAddress: null } })
+    );
+
+  test.each(['minimal', 'standard', 'full'])(
+    '%s list',
+    async (outputVerbosity) => {
+      serveList();
+      const { text } = await run('search-emails', { outputVerbosity });
+      expect(text).toContain('sam@example.com');
+      expect(text).toContain('Kim');
+      expect(text).not.toMatch(/undefined|null|<>|&lt;>/);
+    }
+  );
+
+  test('grouped list keeps participants known only by name', async () => {
+    serve(incomplete);
+    const { text } = await run('search-emails', { groupByConversation: true });
+    expect(text).toContain('Participants**: sam@example.com, Jo');
+  });
+
+  test('people with missing names or addresses', async () => {
+    serve(
+      {
+        displayName: null,
+        scoredEmailAddresses: [null, { address: 'sam@example.com' }],
+      },
+      { displayName: 'Jo' }
+    );
+    const { text } = await run('search-people', { query: 'jo' });
+    expect(text).toContain('sam@example.com');
+    expect(text).toContain('Jo');
+    expect(text).not.toMatch(/undefined|null|<>/);
+  });
+
+  async function savedConversation(format) {
+    const { isError } = await run('export', {
+      target: 'conversation',
+      conversationId: 'c1',
+      format,
+      outputDir,
+    });
+    expect(isError).toBe(false);
+    return fs.readFileSync(
+      path.join(outputDir, fs.readdirSync(outputDir)[0]),
+      'utf8'
+    );
+  }
+
+  test.each(['markdown', 'html'])(
+    '%s leaves out missing fields',
+    async (format) => {
+      serve(message({ from: undefined, toRecipients: undefined }));
+      const file = await savedConversation(format);
+      expect(file).toContain('Planning day');
+      expect(file).not.toMatch(/\*\*(From|To)\*\*:|<strong>From:/);
+    }
+  );
+
+  test.each(['markdown', 'csv', 'html'])(
+    'conversation saved as %s',
+    async (format) => {
+      serveList();
+      const file = await savedConversation(format);
+      expect(file).toContain('sam@example.com');
+      expect(file).toContain('Kim');
+      expect(file).not.toMatch(/undefined|null|<>|&lt;&gt;| {2}(?:<|&lt;)sam@/);
+      if (format !== 'html') expect(file).toContain('Jo');
+    }
+  );
+});
+
+test('read-email keeps comparisons and text hidden by an inline style (#564)', async () => {
+  serve(
+    message({
+      body: {
+        contentType: 'html',
+        content:
+          '<p title="go > now">1 < 2 and 3 > 2</p><div style="display:none">first</div><div style="display:none" title="go > now">second</div>',
+      },
+    })
+  );
+  const { text } = await run('read-email', { id: 'm1' });
+  expect(text).toContain('1 < 2 and 3 > 2');
+  expect(text).toContain('first\nsecond');
+  expect(text).not.toContain('now');
+});
+
+test('a blank name or address does not leave empty brackets (#564)', async () => {
+  serve(
+    message({
+      from: person('Jo', '  '),
+      toRecipients: [person('   ', 'sam@example.com')],
+    })
+  );
+  const { text } = await run('read-email', { id: 'm1' });
+  expect(text).toContain('**From:** Jo\n');
+  expect(text).toContain('**To:** sam@example.com\n');
+});

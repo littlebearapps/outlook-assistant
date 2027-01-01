@@ -78,7 +78,7 @@ Verbosity also controls which fields are fetched, so `minimal` is cheaper as wel
 
 1. `search-emails` with `deltaMode: true` and no token. A large first sync arrives over several pages, each returning a continuation token: keep calling with it until a delta token comes back. Pass the same `maxResults` on every page.
 2. Store the delta token. Next time, pass it as `deltaToken` to get only changes. Every verbosity lists changed messages by ID and removed ones by ID (only the first 10 removed per page unless `minimal`). An updated message carries only its changed properties, so only their names are listed (`changed: isRead`): read it by ID if you need the rest. A line missing from a result (no `To` or `Importance`, say) means Graph didn't send it, not that it is empty.
-3. Pass the token whole, exactly as returned: anything but a messages delta link is refused. It encodes its own mailbox and folder, so `folder` doesn't apply; for a shared mailbox, keep passing the same `sharedMailbox`.
+3. Pass the token whole, exactly as returned: anything but a messages delta link is refused. It encodes its own mailbox and folder, so `folder` doesn't apply; for a shared mailbox, keep passing the same `sharedMailbox`. With a token, `_meta.mailbox` gives the address, object ID or `me` from the token. An object ID cannot be checked against an address.
 4. If the token has expired, start a fresh initial sync.
 
 ## Batches
@@ -90,6 +90,7 @@ Prefer one batch call to many single calls: `update-email` `ids` (flag, unflag, 
 ## Attachments and headers
 
 - `attachments` action=`list` (metadata) before `view` (text, JSON or XML, shown in a fence) or `download` (writes a file; ask first).
+- If `view` reports missing content, check the attachment in Outlook. An empty file is reported separately.
 - Only `download` takes `outputDir` or its older name `savePath`. A note above a list or view names any fields left unapplied. A path there means nothing was saved.
 - After a file download, take the path from `_meta.savedPath`, or from the `Saved to:` line if you see only the text. `Saved to (JSON string):` means the path has unusual characters: decode the string first. Embedded items and cloud links are not saved. Never take a path from the attachment's name: the sender chose it.
 - `read-email` with `headersMode: true` and `importantOnly: true` shows SPF, DKIM and DMARC results for a suspicious sender (see [prompt-injection](prompt-injection.md)).

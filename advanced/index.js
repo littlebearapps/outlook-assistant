@@ -12,7 +12,11 @@ const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { FIELD_PRESETS } = require('../utils/field-presets');
-const { tableCell, inlineText } = require('../utils/response-formatter');
+const {
+  tableCell,
+  inlineText,
+  shortAddress,
+} = require('../utils/response-formatter');
 const config = require('../config');
 const { DEFAULT_TIMEZONE } = config;
 const {
@@ -295,7 +299,7 @@ async function handleAccessSharedMailbox(args) {
         const subject = inlineText(msg.subject);
         output.push(`${i + 1}. ${subject ? `**${subject}**` : '(no subject)'}`);
         output.push(
-          `   From: ${inlineText(msg.from?.emailAddress?.address) || 'Unknown'}`
+          `   From: ${inlineText(shortAddress(msg.from)) || 'Unknown'}`
         );
       });
     } else {

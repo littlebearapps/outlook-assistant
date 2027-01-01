@@ -119,13 +119,26 @@ function localRefusal(error) {
 const FORBIDDEN_NEXT_STEP =
   'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
 
+// Batches show only the next step, so the scope belongs here too (#564).
+function forbiddenNextStep(sharedMailbox, write) {
+  if (!sharedMailbox || sharedMailbox === 'me' || !write) {
+    return FORBIDDEN_NEXT_STEP;
+  }
+  return `${FORBIDDEN_NEXT_STEP} Check delegate access and Mail.ReadWrite.Shared. Changes need \`OUTLOOK_SHARED_MAILBOX=true\` or \`send\`. After changing the setting, restart the server and sign in again with \`auth action=authenticate force=true\`.`;
+}
+
 /** Message and next step of `forbiddenError`. */
-function forbiddenParts(error, sharedMailbox, what) {
+function forbiddenParts(error, sharedMailbox, what, write) {
   const label = failureLabel(error);
-  const message = sharedMailbox
-    ? `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
-    : `Microsoft Graph refused this ${what} (${label}).`;
-  return { message, nextStep: FORBIDDEN_NEXT_STEP };
+  let message = `Microsoft Graph refused this ${what} (${label}).`;
+  if (sharedMailbox && sharedMailbox !== 'me') {
+    message = `Access denied to shared mailbox "${sharedMailbox}" (${label}).`;
+    if (!write) {
+      message +=
+        "\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect";
+    }
+  }
+  return { message, nextStep: forbiddenNextStep(sharedMailbox, write) };
 }
 
 /**
@@ -484,6 +497,7 @@ function failureNextStep(error) {
  * @param {string} what - Lead phrase, e.g. "Failed to update rule"
  * @param {object} [options]
  * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 and unknown-mailbox text)
+ * @param {boolean} [options.write] - Whether Graph refused a change (#564)
  * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
  * @param {string} [options.nextStep] - Next step for an unclassified failure
  * @param {string} [options.uncertainNextStep] - Next step when the request
@@ -514,9 +528,11 @@ function beforeChecking(error) {
 }
 
 /** A 403 still needs its advice after the caller checks the write (#570). */
-function uncertainWriteStep(error, check) {
+function uncertainWriteStep(error, check, sharedMailbox) {
   const after =
-    classifyFailure(error) === 'forbidden' ? ` ${FORBIDDEN_NEXT_STEP}` : '';
+    classifyFailure(error) === 'forbidden'
+      ? ` ${forbiddenNextStep(sharedMailbox, true)}`
+      : '';
   return `${beforeChecking(error)}${check}${after}`;
 }
 
@@ -568,6 +584,8 @@ function failureParts(
     refused = 'request',
     nextStep,
     uncertainNextStep,
+    // Only attempted writes supply a check. Mixed batches can say per item.
+    write = Boolean(uncertainNextStep),
     safeToRepeat = false,
     byStatus = {},
     byCode = {},
@@ -608,14 +626,14 @@ function failureParts(
       message: error?.afterServerError
         ? `${failed} That was the retry. The first attempt returned a server error and may have worked.`
         : failed,
-      nextStep: uncertainWriteStep(error, uncertainNextStep),
+      nextStep: uncertainWriteStep(error, uncertainNextStep, sharedMailbox),
     };
   }
 
   const kind = classifyFailure(error);
   if (kind === 'auth') return signedOut;
   if (kind === 'forbidden') {
-    return forbiddenParts(error, sharedMailbox, refused);
+    return forbiddenParts(error, sharedMailbox, refused, write);
   }
 
   let step =

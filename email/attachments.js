@@ -15,6 +15,7 @@ const {
   outputDirFor,
   OutputPathError,
 } = require('../utils/safe-write');
+const { decodeAttachment } = require('../utils/text-decoder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 
@@ -76,6 +77,12 @@ function attachmentBytes(att) {
   return typeof att.contentBytes === 'string'
     ? Buffer.from(att.contentBytes, 'base64')
     : null;
+}
+
+function missingContent() {
+  return toolError('Error: No content found in attachment', {
+    nextStep: 'Open the message in Outlook to check the attachment.',
+  });
 }
 
 /** Whether an attachment is a file, not a forwarded item or a cloud link. */
@@ -236,11 +243,7 @@ async function handleDownloadAttachment(args) {
     if (isFileAttachment(metadata)) {
       const buffer = attachmentBytes(metadata);
 
-      if (!buffer) {
-        return toolError('Error: No content found in attachment', {
-          nextStep: 'Open the message in Outlook to check the attachment.',
-        });
-      }
+      if (!buffer) return missingContent();
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
@@ -330,7 +333,9 @@ async function handleGetAttachmentContent(args) {
       });
     }
 
-    const contentType = response.contentType || 'application/octet-stream';
+    const contentType = String(response.contentType || '')
+      .trim()
+      .toLowerCase();
     const name = shownName(response);
     const type = shownType(response);
     const sizeBytes = response.size || 0;
@@ -348,7 +353,8 @@ async function handleGetAttachmentContent(args) {
       const isText = textTypes.some((t) => contentType.startsWith(t));
 
       const bytes = attachmentBytes(response);
-      if (bytes?.length === 0) {
+      if (!bytes) return missingContent();
+      if (bytes.length === 0) {
         return {
           content: [
             {
@@ -359,8 +365,8 @@ async function handleGetAttachmentContent(args) {
         };
       }
 
-      if (isText && bytes) {
-        const content = bytes.toString('utf-8');
+      if (isText) {
+        const content = decodeAttachment(bytes, contentType);
         return {
           content: [
             {

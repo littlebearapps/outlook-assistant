@@ -119,6 +119,20 @@ Sign-in
 
 Reading and searching
 
+- **Text attachments keep their accents** (#564). `attachments` view
+  recognises UTF-16 files from Excel, Windows-1252 and mixed-case file
+  types. It distinguishes an empty file from missing content.
+- **Comparisons survive in HTML mail** (#564). Text such as `1 < 2` stays
+  intact. A `>` inside a quoted attribute no longer leaves part of the tag
+  in the message.
+- **Lists and exports show the sender's name or address** (#564) when
+  only one is available. The same applies to recipients. Conversation
+  exports omit the From line in Markdown and HTML when Graph leaves out
+  the sender. Markdown also omits To when Graph leaves out the recipients.
+- **Shared mailbox changes name the write permission** (#564). A 403
+  now points to `Mail.ReadWrite.Shared` and the setting to check, even
+  when only some messages in a batch failed. A delta sync reports the
+  mailbox address or object ID from its token in `_meta.mailbox`.
 - **Header names match regardless of capitalisation** (#561). `read-email`
   now filters and groups `Message-Id` and `Mime-Version` correctly and keeps
   every `Received` entry in its original order. The MIME summary and metadata
@@ -184,6 +198,10 @@ Reading and searching
   a 429 and what to change after a refusal.
 
 ### Upgrade notes
+
+- **Missing attachment content** (#564). When Graph sends no file content,
+  `attachments` view now returns an error and asks you to check the file
+  in Outlook. It used to report a binary file. Empty files still open.
 
 - **Incomplete rule and Focused Inbox lists** (#558). A failed later
   page, a repeated link or ten consecutive pages that add no new IDs

@@ -90,7 +90,7 @@ function formatEmailMinimal(email, index) {
   const from =
     email.from === undefined
       ? '(no sender)'
-      : email.from?.emailAddress?.address || 'unknown';
+      : shortAddress(email.from) || 'unknown';
   return `${index}. ${email.id} | ${inlineText(email.subject) || '(no subject)'} | ${inlineText(from)}`;
 }
 
@@ -107,16 +107,13 @@ const given = (value, line) => (value === undefined ? '' : line);
  * @returns {string} - Standard markdown format
  */
 function formatEmailStandard(email, index) {
-  const from = email.from?.emailAddress || {
-    name: 'Unknown',
-    address: 'unknown',
-  };
+  const from = formatEmailAddress(email.from?.emailAddress);
   const readStatus =
     email.isRead === undefined || email.isRead ? '' : '**[UNREAD]** ';
   const attachIcon = email.hasAttachments ? ' 📎' : '';
 
   return `${index}. ${readStatus}**${inlineText(email.subject) || '(no subject)'}**${attachIcon}
-${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
+${given(email.from, `   From: ${inlineText(from)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
 }
 
 /**
@@ -126,17 +123,11 @@ ${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`
  * @returns {string} - Full markdown format with all fields
  */
 function formatEmailFull(email, index) {
-  const from = email.from?.emailAddress || {
-    name: 'Unknown',
-    address: 'unknown',
-  };
+  const from = formatEmailAddress(email.from?.emailAddress);
   const to = formatRecipients(email.toRecipients);
   const cc = formatRecipients(email.ccRecipients);
   const rows = [
-    given(
-      email.from,
-      `From | ${tableCell(inlineText(`${from.name} <${from.address}>`))}`
-    ),
+    given(email.from, `From | ${tableCell(inlineText(from))}`),
     given(email.toRecipients, `To | ${tableCell(inlineText(to))}`),
     given(
       email.receivedDateTime,
@@ -655,8 +646,16 @@ function formatDateShort(dateStr) {
  * Formats an email address object
  */
 function formatEmailAddress(addr) {
-  if (!addr) return 'Unknown';
-  return `${addr.name || addr.address} <${addr.address}>`;
+  const name = addr?.name?.trim();
+  const address = addr?.address?.trim();
+  if (!address) return name || 'Unknown';
+  return name ? `${name} <${address}>` : address;
+}
+
+/** Address-only lists can still show a name when that's all we have (#564). */
+function shortAddress(person) {
+  const who = person?.emailAddress;
+  return who?.address?.trim() || who?.name?.trim() || '';
 }
 
 /**
@@ -684,7 +683,7 @@ function joinWithin(items, separator, maxChars) {
  */
 function formatRecipients(recipients, maxChars = Infinity) {
   if (!recipients || recipients.length === 0) return '';
-  const people = recipients.map((r) => formatEmailAddress(r.emailAddress));
+  const people = recipients.map((r) => formatEmailAddress(r?.emailAddress));
   return joinWithin(people, ', ', maxChars);
 }
 
@@ -1017,31 +1016,81 @@ function semicolonOptional(name) {
   return name !== 'apos' && HTML_ENTITIES[name] <= '\u00FF';
 }
 
-/**
- * Removes tags in one linear scan: `<…>` with no `<` inside is dropped
- * whole, and any other `<` (nested fragments such as `<scr<script>ipt>`,
- * or an unterminated tag) is dropped on its own, so no markup can
- * reassemble. A scanner rather than a repeated regex replace keeps deeply
- * nested input like `<<<…x…>>>` linear.
- * @param {string} text - HTML fragment
- * @returns {string} - Text with no `<` remaining
- */
-function removeTags(text) {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const lt = text.indexOf('<', i);
-    if (lt === -1) {
-      out += text.slice(i);
-      break;
+/** Only these '<'s can start a tag. Keep comparisons and hearts (#564). */
+const TAG_RE = /<(?:(\/?)([a-z][^\s/<>]*)|[!?])/gi;
+
+function nextTag(text, pos) {
+  TAG_RE.lastIndex = pos;
+  return TAG_RE.exec(text);
+}
+
+/** Only a quote opening an attribute value can protect a '>' (#564). */
+function tagEnd(html, pos, find) {
+  while (pos < html.length) {
+    const ch = html[pos];
+    if (ch === '>' || ch === '<') break;
+    pos++;
+    if (ch !== '=') continue;
+    while (pos < html.length && /\s/.test(html[pos])) pos++;
+    const quote = html[pos];
+    if (quote === '"' || quote === "'") {
+      const close = find(quote, pos + 1);
+      // An unmatched quote mustn't eat the rest of the message.
+      if (close === -1) {
+        while (pos < html.length && !/[<>]/.test(html[pos])) pos++;
+        return pos;
+      }
+      pos = close + 1;
+    } else {
+      while (pos < html.length && !/[\s<>]/.test(html[pos])) pos++;
     }
-    out += text.slice(i, lt);
-    // Scan only to the next '<' or '>', so each character is visited once.
-    let j = lt + 1;
-    while (j < text.length && text[j] !== '<' && text[j] !== '>') j++;
-    i = text[j] === '>' ? j + 1 : lt + 1;
   }
-  return out;
+  return pos;
+}
+
+/** Never rescan a quoted run, even if the tag itself never ends (#564). */
+function* tags(text) {
+  const find = forwardFinder(text);
+  let pos = 0;
+  let match;
+  while ((match = nextTag(text, pos))) {
+    const { index } = match;
+    const gt = tagEnd(text, index + match[0].length, find);
+    if (text[gt] === '>') {
+      pos = gt + 1;
+      yield { index, end: pos, slash: match[1], name: match[2] };
+    } else {
+      pos = gt;
+      yield { index, end: index + 1 };
+    }
+  }
+}
+
+/**
+ * Remove each tag, keeping its layout mark if it has one. For a nested
+ * fragment such as `<scr<script>ipt>` or an unterminated tag, drop just
+ * its opening '<'. A stray '<' joined to a name when a tag goes mustn't
+ * reassemble into markup either (#564).
+ */
+function removeTags(text, mark) {
+  let out = '';
+  let copied = 0;
+  let plain = true;
+  for (const { index, end, slash, name } of tags(text)) {
+    out += text.slice(copied, index);
+    if (name) {
+      plain = false;
+      out += mark(text.slice(index, end), slash, name);
+    }
+    copied = end;
+  }
+  out += text.slice(copied);
+  // Consume the whole run even on a miss, so many literal '<'s stay linear.
+  const marked = out.replace(
+    /<+(\/?[a-z]|[!?])?/gi,
+    (run, start) => start || run
+  );
+  return { marked, plain };
 }
 
 /**
@@ -1126,8 +1175,9 @@ function removeHiddenMarkup(html) {
     return end;
   };
 
-  const elementEnd = (lt, name) => {
-    const gt = find('>', lt + 1 + name.length);
+  const elementEnd = (boundary, name) => {
+    // Even a malformed opener or close ends at the next '>' here (#414).
+    const gt = find('>', boundary);
     if (gt === -1) return -1;
     // None of these is a void element, so HTML ignores a self-closing
     // slash (`<script src=…/>` still runs to `</script>`).
@@ -1137,30 +1187,34 @@ function removeHiddenMarkup(html) {
       if (body !== -1 && (close === -1 || body < close)) return body;
     }
     if (close === -1) return gt + 1; // unclosed: drop the opening tag only
-    const closeGt = find('>', close);
+    const closeGt = find('>', tagEnd(lower, close + 2 + name.length, find));
     return closeGt === -1 ? lower.length : closeGt + 1;
   };
 
   let out = '';
   let copied = 0;
   let pos = 0;
-  for (;;) {
-    const lt = find('<', pos);
-    if (lt === -1) break;
+  let match;
+  while ((match = nextTag(lower, pos))) {
+    const lt = match.index;
     let end = -1;
     if (lower.startsWith('<!--', lt)) {
       end = commentEnd(lt);
     } else {
-      const name = HIDDEN_ELEMENTS.find(
-        (n) =>
-          lower.startsWith(n, lt + 1) && endsTagName(lower[lt + 1 + n.length])
-      );
-      if (name) end = elementEnd(lt, name);
+      const [, slash, name] = match;
+      const afterName = lt + match[0].length;
+      pos = tagEnd(lower, afterName, find);
+      // A script or style can itself contain what looks like a tag or
+      // comment. Jump straight to its close (#414, #564).
+      if (
+        !slash &&
+        HIDDEN_ELEMENTS.includes(name) &&
+        endsTagName(lower[afterName])
+      ) {
+        end = elementEnd(pos, name);
+      }
     }
-    if (end === -1) {
-      pos = lt + 1;
-      continue;
-    }
+    if (end === -1) continue;
     out += html.slice(copied, lt);
     copied = pos = end;
   }
@@ -1216,22 +1270,17 @@ function stripHtml(html) {
   const visible = removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''));
   // A body with no tags at all (alerts, cron mail sent as text/html) has
   // nothing to lay out by: its line breaks are kept, as plain text (review).
-  const plain = !ANY_TAG_RE.test(visible);
-  const marked = markLayout(visible);
+  const { marked, plain } = markLayout(visible);
   // Line breaks inside <pre> stay as MARK.PRE_NEWLINE through
   // cleanBodyText, so its blank-line tidy can't squeeze them.
   return cleanBodyText(
-    layoutText(
-      stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity)),
-      { keepLineBreaks: plain }
-    )
+    layoutText(stripZeroWidth(marked.replace(HTML_ENTITY_RE, decodeEntity)), {
+      keepLineBreaks: plain,
+    })
   )
     .replace(PRE_NEWLINE_RE, '\n')
     .trim();
 }
-
-/** Any opening or closing tag, as `removeTags` would remove it. */
-const ANY_TAG_RE = /<\/?[a-zA-Z][^<>]*>/;
 
 /**
  * Marks `stripHtml` puts where layout tags stood (#414): control characters
@@ -1325,22 +1374,14 @@ const BLOCK_TAGS = new Set([
 /** Blocks that end with a blank line after them (they open with a line break). */
 const PARA_TAGS = new Set(['p', 'table', 'ul', 'ol', 'dl']);
 
-/**
- * Every tag with a name, opening or closing: `<…>` with no `<` inside, as
- * `removeTags` reads it. Each attempt starts at a `<` and stops at the next
- * `<` or `>`, so this stays linear.
- */
-const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])[^<>]*>/g;
-
-/** The mark for one tag, or the tag itself (for `removeTags`) if it has none. */
-function layoutMark(tag, slash, rawName) {
-  const name = rawName.toLowerCase();
+/** The mark for one tag, or nothing if it has none. */
+function layoutMark(slash, name) {
   if (name === 'br') return MARK.BR;
   if (name === 'td' || name === 'th') return MARK.CELL;
   if (name === 'pre') return slash ? MARK.PRE_CLOSE : MARK.PRE_OPEN;
   if (PARA_TAGS.has(name)) return slash ? MARK.PARA : MARK.BLOCK;
   if (BLOCK_TAGS.has(name)) return MARK.BLOCK;
-  return tag;
+  return '';
 }
 
 /**
@@ -1349,7 +1390,7 @@ function layoutMark(tag, slash, rawName) {
  * kept, so `type=` inside another attribute's quoted value is not one. One
  * forward scan of the tag (linear); a quote with no closing one runs to the
  * tag's end.
- * @param {string} tag - One tag as `TAG_RE` matched it, `<…>`
+ * @param {string} tag - One complete tag, `<…>`
  * @returns {Map<string, string>}
  */
 function tagAttributes(tag) {
@@ -1496,8 +1537,8 @@ function listStyle(name, attrs) {
 function countListItems(html) {
   const counts = [];
   const open = [];
-  for (const [, slash, rawName] of html.matchAll(TAG_RE)) {
-    const name = rawName.toLowerCase();
+  for (const { slash, name: rawName } of tags(html)) {
+    const name = rawName?.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (slash) open.pop();
       else {
@@ -1582,7 +1623,7 @@ function markLayout(html) {
   // Only a reversed list needs its items counted first.
   const counts = /reversed/i.test(html) ? countListItems(html) : null;
   let opened = 0;
-  return html.replace(TAG_RE, (tag, slash, rawName) => {
+  return removeTags(html, (tag, slash, rawName) => {
     const name = rawName.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (!slash) {
@@ -1601,7 +1642,7 @@ function markLayout(html) {
     if (name === 'li') {
       return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists, tag);
     }
-    return layoutMark(tag, slash, rawName);
+    return layoutMark(slash, name);
   });
 }
 
@@ -2011,6 +2052,7 @@ module.exports = {
   formatDate,
   formatDateShort,
   formatEmailAddress,
+  shortAddress,
   formatRecipients,
   truncateText,
   oneLine,

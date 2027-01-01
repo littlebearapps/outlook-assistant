@@ -33,6 +33,8 @@ const { readReceivedWindow } = require('../utils/date-filter');
 const { nearerSpan, spanOf, olderMail } = require('../utils/older-mail');
 const {
   prepareEmailContent,
+  formatEmailAddress,
+  shortAddress,
   codeSpan,
   inlineText,
   quoteBlock,
@@ -128,7 +130,7 @@ function groupIntoThreads(messages) {
  * address, senders first: only the first few are shown, and in Sent Items the
  * recipients are who the thread is with (#531).
  * @param {Array<object>} messages
- * @returns {string[]} Addresses as first seen
+ * @returns {string[]} Addresses or names as first seen
  */
 function participantsOf(messages) {
   const people = new Map();
@@ -136,8 +138,8 @@ function participantsOf(messages) {
     ...messages.map((msg) => msg.from),
     ...messages.flatMap((msg) => msg.toRecipients || []),
   ]) {
-    const address = person?.emailAddress?.address;
-    const key = address?.toLowerCase();
+    const address = shortAddress(person);
+    const key = address.toLowerCase();
     if (address && !people.has(key)) people.set(key, address);
   }
   return [...people.values()];
@@ -1046,15 +1048,19 @@ async function handleExportConversation(args) {
         for (let i = 0; i < messages.length; i++) {
           const msg = messages[i];
           mdContent.push(`## Message ${i + 1}/${messages.length}\n`);
-          mdContent.push(
-            `**From**: ${inlineText(`${msg.from?.emailAddress?.name || ''} <${msg.from?.emailAddress?.address || ''}>`)}`
-          );
-          mdContent.push(
-            `**To**: ${inlineText(msg.toRecipients?.map((r) => r.emailAddress?.address).join(', '))}`
-          );
+          if (msg.from !== undefined) {
+            mdContent.push(
+              `**From**: ${inlineText(formatEmailAddress(msg.from?.emailAddress))}`
+            );
+          }
+          if (msg.toRecipients !== undefined) {
+            mdContent.push(
+              `**To**: ${inlineText(msg.toRecipients?.map(shortAddress).filter(Boolean).join(', '))}`
+            );
+          }
           if (msg.ccRecipients?.length) {
             mdContent.push(
-              `**CC**: ${inlineText(msg.ccRecipients.map((r) => r.emailAddress?.address).join(', '))}`
+              `**CC**: ${inlineText(msg.ccRecipients.map(shortAddress).filter(Boolean).join(', '))}`
             );
           }
           mdContent.push(`**Date**: ${msg.receivedDateTime}`);

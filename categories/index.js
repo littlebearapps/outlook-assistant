@@ -607,9 +607,7 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
       const second = again[index];
       return [
         first,
-        second.error
-          ? { id: second.id, ...secondFailure(first, second) }
-          : second,
+        second.error ? { ...second, ...secondFailure(first, second) } : second,
       ];
     })
   );
@@ -705,7 +703,11 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push(failedItem('Message', position, id, error, unconfirmed));
+      failures.push({
+        ...failedItem('Message', position, id, error, unconfirmed),
+        // Only a PATCH has the categories it tried to set (#564).
+        write: Boolean(written),
+      });
     });
 
     // Every message failed: an error with the failures' next step (#420).
@@ -713,6 +715,7 @@ async function handleApplyCategory(args) {
     const failureOptions = (index) => ({
       refused: 'category update',
       sharedMailbox: mailbox,
+      write: failures[index].write,
       byStatus: MESSAGE_ID_STEPS,
       safeToRepeat: true,
       uncertainNextStep: errors[index].unconfirmed

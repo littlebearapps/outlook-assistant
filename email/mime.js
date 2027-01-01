@@ -18,6 +18,7 @@ const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
+const { CHARSET, decoderFor } = require('../utils/text-decoder');
 const { decodeWindows1252 } = require('../utils/windows-1252');
 const { clipWithMark } = require('../utils/clip-text');
 
@@ -37,28 +38,8 @@ function utf8Prefix(text, maxBytes) {
   return bytes.subarray(0, end).toString('utf8');
 }
 
-const CHARSET = /\bcharset\s*=\s*["']?([\w.:+-]+)/i;
-
-/**
- * What decodes a charset by name; windows-1252 when it can't be used. Latin-1
- * and ASCII labels mean windows-1252 too, as in browsers.
- * @param {string} [charset]
- * @returns {(bytes: Buffer) => string}
- */
-function decoderFor(charset) {
-  // A UTF-16 label on 8-bit lines is a mistake: decoding by it would garble.
-  if (charset && !/^utf-?16/i.test(charset)) {
-    try {
-      const decoder = new TextDecoder(charset, { ignoreBOM: true });
-      if (decoder.encoding !== 'windows-1252') {
-        return (bytes) => decoder.decode(bytes);
-      }
-    } catch {
-      // Not a charset this runtime knows.
-    }
-  }
-  return decodeWindows1252;
-}
+// A raw message has 8-bit lines, even with a UTF-16 label (#487, #564).
+const mimeDecoder = (charset) => decoderFor(charset) || decodeWindows1252;
 
 /**
  * A raw message as text, for showing only (#487): files and base64 use the
@@ -70,7 +51,7 @@ function decoderFor(charset) {
  */
 function decodeMime(bytes) {
   if (isUtf8(bytes)) return bytes.toString('utf8');
-  let decode = decoderFor(CHARSET.exec(bytes.toString('latin1'))?.[1]);
+  let decode = mimeDecoder(CHARSET.exec(bytes.toString('latin1'))?.[1]);
   const lines = [];
   let start = 0;
   while (start < bytes.length) {
@@ -80,7 +61,7 @@ function decodeMime(bytes) {
     if (isUtf8(line)) {
       const text = line.toString('utf8');
       const declared = CHARSET.exec(text);
-      if (declared) decode = decoderFor(declared[1]);
+      if (declared) decode = mimeDecoder(declared[1]);
       lines.push(text);
     } else {
       lines.push(decode(line));

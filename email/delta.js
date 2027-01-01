@@ -135,13 +135,12 @@ function deltaTokenMailbox(token) {
  * Graph may name a shared mailbox by object ID in the links it returns. That
  * can't be matched to an address here, so with the opt-in on it goes through;
  * with it off no sync of ours can have produced one.
- * @param {string} token
+ * @param {object|null} mailbox - As read by deltaTokenMailbox
  * @param {string} prefix - Mailbox prefix for this call (`me` or `users/...`)
  * @returns {object|null} - MCP error response, or null when the token is fine
  * @throws {Error} The opt-in refusal (`ownError`), as for `sharedMailbox`
  */
-function deltaTokenRefusal(token, prefix) {
-  const mailbox = deltaTokenMailbox(token);
+function deltaTokenRefusal(mailbox, prefix) {
   if (!mailbox) {
     return toolError(
       'The `deltaToken` is not a messages delta link from Microsoft Graph, so it was not used.',
@@ -306,9 +305,13 @@ async function handleListEmailsDelta(args) {
   // the signed-in account. Accepts a custom/localized folder name or path.
   const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
+  // An object ID can't be matched to the supplied address (#564).
+  let mailbox = sharedMailbox || 'me';
   if (deltaToken) {
-    const refusal = deltaTokenRefusal(deltaToken, prefix);
+    const tokenMailbox = deltaTokenMailbox(deltaToken);
+    const refusal = deltaTokenRefusal(tokenMailbox, prefix);
     if (refusal) return refusal;
+    mailbox = tokenMailbox.id || tokenMailbox.address || 'me';
   }
 
   try {
@@ -535,7 +538,7 @@ async function handleListEmailsDelta(args) {
       ],
       _meta: {
         syncType: phase,
-        mailbox: sharedMailbox || 'me',
+        mailbox,
         // With a token the folder comes from the token, not the `folder` arg
         // (which is ignored) — don't echo a value we didn't use.
         folder: deltaToken ? null : folder,
@@ -561,7 +564,7 @@ async function handleListEmailsDelta(args) {
     }
 
     return graphFailureError(error, 'Delta sync failed', {
-      sharedMailbox,
+      sharedMailbox: mailbox === 'me' ? null : mailbox,
       refused: 'sync',
     });
   }

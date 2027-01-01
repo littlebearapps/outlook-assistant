@@ -15,6 +15,7 @@ const {
   headerLine,
   jsonText,
   inlineText,
+  shortAddress,
 } = require('../utils/response-formatter');
 const {
   graphFailureError,
@@ -253,7 +254,7 @@ async function handleGetEmailHeaders(args) {
         `**Subject**: ${inlineText(email.subject) || '(no subject)'}`
       );
       output.push(
-        `**From**: ${inlineText(email.from?.emailAddress?.address) || 'unknown'}`
+        `**From**: ${inlineText(shortAddress(email.from)) || 'unknown'}`
       );
       output.push(`**Received**: ${email.receivedDateTime || 'unknown'}`);
       output.push(

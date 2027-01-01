@@ -108,6 +108,7 @@ Detect emails from specific senders or matching patterns:
 - Delta sync works per-folder (defaults to inbox). Specify `folder` to monitor other folders.
 - Search filters such as `from` and `unreadOnly` don't apply with `deltaMode`. Since v3.14.7 a note at the top of the result names any you passed. Filter the results yourself.
 - To monitor a shared mailbox, add `sharedMailbox` (needs the opt-in `OUTLOOK_SHARED_MAILBOX` setting) and keep passing it with the same `deltaToken` — see [Access Shared Mailboxes](../advanced/access-shared-mailboxes.md).
+- With a token, `_meta.mailbox` reports the mailbox the token names, which can be `me`, an address or an object ID. An address must match the request. An object ID can't be checked against `sharedMailbox`, so keep each mailbox's tokens separately.
 - Pass `deltaToken` back exactly as you received it. Only a messages delta link on `https://graph.microsoft.com/v1.0/` is accepted: a link to another site or to anything else in Microsoft Graph is refused before sign-in, and so is a link to a shared mailbox while `OUTLOOK_SHARED_MAILBOX` is off.
 - Store tokens persistently between agent sessions — they remain valid for extended periods.
 - Use `outputVerbosity: "minimal"` for efficient polling: one line per changed message (`ID | subject | sender`) plus the IDs of removed ones.

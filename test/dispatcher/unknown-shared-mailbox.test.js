@@ -255,3 +255,89 @@ test.each(
     expect(text).not.toContain('the spelling of `sharedMailbox`');
   }
 );
+
+describe('shared mailbox permissions (#564)', () => {
+  const denied = Object.assign(new Error('private detail'), { status: 403 });
+  const refuseChanges = (_, method, path) => {
+    if (method !== 'GET') return Promise.reject(denied);
+    return Promise.resolve({
+      id: path.split('/').pop(),
+      displayName: 'Projects',
+      categories: [],
+    });
+  };
+
+  test.each([
+    'mark-read',
+    'mark-unread',
+    'flag several',
+    'unflag',
+    'complete',
+    'categorise several',
+    'add a category',
+    'folders create',
+    'folders move to a folder ID',
+    'folders delete by ID',
+  ])('%s gives the write scope and setting', async (label) => {
+    const [tool, args] = CASES[label];
+    graphApi.callGraphAPI.mockImplementation(refuseChanges);
+    const text = await run(tool, { ...args, sharedMailbox: TYPO });
+    expect(
+      graphApi.callGraphAPI.mock.calls.some(([, method]) => method !== 'GET')
+    ).toBe(true);
+    expect(text).toContain('Mail.ReadWrite.Shared');
+    expect(text).toContain('OUTLOOK_SHARED_MAILBOX');
+    expect(text).toContain('force=true');
+    expect(text).not.toMatch(/Mail\.Read\.Shared|private detail/);
+  });
+
+  test('a partial batch still gives write advice', async () => {
+    graphApi.callGraphAPI
+      .mockResolvedValueOnce({})
+      .mockImplementation(refuseChanges);
+    const result = await call({
+      method: 'tools/call',
+      params: {
+        name: 'update-email',
+        arguments: { action: 'flag', ids: [ID, 'AAMkB='], sharedMailbox: TYPO },
+      },
+      id: 1,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toContain('Mail.ReadWrite.Shared');
+  });
+
+  test('a read still gives the read scope', async () => {
+    graphApi.callGraphAPI.mockRejectedValue(denied);
+    const text = await run('read-email', { id: ID, sharedMailbox: TYPO });
+    expect(text).toContain('Mail.Read.Shared');
+    expect(text).not.toContain('Mail.ReadWrite.Shared');
+  });
+});
+
+test('a refused shared change on retry keeps both checks (#564)', async () => {
+  graphApi.callGraphAPI.mockRejectedValue(
+    Object.assign(new Error('refused'), { status: 403, afterServerError: true })
+  );
+  const text = await run('update-email', {
+    action: 'mark-unread',
+    id: ID,
+    sharedMailbox: TYPO,
+  });
+  expect(text).toContain('may have worked');
+  expect(text).toContain('Mail.ReadWrite.Shared');
+});
+
+test('a refused delta page names the token mailbox (#564)', async () => {
+  graphApi.callGraphAPI.mockRejectedValue(
+    Object.assign(new Error('refused'), { status: 403 })
+  );
+  const text = await run('search-emails', {
+    deltaMode: true,
+    deltaToken:
+      'https://graph.microsoft.com/v1.0/users/object-id/messages/delta?$deltatoken=a',
+    sharedMailbox: TYPO,
+  });
+  expect(text).toContain('object-id');
+  expect(text).not.toContain(TYPO);
+});

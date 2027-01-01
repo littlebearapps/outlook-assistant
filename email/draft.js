@@ -27,7 +27,7 @@ const {
   refuseEmptyLists,
   splitAddresses,
 } = require('../utils/recipients');
-const { inlineText } = require('../utils/response-formatter');
+const { inlineText, shortAddress } = require('../utils/response-formatter');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
@@ -213,7 +213,7 @@ function formatDraftResponse(
   if (draft.subject) text += `**Subject**: ${inlineText(draft.subject)}\n`;
   for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
     const list = inlineText(
-      (draft[field] || []).map((r) => r.emailAddress?.address).join(', ')
+      (draft[field] || []).map(shortAddress).filter(Boolean).join(', ')
     );
     const shown = list || (cleared.includes(field) ? 'none (cleared)' : '');
     const label = name.charAt(0).toUpperCase() + name.slice(1);
@@ -1215,7 +1215,7 @@ function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
     .filter(([, field]) => draft[field]?.length > 0)
     .map(
       ([name, field]) =>
-        `${name}: ${inlineText(draft[field].map((r) => r.emailAddress?.address).join(', '))}`
+        `${name}: ${inlineText(draft[field].map(shortAddress).filter(Boolean).join(', '))}`
     );
   const unread = Object.entries(RECIPIENT_ARGS)
     .filter(([, field]) => !Array.isArray(draft[field]))

@@ -332,3 +332,47 @@ test('a folder full of one name is refused on one line', () => {
     ]);
   }
 });
+
+describe('viewing file content (#564)', () => {
+  test.each([
+    ['text/plain; charset=windows-1252', 'e98092', 'é€’'],
+    [' Text/Plain ', 'e9', 'é'],
+    [' Application/JSON ; CHARSET="utf-8"', '8092', '€’'],
+    ['text/plain; charset=unknown', 'c3a9', 'é'],
+    ['text/plain; charset=unknown', 'e9', 'é'],
+    ['text/plain; charset=windows-1252', 'c3a9', 'Ã©'],
+    ['text/plain; charset=windows-1252', 'efbbbfc3a9', 'é'],
+    ['text/csv; charset=utf-8', 'fffe41002c00e900', 'A,é'],
+    ['text/csv', 'feff0041002c00e9', 'A,é'],
+    ['text/csv; charset=UTF-16LE', '41002c00e900', 'A,é'],
+    ["text/csv; charset = 'utf-16be'", '0041002c00e9', 'A,é'],
+  ])('%s decodes %s', async (contentType, hex, expected) => {
+    const contentBytes = Buffer.from(hex, 'hex').toString('base64');
+    const { text, lines } = await run(
+      'view',
+      attachment({ contentType, contentBytes })
+    );
+    expect(lines).toContain(expected);
+    expect(text).not.toContain('\uFEFF');
+  });
+
+  test.each(['text/plain', 'image/png'])(
+    'missing %s bytes',
+    async (contentType) => {
+      const { result, text } = await run(
+        'view',
+        attachment({ contentType, contentBytes: null })
+      );
+      expect(result.isError).toBe(true);
+      expect(text).toMatch(
+        /No content found in attachment.*Next step: .*Outlook/s
+      );
+      expect(text).not.toMatch(/binary/i);
+    }
+  );
+
+  test('empty content is present', async () => {
+    const { text } = await run('view', attachment({ contentBytes: '' }));
+    expect(text).toContain('This file is empty.');
+  });
+});

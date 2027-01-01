@@ -119,6 +119,11 @@ Sign-in
 
 Reading and searching
 
+- **Batch exports stop asking for attachments when Microsoft throttles them**
+  (#562). A refused sign-in or two outages in a row also stop attachment
+  requests. The export keeps saving messages and lists the IDs whose
+  attachments it didn't try in `_meta.attachmentsNotTried`. Export those
+  IDs again before moving on to older mail.
 - **A blank search no longer exports the newest 25 Inbox messages** (#559).
   Batch exports skip blank entries in `emailIds` and count them separately
   from repeats. If every ID is blank, the export uses the supplied search.

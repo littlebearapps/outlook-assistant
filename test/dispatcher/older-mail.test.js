@@ -299,6 +299,20 @@ describe('a batch export at `maxResults`', () => {
     expect(text).not.toContain('this call missed');
   });
 
+  test('a JSON batch gives no date until skipped attachment lists are tried (#562)', async () => {
+    const { text, meta } = await exportNewest(25, 'json', {}, () =>
+      Promise.reject(Object.assign(new Error('throttled'), { status: 429 }))
+    );
+
+    expect(meta).toMatchObject({ successful: 25, failed: 0 });
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(dateIn(text, 'searchQuery.receivedBefore')).toBeUndefined();
+    expect(text).toContain(
+      'first export those whose attachments were not tried'
+    );
+    expect(text).toContain('_meta.attachmentsNotTried');
+  });
+
   describe('a CSV whose attachments were not all tried', () => {
     const refused = (status) =>
       Promise.reject(

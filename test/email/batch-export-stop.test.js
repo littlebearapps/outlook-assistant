@@ -270,8 +270,10 @@ describe('attachments', () => {
     contentBytes: Buffer.from(name).toString('base64'),
   });
 
-  test('a list that cannot be read leaves the message exported', async () => {
+  test('two failed lists leave the messages exported and stop later lists', async () => {
     mockMessages({
+      // m4 is still being read when the second outage arrives (#562).
+      delayOf: (n) => (n === 4 ? 20 : 0),
       attachments: {
         1: [file('a.txt')],
         2: graphError(503, 'ServiceUnavailable'),
@@ -290,7 +292,8 @@ describe('attachments', () => {
     expect(result._meta).toMatchObject({
       successful: 5,
       failed: 0,
-      attachmentsSaved: 2,
+      attachmentsSaved: 1,
+      attachmentsNotTried: ['m4'],
       attachmentErrors: [
         { emailId: 'm2', error: '503 ServiceUnavailable' },
         { emailId: 'm3', error: '503 ServiceUnavailable' },

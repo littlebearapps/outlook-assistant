@@ -91,6 +91,8 @@ A batch export takes at most 100 messages per call. Blank IDs are skipped. Witho
 
 One message that can't be read doesn't stop the export. It does stop early if your sign-in is refused, Microsoft throttles it or keeps failing, or you cancel. The result then says which messages it didn't try.
 
+If only attachment requests stop, the export keeps saving messages. Retry the IDs in `_meta.attachmentsNotTried` with `includeAttachments: true` before moving on to older mail.
+
 ## Batch Apply Categories
 
 Apply categories to multiple emails:

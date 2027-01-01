@@ -10,6 +10,7 @@ const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
 const { readMatches } = require('../utils/graph-lists');
 const { pageSizePastLimit } = require('../utils/scan-limit');
 const { idSegment } = require('../utils/graph-path');
+const { currentCall, throwIfCancelled } = require('../utils/cancellation');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailContent,
@@ -31,7 +32,7 @@ const {
   safeAttachmentFilename,
 } = require('./attachments');
 const { FORMAT_EXTENSIONS, formatRefusal } = require('./export-formats');
-const { exportInOrder } = require('./export-in-order');
+const { createStopRule, exportInOrder } = require('./export-in-order');
 const { searchCopied, trimSearchTerms } = require('./copied-text');
 const {
   writeClaimedFile,
@@ -550,7 +551,7 @@ async function handleBatchExportEmails(args) {
           ...(nextDate(run)?.before && {
             nextReceivedBefore: older.before,
           }),
-          ...(attachments && csvAttachmentsMeta(attachments)),
+          ...(attachments && batchAttachmentsMeta(attachments)),
         },
       };
     }
@@ -560,8 +561,7 @@ async function handleBatchExportEmails(args) {
     const successful = [];
     const { failed, notTried } = await exportInOrder(
       messages,
-      ({ id }) =>
-        readForBatch(accessToken, id, format, includeAttachments, prefix),
+      batchReader(accessToken, format, includeAttachments, prefix),
       (parts, { id }) =>
         successful.push(
           writeForBatch(parts, id, format, outputDir, claimedPaths)
@@ -579,7 +579,21 @@ async function handleBatchExportEmails(args) {
       );
     }
 
-    let resultText = batchHeading(partial || notTried.length);
+    // Count only written messages, since a read ahead can be dropped (#562).
+    const attachments = {
+      saved: successful.reduce((sum, r) => sum + r.attachments, 0),
+      errors: successful
+        .filter((r) => r.attachmentError)
+        .map((r) => ({ emailId: r.emailId, error: r.attachmentError })),
+      skipped: successful.flatMap((r) => r.attachmentsSkipped),
+      notTried: successful
+        .filter((r) => r.attachmentsNotTried)
+        .map((r) => r.emailId),
+    };
+    const run = { failed, notTried, attachments };
+    let resultText = batchHeading(
+      partial || notTried.length || attachments.notTried.length
+    );
     resultText += `| Metric | Value |\n`;
     resultText += `|--------|-------|\n`;
     resultText += searchedRow;
@@ -596,7 +610,7 @@ async function handleBatchExportEmails(args) {
       0
     );
     resultText += `| Total Size | ${(totalBytes / 1024).toFixed(1)} KB |\n`;
-    resultText += limitNote({ failed, notTried }) + idNotes;
+    resultText += limitNote(run) + idNotes;
 
     // Requested id -> written path, so a caller can reconcile without
     // listing the directory. A batch that silently lost messages to
@@ -611,23 +625,10 @@ async function handleBatchExportEmails(args) {
       resultText += `\n> ${renamed} file name(s) were disambiguated with a numeric suffix — messages sharing a timestamp and subject, or names already present in the output directory. Nothing was overwritten.\n`;
     }
 
-    const attachmentsSaved = successful.reduce(
-      (sum, r) => sum + (r.attachments || 0),
-      0
-    );
-    const attachmentErrors = successful
-      .filter((r) => r.attachmentError)
-      .map((r) => ({ emailId: r.emailId, error: r.attachmentError }));
-    const attachmentsSkipped = successful.flatMap(
-      (r) => r.attachmentsSkipped || []
-    );
     if (includeAttachments) {
-      resultText += `| Attachments Saved | ${attachmentsSaved} |\n`;
+      resultText += `| Attachments Saved | ${attachments.saved} |\n`;
+      resultText += batchAttachmentsText(attachments);
     }
-    resultText += batchAttachmentsText({
-      errors: attachmentErrors,
-      skipped: attachmentsSkipped,
-    });
 
     resultText += failedExportsText(failed, notTried);
     // One step for the failed messages and attachments together, so
@@ -656,11 +657,10 @@ async function handleBatchExportEmails(args) {
         ...failuresMeta(failed),
         ...(notTried.length > 0 && { notTried }),
         totalBytes: totalBytes,
-        ...(nextDate({ failed, notTried })?.before && {
+        ...(nextDate(run)?.before && {
           nextReceivedBefore: older.before,
         }),
-        ...(includeAttachments && { attachmentsSaved }),
-        ...(attachmentErrors.length > 0 && { attachmentErrors }),
+        ...(includeAttachments && batchAttachmentsMeta(attachments)),
         manifest,
       },
     };
@@ -724,8 +724,14 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
   return text;
 }
 
-/** `_meta` fields for a CSV batch's attachments, named as in a conversation. */
-const csvAttachmentsMeta = ({ saved, folder, errors, skipped, notTried }) => ({
+/** `_meta` fields for a batch's attachments, named as in a conversation. */
+const batchAttachmentsMeta = ({
+  saved,
+  folder,
+  errors,
+  skipped,
+  notTried,
+}) => ({
   attachmentsSaved: saved,
   ...(folder && { attachmentsFolder: folder }),
   ...(errors.length > 0 && { attachmentErrors: errors }),
@@ -1056,19 +1062,41 @@ function messageContent(accessToken, email, emailId, format, prefix) {
   }
 }
 
-/**
- * Everything the batch export of one message needs from Graph.
- * @returns {Promise<{email: object, content: string|Buffer,
- *   attachments: object|null}>} `attachments` is `listAttachments`' result,
- *   null when none are wanted
- */
-async function readForBatch(
-  accessToken,
-  emailId,
-  format,
-  includeAttachments,
-  prefix
-) {
+/** Stop attachment lists independently of the messages they belong to (#562). */
+function batchReader(accessToken, format, includeAttachments, prefix) {
+  const message = (id) => readForBatch(accessToken, id, format, prefix);
+  if (!includeAttachments) return ({ id }) => message(id);
+
+  const reads = [];
+  let stopped = false;
+  return async ({ id }) => {
+    const read = { pending: true };
+    reads.push(read);
+    try {
+      const parts = await message(id);
+      if (!parts.email.hasAttachments) return parts;
+      throwIfCancelled(currentCall());
+      if (stopped) return { ...parts, attachmentsNotTried: true };
+      const attachments = await listAttachments(accessToken, id, prefix);
+      read.pending = false;
+      read.error = attachments.error;
+      return { ...parts, attachments };
+    } finally {
+      // Check in message order as replies arrive. A pending read separates
+      // outages until we know whether the message has attachments.
+      if (read.pending) reads.splice(reads.indexOf(read), 1);
+      const shouldStop = createStopRule();
+      stopped ||= reads.some((r) => shouldStop(r.error));
+      // Keep just the last result before the four reads in progress.
+      while (reads.length > 1 && !reads[0].pending && !reads[1].pending) {
+        reads.shift();
+      }
+    }
+  };
+}
+
+/** The message itself, including its raw bytes for EML. */
+async function readForBatch(accessToken, emailId, format, prefix) {
   const email = await callGraphAPI(
     accessToken,
     'GET',
@@ -1083,19 +1111,15 @@ async function readForBatch(
     format,
     prefix
   );
-  const attachments =
-    includeAttachments && email.hasAttachments
-      ? await listAttachments(accessToken, emailId, prefix)
-      : null;
-  return { email, content, attachments };
+  return { email, content };
 }
 
 /**
- * Write what `readForBatch` gave: the message's file, then its attachments.
+ * Write what `batchReader` gave: the message's file, then its attachments.
  * @returns {object} What was written, for the batch result
  */
 function writeForBatch(
-  { email, content, attachments },
+  { email, content, attachments, attachmentsNotTried },
   emailId,
   format,
   outputDir,
@@ -1124,6 +1148,7 @@ function writeForBatch(
     renamed: path.basename(filePath) !== `${base}.${extension}`,
     sizeBytes: Buffer.byteLength(content, 'utf8'),
     attachments: outcome.saved.length,
+    attachmentsNotTried,
     attachmentsSkipped: outcome.skipped,
     ...(outcome.error && { attachmentError: outcome.error }),
     ...(outcome.causes && { attachmentCauses: outcome.causes }),

@@ -158,6 +158,8 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
   }
 
   if (method === 'GET') {
+    // Test mode has no rooms. An absent list means the read failed (#584).
+    if (path === 'places/microsoft.graph.room') return { value: [] };
     if (path === 'me') {
       // The signed-in user: a personal account, by its 16-digit hex ID
       return {

@@ -85,7 +85,9 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 ## Meeting rooms
 
-`find-meeting-rooms` is work/school only; on a personal account it returns an error saying so. Without an admin-granted `Place.Read.All` it lists names and addresses only (beta `findRooms`, first 100 rooms) and says so; `building`, `floor` and `capacity` aren't applied then. Add a room to `attendees` as `{email, type: "resource"}`. See [accounts-personal-vs-m365](accounts-personal-vs-m365.md).
+`find-meeting-rooms` requires a work or school account. On a personal account it returns an error saying so. If Graph refuses the `Place.Read.All` permission before returning any rooms, the tool uses beta `findRooms` and says so. This lists names and addresses for up to 100 rooms. Only `query` applies to that list. Add a room to `attendees` as `{email, type: "resource"}`. See [accounts-personal-vs-m365](accounts-personal-vs-m365.md).
+
+If `_meta.truncated` is true, tell the user the room list is incomplete, even when no rooms matched. The search keeps matches if a later page fails (`_meta.searchFailure`) or it reaches the ten-page limit. Follow the next step for a failed page. Sign in again for a 401 or wait the stated time for a 429 before retrying.
 
 ## Execute once
 

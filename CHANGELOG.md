@@ -165,6 +165,10 @@ Sign-in
 
 Reading and searching
 
+- **Meeting room searches keep rooms already read** (#584). If a later
+  page fails, `find-meeting-rooms` returns the matches and explains how
+  to try again. When nothing matches, it says how many rooms it checked.
+  The same count appears if the search stopped at ten pages.
 - **`list-events` marks cancelled meetings** (#580). A meeting can stay
   on your calendar after the organiser cancels it. The result now says
   so below the title and sets `isCancelled: true` in `_meta.events`.
@@ -275,6 +279,10 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`find-meeting-rooms`** (#584). Before any rooms are read, a 401 or
+  429 now stops the search. Sign in or wait as directed, then try again.
+  A missing room list from the fallback now returns an error. Check
+  `_meta.truncated` before treating zero matches as a complete result.
 - **`update-email` with `action=flag`** (#585). Graph accepted a
   `startDateTime` after `dueDateTime`. The server now refuses that
   order, even across time zones. Give a start at or before the due

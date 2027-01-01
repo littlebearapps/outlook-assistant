@@ -38,8 +38,18 @@ const {
 const { toolMetadata } = require('../utils/risk-classes');
 const { clipText, clipWithMark } = require('../utils/clip-text');
 const { spanOf, olderMail } = require('../utils/older-mail');
-const { toolError, nextStepText } = require('../utils/tool-error');
 const {
+  toolError,
+  nextStepText,
+  AUTH_NEXT_STEP,
+} = require('../utils/tool-error');
+const { currentCall, throwIfCancelled } = require('../utils/cancellation');
+const {
+  isCancelled,
+  RETRY_NEXT_STEP,
+  isLongThrottle,
+  retryNextStep,
+  throttleWait,
   failureDetails,
   failureLabel,
   failureReason,
@@ -852,36 +862,60 @@ function isPermissionError(error) {
   );
 }
 
-/**
- * Every room from `places/microsoft.graph.room`, following `@odata.nextLink`
- * up to ROOM_PAGE_CAP pages.
- * @returns {Promise<{rooms: object[], truncated: boolean}>}
- */
-async function listPlacesRooms(accessToken) {
-  let response = await callGraphAPI(
-    accessToken,
-    'GET',
-    'places/microsoft.graph.room'
-  );
-  const rooms = [...(response?.value || [])];
-  let pages = 1;
-  while (response?.['@odata.nextLink'] && pages < ROOM_PAGE_CAP) {
-    response = await callGraphAPI(
-      accessToken,
-      'GET',
-      response['@odata.nextLink']
-    );
-    rooms.push(...(response?.value || []));
-    pages++;
+// A missing list says nothing about whether there are rooms (#584).
+function roomRows(response) {
+  if (!Array.isArray(response?.value)) {
+    throw ownError('missing room list', { nextStep: RETRY_NEXT_STEP });
   }
-  return { rooms, truncated: Boolean(response?.['@odata.nextLink']) };
+  return response.value;
 }
 
-/**
- * Find meeting rooms handler (#240): `places` first, paged; the beta
- * `findRooms` when that fails, except on a personal account, where Graph
- * has no rooms to offer.
- */
+// A fallback with the same account cannot resolve these failures (#584).
+function throwIfRoomSearchStopped(error) {
+  throwIfCancelled(currentCall());
+  const { status } = failureDetails(error);
+  if (isCancelled(error) || status === 401 || status === 429) throw error;
+}
+
+function roomNextStep(error) {
+  const { status } = failureDetails(error);
+  if (status === 401) return AUTH_NEXT_STEP;
+  // Even a short wait can outlast the client's last retry (#584).
+  if (status === 429 && error.retryAfter > 0 && !isLongThrottle(error)) {
+    return `Wait at least ${throttleWait(error.retryAfter)}, then retry.`;
+  }
+  return retryNextStep(error);
+}
+
+function roomMiss(roomsRead, truncated) {
+  if (!truncated) {
+    return 'No meeting rooms found matching your criteria.\n\nTry broadening your search or check if rooms are configured in your organisation.';
+  }
+  if (!roomsRead) return 'The search stopped before it read any rooms.';
+  if (roomsRead === 1) {
+    return 'Only 1 room was read. It does not match your criteria.';
+  }
+  return `None of the ${roomsRead} rooms read matches your criteria.`;
+}
+
+// readMatches limits distinct IDs. Here we count pages and keep every row (#584).
+async function listPlacesRooms(accessToken) {
+  const rooms = [];
+  let path = 'places/microsoft.graph.room';
+  try {
+    for (let page = 0; path && page < ROOM_PAGE_CAP; page++) {
+      const response = await callGraphAPI(accessToken, 'GET', path);
+      rooms.push(...roomRows(response));
+      path = response['@odata.nextLink'];
+    }
+  } catch (error) {
+    if (isCancelled(error) || !rooms.length) throw error;
+    return { rooms, truncated: true, pageError: error };
+  }
+  return { rooms, truncated: Boolean(path) };
+}
+
+/** Try beta findRooms only when places failed before returning any rooms. */
 async function handleFindMeetingRooms(args) {
   const { query, building, floor, capacity, outputVerbosity } = args;
   const verbosity = outputVerbosity || 'standard';
@@ -892,11 +926,13 @@ async function handleFindMeetingRooms(args) {
     let rooms = [];
     let source = 'places';
     let truncated = false;
+    let pageError;
     const notes = [];
 
     try {
-      ({ rooms, truncated } = await listPlacesRooms(accessToken));
+      ({ rooms, truncated, pageError } = await listPlacesRooms(accessToken));
     } catch (placesError) {
+      throwIfRoomSearchStopped(placesError);
       if (isPersonalAccountError(placesError)) {
         return toolError(
           "Meeting rooms are a Microsoft 365 (work or school) feature. Graph doesn't support room lookup for personal Microsoft accounts (Outlook.com, Hotmail, Live), so there are no rooms to find.",
@@ -915,7 +951,7 @@ async function handleFindMeetingRooms(args) {
           'GET',
           FIND_ROOMS_BETA_URL
         );
-        rooms = (roomsResponse?.value || []).map((r) => ({
+        rooms = roomRows(roomsResponse).map((r) => ({
           displayName: r.name,
           emailAddress: r.address,
         }));
@@ -924,6 +960,7 @@ async function handleFindMeetingRooms(args) {
           `_Listed with the beta \`findRooms\` call (names and addresses only, at most the first 100 rooms in the organisation). ${placesWhy}_`
         );
       } catch (findRoomsError) {
+        throwIfRoomSearchStopped(findRoomsError);
         const explanation = isPermissionError(placesError)
           ? `Couldn't list meeting rooms. ${PLACE_SCOPE_NOTE}, so Graph refused it (403).`
           : `Couldn't list meeting rooms. ${placesWhy}`;
@@ -937,6 +974,7 @@ async function handleFindMeetingRooms(args) {
       }
     }
 
+    throwIfCancelled(currentCall());
     if (source === 'findRooms-beta') {
       // findRooms carries no building, floor or capacity, so filtering on
       // them would drop every room. Say so rather than return nothing.
@@ -953,13 +991,9 @@ async function handleFindMeetingRooms(args) {
         );
       }
     }
-    if (truncated) {
-      notes.push(
-        `_Only the first ${ROOM_PAGE_CAP} pages of rooms were read, so the list may be incomplete._`
-      );
-    }
 
     // Apply filters
+    const roomsRead = rooms.length;
     if (query) {
       const q = query.toLowerCase();
       rooms = rooms.filter(
@@ -985,18 +1019,33 @@ async function handleFindMeetingRooms(args) {
       rooms = rooms.filter((r) => r.capacity >= capacity);
     }
 
+    let searchFailure;
+    if (pageError) {
+      searchFailure = isOwnError(pageError)
+        ? failureReason(pageError)
+        : failureLabel(pageError);
+      notes.push(
+        `The room list is incomplete because a page failed (${searchFailure}).`,
+        nextStepText(roomNextStep(pageError))
+      );
+    } else if (truncated) {
+      const state = rooms.length ? 'may be' : 'is';
+      notes.push(
+        `_Only the first ${ROOM_PAGE_CAP} pages of rooms were read, so the list ${state} incomplete._`
+      );
+    }
+    const meta = {
+      count: rooms.length,
+      rooms,
+      source,
+      truncated,
+      ...(searchFailure && { searchFailure }),
+    };
     if (rooms.length === 0) {
+      const text = [roomMiss(roomsRead, truncated), ...notes].join('\n\n');
       return {
-        content: [
-          {
-            type: 'text',
-            text: [
-              'No meeting rooms found matching your criteria.\n\nTry broadening your search or check if rooms are configured in your organisation.',
-              ...notes,
-            ].join('\n\n'),
-          },
-        ],
-        _meta: { count: 0, rooms: [], source, truncated },
+        content: [{ type: 'text', text }],
+        _meta: meta,
       };
     }
 
@@ -1059,16 +1108,12 @@ async function handleFindMeetingRooms(args) {
           text: output.join('\n'),
         },
       ],
-      _meta: {
-        count: rooms.length,
-        rooms: rooms,
-        source,
-        truncated,
-      },
+      _meta: meta,
     };
   } catch (error) {
     return graphFailureError(error, 'Error finding meeting rooms', {
       refused: 'room lookup',
+      byStatus: { 429: roomNextStep(error) },
     });
   }
 }
@@ -1126,7 +1171,7 @@ const advancedTools = [
   {
     name: 'find-meeting-rooms',
     description:
-      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads Graph `places` (all pages, up to 1,000 rooms): name, email address, building, floor, capacity and devices. `places` needs the Place.Read.All permission, which this server doesn't request yet (#337); when Graph refuses it, the tool falls back to the beta `findRooms` call (User.Read; names and addresses only, first 100 rooms), and says so in the result. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`; filters run on the returned list, and `findRooms` results can't be filtered by building, floor or capacity. Personal Microsoft accounts (Outlook.com) have no rooms: the call returns an error saying so. `outputVerbosity` controls field count.",
+      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads up to 10 pages from Graph `places` for names, addresses, buildings, floors, capacity and devices. This needs Place.Read.All, which the server doesn't request yet (#337). If Graph denies that permission before returning any rooms, the tool uses beta `findRooms` (User.Read, names and addresses only, first 100 rooms) and says so. A later page failure keeps rooms already read and marks the list incomplete. A 401 calls for sign-in and a 429 gives a wait time. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`. Only `query` applies to `findRooms` results. Personal Microsoft accounts (Outlook.com) get an error explaining that rooms require a work or school account. `outputVerbosity` controls field count.",
     ...toolMetadata('find-meeting-rooms', 'Meeting Rooms'),
     inputSchema: {
       type: 'object',

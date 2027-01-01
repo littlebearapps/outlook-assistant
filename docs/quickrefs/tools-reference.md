@@ -192,7 +192,9 @@ The [working hours result](../how-to/settings/configure-working-hours.md#check-t
 | Tool | Description | Safety | Key Parameters |
 |------|-------------|--------|----------------|
 | `access-shared-mailbox` | Read shared mailbox (incl. custom subfolders) or enumerate its folder tree (to send or draft as it, use `send-email`/`draft` with `sharedMailbox`) | read-only | `sharedMailbox` (or alias `email`), `folder` (name/path), `folderId`, `listFolders`, `count` (default 25, max 50), `outputVerbosity` |
-| `find-meeting-rooms` | Search meeting rooms (Microsoft 365 work or school only; a personal account gets an error saying so). Reads Graph `places` (up to 1,000 rooms, needs `Place.Read.All`, not requested yet, #337); when that's refused, falls back to the beta `findRooms` call (names and addresses, first 100 rooms; `building`/`floor`/`capacity` not applied) and says so | read-only | `query`, `building`, `floor`, `capacity`, `outputVerbosity` |
+| `find-meeting-rooms` | Search meeting rooms (Microsoft 365 work or school only). Reads up to 10 pages from Graph `places` (needs `Place.Read.All`, not requested yet, #337). If Graph denies that permission before returning any rooms, beta `findRooms` lists names and addresses for up to 100 rooms. Only `query` applies to that list. | read-only | `query`, `building`, `floor`, `capacity`, `outputVerbosity` |
+
+If a later page fails, the search keeps matches and sets `_meta.truncated: true` and `_meta.searchFailure` (for example, `500 InternalServerError`). The ten-page limit also sets `_meta.truncated` when more pages remain. In either case, zero matches means none of the rooms read matched. A 401 calls for sign-in and a 429 gives a wait time. Neither triggers the fallback.
 
 ## Safety Annotations
 

@@ -84,7 +84,9 @@ Attached files are saved too, unless you pass `includeAttachments: false`. They 
 - **If some attachments can't be saved**, the export itself is kept, and the result says which messages they belong to and why.
 - **Messages with only inline images** count as having no attachments, as Microsoft reports them.
 
-There is no size limit, so a long thread with large attachments can take a while and use a lot of disk space. From v3.14.6, `eml` and `mbox` exports download up to four messages at once; files and messages keep the thread's order.
+The server sets no byte limit on a conversation export. Allow time and disk space for the whole thread, including attachments. `eml` and `mbox` download up to four messages at once and write them in thread order. The server keeps only the ID, subject, sender, received time and attachment flag for each message in the thread list. Large individual messages can still use a lot of memory.
+
+The `mbox` file grows one message at a time, so the whole archive no longer has to fit in memory. Wait for the export result before opening it. If a write fails, you cancel the call or the server shuts down while writing the archive, the server removes the unfinished file. If the file has moved or the filesystem cannot identify it, an empty file may remain. A forced kill or power loss can still leave an incomplete file.
 
 ## Batch Export Multiple Emails
 

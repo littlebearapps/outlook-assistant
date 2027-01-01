@@ -19,6 +19,7 @@ const { saveAttachments, savedAttachmentLines } = require('./export');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
+  openClaimedFile,
   writeInDir,
   makeClaimedDir,
   removeCreatedDirs,
@@ -640,23 +641,52 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
 /**
  * The messages as one mbox: a "From " line, the message and a blank line
  * each. A message that can't be downloaded is left out (#510).
- * @returns {Promise<object>} `exportInOrder` result, with the `content` (empty
- *   when no message could be downloaded)
+ * Write each one as it arrives in order, keeping only the current downloads
+ * in memory (#560).
  */
-async function buildMbox(accessToken, prefix, messages) {
-  const parts = [];
-  const download = (msg) => callGraphAPIRaw(accessToken, msg.id, prefix);
-  const run = await exportInOrder(messages, download, (mime, msg) => {
+async function writeMbox(accessToken, prefix, messages, dir, base) {
+  let file;
+  let created = [];
+  let bytes = 0;
+  const discard = () => {
+    file?.discard();
+    removeCreatedDirs(created);
+  };
+  const append = (data) => {
+    file.append(data);
+    bytes += data.length;
+  };
+  const save = (mime, msg) => {
+    if (!file) {
+      const opened = openOutputDir(dir);
+      created = opened.created;
+      file = openClaimedFile(opened.folder, base, 'mbox');
+      // Shutdown can end the process while the next download is pending.
+      process.once('exit', discard);
+    }
     const from = msg.from?.emailAddress?.address || 'unknown@unknown.com';
     const msgDate = new Date(msg.receivedDateTime);
     const mboxDate = msgDate.toUTCString().replace('GMT', '+0000');
-    parts.push(
-      Buffer.from(`From ${from} ${mboxDate}\n`),
-      escapeFromLines(mime),
-      Buffer.from('\n\n')
+    append(Buffer.from(`From ${from} ${mboxDate}\n`));
+    append(escapeFromLines(mime));
+    append(Buffer.from('\n\n'));
+  };
+
+  try {
+    const run = await exportInOrder(
+      messages,
+      (msg) => callGraphAPIRaw(accessToken, msg.id, prefix),
+      save,
+      { singleFile: true }
     );
-  });
-  return { ...run, content: Buffer.concat(parts) };
+    file?.close();
+    return { ...run, files: file ? [file.path] : [], bytes };
+  } catch (error) {
+    discard();
+    throw error;
+  } finally {
+    process.removeListener('exit', discard);
+  }
 }
 
 /**
@@ -955,12 +985,12 @@ async function handleExportConversation(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Get all messages in conversation
+    const preset = format === 'csv' ? 'export-csv' : 'export';
     const { messages, truncated } = await fetchConversationMessages(
       accessToken,
       prefix,
       conversationId,
-      getEmailFields(format === 'csv' ? 'export-csv' : 'export'),
+      getEmailFields(attachmentsInside ? 'export-mime' : preset),
       {
         limit: EXPORT_CONVERSATION_MESSAGE_LIMIT,
         newestFirst: order === 'reverse',
@@ -993,9 +1023,10 @@ async function handleExportConversation(args) {
     let mime = null;
 
     switch (format) {
-      case 'eml': {
-        // One .eml file per message, into a directory this export creates.
-        mime = await writeEmlFiles(
+      case 'eml':
+      case 'mbox': {
+        const write = format === 'eml' ? writeEmlFiles : writeMbox;
+        mime = await write(
           accessToken,
           prefix,
           messages,
@@ -1007,20 +1038,6 @@ async function handleExportConversation(args) {
         }
         exportStats.bytes = mime.bytes;
         exportedFiles.push(...mime.files);
-        break;
-      }
-
-      case 'mbox': {
-        // All messages in one file, written once they are downloaded.
-        mime = await buildMbox(accessToken, prefix, messages);
-        const { content } = mime;
-        if (content.length === 0) {
-          return noMessageError(messages, mime, sharedMailbox);
-        }
-        exportedFiles.push(
-          writeExport(resolvedDir, filenameBase, 'mbox', content)
-        );
-        exportStats.bytes = content.length;
         break;
       }
 

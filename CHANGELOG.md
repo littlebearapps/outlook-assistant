@@ -125,6 +125,10 @@ Reading and searching
   and `base64: true` now return the original header bytes in base64, even
   over `maxSize`. The server no longer decodes the whole message before
   refusing a large download. It also recognises headers with LF line ends.
+  Conversation exports now write `mbox` files one message at a time and
+  remove the unfinished archive on a write failure, cancellation or server
+  shutdown. Both `eml` and `mbox` skip the extra copy of message bodies
+  and headers when listing the thread.
 - **Exports show which attachments were saved or skipped** (#563). A
   single message lists up to 50 file names as saved, including any
   number added to avoid a clash. `_meta.attachmentPaths` has every full

@@ -138,6 +138,15 @@ const FIELD_PRESETS = {
     'changeKey',
   ],
 
+  // The MIME download already includes the body and headers (#560).
+  'export-mime': [
+    'id',
+    'subject',
+    'from',
+    'receivedDateTime',
+    'hasAttachments',
+  ],
+
   /** The columns of a CSV export (`formatEmailsAsCSV`), and nothing else */
   'export-csv': [
     'id',

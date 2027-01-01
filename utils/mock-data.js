@@ -318,6 +318,9 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
           { name: 'Simulated Contact', address: 'contact.home@example.com' },
         ],
       };
+    } else if (path.endsWith('inferenceClassification/overrides')) {
+      // A missing list would stop a new override (#558)
+      return { value: [] };
     } else if (path.includes('mailFolders')) {
       // Simulate a mail folders response
       return {

@@ -310,7 +310,9 @@ describe('manage-focused-inbox', () => {
     answer = (req, res) =>
       json(
         res,
-        req.method === 'GET' ? {} : { id: 'o1', classifyAs: 'focused' }
+        req.method === 'GET'
+          ? { value: [] }
+          : { id: 'o1', classifyAs: 'focused' }
       );
     const differs = await call('set', CLEAN, { classifyAs: 'other' });
     expect(differs.isError).toBeUndefined();

@@ -7,6 +7,8 @@
  *
  * Whole calls through the dispatcher, against a real local server.
  */
+jest.setTimeout(30_000);
+
 const { getEventListeners } = require('events');
 const fs = require('fs');
 const os = require('os');

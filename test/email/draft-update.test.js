@@ -3,6 +3,10 @@
  * a recipient list (#511), and a new body keeps the quoted thread of a reply
  * or forward draft (#507).
  */
+jest.setTimeout(60_000);
+
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
@@ -599,72 +603,92 @@ describe('a new body on a reply or forward draft (#507)', () => {
 
   // Received HTML is in the draft, so its sender chooses it
   test.each([
-    ['ids in an attribute', `<div title="${' id=divRplyFwdMsg'.repeat(4e4)}`],
-    ['unclosed divs', '<div '.repeat(1e5)],
-    ['spaces after an id', `<div id${' '.repeat(5e5)}`],
-    ['rules', `<hr>${' '.repeat(100)}`.repeat(5e3)],
-    ['addresses', 'a@b '.repeat(1e5)],
-    ['at signs', '@'.repeat(5e5)],
-    ['headers', 'a: b\r\n'.repeat(5e4)],
-    ['underscores', '_'.repeat(5e5)],
-    ['bold', '<b>a:'.repeat(5e4)],
-    ['body tags', '<body "'.repeat(7e4)],
-    ['short openings', '<'.repeat(19_000)],
-    ['short styles', '<style>'.repeat(2500)],
-    ['colons', 'a: '.repeat(1e5)],
-    ['breaks', '<br>'.repeat(1e5)],
-    ['indented breaks', '<br>&nbsp;'.repeat(5e4)],
-    ['paragraphs after colons', ':<p>'.repeat(1e5)],
-    ['rules before bold', '<hr><b>'.repeat(7e4)],
-    ['rules before nested labels', '<hr><b><span>'.repeat(4e4)],
+    [
+      'ids in an attribute',
+      4e4,
+      (n) => `<div title="${' id=divRplyFwdMsg'.repeat(n)}`,
+    ],
+    ['unclosed divs', 1e5, (n) => '<div '.repeat(n)],
+    ['spaces after an id', 5e5, (n) => `<div id${' '.repeat(n)}`],
+    ['rules', 5e3, (n) => `<hr>${' '.repeat(100)}`.repeat(n)],
+    ['addresses', 1e5, (n) => 'a@b '.repeat(n)],
+    ['at signs', 5e5, (n) => '@'.repeat(n)],
+    ['headers', 5e4, (n) => 'a: b\r\n'.repeat(n)],
+    ['underscores', 5e5, (n) => '_'.repeat(n)],
+    ['bold', 5e4, (n) => '<b>a:'.repeat(n)],
+    ['body tags', 7e4, (n) => '<body "'.repeat(n)],
+    ['short openings', 19_000, (n) => '<'.repeat(n)],
+    ['short styles', 2500, (n) => '<style>'.repeat(n)],
+    ['colons', 1e5, (n) => 'a: '.repeat(n)],
+    ['breaks', 1e5, (n) => '<br>'.repeat(n)],
+    ['indented breaks', 5e4, (n) => '<br>&nbsp;'.repeat(n)],
+    ['paragraphs after colons', 1e5, (n) => ':<p>'.repeat(n)],
+    ['rules before bold', 7e4, (n) => '<hr><b>'.repeat(n)],
+    ['rules before nested labels', 4e4, (n) => '<hr><b><span>'.repeat(n)],
     [
       'long introductions',
-      `<p>${'young '.repeat(8e4)}us:</p><blockquote>x</blockquote>`,
+      8e4,
+      (n) => `<p>${'young '.repeat(n)}us:</p><blockquote>x</blockquote>`,
     ],
     [
       'many quotes',
-      '<p>From our contract:</p><blockquote>x</blockquote>'.repeat(1e4),
+      1e4,
+      (n) => '<p>From our contract:</p><blockquote>x</blockquote>'.repeat(n),
     ],
-    ['unclosed openings', '<'.repeat(5e5)],
-    ['indented lines', '\n &nbsp;<span></span>'.repeat(25_000)],
-    ['attributions', 'On Monday, Sam wrote'.repeat(25_000), 'text'],
-    ['direct addresses', 'As you said:\n'.repeat(4e4)],
-    ['line separators', '\u2028'.repeat(1e5)],
-    ['unfinished labels', '<hr><strong>From</strong> '.repeat(2e4)],
+    ['unclosed openings', 5e5, (n) => '<'.repeat(n)],
+    ['indented lines', 25_000, (n) => '\n &nbsp;<span></span>'.repeat(n)],
+    ['attributions', 25_000, (n) => 'On Monday, Sam wrote'.repeat(n), 'text'],
+    ['direct addresses', 4e4, (n) => 'As you said:\n'.repeat(n)],
+    ['line separators', 1e5, (n) => '\u2028'.repeat(n)],
+    ['unfinished labels', 2e4, (n) => '<hr><strong>From</strong> '.repeat(n)],
     [
       'wrapped introduction',
-      `From our ${'you said\n'.repeat(5e4)}Sam replied:<blockquote>x</blockquote>`,
+      5e4,
+      (n) =>
+        `From our ${'you said\n'.repeat(n)}Sam replied:<blockquote>x</blockquote>`,
     ],
     [
       'long gap before a verb',
-      `As you${'&#XA0;'.repeat(7e4)}said:<blockquote>x</blockquote>`,
+      7e4,
+      (n) => `As you${'&#XA0;'.repeat(n)}said:<blockquote>x</blockquote>`,
     ],
     [
       'lower-case words before a capital',
-      `Here is ${'you&rsquo;re '.repeat(4e4)}Sam:<blockquote>x</blockquote>`,
+      4e4,
+      (n) =>
+        `Here is ${'you&rsquo;re '.repeat(n)}Sam:<blockquote>x</blockquote>`,
     ],
     [
       'zero-padded spaces',
-      `<td>&#${'0'.repeat(2e5)}160;&#x${'0'.repeat(2e5)}a1;&gt; 5</td>`,
+      2e5,
+      (n) => `<td>&#${'0'.repeat(n)}160;&#x${'0'.repeat(n)}a1;&gt; 5</td>`,
     ],
-    ['wrapped cells', '<td>\n<p>&gt; 5</p></td>'.repeat(2e4)],
-    ['many cells', '<td>&gt; 5</td>'.repeat(3e4)],
+    ['wrapped cells', 2e4, (n) => '<td>\n<p>&gt; 5</p></td>'.repeat(n)],
+    ['many cells', 3e4, (n) => '<td>&gt; 5</td>'.repeat(n)],
     [
       'many wrapped spaces',
-      `As you${' \n '.repeat(1e5)}said:<blockquote>x</blockquote>`,
+      1e5,
+      (n) => `As you${' \n '.repeat(n)}said:<blockquote>x</blockquote>`,
     ],
   ])(
     'hostile %s are searched quickly',
-    async (_what, hostile, type = 'html') => {
+    async (_what, size, make, type = 'html') => {
       const bodies =
         type === 'text'
-          ? [hostile, `${hostile}\n${OLDER_TEXT}`]
-          : [`${HEAD}${hostile}<">`, `${HEAD}<p>${hostile}</p>${THREAD}`];
-      for (const content of bodies) {
-        stored.body = { contentType: type, content };
-        const startedAt = performance.now();
-        await update({ body: 'New' });
-        expect(performance.now() - startedAt).toBeLessThan(1500);
+          ? [(part) => part, (part) => `${part}\n${OLDER_TEXT}`]
+          : [
+              (part) => `${HEAD}${part}<">`,
+              (part) => `${HEAD}<p>${part}</p>${THREAD}`,
+            ];
+      for (const wrap of bodies) {
+        await expectLinear(
+          (n) => wrap(make(n)),
+          size,
+          (content) => {
+            stored.body = { contentType: type, content };
+            return update({ body: 'New' });
+          }
+        );
       }
     }
   );

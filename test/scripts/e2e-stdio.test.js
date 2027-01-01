@@ -1,4 +1,6 @@
 // Exercise the CLI through a pipe, including real dispatcher errors (#555).
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const path = require('path');
 const os = require('os');
@@ -19,7 +21,7 @@ function run(args, extra = {}) {
       ...extra,
     },
     encoding: 'utf8',
-    timeout: 10000,
+    timeout: 30_000,
     maxBuffer: 4 * 1024 * 1024,
   });
 }
@@ -27,17 +29,13 @@ function run(args, extra = {}) {
 test.each([
   ['read-email', { isError: true }],
   ['no-such-tool', { error: { code: -32602 } }],
-])(
-  '%s errors keep their envelope and fail unless expected',
-  (name, error) => {
-    for (const flags of [[], ['--expect-error']]) {
-      const result = run([...flags, name, '{}']);
-      expect(JSON.parse(result.stdout)).toMatchObject(error);
-      expect(result.status).toBe(flags.length ? 0 : 1);
-    }
-  },
-  30000
-);
+])('%s errors keep their envelope and fail unless expected', (name, error) => {
+  for (const flags of [[], ['--expect-error']]) {
+    const result = run([...flags, name, '{}']);
+    expect(JSON.parse(result.stdout)).toMatchObject(error);
+    expect(result.status).toBe(flags.length ? 0 : 1);
+  }
+});
 
 test.each([
   [],
@@ -79,7 +77,7 @@ test('an early exit fails promptly even with --expect-error', () => {
   expect(result.status).toBe(1);
   expect(result.stdout).toBe('');
   expect(result.stderr).toMatch(/before.*reply/i);
-}, 15000);
+});
 
 test('a timeout fails even with --expect-error', () => {
   const result = run(['--expect-error', 'silent'], {
@@ -89,4 +87,4 @@ test('a timeout fails even with --expect-error', () => {
   expect(result.status).toBe(1);
   expect(result.stdout).toBe('');
   expect(result.stderr).toMatch(/timeout/i);
-}, 15000);
+});

@@ -2,6 +2,8 @@
  * Text that isn't ours stays in its cell in every Markdown table the server
  * prints (#509). The shared mailbox list is in shared-mailbox-list.test.js.
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 
@@ -92,10 +94,8 @@ describe('tableCell', () => {
     expect([null, undefined, ''].map(tableCell)).toEqual(['', '', '']);
   });
 
-  test('a long run of backslashes takes no time', () => {
-    const start = Date.now();
-    tableCell('\\'.repeat(200000));
-    expect(Date.now() - start).toBeLessThan(1000);
+  test('a long run of backslashes takes linear time', async () => {
+    await expectLinear((n) => '\\'.repeat(n), 200000, tableCell);
   });
 });
 

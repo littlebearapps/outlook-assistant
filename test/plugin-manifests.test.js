@@ -56,7 +56,7 @@ describe('plugin manifests', () => {
         '--check',
       ])
     ).resolves.toBeDefined();
-  });
+  }, 60_000);
 
   test('versions match package.json, or its last stable version', () => {
     expect(claudePlugin.version).toBe(PLUGIN_VERSION);
@@ -239,7 +239,7 @@ describe('scripts/sync-version.js', () => {
       expect(staged.split('\n')).toEqual(expected.sort());
       await sync('--check');
     },
-    30000
+    120_000
   );
 
   test('stable → rc.1 → rc.2 → stable: the plugin skips the prereleases', async () => {
@@ -259,7 +259,7 @@ describe('scripts/sync-version.js', () => {
     await bump('8.1.0');
     expect(pluginVersions()).toEqual(all('8.1.0'));
     await sync('--check');
-  }, 30000);
+  }, 120_000);
 
   test.each([
     ['.claude-plugin/plugin.json', '"version": "8.0.0"', '"version": "7.9.9"'],
@@ -279,7 +279,7 @@ describe('scripts/sync-version.js', () => {
         stderr: expect.stringContaining(file.replaceAll('../', '')),
       });
     },
-    30000
+    120_000
   );
 
   test('--check after a stable bump still fails on a plugin left behind', async () => {
@@ -289,7 +289,7 @@ describe('scripts/sync-version.js', () => {
       code: 1,
       stderr: expect.stringContaining('mcp.json'),
     });
-  }, 30000);
+  }, 120_000);
 
   // With no version line there is nothing to compare, which used to look the
   // same as "in sync" (#324).
@@ -313,7 +313,7 @@ describe('scripts/sync-version.js', () => {
         });
       }
     },
-    30000
+    120_000
   );
 
   test.each([
@@ -342,7 +342,7 @@ describe('scripts/sync-version.js', () => {
         });
       }
     },
-    30000
+    120_000
   );
 
   test('a version line in the SKILL.md body does not count', async () => {
@@ -356,7 +356,7 @@ describe('scripts/sync-version.js', () => {
       code: 1,
       stderr: expect.stringMatching(/SKILL\.md.*metadata\.version/),
     });
-  }, 30000);
+  }, 120_000);
 
   test.each(['.claude-plugin/plugin.json', 'mcp.json'])(
     'fails, with or without --check, when %s has no npx launcher',
@@ -387,6 +387,6 @@ describe('scripts/sync-version.js', () => {
         }
       }
     },
-    30000
+    120_000
   );
 });

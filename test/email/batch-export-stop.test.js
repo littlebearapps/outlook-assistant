@@ -4,6 +4,8 @@
  * an outage. It now stops by the conversation export's rule and names what
  * wasn't tried. A deleted message still doesn't stop the rest.
  */
+jest.setTimeout(30_000);
+
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 

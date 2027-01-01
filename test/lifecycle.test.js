@@ -1,6 +1,8 @@
 /**
  * How the server process ends (#457): real `node index.js` children.
  */
+jest.setTimeout(60_000);
+
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -38,7 +40,7 @@ async function start(extraEnv = {}) {
   });
   run.exited = new Promise((resolve) => {
     child.on('close', (code, signal) => {
-      resolve({ code, signal, at: Date.now() });
+      resolve({ code, signal });
     });
   });
   run.sees = async (pattern) => {
@@ -65,23 +67,18 @@ async function start(extraEnv = {}) {
 /** Call a tool and wait until its handler has certainly started. */
 async function startCall(run, id, name) {
   run.call(id, name);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 100);
-  });
+  await run.sees(new RegExp(`started ${name}`));
 }
 
-// The wait for calls in progress is 1.5 s, so an exit sooner than that did not
-// use it. Upper bounds leave room for a busy CI machine.
 describe('stop signals', () => {
   test.each(['SIGTERM', 'SIGINT'])(
     '%s: an idle server exits 0',
     async (sig) => {
       const run = await start();
-      const sentAt = Date.now();
       child.kill(sig);
-      const { code, signal, at } = await run.exited;
+      const { code, signal } = await run.exited;
       expect({ code, signal }).toEqual({ code: 0, signal: null });
-      expect(at - sentAt).toBeLessThan(1400);
+      expect(run.stderr).not.toContain('stop timer fired');
       expect(run.stderr).toContain(`${sig} received; stopping`);
     }
   );
@@ -100,11 +97,10 @@ describe('stop signals', () => {
   test('a call that does not finish is given up after a short wait', async () => {
     const run = await start();
     await startCall(run, 7, 'search-people');
-    const sentAt = Date.now();
     child.kill('SIGTERM');
-    const { code, signal, at } = await run.exited;
+    const { code, signal } = await run.exited;
     expect({ code, signal }).toEqual({ code: 0, signal: null });
-    expect(at - sentAt).toBeLessThan(3000);
+    expect(run.stderr).toContain('stop timer fired after 1500 ms');
     expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
   });
 
@@ -126,11 +122,10 @@ describe('stop signals', () => {
     await startCall(run, 7, 'search-people');
     child.kill(sig);
     await run.sees(/stopping/);
-    const sentAt = Date.now();
     child.kill(sig);
-    const { code, at } = await run.exited;
+    const { code } = await run.exited;
     expect(code).toBe(expected);
-    expect(at - sentAt).toBeLessThan(1400);
+    expect(run.stderr).not.toContain('stop timer fired');
   });
 });
 
@@ -164,10 +159,9 @@ describe('the client goes away during a call', () => {
     await startCall(run, 8, 'list-events');
     child.stdout.destroy();
     await run.sees(/Client disconnected/);
-    const goneAt = Date.now();
-    const { code, at } = await run.exited;
+    const { code } = await run.exited;
     expect(code).toBe(0);
-    expect(at - goneAt).toBeLessThan(3000);
+    expect(run.stderr).toContain('stop timer fired after 1500 ms');
     expect(run.stderr).toContain('Stopped with 1 tool call unfinished');
   });
 

@@ -4,6 +4,8 @@
  * Default level logs no personal data; OUTLOOK_DEBUG adds detail with
  * addresses and opaque IDs masked; tokens, codes and secrets never appear.
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 const {
   log,
   redact,
@@ -41,18 +43,28 @@ describe('redact', () => {
   });
 
   test.each([
-    ['a long run with no @', 'a'.repeat(200000)],
-    ['a long non-ASCII run with no @', 'é'.repeat(200000)],
-    ['a long run of dotted words', 'ab.'.repeat(70000)],
-    ['escaped apostrophes with no domain dot', `${"a\\'".repeat(50000)}@nodot`],
-    ['many %40 with no domain dot', 'a%40'.repeat(50000)],
-    ['a long run of zeros before a semicolon', `a${'0'.repeat(24000)};`],
-    ['HTML entities with no domain dot', `${'a&#39;'.repeat(35000)}@nodot`],
-    ['an @ before a long dotless domain', `a@${'b'.repeat(200000)}`],
-  ])('stays fast on %s', (_label, input) => {
-    const started = Date.now();
-    redact(input);
-    expect(Date.now() - started).toBeLessThan(1000);
+    ['a long run with no @', 200000, (n) => 'a'.repeat(n)],
+    ['a long non-ASCII run with no @', 200000, (n) => 'é'.repeat(n)],
+    ['a long run of dotted words', 70000, (n) => 'ab.'.repeat(n)],
+    [
+      'escaped apostrophes with no domain dot',
+      50000,
+      (n) => `${"a\\'".repeat(n)}@nodot`,
+    ],
+    ['many %40 with no domain dot', 50000, (n) => 'a%40'.repeat(n)],
+    [
+      'a long run of zeros before a semicolon',
+      24000,
+      (n) => `a${'0'.repeat(n)};`,
+    ],
+    [
+      'HTML entities with no domain dot',
+      35000,
+      (n) => `${'a&#39;'.repeat(n)}@nodot`,
+    ],
+    ['an @ before a long dotless domain', 200000, (n) => `a@${'b'.repeat(n)}`],
+  ])('stays fast on %s', async (_label, size, make) => {
+    await expectLinear(make, size, redact);
   });
 
   test('keeps the quotes around a quoted address', () => {
@@ -130,20 +142,8 @@ describe('redact', () => {
     }
   );
 
-  test('apostrophes do not restart a long failed match (#546)', () => {
-    function fastest(size) {
-      const input = `${"a'".repeat(size)}@nodot`;
-      let best = Infinity;
-      for (let i = 0; i < 5; i++) {
-        const start = performance.now();
-        redact(input);
-        best = Math.min(best, performance.now() - start);
-      }
-      return best;
-    }
-    // Eight times the input would take 64 times as long if quadratic.
-    const small = fastest(4000);
-    expect(fastest(32000)).toBeLessThan(24 * small);
+  test('apostrophes do not restart a long failed match (#546)', async () => {
+    await expectLinear((n) => `${"a'".repeat(n)}@nodot`, 32000, redact);
   });
 
   test('masks Message-IDs (they contain an @)', () => {

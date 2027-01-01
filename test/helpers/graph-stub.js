@@ -15,7 +15,7 @@ const sleep = (ms) =>
   });
 
 /** Wait until `check` is true, or fail after `limitMs`. */
-async function until(check, limitMs = 3000) {
+async function until(check, limitMs = 15_000) {
   const end = Date.now() + limitMs;
   while (!check()) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${check}`);

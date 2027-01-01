@@ -3,6 +3,8 @@
  * reading it back failed (#535), through the dispatcher and the real Graph
  * client. Everything is a local stub: no automatic reply is ever switched on.
  */
+jest.setTimeout(30_000);
+
 const mockSignIn = jest.fn();
 jest.mock('../../auth', () => ({
   ...jest.requireActual('../../auth'),

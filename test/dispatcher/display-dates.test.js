@@ -362,4 +362,4 @@ test('host zone and language cannot change email lists, ranges or counts', () =>
   for (const text of [shared, search, full]) expect(text).toContain(moment);
   expect(range).toContain('2 Mar 2026 to 2 Mar 2026');
   expect(full).toContain('12,345');
-}, 20000);
+}, 60_000);

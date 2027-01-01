@@ -3,6 +3,8 @@
 // and reported success. A reversed window was sent as given, and a schedule
 // beside `enabled: false` was ignored. All are refused before sign-in now.
 
+jest.setTimeout(60_000);
+
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
 

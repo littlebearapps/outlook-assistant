@@ -3,6 +3,8 @@
  * use, in the text and in `_meta.nextReceivedBefore`, and following it word
  * for word reaches every message. Every call goes through the dispatcher.
  */
+jest.setTimeout(60_000);
+
 jest.mock('../../utils/graph-api');
 
 const { execFileSync } = require('child_process');

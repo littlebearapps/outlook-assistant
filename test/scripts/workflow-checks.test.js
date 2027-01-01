@@ -1,4 +1,6 @@
 // Run the shell GitHub runs, with only local stand-ins on PATH (#555).
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');

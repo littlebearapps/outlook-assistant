@@ -8,6 +8,8 @@
  * sign-in. Everything a client could pass before and that did the right
  * thing must still get through.
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('../../utils/graph-api', () => {
   const actual = jest.requireActual('../../utils/graph-api');
   return {
@@ -611,16 +613,15 @@ describe.each([[0], [false]])('%j in a text field is left out', (filler) => {
 });
 
 test('a long list of malformed objects is refused quickly', async () => {
-  const startedAt = Date.now();
-  const { text } = await run('create-event', {
-    ...EVENT,
-    attendees: Array.from({ length: 3000 }, () => ({
-      emailAddress: { address: 'a@example.com' },
-    })),
-  });
+  const { text } = await expectLinear(
+    (length) =>
+      Array.from({ length }, () => ({
+        emailAddress: { address: 'a@example.com' },
+      })),
+    3000,
+    (attendees) => run('create-event', { ...EVENT, attendees })
+  );
   expect(text).toMatch(/attendees\[0\]/);
-  // Milliseconds; going over every error once per item took about 20 s.
-  expect(Date.now() - startedAt).toBeLessThan(2000);
 }, 60000);
 
 test('read-only mode still refuses a valid write, after validation', async () => {

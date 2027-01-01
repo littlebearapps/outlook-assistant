@@ -2,6 +2,8 @@
  * scripts/release-check.js decides, for auto-tag and publish, whether a push
  * changed the version and whether that version is a prerelease (#319).
  */
+jest.setTimeout(60_000);
+
 const { execFileSync } = require('child_process');
 const path = require('path');
 const {

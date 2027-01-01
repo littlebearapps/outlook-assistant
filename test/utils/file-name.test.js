@@ -1,5 +1,7 @@
 // Server-chosen file names fit the 255-byte limit most filesystems have
 // (#449): measured in UTF-8 bytes, whole characters only, extension kept.
+const { expectLinear } = require('../helpers/linear-time');
+
 const { clipText } = require('../../utils/clip-text');
 const { MAX_NAME_BYTES, fitFileName } = require('../../utils/file-name');
 
@@ -42,10 +44,13 @@ describe('clipText', () => {
     expect(hasLoneSurrogate(sparse)).toBe(false);
   });
 
-  test('a very long name is cut quickly', () => {
-    const started = Date.now();
-    clipText('報'.repeat(2_000_000), { bytes: 240 });
-    expect(Date.now() - started).toBeLessThan(500);
+  test('a very long name is cut quickly', async () => {
+    const result = await expectLinear(
+      (n) => '報'.repeat(n),
+      2_000_000,
+      (text) => clipText(text, { bytes: 240 })
+    );
+    expect(bytes(result)).toBe(240);
   });
 });
 

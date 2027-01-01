@@ -4,6 +4,8 @@
  * body although the CSV has none. The stub gives only the fields `$select`
  * asks for, as Graph does.
  */
+jest.setTimeout(30_000);
+
 jest.mock('../../utils/graph-api');
 
 const fs = require('fs');

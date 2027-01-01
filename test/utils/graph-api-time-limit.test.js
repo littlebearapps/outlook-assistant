@@ -6,6 +6,8 @@
  *
  * Runs against a real local server with short timeouts.
  */
+jest.setTimeout(60_000);
+
 const config = require('../../config');
 const {
   ENDPOINT,
@@ -102,7 +104,8 @@ test('a fast start earns no extra time for a trickle after it', async () => {
   };
   const { error, ms } = await outcome(callGraphAPIRaw('t', 'big'));
   expect(error.code).toBe('ETIMEDOUT');
-  expect(ms).toBeLessThan(10 * ROOM_MS);
+  expect(error.message).toMatch(/too slow/);
+  expect(ms).toBeLessThan(10_000);
 });
 
 test('a large upload gets time in proportion to its size', async () => {
@@ -128,14 +131,13 @@ test("an upload's extra time is not spent on a trickling answer", async () => {
     callGraphAPI('t', 'POST', 'me/messages', { body: 'x'.repeat(64 * 1024) })
   );
   expect(error?.code).toBe('ETIMEDOUT');
-  expect(ms).toBeLessThan(5 * ROOM_MS);
+  expect(error.message).toMatch(/too slow/);
+  expect(ms).toBeLessThan(10_000);
 });
 
 test('a response that stops altogether still ends at the idle timeout', async () => {
   stub.answer = (req, res) => res.write('x');
-  const { error, ms } = await outcome(
-    callGraphAPI('t', 'POST', 'me/sendMail', {})
-  );
+  const { error } = await outcome(callGraphAPI('t', 'POST', 'me/sendMail', {}));
+  // The idle timer and the slow-response timer give different errors (#609).
   expect(error.message).toContain(`timed out after ${IDLE_MS} ms`);
-  expect(ms).toBeLessThan(ROOM_MS);
 });

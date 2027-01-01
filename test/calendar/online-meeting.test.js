@@ -6,6 +6,10 @@
  *
  * The stub below answers only the fields a read selects, as Graph does.
  */
+jest.setTimeout(60_000);
+
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
@@ -606,14 +610,16 @@ test.each([
   ['=   ', 100000],
   [`https://zoom.us/j/${'.'.repeat(500)}x`, 1000],
 ])('a hostile body is read in linear time: %j', async (piece, times) => {
-  const content = piece.repeat(times);
-  const started = Date.now();
-  const call = await update(
-    { ...EVENT, body: { contentType: 'html', content } },
-    { body: 'New' }
+  const call = await expectLinear(
+    (n) => piece.repeat(n),
+    times,
+    (content) =>
+      update(
+        { ...EVENT, body: { contentType: 'html', content } },
+        { body: 'New' }
+      )
   );
   expect(call.writes).toHaveLength(1);
-  expect(Date.now() - started).toBeLessThan(2000);
 });
 
 /**

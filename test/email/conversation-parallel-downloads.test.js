@@ -3,6 +3,8 @@
  * with the result a one-by-one export would give: same files, same order,
  * same missing messages, whatever order the downloads finish in.
  */
+jest.setTimeout(30_000);
+
 jest.mock('../../auth');
 
 const fs = require('fs');

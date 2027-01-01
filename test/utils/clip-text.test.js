@@ -2,6 +2,8 @@
  * The one way to cut text to a length, and the check that text holds no half
  * of a surrogate pair (#529).
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 const {
   clipText,
   clipWithMark,
@@ -61,11 +63,15 @@ describe('clipText', () => {
     expect(clipText('😀 hello', { units: 0 })).toBe('');
   });
 
-  test('stays quick on a very long text', () => {
-    const long = '😀 word '.repeat(1_000_000);
-    const start = Date.now();
-    for (let i = 0; i < 50; i += 1) clipText(long, { units: 40000 });
-    expect(Date.now() - start).toBeLessThan(1000);
+  test('stays quick on a very long text', async () => {
+    await expectLinear(
+      (n) => '😀 word '.repeat(n),
+      1_000_000,
+      (text) => {
+        const units = Math.min(40000, text.length / 2);
+        for (let i = 0; i < 50; i += 1) clipText(text, { units });
+      }
+    );
   });
 });
 

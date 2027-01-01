@@ -1,4 +1,6 @@
 /** Raw exports through the dispatcher and the real download checks (#560). */
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('https');
 
 const { EventEmitter } = require('events');
@@ -188,17 +190,24 @@ test('over the limit a later charset still applies to an 8-bit header', async ()
   expect(result._meta.format).toBe('raw');
 });
 
-test('refuses 30 MB of short Latin-1 lines in under a second', async () => {
+test('refuses 30 MB of short Latin-1 lines in linear time', async () => {
   const line = Buffer.from('ééé\n', 'latin1');
-  const body = Buffer.alloc(30 * 1024 * 1024, line);
-  raw = Buffer.concat([Buffer.from('Subject: Hi\r\n\r\n'), body]);
-  const start = performance.now();
-  const result = await mime({ maxSize: 100 });
-  const elapsed = performance.now() - start;
+  const bytes = 30 * 1024 * 1024;
+  const result = await expectLinear(
+    (n) =>
+      Buffer.concat([
+        Buffer.from('Subject: Hi\r\n\r\n'),
+        Buffer.alloc(n, line),
+      ]),
+    bytes,
+    (message) => {
+      raw = message;
+      return mime({ maxSize: 100 });
+    }
+  );
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toContain('Subject: Hi');
-  expect(result._meta.lines).toBe(3 + body.length / line.length);
-  expect(elapsed).toBeLessThan(1000);
+  expect(result._meta.lines).toBe(3 + bytes / line.length);
 });
 
 test('a late body charset cannot change the refused message preview', async () => {

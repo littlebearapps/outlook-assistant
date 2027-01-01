@@ -4,6 +4,8 @@
  * reason makes a strict parser refuse the answer, and with it the question to
  * the user.
  */
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const path = require('path');
 

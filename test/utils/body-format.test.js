@@ -2,6 +2,8 @@
  * Guessing whether a body is HTML when `bodyFormat` is left out, and plain
  * text in a calendar event, which is always sent as HTML (#404).
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 const {
   bodyFormatOf,
   bodyFormatLabel,
@@ -99,26 +101,22 @@ describe('detectBodyFormat: text', () => {
 });
 
 describe('detectBodyFormat: long input takes linear time', () => {
-  const N = 200000;
   test.each([
-    ['<', '<'.repeat(N)],
-    ['<b', '<b'.repeat(N)],
-    ['<b>', '<b>'.repeat(N)],
-    ['<a ', '<a '.repeat(N)],
-    ['one tag, many spaces', `<a ${' '.repeat(N)}`],
-    ['one tag, many names', `<a${' hidden'.repeat(N)}`],
-    ['one tag, many values', `<a${' x="y"'.repeat(N)}`],
-    ['open quotes', '<a x="'.repeat(N)],
-    ['mixed quotes', `<a x=" y='`.repeat(N)],
-    ['quotes and names', ' x=" <a'.repeat(N)],
-    ['spaces around =', `<a x${' '.repeat(N)}=${' '.repeat(N)}`],
-    ['a long name', `<${'b'.repeat(N)}`],
-    ['close tags', '</b'.repeat(N)],
-  ])('%s', (_label, body) => {
-    const started = process.hrtime.bigint();
-    expect(detectBodyFormat(body)).toBe('text');
-    // Quadratic work on these sizes takes minutes; the slack is for busy CI
-    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(4000);
+    ['<', (n) => '<'.repeat(n)],
+    ['<b', (n) => '<b'.repeat(n)],
+    ['<b>', (n) => '<b>'.repeat(n)],
+    ['<a ', (n) => '<a '.repeat(n)],
+    ['one tag, many spaces', (n) => `<a ${' '.repeat(n)}`],
+    ['one tag, many names', (n) => `<a${' hidden'.repeat(n)}`],
+    ['one tag, many values', (n) => `<a${' x="y"'.repeat(n)}`],
+    ['open quotes', (n) => '<a x="'.repeat(n)],
+    ['mixed quotes', (n) => `<a x=" y='`.repeat(n)],
+    ['quotes and names', (n) => ' x=" <a'.repeat(n)],
+    ['spaces around =', (n) => `<a x${' '.repeat(n)}=${' '.repeat(n)}`],
+    ['a long name', (n) => `<${'b'.repeat(n)}`],
+    ['close tags', (n) => '</b'.repeat(n)],
+  ])('%s', async (_label, make) => {
+    expect(await expectLinear(make, 200000, detectBodyFormat)).toBe('text');
   });
 });
 

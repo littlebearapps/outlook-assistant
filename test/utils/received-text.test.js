@@ -3,6 +3,8 @@
  * Checked against commonmark, markdown-it, marked and micromark with GFM: what
  * matters is that none of the pairs below is left for a renderer to find.
  */
+const { expectLinear } = require('../helpers/linear-time');
+
 const {
   asStored,
   formatEmailContent,
@@ -125,18 +127,27 @@ test.each([
   ['<a/', 100000],
   ['\n', 200000],
   ['\r', 200000],
-])('%j many times over is written in linear time', (part, times) => {
-  const text = part.repeat(times);
-  const message = {
-    subject: text,
-    body: { contentType: 'text', content: text },
-  };
-  const started = Date.now();
-  for (const write of [inlineText, itemText, quoteBlock, jsonText, asStored]) {
-    write(text);
-  }
-  for (const forFile of [false, true]) {
-    formatEmailContent(message, 'full', { forFile });
-  }
-  expect(Date.now() - started).toBeLessThan(1000);
+])('%j many times over is written in linear time', async (part, times) => {
+  await expectLinear(
+    (n) => part.repeat(n),
+    times,
+    (text) => {
+      const message = {
+        subject: text,
+        body: { contentType: 'text', content: text },
+      };
+      for (const write of [
+        inlineText,
+        itemText,
+        quoteBlock,
+        jsonText,
+        asStored,
+      ]) {
+        write(text);
+      }
+      for (const forFile of [false, true]) {
+        formatEmailContent(message, 'full', { forFile });
+      }
+    }
+  );
 });

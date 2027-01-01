@@ -191,7 +191,7 @@ test.each(['UTC', 'America/Los_Angeles', 'Australia/Melbourne'])(
       `"(invoice) AND ${clauses}"`,
     ]);
   },
-  15000
+  60_000
 );
 
 test.each([

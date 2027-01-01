@@ -7,6 +7,8 @@
  * These tests drive it with tool_input fixtures, and fail if the copy drifts
  * from the server's map.
  */
+jest.setTimeout(60_000);
+
 const { execFile, spawnSync } = require('child_process');
 const path = require('path');
 const { promisify } = require('util');

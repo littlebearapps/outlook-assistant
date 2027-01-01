@@ -108,6 +108,7 @@ test: add tests for contacts module
 
 ## Testing
 
+- Use `expectLinear` from `test/helpers/linear-time.js` for new timing tests on received or caller text (#609).
 - Write tests for new functionality
 - Ensure existing tests pass: `npm test`
 - Use test mode for development: `USE_TEST_MODE=true npm start`

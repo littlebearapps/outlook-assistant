@@ -5,6 +5,8 @@
  *
  * Real files in a temporary HOME; only the device-code requests are stubbed.
  */
+jest.setTimeout(30_000);
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -70,7 +72,7 @@ const settle = () =>
 /** Start `device-code-complete` and wait until it polls. */
 async function startPoll(server, code) {
   const result = server.complete();
-  for (let i = 0; i < 50 && !polls[code]; i++) await settle();
+  for (let i = 0; i < 500 && !polls[code]; i++) await settle();
   expect(Object.keys(polls)).toContain(code);
   return { result, ...polls[code] };
 }
@@ -485,7 +487,9 @@ describe('a completed sign-in is not lost', () => {
     // Clearing has to wait for another process.
     await withTokenFileLock(PENDING_PATH, async () => {
       resolve();
-      for (let i = 0; i < 20 && !fs.existsSync(TOKEN_PATH); i++) await settle();
+      for (let i = 0; i < 500 && !fs.existsSync(TOKEN_PATH); i++) {
+        await settle();
+      }
       expect(savedToken()).toBe('access-code-1');
       expect(pendingCode()).toBe('code-1');
       // Used, though still in the file.

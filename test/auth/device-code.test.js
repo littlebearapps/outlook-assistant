@@ -1,3 +1,5 @@
+jest.setTimeout(30_000);
+
 const util = require('util');
 const https = require('https');
 const {
@@ -285,7 +287,7 @@ describe('device-code', () => {
       handlers.data('{"acc');
       handlers.close?.();
       await check;
-    }, 1000);
+    });
 
     it('increases interval on slow_down', async () => {
       // slow_down, then success
@@ -296,11 +298,19 @@ describe('device-code', () => {
         expires_in: 3600,
       });
 
-      // After slow_down, interval increases by 5s (0.001 + 5 = ~5s)
-      const result = await pollForToken('test-client', 'dc_123', 0.001, 30);
-      expect(result.access_token).toBe('at_slow');
-      expect(https.request).toHaveBeenCalledTimes(2);
-    }, 10000);
+      // Check the five-second increase without sleeping through it (#609).
+      jest.useFakeTimers();
+      try {
+        const result = pollForToken('test-client', 'dc_123', 0.001, 30);
+        await jest.advanceTimersByTimeAsync(5001);
+        expect(https.request).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(1);
+        expect((await result).access_token).toBe('at_slow');
+        expect(https.request).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
     it('throws on authorization_declined', async () => {
       mockHttpsResponse(400, { error: 'authorization_declined' });

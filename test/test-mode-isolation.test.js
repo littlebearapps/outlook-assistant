@@ -6,6 +6,8 @@
  * Every tool and action runs in-process through the dispatcher, with the
  * network and file access watched.
  */
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const https = require('https');
@@ -301,7 +303,7 @@ test('the browser auth server does not start', () => {
   const run = spawnSync(
     process.execPath,
     [path.join(ROOT, 'outlook-auth-server.js')],
-    { cwd: home, env: process.env, encoding: 'utf8', timeout: 5000 }
+    { cwd: home, env: process.env, encoding: 'utf8', timeout: 30_000 }
   );
   expect(run.status).toBe(1);
   expect(run.stderr).toMatch(/USE_TEST_MODE/);

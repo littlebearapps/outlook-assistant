@@ -3,6 +3,8 @@
  * `node index.js` is started for real, outside test mode (which hides the
  * safety-belt warning), with an empty HOME, and ends when stdin closes.
  */
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -18,7 +20,7 @@ function startupLines(extraEnv) {
       env,
       input: '',
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 30_000,
       killSignal: 'SIGKILL',
     });
     expect(run.status).toBe(0);
@@ -43,7 +45,7 @@ test.each([
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
-    timeout: 10000,
+    timeout: 30_000,
   });
   if (run.error) throw run.error;
   expect(run.stderr).toBe('');

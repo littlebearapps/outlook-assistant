@@ -1,5 +1,7 @@
 // #458: a repeated ID is exported and counted once, results keep the order
 // the IDs were given in, and sizes are bytes, not characters.
+jest.setTimeout(30_000);
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

@@ -3,6 +3,10 @@
  * (#590), as Excel does where the comma is the decimal sign: no cell may start
  * with a formula character, whichever of the three separators is used.
  */
+jest.setTimeout(60_000);
+
+const { expectLinear } = require('../helpers/linear-time');
+
 jest.mock('../../utils/graph-api');
 
 const fs = require('fs');
@@ -143,14 +147,14 @@ describe('escapeCSV', () => {
     }
   });
 
-  test('stays linear', () => {
-    const started = Date.now();
-    for (const piece of [';', '"', ';"', '\t', ';" ']) {
-      escapeCSV(piece.repeat(200000));
-      escapeCSV(`;${piece.repeat(200000)}`);
+  test.each([';', '"', ';"', '\t', ';" '])(
+    'stays linear on %j',
+    async (piece) => {
+      for (const prefix of ['', ';']) {
+        await expectLinear((n) => prefix + piece.repeat(n), 200000, escapeCSV);
+      }
     }
-    expect(Date.now() - started).toBeLessThan(2000);
-  });
+  );
 });
 
 describe('every CSV export', () => {

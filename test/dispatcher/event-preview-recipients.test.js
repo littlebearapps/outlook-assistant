@@ -169,6 +169,34 @@ test('duplicates in either list count once even across types and letter cases', 
   expect(text.match(/sam@outside\.org/gi)).toHaveLength(1);
 });
 
+test.each([
+  ['optional', 'resource', 'optional'],
+  ['resource', 'optional', 'optional'],
+  ['required', 'optional', 'required'],
+  ['optional', 'required', 'optional'],
+])(
+  'omitting the type keeps the first person in %s, %s',
+  async (first, second, type) => {
+    const current = [attendee(sam, first), attendee(sam.toUpperCase(), second)];
+    const args = { attendees: [sam] };
+    const { text, meta } = await preview('update', current, args);
+    expect(text).toContain('nobody is emailed');
+    expect(meta.patch.attendees).toEqual([attendee(sam, type)]);
+
+    await dispatch({
+      method: 'tools/call',
+      params: {
+        name: 'manage-event',
+        arguments: { action: 'update', eventId: 'e1', ...args },
+      },
+    });
+    const patch = callGraphAPI.mock.calls.find(
+      ([, method]) => method === 'PATCH'
+    );
+    expect(patch[3]).toEqual(meta.patch);
+  }
+);
+
 test('an unchanged or omitted type keeps an attendees-only update silent', async () => {
   const { text, meta } = await preview(
     'update',

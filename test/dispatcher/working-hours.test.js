@@ -227,6 +227,20 @@ describe('what Graph actually stored', () => {
     );
   });
 
+  test.each([
+    ['UTC', 'AUS Eastern Standard Time'],
+    ['AUS Eastern Standard Time', 'UTC'],
+    ['Etc/UTC', 'AUS Eastern Standard Time'],
+    ['GMT', 'GMT Standard Time'],
+    ['GMT Standard Time', 'Etc/GMT'],
+  ])('%s and %s are different zones', async (timeZone, name) => {
+    stored.timeZone = { name };
+    const result = await change({ timeZone });
+    expect(result.isError).toBe(true);
+    expect(result._meta.notApplied).toEqual(['timeZone']);
+    expect(result.text).not.toContain('another name');
+  });
+
   test('a Windows name shared by more than one city is not a mismatch', async () => {
     stored.timeZone = { name: 'AUS Eastern Standard Time' };
     const result = await change({ timeZone: 'Australia/Sydney' });

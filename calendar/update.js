@@ -89,6 +89,21 @@ const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 const MAYBE_UPDATED_NEXT_STEP =
   "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
 
+// A flag-only PATCH may omit the recipients. Use the event read and
+// keep the warning unless we can rule out an email (#578).
+function mayEmailAttendees(event, response) {
+  const isOrganizer = response.isOrganizer ?? event.isOrganizer;
+  if (isOrganizer === false) return false;
+  const attendees = response.attendees ?? event.attendees;
+  if (!Array.isArray(attendees)) return true;
+  if (!attendees.length) return false;
+  const organiser = (response.organizer ?? event.organizer)?.emailAddress
+    ?.address;
+  if (isOrganizer !== true || !organiser) return true;
+  const own = organiser.toLowerCase();
+  return attendees.some((a) => a?.emailAddress?.address?.toLowerCase() !== own);
+}
+
 /** The session limit that new attendees count towards. */
 const INVITE_LIMIT = 'create-event';
 
@@ -304,7 +319,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
         signal,
         fields: [
           ...(untypedAttendees || limited || flagOnly ? ['attendees'] : []),
-          ...(limited ? ['organizer'] : []),
+          ...(limited || flagOnly ? ['organizer'] : []),
+          ...(flagOnly ? ['isOrganizer'] : []),
           ...(format ? ONLINE_MEETING_FIELDS : []),
           ...(checkOnline ? ['isOnlineMeeting'] : []),
         ],
@@ -487,7 +503,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
         : 'Add the online meeting in Outlook.';
       if (flagOnly) {
         output.unshift(`Event update was not applied. ${warning}`);
-        if ((response.attendees ?? event.attendees)?.length) {
+        if (mayEmailAttendees(event, response)) {
           output.push('Attendees may have been sent an update.');
         }
         return {

@@ -28,6 +28,8 @@ function sameZone(asked, stored) {
   const requestedZone = ianaName(asked);
   const storedZone = ianaName(stored);
   if (requestedZone && storedZone) return requestedZone === storedZone;
+  // Graph keeps UTC under its own name, including in Windows (#606).
+  if (requestedZone === 'UTC' || storedZone === 'UTC') return false;
   // Two Windows names for different zones
   if (!requestedZone && !storedZone) return false;
 

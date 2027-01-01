@@ -189,6 +189,28 @@ describe('isOnlineMeeting (#578)', () => {
     });
   });
 
+  const self = [{ emailAddress: { address: 'ME@example.com' } }];
+  test.each([
+    ['another organiser', { isOrganizer: false }, false],
+    ['only the organiser', { attendees: self }, false],
+    ['unknown role', { isOrganizer: undefined, attendees: self }, true],
+    ['unknown organiser', { organizer: undefined, attendees: self }, true],
+    ['unknown attendees', { attendees: undefined }, true],
+    ['unknown address', { attendees: [{}] }, true],
+  ])('flag alone with %s', async (_, details, warn) => {
+    const { result, text, selected } = await update(
+      { ...ONLINE, ...details },
+      { isOnlineMeeting: false },
+      { reply: { id: 'E', isOnlineMeeting: true } }
+    );
+    expect(result.isError).toBe(true);
+    expect(text.includes('Attendees may have been sent an update.')).toBe(warn);
+    expect(selected).toEqual(
+      expect.arrayContaining(['isOrganizer', 'organizer', 'attendees'])
+    );
+    expect(callGraphAPI).toHaveBeenCalledTimes(2);
+  });
+
   test('no attendee warning for an event with nobody invited', async () => {
     const reply = { ...ONLINE, attendees: [] };
     const { result, text } = await update(

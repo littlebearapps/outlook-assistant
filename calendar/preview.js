@@ -21,6 +21,7 @@ const {
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
+const { preferAttendeeType } = require('./attendees');
 
 const { toUtcIso, formatLocal, allDayDates } = handleListEvents;
 
@@ -83,8 +84,7 @@ function summariseAttendees(attendees, ownAddress, before) {
       attendee.type === 'resource' || attendee.type === 'optional'
         ? attendee.type
         : 'required';
-    const seen = byAddress.get(key);
-    if (seen && (seen.type !== 'resource' || type === 'resource')) continue;
+    if (!preferAttendeeType(type, byAddress.get(key)?.type)) continue;
     let external = ownDomain ? emailDomain(address) !== ownDomain : null;
     if (type === 'resource') {
       external = before?.byAddress.get(key)?.external ?? false;
@@ -270,7 +270,11 @@ function hasOwnZone(dateTime) {
   const text = String(dateTime).trim();
   return (
     /(?:Z|GMT)$/i.test(text) ||
-    /(?:\d:\d{2}(?:[.,]\d+)?|[ap]m)\s*[+-]\d{1,2}(?::?\d{2})?$/i.test(text)
+    // After a date alone. The year in 01-03-2027 isn't an offset.
+    /(?:^\d{4}-\d{2}-\d{2}|\d\s+)[+-]\d{2}:?\d{2}$/.test(text) ||
+    /(?:\d:\d{2}(?:[.,]\d+)?|[ap]m)\s*(?:GMT\s*)?[+-]\d{1,2}(?::?\d{2})?$/i.test(
+      text
+    )
   );
 }
 

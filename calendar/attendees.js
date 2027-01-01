@@ -83,6 +83,11 @@ function normaliseAttendees(list) {
   return list.map((entry, index) => normaliseAttendeeInput(entry, index));
 }
 
+// For a repeated address keep the first person, ahead of any room (#579).
+function preferAttendeeType(type, previous) {
+  return !previous || (previous === 'resource' && type !== 'resource');
+}
+
 /**
  * Build the Graph `attendees` array.
  * @param {Array} list - Email strings and/or {email, type} objects
@@ -94,7 +99,10 @@ function buildAttendees(list, current = []) {
   for (const attendee of current || []) {
     const address = attendee?.emailAddress?.address;
     if (typeof address === 'string' && ATTENDEE_TYPES.includes(attendee.type)) {
-      currentTypes.set(address.toLowerCase(), attendee.type);
+      const key = address.toLowerCase();
+      if (preferAttendeeType(attendee.type, currentTypes.get(key))) {
+        currentTypes.set(key, attendee.type);
+      }
     }
   }
 
@@ -165,5 +173,6 @@ module.exports = {
   normaliseAttendeeInput,
   normaliseAttendees,
   buildAttendees,
+  preferAttendeeType,
   newAddresses,
 };

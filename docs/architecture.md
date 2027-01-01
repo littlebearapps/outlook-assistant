@@ -51,6 +51,7 @@ email/                # 8 tools: search-emails, read-email, send-email, draft, u
 calendar/             # 3 tools: list-events, create-event, manage-event
   ├── create.js, update.js, cancel.js, decline.js, delete.js  # create-event and the manage-event actions
   ├── pending-creates.js  # Creates whose outcome is unknown: an identical one within 5 minutes reuses the transactionId
+  ├── event-time.js       # Checks event dates and times and builds start and end for Graph
   ├── attendees.js        # Shared attendee builder: email strings or {email, type}; update keeps existing types; attendee allowlist check; which addresses are new to an event (session limit)
   ├── online-meeting.js   # Refuses a new body on an online meeting, and names the join links a new body drops from any other event
   ├── event-fields.js     # Which fields each manage-event action takes; any other is refused by name

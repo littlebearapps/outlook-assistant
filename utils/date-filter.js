@@ -108,6 +108,7 @@ function receivedBeforeBound(value) {
 
 module.exports = {
   DATE_FILTER_FORMAT,
+  isCalendarDay,
   readDateFilter,
   parseDateFilter,
   readReceivedWindow,

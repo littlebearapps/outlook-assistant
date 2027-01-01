@@ -5,32 +5,9 @@
  * dispatcher after the schema check, before sign-in. Checks a handler
  * already makes before sign-in, with its own message, are not repeated here.
  */
-const { parseDateFilter } = require('./date-filter');
+const { isEventTime } = require('../calendar/event-time');
+const { inlineText } = require('./response-formatter');
 const { truncate } = require('./schema-coerce');
-
-/** A date, extended or basic, with whatever follows it. */
-const LEADING_DATE = /^(\d{4})(-?)(\d{2})\2(\d{2})(?!\d)(.*)$/s;
-/** An ISO 8601 time after the date: hours and minutes, then anything. */
-const LEADING_TIME = /^[T ](\d{2}):?(\d{2})/i;
-
-/**
- * Whether Graph could read an event's start or end. Only what can't be a
- * date-time is refused: a day or time that doesn't exist, or text with no
- * readable date in it. A date alone, a missing zone, a space for the `T`
- * and other written dates with a year go to Graph, as they always did.
- */
-function isEventTime(value) {
-  const text = value.trim();
-  if (text === '') return true; // not given
-  const date = LEADING_DATE.exec(text);
-  if (!date) return /\d{4}/.test(text) && !Number.isNaN(Date.parse(text));
-  const [, year, , month, day, rest] = date;
-  if (Number.isNaN(parseDateFilter(`${year}-${month}-${day}`))) return false;
-  const time = LEADING_TIME.exec(rest);
-  if (!time) return rest.trim() === '' || /\d/.test(rest);
-  const [hour, minute] = [Number(time[1]), Number(time[2])];
-  return minute < 60 && hour * 60 + minute <= 24 * 60;
-}
 
 /**
  * Whether text can be one email address. Only certain mistakes are refused:
@@ -39,16 +16,19 @@ function isEventTime(value) {
  */
 function isOneAddress(value) {
   const text = value.trim();
-  if (text === '' || text.startsWith('/')) return true;
-  const addresses = text.split(/[,;]/).filter((part) => part.includes('@'));
-  return addresses.length === 1;
+  if (text === '' || /^\/o=/i.test(text)) return true;
+  // Catch two addresses pasted together, even without a separator (#571).
+  const at = text.indexOf('@');
+  if (/\s/.test(text) || at !== text.lastIndexOf('@')) return false;
+  return at !== -1 || text.startsWith('/');
 }
 
-const quote = (v) => `'${truncate(v, 40)}'`;
+// Keep a refused address in angle brackets from becoming a mail link (#571).
+const quote = (v) => `'${inlineText(truncate(v, 40)).replaceAll('<', '&lt;')}'`;
 
 const addressProblem = (field, value) =>
   typeof value === 'string' && !isOneAddress(value)
-    ? `${field}: expected one email address, e.g. "sam@example.com" (got ${quote(value)}).`
+    ? `${field}: expected one email address without the name, e.g. "sam@example.com" (got ${quote(value)}).`
     : null;
 
 /** Problems with `start`, `end` and `attendees`. */

@@ -61,6 +61,14 @@ Safety
 
 Tool arguments
 
+- **Event previews catch invalid times and doubled addresses** (#571).
+  `create-event` and `manage-event` update now name the field before
+  sign-in, even on a dry run. A blank `start.dateTime` could appear as
+  `[object Object]`, and two addresses could count as one attendee.
+  Written dates such as `1 March 2027 9am` work, but 30 February and
+  impossible clock times are refused. Create previews now recognise
+  `GMT` and short offsets such as `+10`. If the preview can't convert
+  an instant, it shows the original time without adding a zone label.
 - **A field meant for another action no longer disappears** (#605).
   For example, `folders` create with `targetFolder` used to create the
   folder at the top level. It now asks for `parentFolder` or
@@ -239,6 +247,15 @@ Reading and searching
 
 ### Upgrade notes
 
+- **Event times and addresses** (#571). Creating or updating an event
+  now stops before sending blank times, compact dates such as `20270301`,
+  `24:00` or stray text after an ISO time introduced by `T`. Microsoft
+  already refused most of these. Use a time such as `2027-03-01T09:00`.
+  Keep offsets within ±14:00. Replace `24:00` with
+  `00:00` on the next day. Leave unchanged times out of updates.
+  For each attendee and for `manage-focused-inbox` set, supply one plain
+  address without a display name, internal spaces or a second `@`.
+  To delete an old override, use the address as saved.
 - **`send-email` with `sharedMailbox` and `checkRecipients: true`** (#575).
   An empty list now stops the send. Review the warnings with the user.
   If they still want to send, repeat with `acknowledgeWarnings: true`.

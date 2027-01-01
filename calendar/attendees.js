@@ -35,7 +35,9 @@ function invalid(index, reason) {
 function normaliseAttendeeInput(entry, index) {
   if (typeof entry === 'string') {
     const email = entry.trim();
-    if (!email) throw invalid(index, 'email address is empty.');
+    if (!email) {
+      throw invalid(index, `attendees[${index}] needs an email address.`);
+    }
     return { email, type: undefined };
   }
 
@@ -54,7 +56,7 @@ function normaliseAttendeeInput(entry, index) {
     );
   }
   if (typeof entry.email !== 'string' || !entry.email.trim()) {
-    throw invalid(index, 'email address is missing or empty.');
+    throw invalid(index, `attendees[${index}].email is missing or empty.`);
   }
 
   const type = entry.type ?? undefined;

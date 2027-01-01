@@ -33,7 +33,7 @@ const ATTENDEE_ITEM_SCHEMA = {
   ],
 };
 
-// A start or end: ISO 8601 text, or Graph's {dateTime, timeZone}.
+// A start or end as text or Graph's {dateTime, timeZone}.
 const EVENT_TIME_SCHEMA = {
   oneOf: [
     { type: 'string' },
@@ -103,18 +103,18 @@ const calendarTools = [
         start: {
           ...EVENT_TIME_SCHEMA,
           description:
-            'The start time of the event as ISO 8601 string or {dateTime, timeZone} object',
+            'Event start as text or {dateTime, timeZone}. Use ISO 8601 such as 2027-03-01T09:00. A date alone or a written date with a year also works.',
         },
         end: {
           ...EVENT_TIME_SCHEMA,
           description:
-            'The end time of the event as ISO 8601 string or {dateTime, timeZone} object',
+            'Event end as text or {dateTime, timeZone}. Use ISO 8601 such as 2027-03-01T10:00. A date alone or a written date with a year also works.',
         },
         attendees: {
           type: 'array',
           items: ATTENDEE_ITEM_SCHEMA,
           description:
-            "Attendees: email address strings (required attendees) or {email, type} objects, where type is 'required', 'optional' or 'resource' (a room or equipment)",
+            "One plain address per attendee, without a display name. Use email address strings (required attendees) or {email, type} objects, where type is 'required', 'optional' or 'resource' (a room or equipment)",
         },
         body: {
           type: 'string',
@@ -182,18 +182,18 @@ const calendarTools = [
         start: {
           ...EVENT_TIME_SCHEMA,
           description:
-            'New start time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
+            'New start as text or {dateTime, timeZone} (action=update only). ISO 8601 recommended. Leave out if unchanged. Blank times are refused.',
         },
         end: {
           ...EVENT_TIME_SCHEMA,
           description:
-            'New end time as ISO 8601 string or {dateTime, timeZone} object (action=update only)',
+            'New end as text or {dateTime, timeZone} (action=update only). ISO 8601 recommended. Leave out if unchanged. Blank times are refused.',
         },
         attendees: {
           type: 'array',
           items: ATTENDEE_ITEM_SCHEMA,
           description:
-            "Full replacement attendee list — pass the complete desired list, or [] to clear (action=update only). Each entry is an email address string or an {email, type} object (type 'required', 'optional' or 'resource'). A string, or an object without a type, keeps the type that address already has on the event (new addresses are required); an explicit type always wins. When OUTLOOK_ALLOWED_RECIPIENTS is set, every address on the list must be allowed or the update is refused. An update that adds an address the event doesn't have counts as one `create-event` call against its session limit; one that adds nobody isn't limited.",
+            "Full replacement attendee list — pass the complete desired list, or [] to clear (action=update only). Give one plain address per entry, without a display name. Each entry is an email address string or an {email, type} object (type 'required', 'optional' or 'resource'). A string, or an object without a type, keeps the type that address already has on the event (new addresses are required); an explicit type always wins. When OUTLOOK_ALLOWED_RECIPIENTS is set, every address on the list must be allowed or the update is refused. An update that adds an address the event doesn't have counts as one `create-event` call against its session limit; one that adds nobody isn't limited.",
         },
         body: {
           type: 'string',

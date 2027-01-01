@@ -218,6 +218,148 @@ describe('refused before sign-in, naming the field', () => {
   });
 });
 
+describe.each([
+  ['create-event', EVENT, 'POST'],
+  ['manage-event', UPDATE, 'PATCH'],
+])('%s checks event details before sign-in (#571)', (name, base, method) => {
+  beforeEach(() => {
+    signIn.mockResolvedValue('token');
+    graph.callGraphAPI.mockReset().mockResolvedValue(SAVED);
+  });
+  afterEach(() => {
+    graph.callGraphAPI.mockReset();
+  });
+
+  test.each([
+    ['start.dateTime', { start: { dateTime: '' } }],
+    ['end.dateTime', { end: { dateTime: '  ', timeZone: 'UTC' } }],
+    ['start', { start: '' }],
+    ['end', { end: '  ' }],
+    ['start', { start: '2027-01-01T09:00:77' }],
+    ['start', { start: '2027-01-01T10:12zzz' }],
+    ['start', { start: 'February 30, 2027 09:00' }],
+    ['start', { start: '20260301T090000Z' }],
+    ['end', { end: '2027-03-01T24:00' }],
+    ['attendees[0]', { attendees: ['a@example.com b@example.com'] }],
+    ['attendees[0]', { attendees: ['a@b@example.com'] }],
+    ['attendees[0]', { attendees: [' '] }],
+    ['attendees[0].email', { attendees: [{ email: '' }] }],
+    ['attendees[0].email', { attendees: [{ email: 'Sam <sam@example.com>' }] }],
+  ])('names %s for %j', async (field, input) => {
+    for (const dryRun of [true, false]) {
+      const result = await run(name, { ...base, ...input, dryRun });
+      expect(result.text).not.toContain('[object Object]');
+      expect(result.text).toContain(field);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('Next step:');
+      expect(signIn).not.toHaveBeenCalled();
+      expect(graphCalls()).toEqual([]);
+    }
+  });
+
+  test.each([
+    '2027-03-01',
+    '2027-03-01T09:00',
+    '2027-03-01 09:00',
+    '1 March 2027 9:00 am',
+    '9:00 AM March 1, 2027',
+    '3/1/2027, 9:00:00 AM',
+    '2027-03-01T09:00+1',
+  ])('previews and sends %s unchanged', async (start) => {
+    const end = { dateTime: '2027-03-01T10:00', timeZone: 'UTC' };
+    const args = { ...base, start, end };
+    const preview = await run(name, { ...args, dryRun: true });
+    expect(preview.isError).not.toBe(true);
+    expect(preview.text).not.toContain('[object Object]');
+    expect(graphCalls().every((call) => call[1] === 'GET')).toBe(true);
+    expect((await run(name, args)).isError).not.toBe(true);
+    const write = graphCalls().find((call) => call[1] === method);
+    expect(write[3]).toMatchObject({
+      start: { dateTime: start, timeZone: config.DEFAULT_TIMEZONE },
+      end,
+    });
+  });
+});
+
+describe('create-event preview time zones (#571)', () => {
+  const zone = 'Australia/Melbourne';
+
+  test.each([
+    ['2027-03-01T09:00 Z', null],
+    ['2027-03-01T09:00 +10:00', null],
+    ['2027-03-01T09:00+10', null],
+    ['2027-03-01T09:00+1', null],
+    ['2027-03-01T09:00:00 +1000', null],
+    ['2027-03-01t09:00z', '8:00 pm'],
+    ['2027-03-01T09:00+1000', '10:00 am'],
+    ['2027-03-01T09:00-0330', '11:30 pm'],
+    ['2027-03-01T09:00:00-00:00', '8:00 pm'],
+    ['2027-03-01T09:00+14:00', '6:00 am'],
+    ['2027-03-01 09:00 +1000', '10:00 am'],
+    ['2027-03-01 09:00 Z', '8:00 pm'],
+    ['2027-03-01 09:00:00 GMT', '8:00 pm'],
+    ['Mon, 01 Mar 2027 09:00:00 GMT', '8:00 pm'],
+    ['Mon, 01 Mar 2027 09:00:00 +0000', '8:00 pm'],
+  ])('labels only a converted instant for %s', async (dateTime, local) => {
+    const start = { dateTime, timeZone: zone };
+    const end = { dateTime: '2027-03-02', timeZone: 'UTC' };
+    const result = await run('create-event', {
+      ...EVENT,
+      start,
+      end,
+      dryRun: true,
+    });
+    const shown = local ? `1 Mar 2027, ${local} GMT+11:00 (${zone})` : dateTime;
+    expect(result.text).toContain(`on ${shown} to 2027-03-02 (UTC)`);
+    expect(signIn).not.toHaveBeenCalled();
+  });
+
+  test.each(['2027-03-01', '09:00 2027-03-01'])(
+    'keeps the zone for %s',
+    async (dateTime) => {
+      const start = { dateTime, timeZone: zone };
+      const end = { dateTime: '2027-03-02T09:00+10', timeZone: zone };
+      const result = await run('create-event', {
+        ...EVENT,
+        start,
+        end,
+        dryRun: true,
+      });
+      expect(result.text).toContain(
+        `on ${dateTime} (${zone}) to ${end.dateTime} in your calendar`
+      );
+    }
+  );
+});
+
+test.each(['cancel', 'decline', 'delete'])(
+  '%s ignores unused blank event fields',
+  async (action) => {
+    const result = await run('manage-event', {
+      action,
+      eventId: 'E1',
+      start: { dateTime: ' ', timeZone: 'UTC' },
+      end: '',
+      attendees: [{ email: '', type: 'optional' }],
+    });
+    expect(result.text).toMatch(/^Authentication required/);
+  }
+);
+
+test.each(['Sam <sam@example.com>', 'a@b@example.com'])(
+  'Focused Inbox refuses %s on set but allows deletion (#571)',
+  async (emailAddress) => {
+    const change = (action) =>
+      run('manage-focused-inbox', { action, emailAddress });
+    const result = await change('set');
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/emailAddress: .*without the name/);
+    expect(result.text).not.toContain('<sam@example.com>');
+    expect(signIn).not.toHaveBeenCalled();
+    expect((await change('delete')).text).toMatch(/^Authentication required/);
+  }
+);
+
 describe('the message stays short', () => {
   const SECRET = 'S3cret'.repeat(500);
 
@@ -267,7 +409,6 @@ describe('still accepted', () => {
     ['create-event', { ...EVENT, start: '2026-03-01T09:00:00.0000000' }],
     ['create-event', { ...EVENT, start: '2026-03-01', end: '2026-03-02' }],
     ['create-event', { ...EVENT, start: '2026-03-01 09:00' }],
-    ['create-event', { ...EVENT, start: '20260301T090000Z' }],
     ['create-event', { ...EVENT, start: 'March 1, 2026 09:00' }],
     [
       'create-event',

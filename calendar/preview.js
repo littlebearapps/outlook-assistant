@@ -257,13 +257,17 @@ function alreadyCancelledLines(event) {
     : [];
 }
 
-/** True when a dateTime names its own instant (`Z` or a ±hh:mm offset). */
+/** A short offset must follow the clock. A date can also end in -01 (#571). */
 function hasOwnZone(dateTime) {
-  return /([zZ]|[+-]\d{2}:?\d{2})$/.test(String(dateTime).trim());
+  const text = String(dateTime).trim();
+  return (
+    /(?:Z|GMT)$/i.test(text) ||
+    /(?:\d:\d{2}(?:[.,]\d+)?|[ap]m)\s*[+-]\d{1,2}(?::?\d{2})?$/i.test(text)
+  );
 }
 
 /**
- * One end of a create-event time. A `Z` or offset time is an instant, shown
+ * One end of a create-event time. A zoned time is an instant, shown
  * as local time with its offset in the named zone (#376): "2026-12-15T01:00Z
  * (Australia/Melbourne)" read as a contradiction. If the zone can't be
  * formatted, the instant is shown as given, without a zone label. A time

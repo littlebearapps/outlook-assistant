@@ -20,7 +20,7 @@ params:
   end: "2026-03-02T09:30:00"
 ```
 
-Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne). A date in words ("tomorrow") or one that doesn't exist, such as 30 February, is refused before anything is sent.
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. Times without a zone use your configured time zone (Australia/Melbourne by default). The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in.
 
 ## Add Attendees
 
@@ -51,7 +51,7 @@ params:
     - { email: "boardroom@company.com", type: "resource" }
 ```
 
-Give each attendee their own entry: one holding several addresses, or no address, is refused before anything is sent.
+Give each attendee one plain email address without a display name. Blank entries, spaces inside an email address and multiple addresses in one entry are refused before sign-in.
 
 ### Preview the invitations first
 
@@ -119,8 +119,8 @@ params:
 | Parameter | What it does | Required |
 |-----------|-------------|----------|
 | `subject` | Event title | Yes |
-| `start` | Start time (ISO 8601) | Yes |
-| `end` | End time (ISO 8601) | Yes |
+| `start` | Start time (ISO 8601 recommended) | Yes |
+| `end` | End time (ISO 8601 recommended) | Yes |
 | `attendees` | Email addresses (required attendees) or `{email, type}` objects (`type`: `required`, `optional` or `resource`) | No |
 | `body` | Event description or agenda (plain text or HTML) | No |
 | `bodyFormat` | `text` (line breaks and `<` kept as written) or `html`; guessed from `body` when left out | No |

@@ -25,6 +25,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 ## Allowlist and caps
 
+- Give each attendee one plain email address without a display name. Blank entries or several addresses together stop a create or update before sign-in.
 - With a recipient allowlist set, every `create-event` attendee (rooms included), and every address on the list you pass to `manage-event` `update`, must be allowed. One blocked address refuses the whole call (`Event refused` or `Event update refused`), and a dry run reports the same refusal. Tell the user; don't drop the attendee and retry unless they ask.
 - The allowlist doesn't cover cancellations, declines, or updates sent to attendees already on the event, so confirm those as usual.
 - `create-event` can count towards a per-session cap, and so does a `manage-event` `update` that adds anyone the event doesn't have (one call, however many are added). `Rate limit reached` is final until the server restarts. A limit of 0 (`create-event is blocked`) means the user has switched invitations off: don't try to invite people another way. A dry run still previews, and for `update` says the real call would be refused.
@@ -65,7 +66,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 - `list-events` `startAfter` and `startBefore` need a zoned ISO 8601 datetime: `Z` or a `±hh:mm` offset, for example `2026-03-10T00:00:00+11:00`. Date-only or unzoned values are refused before any call to Graph.
 - `list-events` returns each start and end as a UTC instant plus a labelled local rendering. The UTC value is authoritative.
 - `create-event` `start`/`end`: pass local wall-clock time without `Z`, for example `2026-03-10T10:00:00`. It is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`, default `Australia/Melbourne`). For a different zone, pass a `{dateTime, timeZone}` object.
-- `manage-event` `start`/`end` on `update` take the same two forms. Words such as "tomorrow" and dates that don't exist are refused.
+- `manage-event` `start`/`end` on `update` take the same two forms. Use ISO 8601 when possible. A date alone or a written date such as `1 March 2027 9:00 am` also works. Blank times, “tomorrow”, 30 February and `24:00` are refused. Leave unchanged times out.
 - The configured zone may not be the user's zone. Check `auth action=about` (Timezone row) or `mailbox-settings` action=`get` with `section: "timeZone"`, and convert before creating. State the zone in your confirmation.
 
 ## Finding events efficiently

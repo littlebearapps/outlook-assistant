@@ -9,7 +9,7 @@
  *
  * Supports the following Graph event properties:
  *   - subject
- *   - start          (ISO string or {dateTime, timeZone} object)
+ *   - start          (date or date-time string or {dateTime, timeZone} object)
  *   - end            (same shape as start)
  *   - attendees      (full replacement list; email strings or {email, type})
  *   - body           (text or html, see bodyFormat; sent as HTML)
@@ -33,7 +33,7 @@
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
-const { DEFAULT_TIMEZONE } = require('../config');
+const { graphEventTime } = require('./event-time');
 const { inlineText } = require('../utils/response-formatter');
 const {
   normaliseAttendees,
@@ -194,19 +194,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
 
   if (subject !== undefined) patch.subject = subject;
 
-  if (start !== undefined) {
-    patch.start = {
-      dateTime: start.dateTime || start,
-      timeZone: start.timeZone || DEFAULT_TIMEZONE,
-    };
-  }
-
-  if (end !== undefined) {
-    patch.end = {
-      dateTime: end.dateTime || end,
-      timeZone: end.timeZone || DEFAULT_TIMEZONE,
-    };
-  }
+  if (start !== undefined) patch.start = graphEventTime(start);
+  if (end !== undefined) patch.end = graphEventTime(end);
 
   if (attendees !== undefined) {
     // Replaces the full attendee list — Graph PATCH on this property is

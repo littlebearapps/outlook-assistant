@@ -3,7 +3,7 @@
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { DEFAULT_TIMEZONE } = require('../config');
+const { graphEventTime } = require('./event-time');
 const { inlineText } = require('../utils/response-formatter');
 const {
   ATTENDEE_NEXT_STEP,
@@ -124,14 +124,8 @@ async function handleCreateEvent(args, { signal } = {}) {
   // Request body
   const bodyContent = {
     subject,
-    start: {
-      dateTime: start.dateTime || start,
-      timeZone: start.timeZone || DEFAULT_TIMEZONE,
-    },
-    end: {
-      dateTime: end.dateTime || end,
-      timeZone: end.timeZone || DEFAULT_TIMEZONE,
-    },
+    start: graphEventTime(start),
+    end: graphEventTime(end),
     // An empty list asks for the same event as none
     attendees: graphAttendees?.length ? graphAttendees : undefined,
     body: format

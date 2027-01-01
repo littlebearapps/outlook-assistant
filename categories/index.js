@@ -1269,7 +1269,8 @@ const categoriesTools = [
         // set/delete params
         emailAddress: {
           type: 'string',
-          description: 'Sender email address (action=set/delete, required)',
+          description:
+            'Required for set and delete. For set, give one plain email address without the name. For delete, give the saved address.',
         },
         name: {
           type: 'string',

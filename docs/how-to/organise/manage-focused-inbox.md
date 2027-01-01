@@ -73,7 +73,7 @@ Spaces before or after the address make no difference. An old override may have 
 | Parameter | What it does | Used with |
 |-----------|-------------|-----------|
 | `action` | `list`, `set`, or `delete` | All |
-| `emailAddress` | Sender email address | `set`, `delete` |
+| `emailAddress` | One plain address for `set` (put the display name in `name`), or the saved address for `delete` | `set`, `delete` |
 | `name` | Sender display name (optional; without it, an override you update keeps its name) | `set` |
 | `classifyAs` | `focused` or `other` | `set` |
 

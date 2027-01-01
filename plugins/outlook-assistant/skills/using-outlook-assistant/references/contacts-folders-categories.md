@@ -72,6 +72,6 @@ Rules and event deletes are covered in [rules-and-settings](rules-and-settings.m
 
 - `manage-focused-inbox` action=`set` routes future mail from one sender to `focused` or `other`.
 - If the override list is incomplete, `set` and `delete` stop before making a change.
-- Delete by `emailAddress` alone. Only `set` takes `name` and `classifyAs`.
+- For `set`, pass one plain address in `emailAddress` and any display name in `name`. Delete by `emailAddress` alone. Only `set` takes `name` and `classifyAs`.
 - Spaces around `emailAddress` are ignored. One sender can have two overrides, an old one saved with spaces: `delete` removes one per call and says if another is left. If it lists several and removes none, ask the user which one and pass that address with its spaces.
 - On personal accounts the override may be stored without affecting where mail lands, so tell the user it was saved, not that mail will go there. Personal accounts without Focused Inbox return an empty list.

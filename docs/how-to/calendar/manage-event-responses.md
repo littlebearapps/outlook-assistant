@@ -22,13 +22,17 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
+Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
+
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in. Leave unchanged times out of the update.
 
 **Online meetings**: a new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
 
 If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event's text, or makes it an online meeting, while a new `body` is being saved, the update is refused and nothing is changed.
 
 **After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
+
+Give each attendee one plain email address without a display name. A blank entry, spaces inside an email address or several addresses in one entry stop the update before sign-in.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 

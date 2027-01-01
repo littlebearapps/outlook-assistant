@@ -1,0 +1,90 @@
+/** Event times for create and update (#571). */
+const { DEFAULT_TIMEZONE } = require('../config');
+const { isCalendarDay } = require('../utils/date-filter');
+
+// Only a T after an ISO date requires a strict clock. Graph stores short
+// offsets such as +1 but stops at ±14:00 (measured 1 January 2027, #571).
+const ISO_TIME =
+  /^T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:[.,]\d+)?(?:\s*(?:Z|[+-](\d{1,2})(?::?([0-5]\d))?))?$/i;
+
+function validIsoTime(text) {
+  const time = ISO_TIME.exec(text);
+  if (!time) return false;
+  const [, hours = 0, minutes = 0] = time;
+  return Number(hours) * 60 + Number(minutes) <= 14 * 60;
+}
+
+// A clock can come before the date. Set it and its offset aside so neither
+// supplies the day. Graph even accepts 13:00 PM (#571).
+const CLOCK =
+  /\b(\d{1,2})(?::(\d{1,2})(?::(\d{1,2}))?(?:[.,]\d+)?(?:\s*[ap]m\b)?|\s*[ap]m\b)(?:\s*(?:GMT)?[+-]\d{1,2}(?::?\d{2})?)?/gi;
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+
+// Date.parse rolls 30 February into March. Check only a day we can
+// identify in the text, without converting the time to any zone.
+function possibleDay(date) {
+  const numeric = /\b(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})\b/.exec(date);
+  if (numeric) {
+    const [, first, , middle, last] = numeric;
+    if (first.length === 4) {
+      return isCalendarDay(Number(first), Number(middle), Number(last));
+    }
+    if (last.length === 4) {
+      return isCalendarDay(Number(last), Number(first), Number(middle));
+    }
+  }
+
+  const numbers = date.match(/\d+/g) || [];
+  if (numbers.length !== 2) return true;
+  const year = numbers.find((n) => n.length === 4);
+  const day = numbers.find((n) => n.length <= 2);
+  if (!year || !day) return true;
+  for (const word of date.toLowerCase().match(/[a-z]+/g) || []) {
+    const month = MONTHS.indexOf(word.slice(0, 3)) + 1;
+    if (month) return isCalendarDay(Number(year), month, Number(day));
+  }
+  return true;
+}
+
+function isEventTime(value) {
+  const text = value.trim();
+  if (!/\d{4}/.test(text) || /^\d{8}(?!\d)/.test(text)) return false;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?!\d)(.*)$/s.exec(text);
+  if (iso) {
+    const [, year, month, day, rest] = iso;
+    if (!isCalendarDay(Number(year), Number(month), Number(day))) return false;
+    if (!rest) return true;
+    if (/^T/i.test(rest)) return validIsoTime(rest);
+    if (!/\d/.test(rest)) return false;
+    // Keep checking a leading hhmm as before (#288).
+    const compact = /^ (\d{2})(\d{2})/.exec(rest);
+    if (compact && (Number(compact[1]) > 23 || Number(compact[2]) > 59)) {
+      return false;
+    }
+  }
+
+  for (const [, hour, minute = 0, second = 0] of text.matchAll(CLOCK)) {
+    if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
+      return false;
+    }
+  }
+  if (iso) return true;
+
+  // Keep the old readability check. Graph also reads clocks such as 9am
+  // that Date.parse doesn't, so try the date on its own too.
+  const date = text.replace(CLOCK, ' ');
+  return (
+    possibleDay(date) &&
+    (!Number.isNaN(Date.parse(text)) || !Number.isNaN(Date.parse(date)))
+  );
+}
+
+/** Keep the caller's text, never the enclosing object, in dateTime. */
+function graphEventTime(value) {
+  return {
+    dateTime: typeof value === 'string' ? value : value.dateTime,
+    timeZone: value.timeZone || DEFAULT_TIMEZONE,
+  };
+}
+
+module.exports = { isEventTime, graphEventTime };

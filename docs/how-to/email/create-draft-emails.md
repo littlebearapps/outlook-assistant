@@ -77,9 +77,9 @@ An update is refused, and the draft left as it was, when:
 - your `body` is HTML that would run into the thread: a tag left open, or a whole page with `<html>` or `<style>`
 - the draft is plain text and your `body` is HTML. Outlook makes a plain-text draft when you reply to a plain-text email without a `comment`
 
-The server recognises a few English openings for your own block quotes, including “As you said:”, “From our contract:” and “Here is the clause you asked about:”. It checks the whole visible line. Digits or a phrase like “Sam replied” can stop the edit. Even your own quote after another line ending in a colon, such as “Note:”, can be refused.
+The server recognises a few English openings for your own block quotes, including “As you said:”, “From our contract:” and “Here is the clause you asked about:”. After the opening, stick to lower-case English words or “I”. Apostrophes and hyphens are fine. A comma, a name or a phrase like “sam replied” can stop the edit. Even your own quote after another line ending in a colon, such as “Note:”, can be refused.
 
-A comparison like `> 5 MB` at the start of a table cell is fine. A `>` at the start of a paragraph, after a line break inside the cell or at the start of a line in the HTML source can still look like quoted mail.
+A comparison like `> 5 MB` can start a table cell, even inside a paragraph or after blank space. A `>` after a line break (`<br>`), in a second paragraph or on a new source line after other text can still look like quoted mail.
 
 What to do:
 
@@ -239,7 +239,7 @@ The `draft` tool has these safety controls. The mail-tips check is weaker than o
 
 The server checks the draft before each send attempt. An edit after the last check can still get through because Microsoft Graph has no conditional send. With an allowlist set, the check covers To, Cc and Bcc. If the server needs to look up the sender, it reads the draft again afterwards.
 
-If the send waits more than a second in the request queue, the server checks the draft again, even before the first attempt. It also checks again after Microsoft throttles a send. If a repeat check finishes more than 30 seconds after the send first joined the queue, the server stops. Wait a minute, then review the draft before sending again. A failed check means this call sent nothing. Check Outlook to see whether someone else changed or sent the draft.
+After a retry wait or more than a second in the queue, the server checks the draft again right before it goes out. If a repeat check finishes more than 30 seconds after the send first joined the queue, the server stops. Wait a minute, then review the draft before sending again. A failed check means this call sent nothing. Check Outlook to see whether someone else changed or sent the draft.
 
 `reply` and `reply-all` check the people you add before anything is created, then the recipients Graph fills in from the original message. If any of those are blocked or can't be checked, the server refuses the call and tries to delete the new draft. A refused reply doesn't count towards the rate limit once its draft has been deleted, and since v3.14.4 no draft action counts when sign-in fails or Graph rejects it outright (a 4xx other than 408). A timeout, a server error (5xx), a 408 or a failed delete keeps the slot used, because the draft may have been saved or sent. Dry runs don't count towards the rate limit.
 

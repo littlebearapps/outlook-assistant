@@ -278,12 +278,10 @@ function draftMailboxHint() {
     : '';
 }
 
-// A re-check must not add another retry wait to the write's own (#572).
+// Re-checks borrow the write’s slot, one GET at a time (#572).
 function checkGet(accessToken, path, query, recheck) {
   const args = [accessToken, 'GET', path, null, query];
-  return recheck
-    ? callGraphAPI(...args, {}, { retry: false })
-    : callGraphAPI(...args);
+  return recheck ? callGraphAPI(...args, {}, recheck) : callGraphAPI(...args);
 }
 
 /**
@@ -295,7 +293,7 @@ function checkGet(accessToken, path, query, recheck) {
  * @param {string} id - Message id the caller passed as the draft id
  * @param {string} action - The draft action being guarded (for the message)
  * @param {string[]} [extraFields] - Further fields to fetch in the same GET
- * @param {boolean} [recheck] - Read once, without retrying
+ * @param {object} [recheck] - GET options supplied by beforeRetry
  * @returns {Promise<object>} The draft, with id, isDraft, subject and extraFields
  * @throws {DraftGuardError} If the id is not a draft or does not exist
  */
@@ -305,7 +303,7 @@ async function assertIsDraft(
   id,
   action,
   extraFields = [],
-  recheck = false
+  recheck
 ) {
   const sharedMailbox = prefix === 'me' ? null : prefix.slice('users/'.length);
   let message;
@@ -947,7 +945,7 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
   // Only a failure of the send POST itself may have sent the draft; a failed
   // lookup or check before it gets the ordinary retry step.
   let uncertainNextStep;
-  const lookups = { aliases: new Set(), recheck: false };
+  const lookups = { aliases: new Set() };
   try {
     const accessToken = await ensureAuthenticated();
     const check = () =>
@@ -960,8 +958,8 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
     if (rateLimitError) return rateLimitError;
 
     const queuedAt = performance.now();
-    const beforeRetry = async () => {
-      lookups.recheck = true;
+    const beforeRetry = async (getOptions) => {
+      lookups.recheck = getOptions;
       checked = await check();
       let refusal = checked.error;
       if (!refusal && performance.now() - queuedAt > SEND_RETRY_LIMIT_MS) {
@@ -1009,10 +1007,10 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
 // A refused reply must still be removed if the check fails or the call
 // was cancelled. A confirmed non-draft must never be removed (#506, #572).
 function deleteDraft(accessToken, prefix, id, discard = false) {
-  const beforeRetry = async () => {
+  const beforeRetry = async (getOptions) => {
     if (discard && currentCall()?.cancelled) return;
     try {
-      await assertIsDraft(accessToken, prefix, id, 'delete', [], true);
+      await assertIsDraft(accessToken, prefix, id, 'delete', [], getOptions);
     } catch (error) {
       if (!discard || error instanceof DraftGuardError) throw error;
     }

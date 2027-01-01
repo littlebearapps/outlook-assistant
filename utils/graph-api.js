@@ -487,16 +487,30 @@ function sleep(ms, call) {
   });
 }
 
-/** Return null without sending if the check expired in the queue (#572). */
-async function sendInSlot(request, freshUntil) {
-  await acquireSlot(request.call);
+// Keep the write's turn while its checks run. Queuing again can starve
+// every send, and taking another slot for a GET can deadlock all four (#572).
+async function sendInSlot(request, freshUntil, retrying) {
+  const borrowed =
+    request.inWriteSlot && request.method === 'GET' && request.retry === false;
+  if (!borrowed) await acquireSlot(request.call);
   try {
     // The slot may have come in the same moment as the cancel.
     throwIfCancelled(request.call);
-    if (freshUntil !== undefined && performance.now() > freshUntil) return null;
+    if (
+      request.beforeRetry &&
+      (retrying || (freshUntil != null && performance.now() > freshUntil))
+    ) {
+      try {
+        await request.beforeRetry({ retry: false, inWriteSlot: true });
+      } catch (error) {
+        error.retryStopped = true;
+        throw error;
+      }
+      throwIfCancelled(request.call);
+    }
     return await sendOnce(request);
   } finally {
-    releaseSlot();
+    if (!borrowed) releaseSlot();
   }
 }
 
@@ -599,41 +613,29 @@ async function sendWithRetry(request) {
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   const { call } = request;
   const retries = new Retries(method);
-  const expiry = () =>
-    request.beforeRetry && request.freshForMs != null
-      ? performance.now() + request.freshForMs
-      : undefined;
-  let freshUntil = expiry();
-
-  // The check needs a request slot itself. Only run it outside the gate (#572).
-  async function recheck() {
-    try {
-      await request.beforeRetry();
-      freshUntil = expiry();
-    } catch (error) {
-      error.retryStopped = true;
-      if (retries.afterServerError) error.afterServerError = true;
-      throw error;
-    }
-  }
+  const freshUntil =
+    request.freshForMs == null
+      ? undefined
+      : performance.now() + request.freshForMs;
+  let retrying = false;
 
   for (;;) {
     const outcome = {};
     try {
       outcome.response = await sendInSlot(
         { ...request, method, timeoutMs },
-        freshUntil
+        freshUntil,
+        retrying
       );
     } catch (error) {
+      if (error.retryStopped) {
+        if (retries.afterServerError) error.afterServerError = true;
+        throw error;
+      }
       if (isCancelled(error)) throw retries.cancelled();
       outcome.error = error;
     }
 
-    // Nothing went out, so this consumes no retry or backoff time (#572).
-    if (outcome.response === null) {
-      await recheck();
-      continue;
-    }
     const delayMs =
       request.retry === false ? null : retries.delayAfter(outcome);
     if (delayMs === null) {
@@ -645,7 +647,7 @@ async function sendWithRetry(request) {
     await sleep(delayMs, call).catch(() => {
       throw retries.cancelled();
     });
-    if (request.beforeRetry) await recheck();
+    retrying = true;
   }
 }
 
@@ -787,7 +789,9 @@ function noteGeneratedDraft(method, path, id) {
  * @param {object} queryParams - Query parameters (never mutated)
  * @param {object} extraHeaders - Additional headers (e.g. Prefer for immutable IDs)
  * @param {object} [options]
- * @param {() => Promise<void>} [options.beforeRetry] - After each wait, throw to stop
+ * @param {(getOptions: object) => Promise<void>} [options.beforeRetry] - After
+ *   waiting, check in the write slot using sequential GETs. Throw to stop.
+ * @param {boolean} [options.inWriteSlot] - A GET inside beforeRetry (#572)
  * @param {number} [options.freshForMs] - Also repeat beforeRetry if queued longer
  * @param {boolean} [options.retry] - Set false for a single attempt (#572)
  * @returns {Promise<object>} - The API response
@@ -801,7 +805,7 @@ async function callGraphAPI(
   data = null,
   queryParams = {},
   extraHeaders = {},
-  { beforeRetry, freshForMs, retry } = {}
+  { beforeRetry, freshForMs, retry, inWriteSlot } = {}
 ) {
   const call = callThatStops(method, path);
   throwIfCancelled(call);
@@ -840,6 +844,7 @@ async function callGraphAPI(
       beforeRetry,
       freshForMs,
       retry,
+      inWriteSlot,
     });
   } catch (error) {
     if (isCancelled(error) || error.retryStopped) throw error;

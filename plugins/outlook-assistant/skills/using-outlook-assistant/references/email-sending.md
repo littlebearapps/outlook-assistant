@@ -131,7 +131,7 @@ When the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), it che
 - `draft` reply and reply-all: the addresses you add, and the recipients Graph copies from the original. If a recipient is blocked or the lists can't be checked, the server refuses the call and tries to delete the new draft. Tell the user and follow any cleanup advice.
 - `draft` send checks To, Cc and Bcc. If a list is unreadable, the server stops. Tell the user and let them decide.
 
-The server checks the draft before sending, again after a retry wait and whenever the check is more than a second old at the front of the queue. An edit after the last check can still get through because Microsoft Graph has no conditional send. If the draft keeps changing, wait for edits to finish and confirm the latest version with the user.
+After a retry wait or more than a second in the queue, the server checks the draft again right before it goes out. An edit after the last check can still get through because Microsoft Graph has no conditional send. If the draft keeps changing, wait for edits to finish and confirm the latest version with the user.
 
 Each recipient must be one plain address. Separate several with commas; never use `;` or a display name such as `Jane <jane@contoso.com>`, which are refused while an allowlist is set. Empty entries from stray commas are dropped. A `to`, `cc` or `bcc` of only commas is refused (`Recipient list (cc) has no email address`, or `Recipient (to) is required`): pass real addresses or leave it out, and don't guess one.
 

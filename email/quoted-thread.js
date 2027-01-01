@@ -68,7 +68,6 @@ const REPLY_QUOTE_SIGNS = [
   ...POSSIBLE_QUOTE_SIGNS,
   /<hr\b/i,
   /\s(?:id|class)\s*=\s*["']?x_/i,
-  /^[ \t]*(?:&gt;|>)/m,
   /<[^\s<>@]{1,64}@[^\s<>@]{1,255}>/,
   /^(?:[^\r\n:<>]{1,40}:[ \t][^\r\n]*\r?\n){3}/m,
   /<b>[^<>:]{1,40}:\s*<\/b>/i,
@@ -99,28 +98,32 @@ function hasHeaderAfterRule(html) {
   return label.test(marked) && label.test(marked);
 }
 
-// Words like "i" and "me" also occur in other languages' attributions.
-// Only recognise a few openings on the whole visible line (#576).
+// An opening alone can also introduce somebody else's words (#576).
 const INTRODUCTIONS = [
-  /^as (?:you|we|i)(?=[ :：])/i,
-  /^(?:you|we|i) said(?=[ :：])/i,
-  /^you (?:asked|mentioned|noted|suggested)(?=[ :：])/i,
-  /^(?:here(?: is| are|['’]s)|below (?:is|are))(?=[ :：])/i,
-  /^(?:from|regarding|about) (?:our|your|my|this|the)(?=[ :：])/i,
-  /^(?:this is|these are|the following|what i meant)(?=[ :：])/i,
+  /^as (?:you|we|i)(?= |$)/i,
+  /^(?:you|we|i) (?:said|asked|mentioned|noted|suggested)(?= |$)/i,
+  /^here(?: is| are|'s| it is)(?= |$)/i,
+  /^(?:below (?:is|are)|see below)(?= |$)/i,
+  /^(?:from|regarding|about) (?:our|your|my)(?= |$)/i,
 ];
 const REPORTING_VERBS = [
-  /\b(?:wrote|writes|said|says|sent|told|tells|stated|states)\b/i,
+  /\b(?:wrote|writes|said|says|sent|sends|told|tells|stated|states)\b/i,
   /\b(?:replied|replies|responded|responds|answered|answers|asked|asks)\b/i,
-  /\b(?:mentioned|noted|suggested|commented|added|adds)\b/i,
+  /\b(?:mentioned|mentions|noted|suggested|suggests|commented|added|adds)\b/i,
+  /\b(?:posted|posts|forwarded|forwards|emailed|emails)\b/i,
 ];
 
 function ownIntroduction(line) {
-  if (!INTRODUCTIONS.some((opening) => opening.test(line))) return false;
-  if (/\p{Nd}/u.test(line)) return false;
-  // "As you said" is fine, "From our team, Sam said" isn't (#576).
-  const rest = line.replace(
-    /(?<![\p{L}\p{M}\p{N}_])(?:you|we|i) (?:said|asked|mentioned|noted|suggested)\b/giu,
+  const text = line
+    .slice(0, -1)
+    .trimEnd()
+    .replace(/&rsquo;|’/gi, "'");
+  if (!INTRODUCTIONS.some((opening) => opening.test(text))) return false;
+  // Only the first letter and the word I may be capitals (#576).
+  if (!/^[A-Za-z][a-z'-]*(?: (?:[a-z'-]+|I))*$/.test(text)) return false;
+  // "As you said" is fine, "Here is what sam said" isn't.
+  const rest = text.replace(
+    /\b(?:you|we|i) (?:said|asked|mentioned|noted|suggested)\b/gi,
     ' '
   );
   return !REPORTING_VERBS.some((verb) => verb.test(rest));
@@ -129,16 +132,18 @@ function ownIntroduction(line) {
 /** Inline tags join text. Source breaks are spaces except before a > (#576). */
 function quotesInHtml(html) {
   let line = '';
-  let cell = false;
+  let firstInCell = false;
   let afterColon = false;
 
   function finishLine() {
-    const visible = line.replace(/&(?:nbsp|#160|#xa0);/gi, ' ');
+    const visible = line.replace(/&(?:nbsp|#0*160|#x0*a0);/gi, ' ');
     line = '';
-    // A comparison can start a cell. A break inside it starts a new line.
-    const parts = visible.split(/[\r\n\u2028\u2029]/);
-    for (let i = cell ? 1 : 0; i < parts.length; i++) {
-      if (/^(?:>|&gt;|&#62;|&#x3e;)/i.test(parts[i].trimStart())) return true;
+    // Outlook can wrap the first comparison in several blocks (#576).
+    for (const part of visible.split(/[\r\n\u2028\u2029]/)) {
+      const start = part.trimStart();
+      if (!start) continue;
+      if (!firstInCell && /^(?:>|&gt;|&#62;|&#x3e;)/i.test(start)) return true;
+      firstInCell = false;
     }
     const text = visible.replace(/\s+/g, ' ').trim();
     if (text) afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
@@ -154,13 +159,15 @@ function quotesInHtml(html) {
     if (tag !== 'body' && !layoutMark(slash, tag)) continue;
     if (finishLine()) return true;
     if (!slash && tag === 'blockquote' && afterColon) return true;
-    cell = !slash && (tag === 'td' || tag === 'th');
+    if (tag === 'td' || tag === 'th') firstInCell = !slash;
+    else if (slash || tag === 'br') firstInCell = false;
   }
   line += html.slice(at);
   return finishLine();
 }
 
 // A plain-text copy can lose even the '>' before the original (#576).
+const TEXT_QUOTE_LINE = /^[ \t]*(?:&gt;|>)/m;
 const TEXT_ATTRIBUTION = /^.+ wrote[ \t]*[:：][ \t]*$/im;
 
 /** Length of a new message's conversation index; each reply adds 5 bytes. */
@@ -323,6 +330,7 @@ function splitTextAtThread(content) {
   const quoted = [
     quotesMail(text),
     TEXT_ATTRIBUTION.test(text),
+    TEXT_QUOTE_LINE.test(text),
     ...REPLY_QUOTE_SIGNS.map((s) => s.test(text)),
   ];
   return quoted.includes(true) ? null : { thread: content.slice(start.index) };
@@ -355,7 +363,9 @@ function mayHaveThread({ conversationIndex }, content, isHtml) {
   return (
     index?.length !== NEW_MESSAGE_INDEX_BYTES &&
     (REPLY_QUOTE_SIGNS.some((sign) => sign.test(content)) ||
-      (isHtml ? quotesInHtml(content) : TEXT_ATTRIBUTION.test(content)))
+      (isHtml
+        ? quotesInHtml(content)
+        : TEXT_ATTRIBUTION.test(content) || TEXT_QUOTE_LINE.test(content)))
   );
 }
 

@@ -15,13 +15,11 @@ Safety
   An empty list now flags everyone. Mail tips show each reply time's
   zone and keep external group warnings even without a usable count.
 - **Draft sends catch edits during a wait** (#572). The server checks
-  again after a sender lookup, a retry wait or more than a second in
-  the send queue. It also checks before repeating a delete. A failed
-  check no longer claims the draft is still there.
-- **Draft updates protect the newest quote** (#576). A sender line in
-  another language could look like the writer's own introduction.
-  A comparison such as `> 5 MB` at the start of a table cell no longer
-  stops the update.
+  again after a sender lookup or a wait, keeping its turn to send.
+  It also checks before repeating a delete.
+- **Draft updates protect the newest quote** (#576). The server checks
+  the whole introduction to a block quote and allows comparisons such
+  as `> 5 MB` at the start of a table cell, even inside a paragraph.
 - **Missing draft details no longer count as empty** (#573). With a
   recipient allowlist, unread lists stop sends and can cause a new
   reply to be discarded. Updates protect unread bodies and lists.

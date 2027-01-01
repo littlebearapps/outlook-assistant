@@ -1,10 +1,10 @@
 ---
-title: "How to Find Emails"
-description: "Search your inbox by sender, subject, date range, or keywords — including across all folders."
+title: "How to Find Outlook Emails with Your AI Assistant"
+description: "Ask your AI assistant to search your Outlook inbox by sender, subject, date range, or keywords — including across all folders."
 tags: [outlook-assistant, email, how-to]
 ---
 
-# How to Find Emails
+# How to Find Outlook Emails with Your AI Assistant
 
 Search and filter your emails to find exactly what you need. With no search terms, Outlook Assistant lists your most recent messages.
 
@@ -272,6 +272,7 @@ If a request to Microsoft Graph fails part-way, the search keeps what it had alr
 
 ## Related
 
+- [Connect Outlook to Your AI Assistant](../getting-started/connect-outlook-to-claude.md) — set up Outlook Assistant first if you haven't connected yet
 - [Read Email Threads](read-email-threads.md) — read an email after finding it
 - [Export Emails](export-emails.md) — save search results to disk
 - [KQL Search Reference](../advanced/kql-search-reference.md) — advanced query patterns

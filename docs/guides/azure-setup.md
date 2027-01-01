@@ -55,8 +55,10 @@ App registration is part of **Microsoft Entra ID Free tier** and costs nothing. 
 |-------|---------------|
 | **Name** | `Outlook Assistant Server` (or any name you like — you can change it later) |
 | **Supported account types** | Select **Accounts in any organizational directory and personal Microsoft accounts** |
-| **Redirect URI — Platform** | Select **Web** |
-| **Redirect URI — URI** | `http://localhost:3333/auth/callback` |
+| **Redirect URI — Platform** | Select **Web** (browser sign-in only) |
+| **Redirect URI — URI** | `http://localhost:3333/auth/callback` (browser sign-in only) |
+
+> **Default sign-in:** with the default device code flow, leave both redirect URI fields empty, as [Connect Outlook to Your AI Assistant](../how-to/getting-started/connect-outlook-to-claude.md#authenticate-for-the-first-time) describes. The Web redirect URI is needed only for the browser redirect flow.
 
 5. Click **Register**
 
@@ -210,15 +212,16 @@ Add to your MCP client config (example for Claude Desktop `claude_desktop_config
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
-        "OUTLOOK_CLIENT_ID": "your-application-client-id",
-        "OUTLOOK_CLIENT_SECRET": "your-client-secret-VALUE"
+        "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
     }
   }
 }
 ```
+
+> **Browser redirect flow only:** add `"OUTLOOK_CLIENT_SECRET": "your-client-secret-VALUE"` to the `env` block as well. The default device code sign-in doesn't use a client secret.
 
 ### Option B: Environment File (auth server only)
 

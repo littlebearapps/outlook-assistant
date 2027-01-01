@@ -146,6 +146,7 @@ See [When Your Secret Expires](../../guides/azure-setup.md#when-your-secret-expi
 ## Related
 
 - [Connect Outlook to Your AI Assistant](connect-outlook-to-claude.md) — initial setup walkthrough
+- [Find Outlook Emails with Your AI Assistant](../email/find-emails.md) — your first search after connecting
 - [Supported Clients and Their Limits](supported-clients.md) — what the skill and safety hook do in each client
 - [Azure Setup Guide](../../guides/azure-setup.md) — app registration and permissions
 - [Tools Reference — auth](../../quickrefs/tools-reference.md#authentication-1-tool) — full parameter reference

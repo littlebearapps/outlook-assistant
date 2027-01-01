@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Event updates say when the meeting stayed online** (#578).
+  Microsoft ignores `isOnlineMeeting: false` once a meeting is online.
+  The preview and result no longer list that as a change. If an event
+  stays offline when you ask for `true`, the result
+  explains how to add the online meeting in Outlook.
 - **Calendar previews name every external person** (#579). Long lists
   show external people first. When a preview leaves out internal people,
   `_meta.recipients` gives the full list. Updates count each address once
@@ -255,6 +260,11 @@ Reading and searching
 
 ### Upgrade notes
 
+- **`manage-event` update with only `isOnlineMeeting`** (#578).
+  If Microsoft returns the opposite value, the call now reports an
+  error. Don't repeat it. Attendees may already have received an
+  update. Add or remove the online meeting in Outlook. If you also
+  changed other fields, the call succeeds with a warning.
 - **Event times and addresses** (#571). Creating or updating an event
   now stops before sending blank times, compact dates such as `20270301`,
   `24:00` or stray text after an ISO time introduced by `T`. Microsoft

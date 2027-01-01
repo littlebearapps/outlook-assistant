@@ -26,8 +26,8 @@
  * The event is read first, once: its type, because a series ID needs
  * `scope: "series"` (#405), its current attendees when an attendee has no
  * explicit type, so existing optional/resource attendees keep theirs (#249),
- * and with a new body whether it is an online meeting, where that is refused
- * (#527). With a session limit on create-event, the read also shows who is new
+ * and whether it is online for a new body (#527) or isOnlineMeeting (#578).
+ * With a session limit on create-event, the read also shows who is new
  * to the event: inviting them counts towards that limit.
  */
 const { callGraphAPI } = require('../utils/graph-api');
@@ -49,6 +49,7 @@ const {
 } = require('../utils/body-format');
 const { toolError } = require('../utils/tool-error');
 const {
+  acceptedUnconfirmed,
   graphFailureError,
   isStaleWrite,
   nothingWritten,
@@ -273,13 +274,18 @@ async function handleUpdateEvent(args, { signal } = {}) {
     patch.reminderMinutesBeforeStart = reminder;
   }
 
-  if (Object.keys(patch).length === 0) {
+  const fields = Object.keys(patch);
+  if (fields.length === 0) {
     return toolError('No fields to update.', {
       nextStep:
         'Pass at least one field to change, such as subject, start, end or location.',
     });
   }
 
+  const checkOnline = patch.isOnlineMeeting !== undefined;
+  const otherFields = fields.filter((field) => field !== 'isOnlineMeeting');
+  // Even a flag-only update can email attendees (#578).
+  const flagOnly = checkOnline && fields.length === 1;
   const limited =
     patch.attendees?.length > 0 &&
     resolveSessionLimit(INVITE_LIMIT).limit !== null;
@@ -297,9 +303,10 @@ async function handleUpdateEvent(args, { signal } = {}) {
         refused: 'event update',
         signal,
         fields: [
-          ...(untypedAttendees || limited ? ['attendees'] : []),
+          ...(untypedAttendees || limited || flagOnly ? ['attendees'] : []),
           ...(limited ? ['organizer'] : []),
           ...(format ? ONLINE_MEETING_FIELDS : []),
+          ...(checkOnline ? ['isOnlineMeeting'] : []),
         ],
       });
     const { event, refusal } = await read();
@@ -325,6 +332,10 @@ async function handleUpdateEvent(args, { signal } = {}) {
 
     // dryRun: show the caller what would be sent without changing anything.
     if (dryRun) {
+      // Microsoft ignores false once online, but still receives it (#578).
+      const staysOnline =
+        event.isOnlineMeeting === true && patch.isOnlineMeeting === false;
+      const fieldsChanged = staysOnline ? otherFields : fields;
       // Say who would be emailed, as the cancel/decline/delete previews do
       // (#303); the PATCH body follows.
       const { lines, ...recipients } = await describeUpdateRecipients(
@@ -334,6 +345,11 @@ async function handleUpdateEvent(args, { signal } = {}) {
           event,
         }
       );
+      if (staysOnline) {
+        lines.push(
+          'Microsoft will keep this meeting online despite isOnlineMeeting: false. Remove the online meeting in Outlook.'
+        );
+      }
       return dryRunResult(
         [
           ...lines,
@@ -347,13 +363,13 @@ async function handleUpdateEvent(args, { signal } = {}) {
           JSON.stringify(patch, null, 2),
           '```',
           '',
-          `Fields that would change: ${Object.keys(patch).join(', ')}`,
+          `Fields that would change: ${fieldsChanged.join(', ') || 'none'}`,
         ],
         {
           eventId,
           appliesTo: appliesTo(event),
           patch,
-          fieldsChanged: Object.keys(patch),
+          fieldsChanged,
           ...recipients,
         }
       );
@@ -408,11 +424,20 @@ async function handleUpdateEvent(args, { signal } = {}) {
     }
     if (sent.refused) return sent.refused;
     const { response } = sent;
-
-    const output = [
-      `Event '${inlineText(response.subject) || eventId}' updated successfully.`,
-    ];
+    // Only the final PATCH answer tells us whether the flag stuck (#578).
+    const differs =
+      checkOnline && response.isOnlineMeeting !== patch.isOnlineMeeting;
+    const fieldsChanged = differs ? otherFields : fields;
+    const output = [];
     const target = appliesTo(event);
+    const meta = {
+      eventId: response.id,
+      appliesTo: target,
+      subject: response.subject,
+      start: response.start,
+      end: response.end,
+      fieldsChanged,
+    };
     if (target === 'series') {
       output.push('Applies to the whole recurring series: every occurrence.');
     } else if (target === 'occurrence') {
@@ -437,24 +462,50 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (response.webLink) {
       output.push(`**Link**: ${response.webLink}`);
     }
-    output.push(`\nFields changed: ${Object.keys(patch).join(', ')}`);
+    if (fieldsChanged.length) {
+      output.push(`\nFields changed: ${fieldsChanged.join(', ')}`);
+    }
     if (droppedLinks.length > 0) output.push('', ...droppedLinks);
 
+    if (differs && typeof response.isOnlineMeeting !== 'boolean') {
+      return acceptedUnconfirmed(null, 'Event update', {
+        warning: 'Microsoft Graph did not confirm isOnlineMeeting.',
+        details: output.join('\n'),
+        nextStep:
+          'Check the meeting in Outlook before making any more changes.',
+        meta: { ...meta, eventId: response.id || eventId },
+      });
+    }
+
+    if (differs) {
+      meta.notApplied = ['isOnlineMeeting'];
+      const warning = response.isOnlineMeeting
+        ? 'isOnlineMeeting is true. Microsoft keeps an online meeting online.'
+        : 'isOnlineMeeting is false. This account may have no online meeting provider.';
+      const advice = response.isOnlineMeeting
+        ? 'Remove the online meeting in Outlook.'
+        : 'Add the online meeting in Outlook.';
+      if (flagOnly) {
+        output.unshift(`Event update was not applied. ${warning}`);
+        if ((response.attendees ?? event.attendees)?.length) {
+          output.push('Attendees may have been sent an update.');
+        }
+        return {
+          ...toolError(output.join('\n'), {
+            nextStep: `Do not repeat this call. ${advice}`,
+          }),
+          _meta: meta,
+        };
+      }
+      output.push(`\n**Warning**: ${warning} ${advice}`);
+    }
+
+    output.unshift(
+      `Event '${inlineText(response.subject) || eventId}' updated successfully.`
+    );
     return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
-        },
-      ],
-      _meta: {
-        eventId: response.id,
-        appliesTo: target,
-        subject: response.subject,
-        start: response.start,
-        end: response.end,
-        fieldsChanged: Object.keys(patch),
-      },
+      content: [{ type: 'text', text: output.join('\n') }],
+      _meta: meta,
     };
   } catch (error) {
     if (isStaleWrite(error)) {

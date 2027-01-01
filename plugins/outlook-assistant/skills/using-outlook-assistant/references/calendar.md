@@ -45,7 +45,8 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 
 ## Updating
 
-- `update` changes only the fields you pass. `body` replaces the whole body.
+- `update` sends only the fields you pass. `body` replaces the whole body.
+- Pass `isOnlineMeeting: true` to make an event an online meeting. Microsoft ignores `false` once it's online. Ask the user to remove the online meeting in Outlook. If it stays offline after `true`, the account may have no online meeting provider. Ask the user to add it in Outlook. Report any other changes and don't repeat the call, even on an error for the flag alone. Attendees may already have received an update. If the flag is unconfirmed, ask the user to check in Outlook.
 - On an online meeting (Teams, for example) `body` is refused, dry runs included, because its body holds the details people join with. Tell the user to edit the text in Outlook. Time, subject, attendees and location can still be changed: leave `body` out. Don't recreate the meeting to get around it; `create-event` can't make an online meeting.
 - If an update's error says the event may have been changed, check it with `list-events` before repeating it: attendees may already have been emailed. It shows only the start of the body, so if that can't show the change, ask the user to open the event in Outlook. Pass on any join link the error shows.
 - An ordinary event can have a Teams, Zoom, Google Meet or Webex link pasted into its body. If the new `body` leaves it out, the preview and the result give a warning with the link: ask the user whether to keep it. Run the dry run first, so the link isn't lost, and copy the link whole, passcode included.

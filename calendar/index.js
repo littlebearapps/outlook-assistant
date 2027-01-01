@@ -139,7 +139,7 @@ const calendarTools = [
   {
     name: 'manage-event',
     description:
-      'Manage a calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews who would or might get mail and how many are external. Updates also show additions, removals, type changes and the PATCH body. action=`update` changes only the fields you pass; `body` is refused on an online meeting, to keep its join link. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
+      'Manage a calendar event. For a recurring event, an occurrence\'s ID changes only that occurrence; the series ID is refused unless `scope: "series"` is passed, and then changes every occurrence. `dryRun: true` previews who would or might get mail and how many are external. Updates also show additions, removals, type changes and the PATCH body. action=`update` sends only the fields you pass. Microsoft keeps an online meeting online. A new `body` is refused there to keep the join link. action=`decline` declines an invitation (optional `comment`; `sendResponse: false` declines without notifying the organiser). action=`cancel` cancels an event you organised and emails attendees. action=`delete` removes the event from your calendar (Graph documents no guaranteed recovery); deleting a meeting you organised that has attendees still emails them a cancellation, so use `cancel` with a `comment` to control that message. There is no `accept` action. A field that belongs to another action is refused.',
     ...toolMetadata('manage-event', 'Manage Calendar Event'),
     inputSchema: {
       type: 'object',
@@ -211,7 +211,8 @@ const calendarTools = [
         },
         isOnlineMeeting: {
           type: 'boolean',
-          description: 'Toggle online meeting flag (action=update only)',
+          description:
+            'Pass true to make this an online meeting (action=update only). Microsoft ignores false once the meeting is online. Remove the online meeting in Outlook.',
         },
         sensitivity: {
           type: 'string',

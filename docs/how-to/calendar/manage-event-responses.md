@@ -22,11 +22,15 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
+An update sends only the fields you pass. You can include `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
 
 For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in. Leave unchanged times out of the update.
 
-**Online meetings**: a new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
+To add **online meeting** details, pass `isOnlineMeeting: true` on the update. If the event stays offline, your account may have no online meeting provider. Try adding the online meeting in Outlook. Microsoft ignores `isOnlineMeeting: false` once a meeting is online. Remove the online meeting in Outlook. In that case the preview shows `false` in the PATCH and leaves it out of the list of changes.
+
+If Microsoft returns the opposite value, the update reports a warning alongside any other changes, or an error if you asked only for `isOnlineMeeting`. Don't repeat the call. Attendees may already have received an update. If Microsoft leaves the flag out of its reply, check the event in Outlook to see whether the change took effect.
+
+A new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
 
 If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event's text, or makes it an online meeting, while a new `body` is being saved, the update is refused and nothing is changed.
 
@@ -174,7 +178,8 @@ The preview also warns when Graph would refuse the action, for example cancellin
 | `scope` | `series` acts on every occurrence; needs the series ID | Only for a whole recurring series |
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
 | `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only; the other actions refuse `false`) |
-| `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `subject`, `start`, `end`, `attendees`, `body`, `location`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `isOnlineMeeting` | Pass `true` to make the event an online meeting. Microsoft ignores `false` once it's online. | No (update only) |
 | `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
 | `dryRun` | Preview any action without changing or sending anything: who would or might be emailed, with an external count (update also shows additions, removals, type changes and the PATCH body) | No |
 

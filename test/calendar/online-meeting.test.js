@@ -59,8 +59,13 @@ const without = (event, ...names) =>
  * Serve `first` through the dispatcher; every request made, in order. Each
  * item of `onWrites` is what a write in turn throws, and `later` is the event
  * as it is once the first write was refused (an Error: it can't be read).
+ * Use `reply` when Graph doesn't echo the patch (#578).
  */
-async function update(first, args, { onWrites = [], later = first } = {}) {
+async function update(
+  first,
+  args,
+  { onWrites = [], later = first, reply } = {}
+) {
   callGraphAPI.mockReset();
   let event = first;
   let writes = 0;
@@ -72,7 +77,7 @@ async function update(first, args, { onWrites = [], later = first } = {}) {
         event = later;
         throw failure;
       }
-      return { ...event, ...body };
+      return reply ?? { ...event, ...body };
     }
     if (path === 'me') return { mail: 'me@example.com' };
     if (event instanceof Error) throw event;
@@ -130,6 +135,174 @@ const WAYS_ON = [
   /ask the user whether to email/,
 ];
 const IS_ONLINE = /online meeting/;
+
+describe('isOnlineMeeting (#578)', () => {
+  test('the published parameter explains how to add and remove the meeting', async () => {
+    const { tools } = await handler({ method: 'tools/list' });
+    const tool = tools.find(({ name }) => name === 'manage-event');
+    const { description } = tool.inputSchema.properties.isOnlineMeeting;
+    expect(description).toMatch(/true.*online meeting/i);
+    expect(description).toMatch(/ignores false.*remove.*Outlook/i);
+    expect(description).not.toMatch(/toggle/i);
+  });
+
+  describe.each([
+    [false, ONLINE, /keeps an online meeting online/i, /remove.*in Outlook/i],
+    [true, EVENT, /no online meeting provider/i, /add.*in Outlook/i],
+  ])('Graph ignores %s', (wanted, event, reason, advice) => {
+    const args = { isOnlineMeeting: wanted };
+
+    test('a flag alone gives an error after the write', async () => {
+      const { result, text, writes } = await update(event, args, {
+        reply: without(event, 'attendees'),
+      });
+      expect(writes.map((w) => w.body)).toEqual([args]);
+      expect(text).not.toMatch(
+        /updated successfully|Fields changed:.*isOnlineMeeting/
+      );
+      expect(result.isError).toBe(true);
+      expect(result._meta.fieldsChanged).toEqual([]);
+      expect(result._meta.notApplied).toEqual(['isOnlineMeeting']);
+      expect(text).toContain(`isOnlineMeeting is ${event.isOnlineMeeting}`);
+      expect(text).toMatch(/attendees may have been sent an update/i);
+      expect(text).toMatch(/Next step:.*do not repeat/i);
+      expect(text).toMatch(reason);
+      expect(text).toMatch(advice);
+    });
+
+    test('a subject change still succeeds with a warning', async () => {
+      const subject = 'Offsite';
+      const reply = { ...event, subject };
+      const { result, text } = await update(
+        event,
+        { subject, ...args },
+        { reply }
+      );
+      expect(result.isError).toBeUndefined();
+      expect(text).toMatch(/^Fields changed: subject$/m);
+      expect(text).toMatch(/Warning/);
+      expect(text).toContain(`isOnlineMeeting is ${event.isOnlineMeeting}`);
+      expect(text).toMatch(reason);
+      expect(text).toMatch(advice);
+      expect(result._meta.fieldsChanged).toEqual(['subject']);
+      expect(result._meta.notApplied).toEqual(['isOnlineMeeting']);
+    });
+  });
+
+  test('no attendee warning for an event with nobody invited', async () => {
+    const reply = { ...ONLINE, attendees: [] };
+    const { result, text } = await update(
+      ONLINE,
+      { isOnlineMeeting: false },
+      { reply }
+    );
+    expect(result.isError).toBe(true);
+    expect(text).not.toMatch(/attendees/i);
+  });
+
+  test.each([
+    [true, {}, []],
+    [false, { subject: 'Moved' }, ['subject']],
+  ])(
+    'an omitted answer for %s is unconfirmed',
+    async (wanted, other, fieldsChanged) => {
+      const args = { isOnlineMeeting: wanted, ...other };
+      const reply = without({ ...EVENT, ...other }, 'isOnlineMeeting');
+      const { result, text } = await update(EVENT, args, { reply });
+      expect(result.isError).toBeUndefined();
+      expect(result._meta).toMatchObject({
+        eventId: 'E',
+        confirmed: false,
+        fieldsChanged,
+      });
+      expect(result._meta.notApplied).toBeUndefined();
+      expect(text).toMatch(/accepted.*could not be confirmed/);
+      expect(text).toMatch(/isOnlineMeeting/);
+      expect(text).toMatch(/Next step:.*Outlook/);
+      expect(text).not.toMatch(
+        /updated successfully|Fields changed:.*isOnlineMeeting/
+      );
+    }
+  );
+
+  test.each([{}, { subject: 'Moved' }])(
+    'preview keeps false in the PATCH with %j',
+    async (other) => {
+      const patch = { ...other, isOnlineMeeting: false };
+      const { result, text, writes } = await update(ONLINE, {
+        ...patch,
+        dryRun: true,
+      });
+      expect(writes).toEqual([]);
+      expect(text).toMatch(/Microsoft will keep.*online/i);
+      expect(text).toMatch(/remove.*in Outlook/i);
+      expect(text).toContain('"isOnlineMeeting": false');
+      expect(text).toContain(
+        `Fields that would change: ${other.subject ? 'subject' : 'none'}`
+      );
+      expect(result._meta.patch).toEqual(patch);
+      expect(result._meta.fieldsChanged).toEqual(
+        other.subject ? ['subject'] : []
+      );
+    }
+  );
+
+  test.each([
+    [true, true],
+    [false, false],
+    [false, true],
+    [true, false],
+  ])(
+    'a matching answer counts even when the flag was %s and comes back %s',
+    async (before, wanted) => {
+      const call = await update(before ? ONLINE : EVENT, {
+        isOnlineMeeting: wanted,
+      });
+      expect(call.selected).toContain('isOnlineMeeting');
+      expect(call.result.isError).toBeUndefined();
+      expect(call.result._meta.fieldsChanged).toEqual(['isOnlineMeeting']);
+      expect(call.text).toContain('Fields changed: isOnlineMeeting');
+      expect(call.text).not.toMatch(/Warning/);
+    }
+  );
+
+  test.each([true, false])(
+    'preview still lists a matching %s',
+    async (isOnlineMeeting) => {
+      const { result, text } = await update(isOnlineMeeting ? ONLINE : EVENT, {
+        isOnlineMeeting,
+        dryRun: true,
+      });
+      expect(result._meta.fieldsChanged).toEqual(['isOnlineMeeting']);
+      expect(text).toContain('Fields that would change: isOnlineMeeting');
+      expect(text).not.toMatch(/Microsoft will keep/i);
+    }
+  );
+
+  test('cancellation during the PATCH still uses its answer', async () => {
+    const client = new AbortController();
+    callGraphAPI
+      .mockReset()
+      .mockResolvedValueOnce(EVENT)
+      .mockImplementationOnce(() => {
+        client.abort();
+        return Promise.resolve(ONLINE);
+      });
+    const result = await handler(
+      {
+        method: 'tools/call',
+        params: {
+          name: 'manage-event',
+          arguments: { action: 'update', eventId: 'E', isOnlineMeeting: false },
+        },
+      },
+      { signal: client.signal }
+    );
+    expect(result.isError).toBe(true);
+    expect(result._meta.notApplied).toEqual(['isOnlineMeeting']);
+    expect(callGraphAPI).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
   test.each([
@@ -228,7 +401,7 @@ describe.each([false, true])('a new body, dryRun %s', (dryRun) => {
     expect(call.result.isError).toBeUndefined();
     expect(call.reads).toBe(1);
     expect(call.writes).toHaveLength(dryRun ? 0 : 1);
-    // Not asked about when no body is passed.
+    // Neither the body nor the online flag was passed.
     expect(call.selected).not.toContain('isOnlineMeeting');
     expect(call.selected).not.toContain('body');
   });
@@ -455,6 +628,22 @@ describe('an event that changes after it was read', () => {
 
   /** Exchange gives a new event a new version soon after it is created. */
   const STAMPED = { ...READ, '@odata.etag': 'W/"v2"' };
+  test('the final PATCH after a 412 can leave the meeting offline (#578)', async () => {
+    const call = await update(
+      READ,
+      { body: 'New', isOnlineMeeting: true },
+      {
+        onWrites: [refusedBy(412)],
+        later: STAMPED,
+        reply: { ...STAMPED, body: { contentType: 'html', content: 'New' } },
+      }
+    );
+    expect(call.writes).toHaveLength(2);
+    expect(call.result.isError).toBeUndefined();
+    expect(call.result._meta.fieldsChanged).toEqual(['body']);
+    expect(call.result._meta.notApplied).toEqual(['isOnlineMeeting']);
+    expect(call.text).toMatch(/no online meeting provider/i);
+  });
   const expectStale = ({ result, text }) => {
     expect(result.isError).toBe(true);
     expect(text).toMatch(/changed after it was read, so nothing was changed/);

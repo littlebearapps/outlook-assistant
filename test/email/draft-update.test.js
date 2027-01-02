@@ -520,6 +520,7 @@ describe('a new body on a reply or forward draft (#507)', () => {
       '<table><tr><td>\n&gt; 5 MB</td></tr></table>',
       '<table><tr><td>\n  > 5 MB</td></tr></table>',
       '<p>Size:</p><table><tr><td>&gt; 5 MB</td></tr></table>',
+      '<p>Emails sent:</p><table><tr><td>&gt; 100</td></tr></table>',
       '<table><tr><td>Emails sent:</td><td>&gt; 100</td></tr></table>',
       '<table><tr><td>Emails sent:</td><td>10</td></tr><tr><td>Size</td><td>&gt; 5 MB</td></tr></table>',
       '<p>Ann wrote:</p><table><tr><td>Hi</td></tr></table><p>Mine</p><table><tr><td>&gt; 5 MB</td></tr></table>',

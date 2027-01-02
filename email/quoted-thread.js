@@ -113,6 +113,10 @@ const REPORTING_VERBS = [
   /\b(?:posted|posts|forwarded|forwards|emailed|emails)\b/i,
 ];
 
+// Words that only go with a person. "Emails sent:" and "Questions asked:"
+// can be labels of a table (#576).
+const ATTRIBUTION = /\b(?:wrote|writes|said|says)\b/i;
+
 function ownIntroduction(line) {
   const text = line
     .slice(0, -1)
@@ -155,8 +159,7 @@ function quotesInHtml(html) {
       // Before a table it holds for every cell. In one it is a label,
       // such as "Emails sent:".
       if (tables === 0) {
-        attributed =
-          afterColon && REPORTING_VERBS.some((verb) => verb.test(text));
+        attributed = afterColon && ATTRIBUTION.test(text);
       }
     }
     return false;

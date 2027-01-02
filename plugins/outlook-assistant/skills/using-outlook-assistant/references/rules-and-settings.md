@@ -61,7 +61,7 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 | `contactsOnly`     | Only senders in the user's contacts |
 | `all`              | Everyone outside the organisation   |
 
-- Leaving `externalAudience` out keeps the current setting, which may already be `all`. The `dryRun` preview shows it, even while replies are off (the text of action=`get` shows it only while they're on). State it in your confirmation.
+- Leaving `externalAudience` out keeps the current setting, which may already be `all`. A `dryRun` preview with `enabled: true` shows it, even while replies are off (the text of action=`get` shows it only while they're on). State it in your confirmation.
 - Prefer a schedule (`startDateTime` and `endDateTime`) over `enabled: true` with no end, so replies stop on their own. A schedule needs both times: one alone, a window that ends before it starts, or a schedule with `enabled: false` is refused. Ask the user for the missing time; don't guess it.
 - Pass local clock time without `Z`, for example `2026-03-10T09:00:00`: it is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`), which the result and preview name. If the user is in another zone, add its offset (`+01:00`). A date without a time is refused.
 - `startTime`, `endTime`, `daysOfWeek` and `timeZone` are for working hours. `set-auto-replies` refuses them and changes nothing: it can't repeat at set hours each day, so tell the user that and ask for a start and an end.

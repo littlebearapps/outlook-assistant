@@ -155,6 +155,8 @@ describe('isEventTime', () => {
     '9am sometime in 2027',
     'Easter 2027 9am',
     '1 March 2027 9am +25:00',
+    '2027-03-01 09:00 +25000',
+    '1 March 2027 9am +10000',
     '1 March 2027 09:00 +10:75',
     '9am +99:00 1 March 2027',
     'end of March 2027 9am',

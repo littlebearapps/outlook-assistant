@@ -30,6 +30,8 @@ function validOffset(hours = 0, minutes = 0) {
 // supplies the day. Graph even accepts 13:00 PM (#571).
 const CLOCK =
   /\b(\d{1,2})(?::(\d{1,2})(?::(\d{1,2}))?(?:[.,]\d+)?(?:\s*[ap]m\b)?|\s*[ap]m\b)(?:\s*(?:GMT)?[+-](\d{1,2})(?::?(\d{2}))?(?!\d))?/gi;
+// No offset has five digits. Graph refuses one (#571).
+const LONG_OFFSET = /(?::\d{1,2}|[ap]m)\s*(?:GMT)?[+-]\d{5}/i;
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 
 // Date.parse rolls 30 February into March. Check only a day we can
@@ -64,7 +66,7 @@ const RELATIVE_DAY = /\b(?:today|tonight|tomorrow|next|this|sometime)\b/i;
 
 function isEventTime(value) {
   const text = value.trim();
-  if (RELATIVE_DAY.test(text)) return false;
+  if (RELATIVE_DAY.test(text) || LONG_OFFSET.test(text)) return false;
   if (!/\d{4}/.test(text) || /^\d{8}(?!\d)/.test(text)) return false;
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?!\d)(.*)$/s.exec(text);
   if (iso) {

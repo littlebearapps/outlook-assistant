@@ -214,7 +214,7 @@ params:
 | Mode | Default count | Maximum |
 |------|--------------|---------|
 | List (no search terms or filters) | 25 | 50 |
-| Search (any term, date or filter, or `searchAllFolders`) | 10 | 50 |
+| Search (any term, date, or a filter set to `true`, or `searchAllFolders`) | 10 | 50 |
 | Threads (`groupByConversation`) | 20 | 50 |
 
 A higher `count` is cut to 50 and the result says so. Plain lists and searches refuse zero. With `groupByConversation: true`, `count: 0` uses the default of 20 threads. All three modes refuse negative numbers.

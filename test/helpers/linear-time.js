@@ -4,7 +4,7 @@ function cpuMs(start) {
   return (user + system) / 1000;
 }
 
-async function sample(run, input, cap) {
+async function sample(run, input) {
   const start = process.cpuUsage();
   let elapsed;
   let calls = 0;
@@ -14,15 +14,21 @@ async function sample(run, input, cap) {
     calls++;
     elapsed = cpuMs(start);
   } while (elapsed < 3);
-  expect(elapsed).toBeLessThan(cap);
-  return elapsed / calls;
+  return { elapsed, perCall: elapsed / calls };
 }
 
+// The cap is for the quickest sample: a busy machine can slow one of them.
+// One far over it is no hiccup, so don't measure that again.
 async function fastest(run, input, cap) {
   let best = Infinity;
+  let quickest = Infinity;
   for (let i = 0; i < 3; i++) {
-    best = Math.min(best, await sample(run, input, cap));
+    const { elapsed, perCall } = await sample(run, input);
+    best = Math.min(best, perCall);
+    quickest = Math.min(quickest, elapsed);
+    if (elapsed > cap * 10) break;
   }
+  expect(quickest).toBeLessThan(cap);
   return best;
 }
 

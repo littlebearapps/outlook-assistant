@@ -719,8 +719,15 @@ function folderShown(given) {
  * Map(folder ID → the system folder's name), for the folder list (#539).
  * Each system folder in doubt costs one read. None is in doubt in a mailbox
  * with the usual English names and no folder called `Sent`, `Spam` and so on.
+ * After a long throttle (`stopped`: already before this check) the rest map to
+ * null: not checked, so only their IDs are safe to use.
  */
-async function shortcutClashes(accessToken, top, mailbox = null, onThrottle) {
+async function shortcutClashes(
+  accessToken,
+  top,
+  mailbox = null,
+  { onThrottle, stopped = false } = {}
+) {
   const has = (name) => top.some((f) => sameName(f.displayName, name));
   // Beside the older name, a folder called "Junk Email" isn't Outlook's own.
   const olderJunk = has(OLDER_JUNK_NAME);
@@ -742,14 +749,20 @@ async function shortcutClashes(accessToken, top, mailbox = null, onThrottle) {
     }
   }
   const clashes = new Map();
+  let unchecked = stopped;
   for (const [key, suspects] of inDoubt) {
+    if (unchecked) {
+      for (const folder of suspects) clashes.set(folder.id, null);
+      continue;
+    }
     let real;
     try {
       real = await resolveWellKnown(accessToken, key, mailbox);
     } catch (error) {
       if (isLongThrottle(error)) {
         onThrottle?.(error);
-        break;
+        unchecked = true;
+        for (const folder of suspects) clashes.set(folder.id, null);
       }
       // No such folder, or not readable: nothing to warn about for sure.
       continue;

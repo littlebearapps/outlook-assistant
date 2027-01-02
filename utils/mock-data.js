@@ -159,10 +159,11 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
 
   if (method === 'GET') {
     // Empty lists. Without a list the tools report an error (#558)
-    if (/\/messages\/delta$/.test(path)) {
+    const [address] = path.split('?');
+    if (/\/messages\/delta$/.test(address)) {
       return {
         value: [],
-        '@odata.deltaLink': `https://graph.microsoft.com/v1.0/${path}?$deltatoken=simulated`,
+        '@odata.deltaLink': `https://graph.microsoft.com/v1.0/${address.replace(/^https:\/\/[^/]+\/v1\.0\//, '')}?$deltatoken=simulated`,
       };
     }
     if (

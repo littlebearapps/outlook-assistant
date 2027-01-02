@@ -326,3 +326,27 @@ test('a partial read with a hit never triggers the extra searches', async () => 
   expect(info.incomplete).toBe(true);
   expect(paths).toEqual([]);
 });
+
+test.each([403, 503])(
+  'no date for older mail while Junk Email answered %i: a body match there can be newer',
+  async (status) => {
+    const subject = { subject: 'zebra' };
+    const box = [
+      mail(31, 'junkemail', subject),
+      mail(26, 'junkemail'),
+      mail(21, 'junkemail', subject),
+      mail(11, 'junkemail', subject),
+    ];
+    const { ids, meta } = await search(
+      box,
+      { count: 2 },
+      {
+        fail: (_n, _p, endpoint) =>
+          /junkemail/i.test(endpoint) ? failure(status) : null,
+      }
+    );
+    expect(ids).toEqual(['d31', 'd21']);
+    expect(meta.hasMore).toBe(true);
+    expect(meta.nextReceivedBefore).toBeUndefined();
+  }
+);

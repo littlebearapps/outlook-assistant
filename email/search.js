@@ -3912,7 +3912,11 @@ function bodiesUnreadNote(searchInfo) {
  */
 function queryNote(searchInfo) {
   if (searchInfo.searchAnswered) {
-    return '`query` was tried as a Graph `$search` (subject, body and sender, matching whole words or their beginnings) and as text in the subject — try fewer or shorter words';
+    // A long wait can end the search before its subject step (#419).
+    const subjects = searchInfo.strategies?.includes('single-term-query')
+      ? ' and as text in the subject'
+      : '';
+    return `\`query\` was tried as a Graph \`$search\` (subject, body and sender, matching whole words or their beginnings)${subjects} — try fewer or shorter words`;
   }
   const { from, to, subject } = searchInfo.originalTerms || {};
   return from || to || subject

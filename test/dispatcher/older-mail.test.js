@@ -634,6 +634,45 @@ describe('the date never passes mail that was not read', () => {
     }
   );
 
+  // The brackets keep the dates out of `$search`, so an earlier date would
+  // read the same 250 folder rows again.
+  test('no date when Junk Email was cut short without the dates, whatever a subject step found', async () => {
+    const inJunk = (id, date) =>
+      at(date, id, {
+        subject: 'Note',
+        body: 'invoice (paid)',
+        folder: 'junkemail',
+      });
+    // Only the subject step finds s10.
+    let calls = [];
+    const search = (_, box) =>
+      /junkemail/i.test(calls.at(-1).endpoint)
+        ? box.filter((m) => m.folder)
+        : [];
+    calls = serve(
+      [
+        ...Array.from({ length: 248 }, (_, i) =>
+          inJunk(`n${i}`, '2026-02-20T00:00:00Z')
+        ),
+        inJunk('j20', '2026-01-20T00:00:00Z'),
+        inJunk('j12', '2026-01-12T00:00:00Z'),
+        inJunk('j08', '2026-01-08T00:00:00Z'),
+        at('2026-01-10T00:00:00Z', 's10', { subject: 'invoice (paid)' }),
+      ],
+      { search }
+    );
+    const first = await run('search-emails', {
+      query: 'invoice (paid)',
+      searchAllFolders: true,
+      receivedAfter: '2026-01-01T00:00:00Z',
+      receivedBefore: '2026-01-31T00:00:00Z',
+      count: 3,
+    });
+    expect(first.text).toContain('j20');
+    expect(first.meta.hasMore).toBe(true);
+    expect(first.meta.nextReceivedBefore).toBeUndefined();
+  });
+
   test('a query: messages just after `receivedBefore` do not count', async () => {
     const many = (n) =>
       Array.from({ length: 50 }, (_, i) => at(sec(n), `s${n}x${i}`));

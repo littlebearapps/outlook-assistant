@@ -2,7 +2,9 @@
 // successful early renewals of the same sign-in, even across token changes.
 // Only the one-minute retry wait also applies near expiry (#547).
 const MINUTE = 60 * 1000;
-let refused;
+// A late reply for an old token mustn't hide the current token's refusal.
+const refused = new Set();
+const MAX_REFUSED = 10;
 let unaccepted;
 let early;
 let retry;
@@ -13,16 +15,20 @@ const signIn = (session) => session.sign_in_id ?? session.sign_in_started_at;
 function noteGraphStatus(token, ...statuses) {
   // Batch parts have no guaranteed order. Only a later reply clears a 401.
   if (statuses.includes(401)) {
-    refused = token;
+    refused.delete(token);
+    refused.add(token);
+    if (refused.size > MAX_REFUSED) {
+      refused.delete(refused.values().next().value);
+    }
   } else if (statuses.some((status) => status >= 200 && status < 300)) {
-    if (token === refused) refused = undefined;
+    refused.delete(token);
     if (token === unaccepted) unaccepted = undefined;
     if (retry && token === retry.token) retry.problem = undefined;
   }
 }
 
 function wasRefused(token) {
-  return Boolean(token) && token === refused;
+  return Boolean(token) && refused.has(token);
 }
 
 function shouldWait(session, due) {
@@ -46,8 +52,8 @@ function renewalProblem(token) {
 function noteRenewal(session, replacement) {
   early = { signIn: signIn(session), until: Date.now() + 10 * MINUTE };
   unaccepted = replacement;
-  if (wasRefused(session.access_token) && replacement !== refused) {
-    refused = undefined;
+  if (replacement !== session.access_token) {
+    refused.delete(session.access_token);
   }
 }
 

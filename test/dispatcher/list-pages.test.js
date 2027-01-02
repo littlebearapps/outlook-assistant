@@ -654,6 +654,26 @@ test.each([
   expect(requests).toEqual([]);
 });
 
+test('test mode takes back the delta token it gave', async () => {
+  jest.replaceProperty(config, 'USE_TEST_MODE', true);
+  const first = await call('search-emails', { deltaMode: true });
+  const token = /https:\S+deltatoken=simulated/.exec(first.text)[0];
+  const next = await call('search-emails', {
+    deltaMode: true,
+    deltaToken: token,
+  });
+  expect(next.isError).toBeFalsy();
+  expect(next.text).toContain(token);
+});
+
+test('a query stopped by a long wait does not claim a subject search', async () => {
+  pages = [linked([{ ...mail(1), isRead: true }]), throttle];
+  const { text } = await search({ query: 'invoice', unreadOnly: true });
+  expect(requests).toHaveLength(2);
+  expect(text).toContain('120 seconds');
+  expect(text).not.toContain('as text in the subject');
+});
+
 describe('Graph list replies', () => {
   require('../helpers/shared-mailbox').enableSharedMailbox('read');
 

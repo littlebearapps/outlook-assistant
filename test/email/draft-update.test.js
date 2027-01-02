@@ -481,6 +481,9 @@ describe('a new body on a reply or forward draft (#507)', () => {
       '\n > Original',
       '<table><tr><td>Sam said:</td><td><blockquote>Hi</blockquote></td></tr></table>',
       '<table><tr><td>Size<br>&gt; Original</td></tr></table>',
+      '<p>On Monday, Ann wrote:</p><table><tr><td>\n&gt; Original</td></tr></table>',
+      '<p>Ann wrote:</p><table><tr><td>1</td><td>&gt; Original</td></tr></table>',
+      '<p>Ann wrote:</p><table><tr><td>1</td><td><blockquote>Original</blockquote></td></tr></table>',
       '<table><tr><th><br>&gt; Original</th></tr></table>',
       '<table><tr><td><p>Size</p><p>&gt; Original</p></td></tr></table>',
       '<table><tr><td>Size\n&gt; Original</td></tr></table>',
@@ -516,6 +519,10 @@ describe('a new body on a reply or forward draft (#507)', () => {
       '<table><tr><td><div>&gt; 5</div></td></tr></table>',
       '<table><tr><td>\n&gt; 5 MB</td></tr></table>',
       '<table><tr><td>\n  > 5 MB</td></tr></table>',
+      '<p>Size:</p><table><tr><td>&gt; 5 MB</td></tr></table>',
+      '<table><tr><td>Emails sent:</td><td>&gt; 100</td></tr></table>',
+      '<table><tr><td>Emails sent:</td><td>10</td></tr><tr><td>Size</td><td>&gt; 5 MB</td></tr></table>',
+      '<p>Ann wrote:</p><table><tr><td>Hi</td></tr></table><p>Mine</p><table><tr><td>&gt; 5 MB</td></tr></table>',
       '<table><tr><td> &nbsp;<div><p>\n &#0160;&gt; 5</p></div></td></tr></table>',
     ])('a comparison in a table stays editable: %s', async (part) => {
       for (const thread of ['', older]) {
@@ -730,6 +737,16 @@ describe('a new body on a reply or forward draft (#507)', () => {
         expect(isError).toBeUndefined();
         expect(stored.body.content).toBe(html(`<div>${body}</div>`));
         expect(text).toMatch(/\*\*Quoted thread\*\*: kept/);
+      }
+    });
+
+    test('a quote above it is refused, even if the index says new message', async () => {
+      const content = `${PLAIN_HEAD}<p>Ann wrote:</p><table><tr><td>&gt; Newer</td></tr></table>${PLAIN_THREAD}`;
+      stored.body = { contentType: 'html', content };
+      for (const replies of [0, 1]) {
+        stored.conversationIndex = conversationIndex(replies);
+        expect((await update({ body: 'New' })).isError).toBe(true);
+        expect(stored.body.content).toBe(content);
       }
     });
 

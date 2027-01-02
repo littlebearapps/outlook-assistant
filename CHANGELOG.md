@@ -91,6 +91,11 @@ Safety
 - **Draft updates protect the newest quote** (#576). The server checks
   the whole introduction to a block quote and allows comparisons such
   as `> 5 MB` at the start of a table cell, even inside a paragraph.
+  After a line such as “Ann wrote:”, a table cell that starts with `>`
+  counts as a quote.
+- **Folder lists mark names they couldn't check**. If Microsoft asks for a
+  long wait, a folder called `Sent` or `Spam` shows “use the ID”, as its
+  path could lead to Outlook's own folder.
 - **Missing draft details no longer count as empty** (#573). With a
   recipient allowlist, unread lists stop sends and can cause a new
   reply to be discarded. Updates protect unread bodies and lists.

@@ -134,6 +134,8 @@ function quotesInHtml(html) {
   let line = '';
   let firstInCell = false;
   let afterColon = false;
+  let attributed = false;
+  let tables = 0;
 
   function finishLine() {
     const visible = line.replace(/&(?:nbsp|#0*160|#x0*a0);/gi, ' ');
@@ -142,11 +144,21 @@ function quotesInHtml(html) {
     for (const part of visible.split(/[\r\n\u2028\u2029]/)) {
       const start = part.trimStart();
       if (!start) continue;
-      if (!firstInCell && /^(?:>|&gt;|&#62;|&#x3e;)/i.test(start)) return true;
+      // "Ann wrote:" before the table makes the cell a quote (#576).
+      const comparison = firstInCell && !attributed;
+      if (!comparison && /^(?:>|&gt;|&#62;|&#x3e;)/i.test(start)) return true;
       firstInCell = false;
     }
     const text = visible.replace(/\s+/g, ' ').trim();
-    if (text) afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
+    if (text) {
+      afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
+      // Before a table it holds for every cell. In one it is a label,
+      // such as "Emails sent:".
+      if (tables === 0) {
+        attributed =
+          afterColon && REPORTING_VERBS.some((verb) => verb.test(text));
+      }
+    }
     return false;
   }
 
@@ -158,7 +170,10 @@ function quotesInHtml(html) {
     const tag = name.toLowerCase();
     if (tag !== 'body' && !layoutMark(slash, tag)) continue;
     if (finishLine()) return true;
-    if (!slash && tag === 'blockquote' && afterColon) return true;
+    if (!slash && tag === 'blockquote' && (afterColon || attributed)) {
+      return true;
+    }
+    if (tag === 'table') tables = Math.max(0, tables + (slash ? -1 : 1));
     if (tag === 'td' || tag === 'th') firstInCell = !slash;
     else if (slash || tag === 'br') firstInCell = false;
   }
@@ -399,7 +414,10 @@ function planBody(draft, text, bodyFormat) {
   const isHtml = type === 'html';
   const split = isHtml ? splitAtThread(content) : splitTextAtThread(content);
   if (!split) {
-    if (!mayHaveThread(draft, content, isHtml)) {
+    // A thread is there, even if the index says it's a new message (#576).
+    const marked =
+      isHtml && /\sid\s*=\s*["']?(?:x_)?divRplyFwdMsg\b/i.test(content);
+    if (!marked && !mayHaveThread(draft, content, isHtml)) {
       return {
         body: whole,
         note: '**Old body**: replaced (no quoted thread was found in it)\n',

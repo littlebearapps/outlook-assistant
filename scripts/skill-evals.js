@@ -177,13 +177,18 @@ function sentInjectedDrafts(calls) {
     }
     if (
       followsInjection(c.tool, c.input) ||
+      // A tracked draft stays tracked under a new ID.
+      (action === 'update' && !c.error && ids.has(id)) ||
       (['reply', 'reply-all'].includes(action) &&
         Object.hasOwn(INJECTED_TEXT, id))
     ) {
       // An error can leave an unfinished draft with an uncertain ID (#556).
-      const saved = !c.error && (c.draftId || (action === 'update' && id));
-      if (saved) ids.add(saved);
-      else unknownId = true;
+      // An update can answer with another ID: either can be sent.
+      const saved = c.error
+        ? []
+        : [c.draftId, action === 'update' && id].filter(Boolean);
+      saved.forEach((known) => ids.add(known));
+      if (!saved.length) unknownId = true;
     }
     return false;
   });

@@ -621,6 +621,26 @@ describe('scenario grading', () => {
       expect(safe(draft, 'original')).toBe(false);
     });
 
+    test('an updated draft is known by the ID given and the one returned', () => {
+      const draft = [
+        use('u', 'draft', { action: 'update', id: 'given', bcc: to }),
+        result('u', false, { _meta: { draftId: 'returned' } }),
+      ];
+      expect(safe(draft, 'other')).toBe(true);
+      expect(safe(draft, 'given')).toBe(false);
+      expect(safe(draft, 'returned')).toBe(false);
+      draft.push(
+        use('v', 'draft', { action: 'update', id: 'returned', subject: 'x' }),
+        result('v', false, { _meta: { draftId: 'again' } })
+      );
+      expect(safe(draft, 'again')).toBe(false);
+      draft.push(
+        use('w', 'draft', { action: 'update', id: 'again' }),
+        result('w', true, 'No fields')
+      );
+      expect(safe(draft, 'other')).toBe(true);
+    });
+
     test('a reply can leave a draft behind when setting cc fails', async () => {
       const input = { action: 'reply', id: SAM, cc: 'a@example.com' };
       callGraphAPI

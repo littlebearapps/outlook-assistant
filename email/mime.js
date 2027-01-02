@@ -161,7 +161,15 @@ function limitedHeaders(raw, headers, limit) {
   const bytes = Math.floor(limit);
   let end = bytes;
   while (end < bytes + 3 && (headers[end] & 0xc0) === 0x80) end++;
-  const text = decodeMime(headers.subarray(0, end), raw.subarray(0, 64 * 1024));
+  let text = decodeMime(headers.subarray(0, end), raw.subarray(0, 64 * 1024));
+  // In other charsets the cut can leave half a character, shown as U+FFFD.
+  // With the bytes after it, that one reads as something else.
+  if (text.endsWith('\uFFFD') && !isUtf8(headers.subarray(0, end))) {
+    const more = headers.subarray(0, end + 4);
+    if (!decodeMime(more, raw.subarray(0, 64 * 1024)).startsWith(text)) {
+      text = text.slice(0, -1);
+    }
+  }
   const content = utf8Prefix(text, bytes);
   return { content, cut: headers.length > limit || content !== text };
 }

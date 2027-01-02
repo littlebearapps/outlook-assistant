@@ -117,14 +117,10 @@ async function getAllFoldersHierarchy(
     { onThrottle: interrupted('listing top-level folders') }
   );
   // A shortcut check can be the first request Graph throttles (#539).
-  const clashes = failures.length
-    ? new Map()
-    : await shortcutClashes(
-        accessToken,
-        top,
-        sharedMailbox,
-        interrupted('checking folder shortcuts')
-      );
+  const clashes = await shortcutClashes(accessToken, top, sharedMailbox, {
+    onThrottle: interrupted('checking folder shortcuts'),
+    stopped: failures.length > 0,
+  });
   const visited = new Set();
   const queue = top.map((folder) => ({
     folder,
@@ -223,9 +219,10 @@ function idOnlyNote(folders, clashes) {
   if (!folders.some((f) => f.idOnly)) return '';
   const reasons = folders
     .filter((f) => clashes.has(f.id))
-    .map(
-      (f) =>
-        `${codeSpan(f.displayName)} is also a shortcut for Outlook's own "${clashes.get(f.id)}" folder.`
+    .map((f) =>
+      clashes.get(f.id) === null
+        ? `${codeSpan(f.displayName)} is also a shortcut, and we couldn't check whether this is the folder it means.`
+        : `${codeSpan(f.displayName)} is also a shortcut for Outlook's own "${clashes.get(f.id)}" folder.`
     );
   if (folders.some(misread)) {
     reasons.push(

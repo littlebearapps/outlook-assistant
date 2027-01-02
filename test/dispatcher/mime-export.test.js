@@ -190,6 +190,25 @@ test('over the limit a later charset still applies to an 8-bit header', async ()
   expect(result._meta.format).toBe('raw');
 });
 
+test('a cut inside a multi-byte character drops only that character', async () => {
+  raw = Buffer.concat([
+    Buffer.from('Subject: '),
+    Buffer.from('81308b3881308b38', 'hex'),
+    Buffer.from('\r\nContent-Type: text/plain; charset=gb18030\r\n\r\nbody'),
+  ]);
+  const result = await mime({ headersOnly: true, maxSize: 14 });
+  expect(result.content[0].text).toContain('Subject: \u0100');
+  expect(result.content[0].text).not.toContain('\uFFFD');
+});
+
+test('a real replacement character at the cut stays', async () => {
+  for (const rest of ['more', 'a\u{1F600}']) {
+    raw = Buffer.from(`Subject: \uFFFD${rest}\r\n\r\nbody`);
+    const result = await mime({ headersOnly: true, maxSize: 12 });
+    expect(result.content[0].text).toContain('Subject: \uFFFD');
+  }
+});
+
 test('refuses 30 MB of short Latin-1 lines in linear time', async () => {
   const line = Buffer.from('ééé\n', 'latin1');
   const bytes = 30 * 1024 * 1024;

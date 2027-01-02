@@ -29,7 +29,7 @@ function validOffset(hours = 0, minutes = 0) {
 // A clock can come before the date. Set it and its offset aside so neither
 // supplies the day. Graph even accepts 13:00 PM (#571).
 const CLOCK =
-  /\b(\d{1,2})(?::(\d{1,2})(?::(\d{1,2}))?(?:[.,]\d+)?(?:\s*[ap]m\b)?|\s*[ap]m\b)(?:\s*(?:GMT)?[+-](\d{1,2})(?::?(\d{2}))?)?/gi;
+  /\b(\d{1,2})(?::(\d{1,2})(?::(\d{1,2}))?(?:[.,]\d+)?(?:\s*[ap]m\b)?|\s*[ap]m\b)(?:\s*(?:GMT)?[+-](\d{1,2})(?::?(\d{2}))?(?!\d))?/gi;
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 
 // Date.parse rolls 30 February into March. Check only a day we can
@@ -82,8 +82,8 @@ function isEventTime(value) {
 
   for (const clock of text.matchAll(CLOCK)) {
     const [, hour, minute = 0, second = 0, offsetHours, offsetMinutes] = clock;
-    // A space before the clock still has the same offset limit (#571).
-    if (iso && !validOffset(offsetHours, offsetMinutes)) return false;
+    // However the date is written, the offset has the same limit (#571).
+    if (!validOffset(offsetHours, offsetMinutes)) return false;
     if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
       return false;
     }

@@ -501,7 +501,10 @@ test('a long wait while checking a shortcut keeps the folders and stops child re
   expect(keys()).toEqual(['mailFolders', 'sentitems']);
   expect(result._meta).toMatchObject({ partial: true, folderCount: 2 });
   expect(result.content[0].text).toContain('120 seconds');
-  expect(result.content[0].text).toContain('Spam');
+  // Neither was checked, so neither may be used by its path (#539).
+  expect(result.content[0].text).toMatch(/Sent.*use the ID, not the path/);
+  expect(result.content[0].text).toMatch(/Spam.*use the ID, not the path/);
+  expect(result.content[0].text).toContain("couldn't check");
 });
 
 test.each([true, false])(

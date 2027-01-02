@@ -19,7 +19,7 @@ Outlook Assistant has to behave safely in every client, not just one. This matri
 
 For a server check before testing a client, `node scripts/docker-smoke.js -- node index.js` checks the server name, version, tool count and exit status. Check titles, annotations and prompts in the client itself.
 
-For S6, with an expired test session, run `USE_TEST_MODE=true node scripts/e2e-stdio.js --expect-error search-emails '{}'`. Inspect the JSON line for the expected sign-in advice. Both scripts exit 0 for a pass, 1 for a failure and 2 for bad usage. `--expect-error` makes any tool or JSON-RPC error pass and a good result fail. A timeout or missing reply still fails.
+For S6, use an empty home folder, because a saved test session renews itself: run `HOME=$(mktemp -d) USE_TEST_MODE=true node scripts/e2e-stdio.js --expect-error search-emails '{}'`. Inspect the JSON line for the expected sign-in advice. Both scripts exit 0 for a pass, 1 for a failure and 2 for bad usage. `--expect-error` makes any tool or JSON-RPC error pass and a good result fail. A timeout or missing reply still fails.
 
 ## Results
 

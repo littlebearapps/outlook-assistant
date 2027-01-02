@@ -133,6 +133,6 @@ After authentication, test with:
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a passkey was picked on Microsoft's email page and the user ended on a page mentioning a phishing attempt. Leave the call waiting, open `login.microsoft.com/device` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address. If the call was cancelled, check `action=status` first |
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
-| Saved sign-in unreadable | Check the owner and permissions of `~/.outlook-assistant-tokens.json`. Without a cached session, `authenticate` needs `force=true` to replace it |
+| Saved sign-in unreadable | If `~/.outlook-assistant-tokens.json` is a folder (`EISDIR`), move it aside or correct the Docker mount. Otherwise check the owner and permissions of `~/.outlook-assistant-tokens.json`. Without a cached session, `authenticate` needs `force=true` to replace it |
 | "Authentication required." | Run `auth action=status` first. It can renew a token Graph refused. If signed out, run `auth action=authenticate` |
 | Search returns no results | Follow the suggestions in the result: they say what was searched. Try fewer or shorter words in `query`, or `from`, `subject` or `to` with `receivedAfter`/`receivedBefore` |

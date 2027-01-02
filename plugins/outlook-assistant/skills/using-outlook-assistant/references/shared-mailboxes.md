@@ -17,7 +17,7 @@ After changing it, the user restarts the server and you run `auth action=authent
 
 When the setting is off, the server refuses calls for another mailbox, including `access-shared-mailbox`, before any request. Relay the setup steps. Don't retry without `sharedMailbox` on the same ID.
 
-On tools that also take `email`, a blank `sharedMailbox` or `me` means your own mailbox; `send-email` and `draft` refuse both.
+On tools that also take `email`, except `access-shared-mailbox`, leaving both blank or giving `me` means your own mailbox; `send-email` and `draft` refuse a blank `sharedMailbox` and `me`.
 
 With `read`, the server refuses every change to a shared mailbox before any request, dry runs included, whatever the token allows: `update-email`, `apply-category`, and `folders` create, move and delete say "Changing a shared mailbox is turned off". The user may have chosen `read` on purpose. Tell them, and don't make the change another way or in another mailbox. For the user's own mailbox leave `sharedMailbox` out: their own address there counts as a shared mailbox.
 

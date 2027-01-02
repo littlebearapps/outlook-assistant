@@ -1,12 +1,8 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-30, for v3.14.7). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2027-01-03, for v3.14.8). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
-
-## v3.14.8 — Small fixes from the code review
-
-Milestone #16: the 42 low-severity issues left from the full code review of v3.14.6 (#543–#588, apart from the four fixed in v3.14.7). They cover clearer sign-in messages (#547–#551), search notes and edge cases (#565–#569), what export results say (#559–#563), event times and previews (#571, #578–#580), and safer retries after a timeout (#570).
 
 ## v3.15.0 — Structured outputs & paging
 
@@ -63,6 +59,11 @@ No milestone yet.
 
 ## Recently shipped
 
+- **v3.14.8** (Jan 2027) — **Code review fixes, part 2** (milestone #16, 47 issues).
+  Dates you give and see follow your time zone (#587); after a timeout or server
+  error the advice says what to check before repeating a change (#570); replies say
+  when Outlook kept something else (#578, #606); all-folders searches find more in
+  Junk Email and Deleted Items (#566, #607); clearer sign-in messages (#547–#551).
 - **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues)
   and a few more fixes. Reading a thread shows each message's real text and details (#526); going
   back to older mail no longer skips messages (#530), and grouped listings apply every

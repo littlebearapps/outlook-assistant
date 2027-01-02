@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.8] - 2027-01-03
+
+Patch release: the 42 smaller fixes left from the code review of v3.14.6, and
+five found while testing v3.14.7 (milestone #16). Dates you give and dates you
+see now follow your own time zone (#587). After a timeout or server error, the
+advice says what to check before you repeat a change (#570), and replies say so
+when Outlook kept something other than you asked for (#578, #606). Searches of
+Junk Email and Deleted Items find more (#566, #607), exports name what they
+skipped (#563), and sign-in messages say how to recover (#547 to #551). Read
+the upgrade notes if you script calls: a date without a time zone can mean a
+different moment now, and some calls that used to be accepted are refused.
+
+One pull request in this release came from the community: #610 by
+**@sambstudio**. Thank you!
+
+We test live on a personal Outlook.com account, and the shared-mailbox code
+there with our own address as the shared mailbox. Not tested: Microsoft 365,
+so neither a real shared mailbox, meeting rooms (#584) nor online meetings on a
+work account (#578), and the CSV files in Excel.
+
 ### Fixed
 
 Safety
@@ -394,9 +414,8 @@ Development
 - **Folder lookups** (#586). If Graph omits a folder list, `folders`
   now stops a delete or move by name even if it found a match elsewhere.
   Use `folderId` for a delete or `targetFolderId` for a move.
-- **IDs**. An ID with invalid Unicode now stops the
-  whole call before sign-in, even in a batch. Copy the ID again.
-  Allow for `newId: null` in `_meta.moved` unless you use immutable IDs.
+- **IDs**. An ID with invalid Unicode now stops the whole call before
+  sign-in, even in a batch. Copy the ID again. Allow for `newId: null` in `_meta.moved` unless you use immutable IDs.
 - **Automatic replies** (#444). `mailbox-settings` now compares the
   start and end down to milliseconds, even on a dry run. Give an
   `endDateTime` strictly later than `startDateTime`.
@@ -466,9 +485,10 @@ Development
   now stops before sending blank times, compact dates such as `20270301`,
   `24:00` or stray text after an ISO time introduced by `T`. Microsoft
   already refused most of these. Use a time such as `2027-03-01T09:00`.
-  Offsets outside ±14:00 are now refused even with a space in
-  place of `T`. Replace `24:00` with
-  `00:00` on the next day. Leave unchanged times out of updates.
+  Offsets outside ±14:00 are now refused even with a space in place of
+  `T`. Words such as `tomorrow` or `next Tuesday` are refused too.
+  Replace `24:00` with `00:00` on the next day. Leave unchanged times
+  out of updates.
   For each attendee and for `manage-focused-inbox` set, supply one plain
   address without a display name, internal spaces or a second `@`.
   To delete an old override, use the address as saved.

@@ -1,6 +1,6 @@
 # CLAUDE.md - Outlook Assistant
 
-MCP server for Microsoft Outlook via Graph API (v3.14.7). 22 tools across 9 modules. Runtime Node ≥ 18.18; the lint-staged hook needs Node ≥ 22.22.1, `npm run inspect` ^22.23.4, ^24.22.1 or ≥ 26.12.1.
+MCP server for Microsoft Outlook via Graph API (v3.14.8). 22 tools across 9 modules. Runtime Node ≥ 18.18; the lint-staged hook needs Node ≥ 22.22.1, `npm run inspect` ^22.23.4, ^24.22.1 or ≥ 26.12.1.
 
 ## Commands
 

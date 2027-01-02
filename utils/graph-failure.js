@@ -582,6 +582,25 @@ function usableId(item) {
   return typeof item?.id === 'string' && item.id.trim() ? item.id : null;
 }
 
+function incompleteList(reason) {
+  const detail = reason ? ` (${reason})` : '';
+  const error = ownError(
+    `Microsoft Graph returned an incomplete list${detail}.`,
+    {
+      nextStep:
+        'Retry the call. If this happens again, check the list in Outlook.',
+    }
+  );
+  error.listReason = reason || 'incomplete list';
+  return error;
+}
+
+/** Only a real list can tell us there are no matches (#558). */
+function listRows(response) {
+  if (!Array.isArray(response?.value)) throw incompleteList();
+  return response.value;
+}
+
 /** A successful create without a usable ID may still have worked (#570). */
 function missingIdError(item, what, nextStep) {
   if (usableId(item)) return null;
@@ -867,6 +886,8 @@ module.exports = {
   uncertainWriteStep,
   acceptedUnconfirmed,
   usableId,
+  incompleteList,
+  listRows,
   missingIdError,
   batchNextSteps,
   itemLabel,

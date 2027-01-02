@@ -20,6 +20,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureReason,
   graphFailureError,
+  listRows,
   isLongThrottle,
   retryNextStep,
 } = require('../utils/graph-failure');
@@ -243,7 +244,7 @@ async function readPage(accessToken, read, subject, count, nextLink) {
     { Prefer: 'outlook.timezone="UTC"' }
   );
   return {
-    events: response.value || [],
+    events: listRows(response),
     nextLink: response['@odata.nextLink'],
   };
 }

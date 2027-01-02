@@ -727,7 +727,11 @@ function eventTime(value) {
   const text = oneLine(time.dateTime ?? time);
   const shown = /^[\dT:.Z+-]+$/i.test(text) ? clean(text) : quoted(text);
   const zone = time.timeZone;
-  const offset = text.includes(':') && /[+-]\d{1,2}(?::?\d{2})?$/.test(text);
+  // The offset must follow the clock. A date can come last (#571).
+  const offset =
+    /:\d{1,2}(?:[.,]\d+)?(?:\s*[ap]m)?\s*(?:GMT)?[+-]\d{1,2}(?::?\d{2})?$/i.test(
+      text
+    );
   if (!present(zone) || offset || /Z$/i.test(text)) return shown;
   return `${shown} ${/^[\w/+.-]+$/.test(zone) ? clean(zone) : quoted(zone)}`;
 }

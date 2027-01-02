@@ -252,6 +252,7 @@ describe('actions that use neither count nor skip ignore them', () => {
   });
 
   test('search ignores skip', async () => {
+    callGraphAPI.mockResolvedValue({ value: [] });
     const args = { action: 'search', query: 'nobody' };
     const plain = await run('manage-contact', args);
     expect(plain.isError).toBeUndefined();

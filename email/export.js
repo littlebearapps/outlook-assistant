@@ -18,6 +18,7 @@ const {
   formatNumber,
   formatEmailsAsCSV,
   codeSpan,
+  jsonText,
   inlineText,
   oneLine,
   tableCell,
@@ -741,7 +742,7 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
     // A later list may already have been on its way (#562).
     text += `\n> The attachments of ${notTried.length} message(s) were not tried because the export stopped early. Export these messages again (\`_meta.attachmentsNotTried\` has all their IDs).\n`;
     for (const id of notTried.slice(0, 10)) {
-      text += `> - ID ${codeSpan(id)}\n`;
+      text += `> - ID ${idSpan(id)}\n`;
     }
     if (notTried.length > 10) {
       text += `> - ... and ${notTried.length - 10} more\n`;
@@ -750,7 +751,7 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`;
     for (const { emailId, name } of skipped.slice(0, 10)) {
-      text += `> - ID ${codeSpan(emailId)}: ${skippedName(name)}\n`;
+      text += `> - ID ${idSpan(emailId)}: ${skippedName(name)}\n`;
     }
     if (skipped.length > 10) {
       text += `> - ... and ${skipped.length - 10} more\n`;
@@ -866,8 +867,11 @@ function notTriedText(notTried) {
   return `${which} not tried after that failure.`;
 }
 
+// Quote IDs whose surrounding spaces would disappear in a code span (#563).
+const idSpan = (id) => codeSpan(id.trim() === id ? id : jsonText(id));
+
 const failureName = ({ emailId, number }) =>
-  emailId ? `ID ${codeSpan(emailId)}` : `Message ${number}`;
+  emailId ? `ID ${idSpan(emailId)}` : `Message ${number}`;
 
 /** Every failed message for `_meta`: the text lists only the first ten. */
 const failuresMeta = (failed) =>

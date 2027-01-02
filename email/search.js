@@ -189,10 +189,9 @@ function isRefusedPage(error) {
  * time) is not thrown away (#413 R1): each page that answered counts as a
  * success, so the failure is neither "no request succeeded" nor the start of
  * an outage, and the rows read come back with `_pageFailure` (the error).
- * They carry no `hasMore`: what is unread is the failure's, not something a
- * higher `count` or the other end of the range would reach, so the only note
- * is the failure's. The tally keeps it as `pageFailure`, so the result is
- * marked incomplete. A 401 or 403 there still stops the search.
+ * Keep the paging hint when Graph cuts a list short or asks us to wait
+ * (#558, #419). Other failures get only the failure note. A 401 or 403
+ * still stops the search.
  */
 async function graphPage(token, method, path, params, count, options) {
   const tally = graphTally.getStore();
@@ -226,7 +225,11 @@ async function graphPage(token, method, path, params, count, options) {
     }
     if (read && kind !== 'auth' && kind !== 'forbidden') {
       if (tally) tally.pageFailure = error;
-      return { value: read.value || [], _pageFailure: error };
+      return {
+        value: read.value || [],
+        _pageFailure: error,
+        hasMore: Boolean(error.listReason || isLongThrottle(error)),
+      };
     }
     throw error;
   }
@@ -641,6 +644,9 @@ const SENT_ITEMS_FROM_HINT =
  * unfiltered mail as a filtered result, so say what happened.
  */
 function unfilterableError({ cause, filters }) {
+  if (cause?.listReason) {
+    return graphFailureError(cause, 'Error searching emails');
+  }
   const refused = classifyFailure(cause) === 'refusal';
   const why = refused
     ? 'Microsoft Graph refused the request'
@@ -1579,10 +1585,7 @@ async function runSearchLadder(
             response._partialNarrowing = { examined, bothEnds: true };
             delete response._readSpan;
           } else if (secondRead) {
-            // A second page was read, but not provably the oldest. Not when
-            // only the first read was narrowed: a read a failed page cut
-            // short (#413) carries no `hasMore`, so its only note is the
-            // failure's, not "more were available" (eighth live pass, R2).
+            // A second page was read, but not provably the oldest (#413).
             response.hasMore = true;
             response._partialNarrowing = { examined, mayHaveGap: true };
             delete response._readSpan;
@@ -3106,11 +3109,9 @@ async function fetchRecentCandidates(
     truncated,
     // A later page failed: the pages before it were read (#413 R1).
     stoppedBy: response._pageFailure || null,
-    // Graph had more but the read stopped short of the budget (a repeated
-    // nextLink): the scan did not reach the end either.
+    // A throttled scan already gives the wait and retry advice (#419).
     cutShort:
-      !truncated &&
-      Boolean(hadMore(response) || response._pageFailure?.listReason),
+      !truncated && hadMore(response) && !isLongThrottle(response._pageFailure),
     // The date window went to Graph, so every row read is inside it.
     windowRead,
   };

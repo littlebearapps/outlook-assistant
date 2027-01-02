@@ -45,7 +45,7 @@ beforeEach(() => {
       } else if (method === 'GET') {
         const id = /\/messages\/(\w+)$/.exec(pathname)?.[1];
         body =
-          id && id !== 'missing'
+          id && id !== 'missing' && id !== 'delta'
             ? msg({ id, att: id.startsWith('file') })
             : pages.shift();
       }
@@ -603,6 +603,92 @@ const search = (args) => call('search-emails', args);
 const empty = { value: [] };
 const throttle = { status: 429 };
 
+test.each([
+  {},
+  { subject: 'Hello' },
+  { unreadOnly: true },
+  { groupByConversation: true },
+  { searchExpression: 'Hello' },
+  { to: 'me@live.com' },
+])('a repeated link keeps the safe paging advice for %j', async (args) => {
+  const rows = (...ids) =>
+    linked(ids.map((n) => ({ ...mail(n), isRead: false })));
+  pages = [rows(1, 2, 3, 4), rows(5, 6, 7, 8)];
+  const { _meta: meta, text } = await search({ ...args, count: 12 });
+  expect(meta.returned ?? meta.conversationCount).toBe(8);
+  expect((meta.searchMetadata || meta).partialCoverage).toBe(true);
+  expect(meta.hasMore).toBe(true);
+  if (args.searchExpression || args.to) {
+    expect(meta.nextReceivedBefore).toBeUndefined();
+  } else {
+    expect(Date.parse(meta.nextReceivedBefore)).toBe(Date.parse(day(292)));
+    expect(text).toContain(meta.nextReceivedBefore);
+  }
+});
+
+describe('Graph list replies', () => {
+  require('../helpers/shared-mailbox').enableSharedMailbox('read');
+
+  describe.each([
+    ['search-emails', { unreadOnly: true }],
+    ['search-emails', { receivedBefore: day(300) }],
+    ['search-emails', { deltaMode: true }],
+    ['access-shared-mailbox', { sharedMailbox: 'team@example.com' }],
+    ['list-events', {}],
+    ['manage-contact', { action: 'list' }],
+    ['manage-contact', { action: 'search', query: 'Alice' }],
+    ['search-people', { query: 'Alice' }],
+  ])('%s %j', (tool, args) => {
+    function replies(page) {
+      if (args.deltaMode || args.sharedMailbox) {
+        return [{ id: 'inbox', displayName: 'Inbox' }, page];
+      }
+      // Date-only searches can retry. Contact searches can scan after a miss.
+      return [page, args.receivedBefore ? page : empty];
+    }
+
+    test.each([{}, { value: 'private detail' }])(
+      'an incomplete list is an error (%j)',
+      async (page) => {
+        pages = replies(page);
+        const result = await call(tool, args);
+        expect(result.isError).toBe(true);
+        expect(result.text).toMatch(/incomplete list[^]*Next step: Retry/);
+        expect(result.text).not.toContain('no response');
+      }
+    );
+
+    test('a real empty list succeeds', async () => {
+      pages = replies(empty);
+      const result = await call(tool, args);
+      expect(result.isError).toBeUndefined();
+      expect(result.text).not.toMatch(/incomplete list/i);
+    });
+  });
+
+  test('a missing second page keeps the events already read', async () => {
+    pages = [linked([{ id: 'event1', subject: 'Planning' }]), {}];
+    const result = await call('list-events', {});
+    expect(result.isError).toBeUndefined();
+    expect(result._meta).toMatchObject({ returned: 1, incomplete: true });
+    expect(result.text).toContain('Planning');
+    expect(result.text).toMatch(/incomplete list.*Repeat the call/i);
+  });
+});
+
+test('a failed export distinguishes IDs with surrounding spaces', async () => {
+  pages = [failed];
+  const result = await call('export', {
+    target: 'messages',
+    emailIds: ['m1', ' m1 '],
+    outputDir,
+    format: 'json',
+  });
+  expect(result._meta.manifest[0].emailId).toBe('m1');
+  expect(result._meta.failures).toMatchObject([{ emailId: ' m1 ' }]);
+  expect(result.text).toContain('ID `" m1 "`');
+});
+
 test.each(['json', 'csv'])(
   '%s counts messages without usable IDs without requesting them',
   async (format) => {
@@ -914,11 +1000,15 @@ test('a long wait on a later body page keeps earlier hits and stops fallback', a
 });
 
 test('a long wait on a later plain list page keeps earlier emails', async () => {
-  pages = [linked([mail(1)]), throttle];
+  pages = [linked([mail(1), mail(2)]), throttle];
   const result = await search({});
   expect(result.text).toContain('m1');
   expect(result.text).toContain('120 seconds');
   expect(result._meta.partialCoverage).toBe(true);
+  expect(result._meta.hasMore).toBe(true);
+  expect(Date.parse(result._meta.nextReceivedBefore)).toBe(
+    Date.parse(day(298))
+  );
 });
 
 test('overlap after retrying a failed page does not fill the count', async () => {

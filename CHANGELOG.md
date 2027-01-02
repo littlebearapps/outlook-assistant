@@ -31,8 +31,9 @@ work account (#578), and the CSV files in Excel.
 
 Safety
 
-- **Calendar confirmations** show supplied time zones and attendee
-  types, and warn that a type change may email the attendee.
+- **Calendar confirmations** show supplied time zones even when the
+  clock comes before the date. They show attendee types and warn that
+  a type change may email the attendee.
 - **File confirmations** count distinct message IDs as supplied, flag
   refused batch exports and show where attachment downloads save files.
 - **Rule updates** now say that a rule only acts on new mail if it is on.
@@ -229,7 +230,12 @@ Reading and searching
 
 - **Overlapping pages count each message once** in lists, searches,
   threads and conversation exports. A missing list or repeated page
-  link leaves the earlier messages marked as partial.
+  link leaves the earlier messages marked as partial. Mail lists and
+  searches keep `hasMore` and give a date for older mail when safe.
+- **A missing list no longer looks empty**. If Graph omits a list,
+  shared mailbox reads, calendar listings, contact listings and searches,
+  people searches and delta sync report it. Calendar listings keep
+  events already read.
 - **An unfinished body search can still have matches**. A subject
   match no longer supplies the total or a date that could skip them.
   Grouping keeps mail that Graph matched by a fraction of a second.
@@ -237,7 +243,8 @@ Reading and searching
   keep earlier results, name unchecked folders and give the wait
   Microsoft requested.
 - **Exports skip messages without a usable ID** and count them as
-  failures by position. Skipped attachments keep their full names in
+  failures by position. Failed exports show spaces at either end of
+  an ID. Skipped attachments keep their full names in
   `_meta.attachmentsSkipped`.
 - **Search dates match the dates in the list** (#587). Mail searches,
   grouped conversations and batch exports now read dates and times
@@ -427,7 +434,8 @@ Development
   Deleted Items search can return matches with
   `_meta.searchMetadata.incomplete`. Check coverage before treating a
   miss as final. If there's no `nextReceivedBefore`, follow the search
-  advice in the result.
+  advice in the result. If Graph omits a list, check for a tool error
+  or a partial result before treating the list as empty.
 - **Message-ID lookups and batch export searches** (#558). A failed
   page before the first match now gives an error. If you get matches,
   check `_meta.partialCoverage` and `_meta.searchFailure` before
@@ -436,6 +444,7 @@ Development
   identifies the mailbox in the token. Allow for an object ID as well
   as an address or `me`. Keep tokens separate for each mailbox.
   Shared mailbox paging instructions now include `sharedMailbox`.
+  On an incomplete list, retry with the same token.
 - **Mail search dates** (#587). A date alone in `receivedAfter` or
   `receivedBefore` changes meaning if your configured zone isn't UTC.
   For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.

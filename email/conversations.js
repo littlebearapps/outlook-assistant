@@ -368,6 +368,7 @@ async function handleListConversations(args) {
         conversationsMatched: threads.length,
         totalMessagesScanned: read,
         messagesMatched: messages.length,
+        ...(more && { hasMore: true }),
         ...((more || failure) && { partialCoverage: true }),
         ...(more && unsorted && { unsorted: true }),
         // Only when the text gives it, as in a search (#530).

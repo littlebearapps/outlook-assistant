@@ -12,6 +12,8 @@ const { currentCall, throwIfCancelled } = require('./cancellation');
 const { clipText } = require('./clip-text');
 const {
   cancelledError,
+  incompleteList,
+  listRows,
   isCancelled,
   isOwnError,
   nothingWritten,
@@ -876,19 +878,6 @@ const MAX_STALLED_PAGES = 10;
 // stream of fresh links that never delivers another message.
 const MAX_EMPTY_PAGES = 100;
 
-function incompleteList(reason) {
-  const detail = reason ? ` (${reason})` : '';
-  const error = ownError(
-    `Microsoft Graph returned an incomplete list${detail}.`,
-    {
-      nextStep:
-        'Retry the call. If this happens again, check the list in Outlook.',
-    }
-  );
-  error.listReason = reason || 'incomplete list';
-  return error;
-}
-
 /**
  * Calls Graph API with pagination support to retrieve all results up to maxCount
  *
@@ -953,10 +942,7 @@ async function callGraphAPIPaginated(
         currentParams
       );
 
-      const rows = response?.value;
-      if (!Array.isArray(rows)) {
-        throw incompleteList();
-      }
+      const rows = listRows(response);
       pagesRead++;
       nextLink = response['@odata.nextLink'];
       const before = distinctById ? seenIds.size : allItems.length;

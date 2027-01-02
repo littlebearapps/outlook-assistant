@@ -27,6 +27,7 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   graphFailureError,
+  listRows,
   isUnknownMailbox,
 } = require('../utils/graph-failure');
 
@@ -366,7 +367,7 @@ async function handleListEmailsDelta(args) {
 
     // Process results
     const phase = syncPhase(deltaToken);
-    const emails = response.value || [];
+    const emails = listRows(response);
     const nextLink = response['@odata.nextLink'];
     const deltaLink = response['@odata.deltaLink'];
 

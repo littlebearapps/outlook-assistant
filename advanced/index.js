@@ -60,6 +60,7 @@ const {
   failureLabel,
   failureReason,
   graphFailureError,
+  listRows,
   batchNextSteps,
   failedItem,
   positionRanges,
@@ -297,7 +298,7 @@ async function readSharedMailbox(args) {
       queryParams
     );
 
-    const messages = response.value || [];
+    const messages = listRows(response);
     const hasMore = Boolean(response['@odata.nextLink']);
 
     if (messages.length === 0) {

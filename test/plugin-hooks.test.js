@@ -745,6 +745,16 @@ describe('reasons', () => {
     expect(reason(pre('create-event', { start }))).toContain('2027-01-03 UTC');
   });
 
+  test.each(['9:00 2027-03-01', '09:00, 01-03-2027', '9:00 AM 03-01-2027'])(
+    'a date after the clock still takes the supplied zone (%s)',
+    (dateTime) => {
+      const start = { dateTime, timeZone: 'Europe/Paris' };
+      expect(reason(pre('create-event', { start }))).toContain(
+        `«${dateTime}» Europe/Paris`
+      );
+    }
+  );
+
   test('an attendee type after the tenth is shown with the domain', () => {
     const attendees = Array.from({ length: 10 }, (_, i) => `p${i}@x.com`);
     attendees.push({ email: 'room@y.com', type: 'resource' });

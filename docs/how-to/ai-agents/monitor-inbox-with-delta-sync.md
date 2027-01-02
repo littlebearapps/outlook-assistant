@@ -14,7 +14,7 @@ Delta sync lets you track inbox changes incrementally — instead of re-fetching
 2. **Store the token** — save the `deltaToken` from the response.
 3. **Incremental sync** — call again with the same `deltaMode: true` and your stored `deltaToken`. Returns only changes since that token was issued.
 
-Each incremental call returns a new `deltaToken` for the next round.
+Each successful incremental call returns a new `deltaToken` for the next round. If Graph returns an incomplete list, keep your current token and retry the same call. An empty list is a valid result.
 
 ## Initial Sync
 

@@ -111,7 +111,7 @@ async function handleListEmails(args) {
       ) {
         throw error;
       }
-      response = error.partial;
+      response = { ...error.partial, hasMore: true };
       const advice = isOwnError(error) ? error.nextStep : retryNextStep(error);
       warning = `\n\n> **Partial coverage**: ${failureReason(error)} ${advice}`;
     }

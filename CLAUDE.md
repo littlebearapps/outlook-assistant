@@ -219,7 +219,7 @@ Common errors (auth, device code, search, timezones) and fixes live in [`docs/tr
 ## Testing
 
 ```bash
-npm test                    # Jest unit tests (236 suites / 14422 tests at v3.14.7)
+npm test                    # Jest unit tests (274 suites / 17371 tests at v3.14.8)
 npm run lint                # ESLint (0 errors expected)
 npm run format:check        # Prettier (CI runs this)
 node scripts/e2e-stdio.js [--expect-error] <tool> '<argsJson>'  # One call on a fresh server

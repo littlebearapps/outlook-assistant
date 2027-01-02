@@ -18,6 +18,7 @@ const {
   failureDetails,
   failureLabel,
   graphFailureError,
+  listRows,
   missingIdError,
   isStaleWrite,
 } = require('../utils/graph-failure');
@@ -149,7 +150,7 @@ async function listContacts(args) {
       }
       throw error;
     }
-    const contacts = response.value || [];
+    const contacts = listRows(response);
     // Past the end of the list Graph answers `@odata.count` with `$skip`
     // itself, not the real total (live F2), so an empty page at an offset
     // states no total.
@@ -354,7 +355,7 @@ async function filterContacts(accessToken, query, fields, count) {
     );
     return null;
   }
-  let found = response?.value || [];
+  let found = listRows(response);
   if (FULL_ADDRESS.test(query)) {
     const q = query.toLowerCase();
     found = found.filter((c) => someAddress(c, (address) => address === q));
@@ -1015,7 +1016,7 @@ async function searchPeople(args) {
       null,
       queryParams
     );
-    const people = response.value || [];
+    const people = listRows(response);
 
     const output = [];
     output.push(`# People Search Results\n`);

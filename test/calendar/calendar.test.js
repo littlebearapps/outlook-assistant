@@ -76,12 +76,15 @@ describe('handleListEvents', () => {
     expect(result.content[0].text).toContain('No calendar events found');
   });
 
-  it('should handle missing value in response', async () => {
+  it('reports an incomplete list when the response has no value', async () => {
     callGraphAPI.mockResolvedValue({});
 
     const result = await handleListEvents({});
 
-    expect(result.content[0].text).toContain('No calendar events found');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(
+      /incomplete list[^]*Next step: Retry/
+    );
   });
 
   it('should handle auth error', async () => {

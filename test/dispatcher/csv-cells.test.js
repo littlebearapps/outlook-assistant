@@ -60,7 +60,7 @@ const SEPARATORS = [
   ['a tab', '\t'],
 ];
 const formulas = (text, separator) =>
-  cellsOf(text, separator).filter((cell) => /^[=+\-@]/.test(cell));
+  cellsOf(text, separator).filter((cell) => /^[=+\-@＝＋－＠]/.test(cell));
 
 const HOSTILE = [
   '=1+2',
@@ -80,6 +80,11 @@ const HOSTILE = [
   'memo\t"=1+2&"\tend',
   'memo;"""=1+2',
   ';=1',
+  '＝1+2',
+  'memo;＋1',
+  'memo\t"－1"',
+  'line\r\n＠SUM(1)',
+  'memo;"""＝1',
 ];
 
 describe('escapeCSV', () => {
@@ -96,6 +101,13 @@ describe('escapeCSV', () => {
     ['memo;"=1+2"', `"memo;'""=1+2"""`],
     ['a;-5', "a;'-5"],
     ['Thanks ;-)', "Thanks ;'-)"],
+    ['＝1', `"'＝1"`],
+    ['＋1', `"'＋1"`],
+    ['－1', `"'－1"`],
+    ['＠田中', `"'＠田中"`],
+    ['a;＝1\t＋2\r－3\n＠4', `"a;'＝1\t'＋2\r'－3\n'＠4"`],
+    ['a;"＝1"', `"a;'""＝1"""`],
+    ['a\t"＋2\n"－3\r"＠4', `"a\t'""＋2\n'""－3\r'""＠4"`],
   ])('%j becomes %j: one apostrophe, nothing else', (value, expected) => {
     expect(escapeCSV(value)).toBe(expected);
   });
@@ -110,6 +122,8 @@ describe('escapeCSV', () => {
     'a=b',
     'R&D | -5%',
     'done;',
+    '価格＝100',
+    'a；＝1',
   ])('%j is unchanged', (value) => {
     expect(escapeCSV(value)).toBe(value);
   });
@@ -120,6 +134,10 @@ describe('escapeCSV', () => {
       '+',
       '-',
       '@',
+      '＝',
+      '＋',
+      '－',
+      '＠',
       ';',
       ',',
       '\t',
@@ -136,7 +154,9 @@ describe('escapeCSV', () => {
     };
     for (let i = 0; i < 20000; i++) {
       const values = Array.from({ length: 3 }, () =>
-        Array.from({ length: next(9) }, () => pieces[next(12)]).join('')
+        Array.from({ length: next(9) }, () => pieces[next(pieces.length)]).join(
+          ''
+        )
       );
       const row = ['id', ...values, 'end'].map(escapeCSV).join(',');
       for (const [, separator] of SEPARATORS) {
@@ -147,7 +167,7 @@ describe('escapeCSV', () => {
     }
   });
 
-  test.each([';', '"', ';"', '\t', ';" '])(
+  test.each([';', '"', ';"', '\t', ';" ', ';"＝'])(
     'stays linear on %j',
     async (piece) => {
       for (const prefix of ['', ';']) {
@@ -160,9 +180,12 @@ describe('escapeCSV', () => {
 describe('every CSV export', () => {
   const EMAIL = {
     id: 'm1',
-    subject: 'memo;=1+2;end',
+    subject: '＝予算;=1+2;end',
     from: {
-      emailAddress: { name: 'Sam;=HYPERLINK("x")', address: 's@example.com' },
+      emailAddress: {
+        name: '＠田中;=HYPERLINK("x")',
+        address: 's@example.com',
+      },
     },
     toRecipients: [
       { emailAddress: { name: 'Jo', address: 'jo@example.com' } },
@@ -211,6 +234,11 @@ describe('every CSV export', () => {
       expect(formulas(text, separator)).toEqual([]);
     }
     // Read with commas, as written, each row still has its nine values.
-    expect(cellsOf(text, ',')).toHaveLength(18);
+    const cells = cellsOf(text, ',');
+    expect(cells).toHaveLength(18);
+    expect(cells.slice(10, 12)).toEqual([
+      "'＝予算;'=1+2;end",
+      `'＠田中;'=HYPERLINK("x") <s@example.com>`,
+    ]);
   });
 });

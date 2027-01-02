@@ -1984,13 +1984,17 @@ function bodyPreviewLine(text, limit = DEFAULT_LIMITS.bodyPreviewLength) {
   return oneLine(truncateText(cleanBodyText(text), limit));
 }
 
+// Some spreadsheet locales may also read full-width signs as formulas.
+const FORMULA_CHARS = '=+\\-@＝＋－＠';
+const FORMULA_AT_START = new RegExp(`^[${FORMULA_CHARS}\t\r\n]`);
+
 /**
  * Where a cell could start inside a value: after a semicolon or a tab when a
  * spreadsheet splits on those, or after a line break when it does (the quotes
  * around the value then no longer count). Quotes straight after it are
  * skipped, because a doubled quote opens and closes an empty string there.
  */
-const FORMULA_IN_VALUE = /([;\t\r\n])(?="*[=+\-@])/g;
+const FORMULA_IN_VALUE = new RegExp(`([;\t\r\n])(?="*[${FORMULA_CHARS}])`, 'g');
 
 /**
  * One CSV value. An apostrophe goes before anything a spreadsheet could take
@@ -2007,10 +2011,7 @@ function escapeCSV(value) {
     str.includes('"') ||
     str.includes('\n') ||
     str.includes('\r');
-  const formulaChars = ['=', '+', '-', '@', '\t', '\r', '\n'];
-  const isFormula = formulaChars.some((ch) => str.startsWith(ch));
-
-  if (isFormula) {
+  if (FORMULA_AT_START.test(str)) {
     return `"` + `'${str.replace(/"/g, '""')}"`;
   }
   if (needsQuoting) {

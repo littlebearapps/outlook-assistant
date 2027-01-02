@@ -26,6 +26,9 @@ Safety
 - **Folder results flag unreliable counts and missing IDs**. A delete
   preview is partial if unread items outnumber all items. A successful
   move with no new ID points you to the target folder.
+- **CSV export hardening**. Exports now add an apostrophe before
+  `＝`, `＋`, `－` or `＠` where a cell could start. We haven't seen a
+  spreadsheet run one of these values as a formula.
 - **Bug reports warn about personal details** (#553). The guide, FAQ and
   issue form explain what to remove from diagnostics and logs. `auth`
   with `action=about` can show your mailbox and full recipient allowlist.

@@ -154,13 +154,19 @@ Batch CSV exports produce a single aggregated file with one row per email.
 
 With `includeAttachments: true`, the emails' attached files are saved too, in a folder named after the CSV: `batch_export_<time>_attachments/`. Each name starts with its email's row, so `3_invoice.pdf` came with the third email in the file (not counting the header row). The CSV is written first and kept whatever happens to the attachments. The result, and `_meta`, say which attachments couldn't be saved, which aren't files (forwarded items and cloud links), and which emails weren't tried because Microsoft throttled the export or stopped answering. Before v3.14.7, a CSV batch ignored `includeAttachments`.
 
-CSV values are protected against formula injection: no cell starts with `=`, `+`, `-` or `@`, even in a spreadsheet that splits the file on semicolons (as Excel does in many European locales) or tabs. An apostrophe (`'`) goes before one of these characters, a tab or a line break at the start of a value. From v3.14.7 one also goes before a `=`, `+`, `-` or `@` straight after a semicolon, a tab or a line break inside a value, even with quotes in between:
+To guard against spreadsheet formulas, the export adds an apostrophe (`'`) when a value starts with `=`, `+`, `-`, `@` or their full-width forms `＝`, `＋`, `－`, `＠`. A Japanese subject that genuinely starts with one of these characters also gains an apostrophe. A leading tab or line break gets one too.
+
+Some spreadsheets split cells on semicolons or tabs. Inside a value, the export also adds an apostrophe just after a semicolon, tab or line break if one of the eight characters follows, even with quotes in between.
 
 | In the email | Value in the CSV |
 |--------------|------------|
 | `=1+2` | `'=1+2` |
+| `＝予算` | `'＝予算` |
 | `memo;=1+2` | `memo;'=1+2` |
 | `memo;"=1+2"` | `memo;'"=1+2"` |
+| `memo;"＋1"` | `memo;'"＋1"` |
+| `価格＝100` | unchanged |
+| `a；＝1` | unchanged (a full-width semicolon doesn't split cells) |
 | `Thanks ;-)` | `Thanks ;'-)` |
 | `Re: Q3; = plan` | unchanged (there's a space after the semicolon) |
 

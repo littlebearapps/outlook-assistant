@@ -34,7 +34,7 @@ A new `body` is refused on an online meeting such as Teams, and a `dryRun` gives
 
 If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event's text, or makes it an online meeting, while a new `body` is being saved, the update is refused and nothing is changed.
 
-**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
+**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The server won't repeat the update after such an error. If you passed `isOnlineMeeting: false`, don't repeat it either. Check the event in Outlook and remove the online meeting there if needed. For other updates, check with `list-events` before trying again. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
 
 Give each attendee one plain email address without a display name. A blank entry, spaces inside an email address or several addresses in one entry stop the update before sign-in.
 

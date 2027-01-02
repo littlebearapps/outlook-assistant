@@ -16,6 +16,16 @@ Safety
 - **File confirmations** count distinct message IDs as supplied, flag
   refused batch exports and show where attachment downloads save files.
 - **Rule updates** now say that a rule only acts on new mail if it is on.
+- **Event updates avoid duplicate notifications**. The server still
+  retries a throttled update but stops after a server error. If the
+  outcome of `isOnlineMeeting: false` is unclear, check in Outlook.
+- **Replies and forwards flag unconfirmed changes**. The result names
+  fields Graph didn't return instead of showing their old values.
+  A refused reply now explains when clean-up stopped because the
+  message was no longer a draft.
+- **Folder results flag unreliable counts and missing IDs**. A delete
+  preview is partial if unread items outnumber all items. A successful
+  move with no new ID points you to the target folder.
 - **Bug reports warn about personal details** (#553). The guide, FAQ and
   issue form explain what to remove from diagnostics and logs. `auth`
   with `action=about` can show your mailbox and full recipient allowlist.
@@ -116,10 +126,10 @@ Tool arguments
   sign-in, even on a dry run. A blank `start.dateTime` could appear as
   `[object Object]`, and two addresses could count as one attendee.
   Written dates such as `1 March 2027 9am` work, but 30 February and
-  impossible clock times are refused,
-  and so are `tomorrow 9am 2027` and `next Tuesday 9am 2027`. Create previews now recognise
-  `GMT` and short offsets such as `+10`. If the preview can't convert
-  an instant, it shows the original time without adding a zone label.
+  impossible clock times are refused, and so are `tomorrow 9am 2027` and
+  `next Tuesday 9am 2027`. Create previews now recognise `GMT` and short
+  offsets such as `+10`. If the preview can't convert an instant, it
+  shows the original time without adding a zone label.
 - **A field meant for another action no longer disappears** (#605).
   For example, `folders` create with `targetFolder` used to create the
   folder at the top level. It now asks for `parentFolder` or
@@ -367,6 +377,9 @@ Development
 - **Folder lookups** (#586). If Graph omits a folder list, `folders`
   now stops a delete or move by name even if it found a match elsewhere.
   Use `folderId` for a delete or `targetFolderId` for a move.
+- **IDs**. An ID with invalid Unicode now stops the
+  whole call before sign-in, even in a batch. Copy the ID again.
+  Allow for `newId: null` in `_meta.moved` unless you use immutable IDs.
 - **Automatic replies** (#444). `mailbox-settings` now compares the
   start and end down to milliseconds, even on a dry run. Give an
   `endDateTime` strictly later than `startDateTime`.

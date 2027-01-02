@@ -1137,12 +1137,11 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       draft,
       { actionName, extras, filledIn: true }
     );
-    if (finished.error) return finished.error;
-
-    return formatDraftResponse(
-      finished.draft,
+    return formatNewDraft(
+      finished,
       `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`,
-      bodyFormat
+      bodyFormat,
+      sharedMailbox
     );
   } catch (error) {
     return handleError(`creating ${actionName} draft`, error, {
@@ -1204,6 +1203,19 @@ function mergeDraft(known, answer) {
   return result;
 }
 
+function formatNewDraft(finished, label, bodyFormat, sharedMailbox) {
+  if (finished.error) return finished.error;
+  const { draft, unconfirmed } = finished;
+  const result = formatDraftResponse(draft, label, bodyFormat);
+  if (!unconfirmed?.length) return result;
+  return acceptedUnconfirmed(null, 'Draft update', {
+    details: result.content[0].text.trimEnd(),
+    warning: `Microsoft Graph did not confirm ${argumentNames(unconfirmed)}.`,
+    nextStep: `Check the draft with \`read-email\` using this ID${sharedMailboxArg(sharedMailbox)} or in Outlook before sending it.`,
+    meta: result._meta,
+  });
+}
+
 /**
  * Finish a reply or forward draft Graph has just created: check everyone on
  * it against the recipient allowlist, then set the fields the call gave. A
@@ -1223,7 +1235,7 @@ function mergeDraft(known, answer) {
  * @param {object} options.extras - From `newDraftFields`, already checked
  *   against the allowlist
  * @param {boolean} options.filledIn - Graph chose the recipients
- * @returns {Promise<{draft: object}|{error: object}>}
+ * @returns {Promise<{draft: object, unconfirmed?: string[]}|{error: object}>}
  */
 async function finishNewDraft(
   accessToken,
@@ -1327,7 +1339,25 @@ async function finishNewDraft(
       changes,
       ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
-    return { draft: mergeDraft(known, updated) };
+    // Only unchanged fields can still use the pre-PATCH values (#573).
+    const saved = mergeDraft(known, updated);
+    const unconfirmed = Object.keys(changes).filter((field) => {
+      const value = updated?.[field];
+      if (field === 'subject') return typeof value !== 'string';
+      if (field === 'importance') {
+        return !['low', 'normal', 'high'].includes(value);
+      }
+      return (
+        !Array.isArray(value) ||
+        value.some(
+          (person) =>
+            typeof person?.emailAddress?.address !== 'string' ||
+            !person.emailAddress.address.trim()
+        )
+      );
+    });
+    for (const field of unconfirmed) delete saved[field];
+    return { draft: saved, unconfirmed };
   } catch (error) {
     const names = fieldNames(changes);
     let reason = failureReason(error);
@@ -1415,10 +1445,16 @@ async function discardDraft(
     await deleteDraft(accessToken, prefix, draft.id, true);
   } catch (error) {
     if (error instanceof DraftGuardError && error.notDraft) {
+      const outcome = error.afterServerError
+        ? 'could not confirm the deletion'
+        : 'were throttled';
       return {
-        error: toolError(`${reason} ${error.message}`, {
-          nextStep: `Check the message in Outlook. ${nextStep}`,
-        }),
+        error: toolError(
+          `${reason} Microsoft Graph created the draft. We tried to delete it but ${outcome}. The latest check shows message ${codeSpan(draft.id)} is not a draft. We did not try to delete it again.`,
+          {
+            nextStep: `Check the message in Outlook. ${nextStep}`,
+          }
+        ),
       };
     }
     if (error instanceof DraftGuardError && error.afterServerError) {
@@ -1545,11 +1581,11 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
       draft,
       { actionName: 'forward', extras, filledIn: false }
     );
-    if (finished.error) return finished.error;
-    return formatDraftResponse(
-      finished.draft,
+    return formatNewDraft(
+      finished,
       'Forward draft created',
-      bodyFormat
+      bodyFormat,
+      sharedMailbox
     );
   } catch (error) {
     return handleError('creating forward draft', error, {

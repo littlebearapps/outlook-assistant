@@ -636,8 +636,10 @@ async function sendWithRetry(request) {
       outcome.error = error;
     }
 
-    const delayMs =
-      request.retry === false ? null : retries.delayAfter(outcome);
+    const stop =
+      request.retry === false ||
+      (request.retry === 'throttle' && outcome.response?.status !== 429);
+    const delayMs = stop ? null : retries.delayAfter(outcome);
     if (delayMs === null) {
       if (outcome.error) throw outcome.error;
       outcome.response.afterServerError = retries.afterServerError;
@@ -793,7 +795,8 @@ function noteGeneratedDraft(method, path, id) {
  *   waiting, check in the write slot using sequential GETs. Throw to stop.
  * @param {boolean} [options.inWriteSlot] - A GET inside beforeRetry (#572)
  * @param {number} [options.freshForMs] - Also repeat beforeRetry if queued longer
- * @param {boolean} [options.retry] - Set false for a single attempt (#572)
+ * @param {boolean|'throttle'} [options.retry] - false for one attempt (#572),
+ *   'throttle' to retry only on 429
  * @returns {Promise<object>} - The API response
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
  * @throws {Error} If the HTTP status is outside 2xx, or if JSON parsing or network fails

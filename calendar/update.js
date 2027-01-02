@@ -86,8 +86,13 @@ const SHOW_AS_VALUES = new Set([
 const IMPORTANCE_VALUES = new Set(['low', 'normal', 'high']);
 
 /** For an update with no clear answer: Graph can save it, then fail (#527). */
-const MAYBE_UPDATED_NEXT_STEP =
-  "The event may have been changed, and its attendees emailed: a timeout or server error can come after Microsoft Graph saved the change. Look at the event with `list-events` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.";
+function uncertainUpdateStep(patch) {
+  const warning = 'The event may have been changed, and its attendees emailed.';
+  if (patch.isOnlineMeeting === false) {
+    return `${warning} Do not repeat this call. Microsoft can ignore isOnlineMeeting: false. Check the event in Outlook and remove the online meeting there if needed.`;
+  }
+  return `${warning} Look at the event with \`list-events\` first, and repeat the update only if the change is missing. That shows only the start of the body: if it can't settle it, ask the user to open the event in Outlook.`;
+}
 
 // A flag-only PATCH may omit the recipients. Use the event read and
 // keep the warning unless we can rule out an email (#578).
@@ -412,7 +417,9 @@ async function handleUpdateEvent(args, { signal } = {}) {
           endpoint,
           patch,
           {},
-          version ? { 'If-Match': version } : {}
+          version ? { 'If-Match': version } : {},
+          // A server error can come after attendees were emailed (#578).
+          { retry: 'throttle' }
         );
       attempted = true;
       const response = await (adding.length > 0
@@ -527,7 +534,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     const result = graphFailureError(error, 'Error updating event', {
       refused: 'event update',
       byStatus: EVENT_ID_STEPS,
-      uncertainNextStep: attempted ? MAYBE_UPDATED_NEXT_STEP : undefined,
+      uncertainNextStep: attempted ? uncertainUpdateStep(patch) : undefined,
     });
     // If the new body was saved, nothing else still shows the old link.
     if (attempted && !nothingWritten(error) && droppedLinks.length > 0) {

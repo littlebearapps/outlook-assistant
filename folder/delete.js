@@ -164,6 +164,14 @@ function folderLabel(resolved, quote = "'") {
     : `(unnamed, id ${resolved.id})`;
 }
 
+// Conflicting counts can't establish that a folder is empty (#586).
+function itemCount({ totalItemCount, unreadItemCount }) {
+  if (!Number.isFinite(totalItemCount) || unreadItemCount > totalItemCount) {
+    return null;
+  }
+  return totalItemCount;
+}
+
 /**
  * Count every subfolder below `root`, and the items in them, breadth-first.
  * Stops after PREVIEW_FOLDER_LIMIT subfolders and flags the count partial.
@@ -173,7 +181,7 @@ async function countSubfolders(accessToken, root, mailbox) {
   let hidden = 0;
   let items = null;
   let shortList = false;
-  let missingCounts = !Number.isFinite(root.totalItemCount);
+  let missingCounts = itemCount(root) === null;
   const queue = [];
   // Only a known zero rules out children. Deletion includes hidden ones (#586).
   function visit(folder) {
@@ -199,8 +207,9 @@ async function countSubfolders(accessToken, root, mailbox) {
     for (const child of children) {
       subfolders += 1;
       if (child.isHidden === true) hidden += 1;
-      if (Number.isFinite(child.totalItemCount)) {
-        items = (items ?? 0) + child.totalItemCount;
+      const count = itemCount(child);
+      if (count !== null) {
+        items = (items ?? 0) + count;
       } else {
         missingCounts = true;
       }
@@ -233,10 +242,8 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
       null,
       { $select: COUNT_SELECT }
     ));
-  const items = Number.isFinite(folder.totalItemCount)
-    ? folder.totalItemCount
-    : null;
-  const unread = folder.unreadItemCount || 0;
+  const items = itemCount(folder);
+  const unread = folder.unreadItemCount;
   const below = await countSubfolders(
     accessToken,
     { ...folder, id: resolved.id },
@@ -252,7 +259,9 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
     const atLeast = below.partial ? 'at least ' : '';
     const count = items === null ? 'item count unknown' : plural(items, 'item');
     summary = `Deletes folder ${name} and everything in it: ${count}`;
-    if (unread > 0) summary += ` (${unread} unread)`;
+    if (items !== null && Number.isFinite(unread) && unread > 0) {
+      summary += ` (${unread} unread)`;
+    }
     if (below.subfolders > 0) {
       summary += `, plus ${atLeast}${plural(below.subfolders, 'subfolder')}`;
       if (below.hidden) summary += ` (${below.hidden} hidden)`;
@@ -272,7 +281,7 @@ async function previewDeleteFolder(accessToken, resolved, mailbox) {
   }
   if (below.missingCounts) {
     lines.push(
-      "Graph didn't give all the item or subfolder counts, so the preview is incomplete."
+      "Graph didn't give consistent counts for all items and subfolders, so the preview is incomplete."
     );
   }
   return dryRunResult([...lines, LOSS_NOTE], {

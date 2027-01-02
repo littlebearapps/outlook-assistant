@@ -66,7 +66,22 @@ const ARG_CHECKS = {
  * @returns {string[]} one line per problem; empty when there are none
  */
 function argProblems(toolName, args) {
-  return (ARG_CHECKS[toolName]?.(args) ?? []).filter(Boolean);
+  const problems = (ARG_CHECKS[toolName]?.(args) ?? []).filter(Boolean);
+  // A lone surrogate can't go in a URL. Check the whole batch before
+  // sending any of it or taking a session slot (#431).
+  for (const [name, value] of Object.entries(args)) {
+    const isId =
+      /(?:^id|Id)s?$/.test(name) ||
+      (toolName === 'manage-contact' && name === 'folder');
+    if (!isId) continue;
+    const ids = Array.isArray(value) ? value : [value];
+    if (ids.some((id) => /\p{Surrogate}/u.test(id))) {
+      problems.push(
+        `${name}: the ID contains invalid Unicode. Copy it again from the list or search result.`
+      );
+    }
+  }
+  return problems;
 }
 
 module.exports = { argProblems, isEventTime, isOneAddress };

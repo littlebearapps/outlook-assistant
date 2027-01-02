@@ -705,3 +705,33 @@ test.each([
     expect(slots('draft')).toBe(retry.includes(DELETE) ? 0 : 1);
   }
 );
+
+test('cleanup stops when the reply is no longer a draft after a 504', async () => {
+  writes = [504];
+  draft.toRecipients = [blocked];
+  const pending = start('reply', { id: 'original' });
+  await jest.advanceTimersByTimeAsync(500);
+  draft.isDraft = false;
+  const text = await finish(pending);
+  expect(requests).toEqual([REPLY, DELETE, GET]);
+  expect(text).not.toMatch(/nothing was changed/);
+  expect(text).toMatch(/created.*tried to delete.*is not a draft/i);
+  expect(text).toContain('could not confirm the deletion');
+  expect(text).toMatch(/not.*again/i);
+  expect(slots('draft')).toBe(1);
+});
+
+test('an unencodable ID leaves the only reply slot free', async () => {
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    OUTLOOK_MAX_DRAFT_PER_SESSION: '1',
+  });
+  const text = await finish(start('reply', { id: '\ud800' }));
+  expect(requests).toEqual([]);
+  const next = await finish(start('reply', { id: 'original' }));
+  expect({ text, next, requests }).toMatchObject({
+    text: expect.stringMatching(/ID.*Unicode/i),
+    next: expect.stringContaining('Reply draft created'),
+    requests: [REPLY],
+  });
+});

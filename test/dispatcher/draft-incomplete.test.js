@@ -209,3 +209,47 @@ test('an empty forward answer never leads to a PATCH', async () => {
   expect(result.text).toContain('look in Drafts');
   expect(methods()).toEqual(['POST']);
 });
+
+test.each([
+  ['reply-all', 'cc', null],
+  ['reply-all', 'cc', [null]],
+  ['reply', 'to', undefined],
+  ['forward', 'bcc', {}],
+])('%s does not show stale %s after a PATCH', async (action, name, value) => {
+  const field = `${name}Recipients`;
+  const old = { emailAddress: { address: 'old@example.com' } };
+  callGraphAPI
+    .mockResolvedValueOnce({ ...draft, [field]: [old] })
+    .mockResolvedValueOnce({ id: 'new', subject: 'New', [field]: value });
+  const result = await call(action, {
+    ...(action === 'forward' && { to: 'ann@example.com' }),
+    [name]: 'new@example.com',
+    subject: 'New',
+  });
+  expect(methods()).toEqual(['POST', 'PATCH']);
+  expect(callGraphAPI.mock.calls[1][3][field]).toHaveLength(
+    action === 'forward' ? 1 : 2
+  );
+  expect(result.isError).toBeUndefined();
+  expect(result.text).not.toContain('old@example.com');
+  expect(result.text).toContain('**Subject**: New');
+  expect(result.text).toContain(`did not confirm ${name}`);
+  expect(result.text).toMatch(/Next step: .*Outlook/);
+  expect(result._meta).toMatchObject({ draftId: 'new', confirmed: false });
+});
+
+test('an omitted subject and unreadable importance are both unconfirmed', async () => {
+  callGraphAPI
+    .mockResolvedValueOnce({ ...draft, subject: 'Old', importance: 'high' })
+    .mockResolvedValueOnce({ id: 'new', importance: {} });
+  const result = await call('forward', {
+    to: 'ann@example.com',
+    subject: 'New',
+    importance: 'low',
+  });
+  expect(methods()).toEqual(['POST', 'PATCH']);
+  expect(result.text).not.toMatch(/Old|high|object Object/);
+  expect(result.text).toContain('did not confirm subject and importance');
+  expect(result.text).toContain('ann@example.com');
+  expect(result._meta).toMatchObject({ draftId: 'new', confirmed: false });
+});

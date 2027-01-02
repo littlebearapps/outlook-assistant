@@ -96,7 +96,7 @@ params:
 
 Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (the result notes that `sourceFolder` was not applied).
 
-A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout, server error or missing result in a batch), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
+A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. Use `newId` in `_meta.moved` for follow-up calls. If it's `null`, the move succeeded but Graph gave no new ID. Find the message with `search-emails` in the target folder. If a move got no clear answer (a timeout, server error or missing result in a batch), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
 
 ### Move into a nested folder
 

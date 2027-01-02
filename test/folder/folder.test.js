@@ -544,7 +544,7 @@ describe('handleMoveEmails', () => {
     expect(result.content[0].text).toContain('msg-1 -> msg-1-new');
   });
 
-  it('should fall back to the old ID when the move returns no body', async () => {
+  it('reports an unknown new ID when the move returns no body', async () => {
     resolveFolder.mockResolvedValue({
       id: 'target-id',
       displayName: 'Archive',
@@ -558,7 +558,8 @@ describe('handleMoveEmails', () => {
       targetFolder: 'Archive',
     });
 
-    expect(result._meta.moved).toEqual([{ oldId: 'msg-1', newId: 'msg-1' }]);
+    expect(result._meta.moved).toEqual([{ oldId: 'msg-1', newId: null }]);
+    expect(result.content[0].text).toContain('search-emails');
   });
 
   it('should require email IDs', async () => {

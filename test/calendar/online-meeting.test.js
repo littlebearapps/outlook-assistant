@@ -797,22 +797,8 @@ describe('an event that changes after it was read', () => {
 
   // The change may be this update's own: saved, then answered with an error.
   test.each([
-    [
-      'a 412 after a 503',
-      [
-        [503, 'Busy'],
-        [412, 'Conflict'],
-      ],
-      '412 Conflict',
-    ],
-    [
-      'a 403 after a 504',
-      [
-        [504, 'Slow'],
-        [403, 'Denied'],
-      ],
-      '403 Denied',
-    ],
+    ['a 503', [[503, 'Busy']], '503 Busy'],
+    ['a 504', [[504, 'Slow']], '504 Slow'],
     ['a 500', [[500, 'Boom']], '500 Boom'],
     ['no answer', [null], 'ETIMEDOUT'],
   ])('%s may be a change that was made', async (_name, answers, label) => {

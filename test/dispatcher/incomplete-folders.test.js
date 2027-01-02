@@ -378,3 +378,88 @@ describe('unanswered requests', () => {
     }
   );
 });
+
+test.each([
+  ['A', 0],
+  ['A', 1],
+  ['B', 1],
+])(
+  'preview treats %s with 2 unread out of %i as unknown',
+  async (id, total) => {
+    replies.A = folder('A', id === 'B' ? 1 : 0);
+    const child = folder('B');
+    Object.assign(id === 'A' ? replies.A : child, {
+      totalItemCount: total,
+      unreadItemCount: 2,
+    });
+    replies['A/children'] = { value: [child] };
+    const result = await preview();
+    expect(result.content[0].text).not.toMatch(/empty|2 unread/);
+    expect(result.content[0].text).toMatch(/unknown/);
+    expect(result._meta.partial).toBe(true);
+    expect(
+      id === 'A' ? result._meta.items : result._meta.subfolderItems
+    ).toBeNull();
+  }
+);
+
+test.each([false, true])(
+  'move accepted without an ID, immutable=%s',
+  async (immutable) => {
+    jest.replaceProperty(config, 'USE_IMMUTABLE_IDS', immutable);
+    replies.A = folder('A');
+    replies.move = { status: 201 };
+    const result = await folders({
+      action: 'move',
+      emailIds: 'M',
+      targetFolderId: 'A',
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result._meta).toEqual({
+      moved: [{ oldId: 'M', newId: immutable ? 'M' : null }],
+      failed: [],
+    });
+    const text = result.content[0].text;
+    expect(text).toContain('Successfully moved 1');
+    if (immutable) expect(text).toContain('M -> M');
+    else {
+      expect(text).not.toMatch(/M ->|null/);
+      expect(text).toMatch(/new ID.*unknown.*search-emails.*target folder/i);
+    }
+  }
+);
+
+test('a large batch names the accepted move with no usable ID', async () => {
+  jest.replaceProperty(config, 'USE_IMMUTABLE_IDS', false);
+  replies.A = folder('A');
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  replies.$batch = {
+    responses: ids.map((id, i) => ({
+      id: String(i),
+      status: 201,
+      body: { id: i === 4 ? ' ' : `${id}2` },
+    })),
+  };
+  const result = await folders({
+    action: 'move',
+    emailIds: ids.join(','),
+    targetFolderId: 'A',
+  });
+  expect(result._meta.moved[4]).toEqual({ oldId: 'e', newId: null });
+  expect(result._meta.moved[5]).toEqual({ oldId: 'f', newId: 'f2' });
+  expect(result.content[0].text).toMatch(
+    /new ID.*unknown.*`e`.*search-emails/i
+  );
+});
+
+test('a malformed message ID stops the move before the folder lookup', async () => {
+  replies.A = folder('A');
+  const result = await folders({
+    action: 'move',
+    emailIds: 'M,\udc00',
+    targetFolderId: 'A',
+  });
+  expect(keys()).toEqual([]);
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toMatch(/emailIds.*Unicode/);
+});

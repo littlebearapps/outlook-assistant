@@ -410,6 +410,7 @@ describe('the message stays short', () => {
  */
 describe('still accepted', () => {
   test.each([
+    ['read-email', { id: 'M\ud83d\ude00' }],
     ['list-events', { startAfter: '2026-01-01T09:00:00+10:00' }],
     ['list-events', { startAfter: '2026-01-01T09:00z' }], // no seconds
     ['list-events', { startAfter: '', subject: null, count: '5' }],
@@ -635,4 +636,29 @@ test('read-only mode still refuses a valid write, after validation', async () =>
   } finally {
     config.READ_ONLY = before;
   }
+});
+
+test.each([
+  ['update-email', { action: 'flag', ids: ['M', '\ud800'] }],
+  ['manage-event', { action: 'delete', eventId: '\udc00' }],
+  ['manage-contact', { action: 'list', folder: '\ud800' }],
+  ['attachments', { action: 'view', messageId: 'm', attachmentId: '\udc00' }],
+  ['export', { target: 'mime', id: '\ud800' }],
+  [
+    'apply-category',
+    { action: 'set', messageIds: ['M', '\udc00'], categories: ['A'] },
+  ],
+  ['manage-rules', { action: 'delete', ruleId: '\ud800' }],
+  ['manage-category', { action: 'delete', categoryId: '\udc00' }],
+  ['read-email', { id: '\ud800' }],
+  [
+    'access-shared-mailbox',
+    { sharedMailbox: 'team@example.com', folderId: '\ud800' },
+  ],
+])('%s refuses a malformed ID before sign-in', async (name, args) => {
+  const result = await run(name, args);
+  expect(result.text).toMatch(/ID.*Unicode/i);
+  expect(result.text).toContain('Next step:');
+  expect(result.isError).toBe(true);
+  expect(signIn).not.toHaveBeenCalled();
 });

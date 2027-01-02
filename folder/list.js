@@ -12,11 +12,16 @@ const {
 const {
   graphFailureError,
   failureReason,
+  isLongThrottle,
   batchNextSteps,
 } = require('../utils/graph-failure');
 const { nextStepText } = require('../utils/tool-error');
 const { log, redact } = require('../utils/logger');
-const { countOf, codeSpan } = require('../utils/response-formatter');
+const {
+  countOf,
+  codeSpan,
+  inlineText,
+} = require('../utils/response-formatter');
 
 /**
  * List folders handler
@@ -95,19 +100,31 @@ async function getAllFoldersHierarchy(
 
   // Full recursive, paginated walk so nested folders at ANY depth appear with
   // their complete path (not just one level). (#216 review)
+  const all = [];
+  const warnings = [];
+  const failures = [];
+  const interrupted = (what) => (error) => {
+    failures.push(error);
+    warnings.push(
+      `Could not finish ${what} because Microsoft Graph asked us to wait.`
+    );
+  };
   const top = await listChildFolders(
     accessToken,
     null,
     selectFields,
-    sharedMailbox
+    sharedMailbox,
+    { onThrottle: interrupted('listing top-level folders') }
   );
-  // Top-level folders whose name is a shortcut for another folder: a path
-  // through them doesn't lead back to them, so it is marked (#539).
-  const clashes = await shortcutClashes(accessToken, top, sharedMailbox);
-  const all = [];
-  const warnings = [];
-  // The errors of the branches that couldn't be listed.
-  const failures = [];
+  // A shortcut check can be the first request Graph throttles (#539).
+  const clashes = failures.length
+    ? new Map()
+    : await shortcutClashes(
+        accessToken,
+        top,
+        sharedMailbox,
+        interrupted('checking folder shortcuts')
+      );
   const visited = new Set();
   const queue = top.map((folder) => ({
     folder,
@@ -137,7 +154,11 @@ async function getAllFoldersHierarchy(
 
     // Only a numeric zero rules out children (#586).
     if (folder.childFolderCount === 0) continue;
-    if (depth >= 20) {
+    if (isLongThrottle(failures.at(-1))) {
+      warnings.push(
+        `Skipped subfolders of "${inlineText(path)}" [id: ${inlineText(folder.id)}] after Microsoft Graph asked us to wait.`
+      );
+    } else if (depth >= 20) {
       warnings.push(
         `Depth limit (20) reached at "${path}" [id: ${folder.id}] — its subfolders were not listed.`
       );
@@ -148,7 +169,12 @@ async function getAllFoldersHierarchy(
           accessToken,
           folder.id,
           selectFields,
-          sharedMailbox
+          sharedMailbox,
+          {
+            onThrottle: interrupted(
+              `listing subfolders of "${inlineText(path)}"`
+            ),
+          }
         );
       } catch (error) {
         log.debug(

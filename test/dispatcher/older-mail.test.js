@@ -870,11 +870,18 @@ describe('paging through merged search results (#565)', () => {
     expect(ids(text)).toEqual(held.slice(0, count));
     expect(text).toContain(`Search Results (inbox) (${count})`);
     expect(text).toContain('More emails available.');
-    expect(dateIn(text)).toBeDefined();
+    // First reach the unread bodies, then the remaining subjects (#530).
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(100 - size)));
     expect(meta.nextReceivedBefore).toBe(dateIn(text));
 
-    const next = await search({ count, receivedBefore: dateIn(text) });
-    expect(ids(next.text)).toEqual(expect.arrayContaining(held.slice(count)));
+    const { seen, stuck } = await followOlder(run, {
+      query: 'invoice',
+      count,
+      receivedBefore: dateIn(text),
+    });
+    expect(stuck).toBe(false);
+    expect(seen).toContain(`d${99 - size}`);
+    expect(seen).toEqual(expect.arrayContaining(held.slice(count)));
   });
 
   // The local scan sees the preview. Only the subject step reaches day 0.

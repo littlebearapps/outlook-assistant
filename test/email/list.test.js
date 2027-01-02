@@ -79,7 +79,8 @@ describe('handleListEmails', () => {
           $top: expect.any(Number),
           $orderby: 'receivedDateTime desc',
         }),
-        expect.any(Number) // requestedCount
+        expect.any(Number), // requestedCount
+        { messageIds: new Set() }
       );
       expect(result.content[0].text).toContain('## Emails in inbox (2)');
       expect(result.content[0].text).toContain('Test Email 1');
@@ -104,7 +105,8 @@ describe('handleListEmails', () => {
         'GET',
         WELL_KNOWN_FOLDERS.drafts,
         expect.any(Object),
-        expect.any(Number)
+        expect.any(Number),
+        { messageIds: new Set() }
       );
       expect(result.content[0].text).toContain(
         '## Emails in Drafts (system folder) (2)'
@@ -125,7 +127,8 @@ describe('handleListEmails', () => {
         expect.objectContaining({
           $top: 5,
         }),
-        5 // requestedCount
+        5, // requestedCount
+        { messageIds: new Set() }
       );
     });
 
@@ -141,7 +144,8 @@ describe('handleListEmails', () => {
         'GET',
         WELL_KNOWN_FOLDERS.inbox,
         expect.objectContaining({ $top: 5 }),
-        5
+        5,
+        { messageIds: new Set() }
       );
     });
 
@@ -157,7 +161,8 @@ describe('handleListEmails', () => {
         'GET',
         WELL_KNOWN_FOLDERS.inbox,
         expect.objectContaining({ $top: 7 }),
-        7
+        7,
+        { messageIds: new Set() }
       );
     });
 
@@ -284,7 +289,8 @@ describe('handleListEmails', () => {
         'GET',
         'me/mailFolders/inbox/messages',
         expect.any(Object),
-        expect.any(Number)
+        expect.any(Number),
+        { messageIds: new Set() }
       );
     });
   });

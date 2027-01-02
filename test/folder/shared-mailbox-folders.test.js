@@ -159,7 +159,8 @@ describe('folders tool — sharedMailbox routing', () => {
       TOKEN,
       null,
       expect.any(String),
-      MAILBOX
+      MAILBOX,
+      { onThrottle: expect.any(Function) }
     );
     expect(result.content[0].text).toContain(`Mailbox: ${MAILBOX}`);
   });

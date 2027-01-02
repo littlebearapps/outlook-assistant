@@ -42,7 +42,7 @@ beforeEach(() => {
       if (body === 'lost') return req.emit('error', new Error('lost'));
       const res = new EventEmitter();
       res.statusCode = body.status || 200;
-      res.headers = {};
+      res.headers = body.status === 429 ? { 'retry-after': '120' } : {};
       callback(res);
       res.emit('data', JSON.stringify(body));
       res.emit('end');
@@ -463,3 +463,67 @@ test('a malformed message ID stops the move before the folder lookup', async () 
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toMatch(/emailIds.*Unicode/);
 });
+
+test('a long wait stops the walk and names every unchecked branch', async () => {
+  replies.mailFolders = { value: ['A', 'B', 'C'].map((id) => folder(id, 1)) };
+  replies['A/children'] = { status: 429 };
+  const result = await call('access-shared-mailbox', {
+    sharedMailbox: team,
+    listFolders: true,
+  });
+  expect(keys()).toEqual(['mailFolders', 'A/children']);
+  expect(result.content[0].text).toContain('120 seconds');
+  for (const id of ['B', 'C']) {
+    expect(result.content[0].text).toContain(`subfolders of "${id}"`);
+  }
+});
+
+test.each(['standard', 'minimal'])(
+  'shared delta paging at %s keeps the mailbox',
+  async (outputVerbosity) => {
+    const link = `https://graph.microsoft.com/v1.0/users/${team}/mailFolders/F/messages/delta?$skiptoken=next`;
+    replies.inbox = folder('F');
+    replies.delta = { value: [], '@odata.nextLink': link };
+    const args = { deltaMode: true, sharedMailbox: team, outputVerbosity };
+    const result = await call('search-emails', args);
+    expect(result._meta.deltaToken).toBe(link);
+    expect(result.content[0].text).toContain(`sharedMailbox=${team}`);
+    replies.delta = { value: [] };
+    const next = await call('search-emails', { ...args, deltaToken: link });
+    expect(next.isError).toBeUndefined();
+  }
+);
+
+test('a long wait while checking a shortcut keeps the folders and stops child reads', async () => {
+  replies.mailFolders = { value: [folder('Sent', 1), folder('Spam', 1)] };
+  replies.sentitems = { status: 429 };
+  const result = await folders({ action: 'list' });
+  expect(keys()).toEqual(['mailFolders', 'sentitems']);
+  expect(result._meta).toMatchObject({ partial: true, folderCount: 2 });
+  expect(result.content[0].text).toContain('120 seconds');
+  expect(result.content[0].text).toContain('Spam');
+});
+
+test.each([true, false])(
+  'a later throttle keeps the folders already listed (top level %s)',
+  async (top) => {
+    const first = {
+      value: [folder('Sent', 1)],
+      '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/next',
+    };
+    replies.mailFolders = top ? first : { value: [folder('A', 2)] };
+    replies['A/children'] = first;
+    replies.next = { status: 429 };
+    const result = await folders({ action: 'list' });
+    expect(keys()).toEqual(
+      top ? ['mailFolders', 'next'] : ['mailFolders', 'A/children', 'next']
+    );
+    expect(result._meta).toMatchObject({
+      partial: true,
+      folderCount: top ? 1 : 2,
+    });
+    expect(result.content[0].text).toContain('120 seconds');
+    expect(result.content[0].text).toContain('subfolders of "');
+    expect(result.content[0].text).toContain('Sent');
+  }
+);

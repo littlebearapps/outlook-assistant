@@ -4,7 +4,11 @@
  * Manages email conversation threads - listing, retrieving, and exporting.
  */
 const path = require('path');
-const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIRaw,
+  MAX_EMPTY_PAGES,
+} = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const {
   getEmailFields,
@@ -16,7 +20,11 @@ const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
 const { createStopRule, exportInOrder } = require('./export-in-order');
-const { saveAttachments, savedAttachmentLines } = require('./export');
+const {
+  saveAttachments,
+  savedAttachmentLines,
+  skippedName,
+} = require('./export');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
@@ -50,6 +58,8 @@ const {
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
+  ownError,
+  usableId,
   failureReason,
   batchNextSteps,
   batchFailureError,
@@ -234,7 +244,7 @@ async function handleListConversations(args) {
             filterTerms,
             GROUPED_FIELDS
           ),
-        (result) => result.messages.length > 0,
+        (result) => result.failure?.throttled || result.messages.length > 0,
         noteBothReads
       );
     const threads = groupIntoThreads(messages);
@@ -408,6 +418,8 @@ async function fetchConversationMessages(
   let messages = [];
   let truncated = false;
   const seenLinks = new Set();
+  const seenIds = new Set();
+  let emptyPages = 0;
   let url = `${prefix}/messages`;
   let queryParams = {
     $select: selectFields,
@@ -425,14 +437,28 @@ async function fetchConversationMessages(
       null,
       queryParams
     );
-    messages.push(...(response.value || []));
+    if (!Array.isArray(response?.value)) {
+      truncated = true;
+      break;
+    }
+    const before = messages.length;
+    for (const row of response.value) {
+      const id = usableId(row);
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      messages.push(row);
+    }
+    emptyPages = messages.length === before ? emptyPages + 1 : 0;
     const nextLink = response['@odata.nextLink'];
     if (messages.length > limit) {
       messages = messages.slice(0, limit);
       truncated = true;
       break;
     }
-    if (nextLink && seenLinks.has(nextLink)) {
+    if (
+      nextLink &&
+      (seenLinks.has(nextLink) || emptyPages === MAX_EMPTY_PAGES)
+    ) {
       truncated = true;
       break;
     }
@@ -441,6 +467,11 @@ async function fetchConversationMessages(
     queryParams = {}; // the nextLink already carries every parameter
   }
 
+  if (truncated && !messages.length) {
+    throw ownError('Microsoft Graph returned an incomplete list of messages.', {
+      nextStep: 'Retry the call or check the conversation in Outlook.',
+    });
+  }
   return { messages: sortByReceivedDate(messages, newestFirst), truncated };
 }
 
@@ -740,7 +771,7 @@ function escapeFromLines(mime) {
 
 /** How a result names one message of a conversation. */
 const messageLabel = ({ number, emailId }) =>
-  `Message ${number} (ID \`${emailId}\`)`;
+  emailId ? `Message ${number} (ID ${codeSpan(emailId)})` : `Message ${number}`;
 
 /** Most failed messages a result lists one by one, as in a batch export. */
 const MAX_FAILURE_LINES = 10;
@@ -939,7 +970,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     lines.push(
       `\n${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`,
       ...capLines(
-        skipped.map((s) => `- ${codeSpan(s.name)} (message ${s.number})`),
+        skipped.map((s) => `- ${skippedName(s.name)} (message ${s.number})`),
         MAX_FAILURE_LINES
       )
     );

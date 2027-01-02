@@ -204,6 +204,18 @@ Sign-in
 
 Reading and searching
 
+- **Overlapping pages count each message once** in lists, searches,
+  threads and conversation exports. A missing list or repeated page
+  link leaves the earlier messages marked as partial.
+- **An unfinished body search can still have matches**. A subject
+  match no longer supplies the total or a date that could skip them.
+  Grouping keeps mail that Graph matched by a fraction of a second.
+- **Mail searches and folder listings stop for a long wait**. They
+  keep earlier results, name unchecked folders and give the wait
+  Microsoft requested.
+- **Exports skip messages without a usable ID** and count them as
+  failures by position. Skipped attachments keep their full names in
+  `_meta.attachmentsSkipped`.
 - **Search dates match the dates in the list** (#587). Mail searches,
   grouped conversations and batch exports now read dates and times
   without a zone in `OUTLOOK_DEFAULT_TIMEZONE`. A day, month or year
@@ -316,7 +328,8 @@ Reading and searching
 - **An all-folders search finds more mail in Junk Email and Deleted Items**
   (#566, #607). When Graph answers a `query` but nothing passes the filters,
   `search-emails` now checks both folders even after 250 messages or a
-  subject match. The newest matches appear once each, up to `count`.
+  subject match, unless Microsoft asks for a long wait. The newest
+  matches appear once each, up to `count`.
   The folder note identifies only the messages confirmed in each folder.
   If Graph denies access to either extra search, the result names the
   folder, marks coverage incomplete and keeps matches from other steps.
@@ -328,15 +341,16 @@ Reading and searching
   distinct messages when filtering `query` results locally. This read
   stops and reports partial coverage if Graph repeats a link or ten
   consecutive pages add no new messages and still link onwards.
-  Ordinary lists and searches that count every row follow fresh links
-  through any number of empty pages.
+  Ordinary lists and searches follow fresh links past ten empty pages.
+  They stop after 100 consecutive pages without a new message.
 - **A space in a date works like `T`** (#569). In searches, conversation
   lists and batch exports, a space could turn the year `0001` into `2001`
   or let an impossible time zone offset move the search by days.
 - **Copied search terms keep their meaning** (#569). `search-emails` now
   ignores spaces around `from`, `to` and `subject`, including when grouping
   by conversation. Batch exports also trim sender and subject searches.
-  Spaces between words stay as entered.
+  Spaces between words stay as entered. A lone `@` stays literal.
+  Blank `searchExpression` and `kqlQuery` now keep list defaults.
 - **Merged searches respect `count`** (#565). After two reads failed
   partway through, `search-emails` could return 60 messages when you asked
   for 50 and say there were no more. It now shows the newest matches up to
@@ -399,6 +413,7 @@ Development
 - **Delta sync** (#564). With a `deltaToken`, `_meta.mailbox` now
   identifies the mailbox in the token. Allow for an object ID as well
   as an address or `me`. Keep tokens separate for each mailbox.
+  Shared mailbox paging instructions now include `sharedMailbox`.
 - **Mail search dates** (#587). A date alone in `receivedAfter` or
   `receivedBefore` changes meaning if your configured zone isn't UTC.
   For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.
@@ -448,7 +463,8 @@ Development
   now stops before sending blank times, compact dates such as `20270301`,
   `24:00` or stray text after an ISO time introduced by `T`. Microsoft
   already refused most of these. Use a time such as `2027-03-01T09:00`.
-  Keep offsets within ±14:00. Replace `24:00` with
+  Offsets outside ±14:00 are now refused even with a space in
+  place of `T`. Replace `24:00` with
   `00:00` on the next day. Leave unchanged times out of updates.
   For each attendee and for `manage-focused-inbox` set, supply one plain
   address without a display name, internal spaces or a second `@`.

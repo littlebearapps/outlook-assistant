@@ -29,6 +29,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   ownError,
   isOwnError,
+  isLongThrottle,
   isUnknownMailbox,
   failureDetails,
   shortLabel,
@@ -318,7 +319,7 @@ async function listChildFolders(
   parentId,
   select = FOLDER_SELECT,
   mailbox = null,
-  { includeHiddenFolders = false, change } = {}
+  { includeHiddenFolders = false, change, onThrottle } = {}
 ) {
   const prefix = buildMailboxPrefix(mailbox);
   const all = [];
@@ -339,7 +340,15 @@ async function listChildFolders(
       );
     }
     seen.add(path);
-    const resp = await callGraphAPI(accessToken, 'GET', path, null, params);
+    let resp;
+    try {
+      resp = await callGraphAPI(accessToken, 'GET', path, null, params);
+    } catch (error) {
+      // Only a listing can use part of a branch, never name resolution (#586).
+      if (!onThrottle || !all.length || !isLongThrottle(error)) throw error;
+      onThrottle(error);
+      break;
+    }
     // An unread branch could hold another folder with the same name (#586).
     if (!Array.isArray(resp?.value)) {
       throw walkError("Microsoft Graph didn't return a folder list.");
@@ -711,7 +720,7 @@ function folderShown(given) {
  * Each system folder in doubt costs one read. None is in doubt in a mailbox
  * with the usual English names and no folder called `Sent`, `Spam` and so on.
  */
-async function shortcutClashes(accessToken, top, mailbox = null) {
+async function shortcutClashes(accessToken, top, mailbox = null, onThrottle) {
   const has = (name) => top.some((f) => sameName(f.displayName, name));
   // Beside the older name, a folder called "Junk Email" isn't Outlook's own.
   const olderJunk = has(OLDER_JUNK_NAME);
@@ -733,22 +742,24 @@ async function shortcutClashes(accessToken, top, mailbox = null) {
     }
   }
   const clashes = new Map();
-  await Promise.all(
-    [...inDoubt].map(async ([key, suspects]) => {
-      let real;
-      try {
-        real = await resolveWellKnown(accessToken, key, mailbox);
-      } catch {
-        // No such folder, or not readable: nothing to warn about for sure.
-        return;
+  for (const [key, suspects] of inDoubt) {
+    let real;
+    try {
+      real = await resolveWellKnown(accessToken, key, mailbox);
+    } catch (error) {
+      if (isLongThrottle(error)) {
+        onThrottle?.(error);
+        break;
       }
-      for (const folder of suspects) {
-        if (real.id && folder.id !== real.id) {
-          clashes.set(folder.id, real.displayName);
-        }
+      // No such folder, or not readable: nothing to warn about for sure.
+      continue;
+    }
+    for (const folder of suspects) {
+      if (real.id && folder.id !== real.id) {
+        clashes.set(folder.id, real.displayName);
       }
-    })
-  );
+    }
+  }
   return clashes;
 }
 

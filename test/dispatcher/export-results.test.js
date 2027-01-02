@@ -101,6 +101,14 @@ describe.each(['csv', 'json'])('%s batch', (format) => {
     expect(text).toContain('> - ... and 2 more');
   });
 
+  test('metadata keeps the full names even when the display clips them', async () => {
+    const names = ['A', 'B'].map((suffix) => 'x'.repeat(200) + suffix);
+    mailbox({ a: names.map(item) });
+    const { text, meta } = await batch(['a']);
+    expect(meta.attachmentsSkipped.map((entry) => entry.name)).toEqual(names);
+    expect(text).not.toContain(names[0]);
+  });
+
   test('a skipped name stays on one quoted line after the table', async () => {
     mailbox({ a: [item('Re: `x`\n> - | ![icon](image) |')] });
     const { text } = await batch(['a', 'a']);

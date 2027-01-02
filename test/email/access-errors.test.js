@@ -270,7 +270,8 @@ describe('search-emails: a plain listing', () => {
       'GET',
       'me/mailFolders/inbox/messages',
       expect.objectContaining({ $orderby: 'receivedDateTime desc' }),
-      expect.any(Number)
+      expect.any(Number),
+      { messageIds: new Set() }
     );
   });
 });

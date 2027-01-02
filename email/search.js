@@ -37,6 +37,7 @@ const {
   failureDetails,
   failureLabel,
   isLongThrottle,
+  usableId,
   isCancelled,
   throttleWait,
   retryNextStep,
@@ -193,10 +194,18 @@ function isRefusedPage(error) {
  * is the failure's. The tally keeps it as `pageFailure`, so the result is
  * marked incomplete. A 401 or 403 there still stops the search.
  */
-async function graphPage(...args) {
+async function graphPage(token, method, path, params, count, options) {
   const tally = graphTally.getStore();
+  if (tally?.retryAfter) throw tally.failure;
   try {
-    const response = await callGraphAPIPaginated(...args);
+    const response = await callGraphAPIPaginated(
+      token,
+      method,
+      path,
+      params,
+      count,
+      options?.onePage ? options : { messageIds: new Set(), ...options }
+    );
     if (tally) tally.succeeded++;
     return response;
   } catch (error) {
@@ -207,12 +216,12 @@ async function graphPage(...args) {
     const read = error?.partial?.pages > 0 ? error.partial : null;
     if (tally && read) tally.succeeded += read.pages;
     if (tally && kind === 'failure') tally.failure = error;
-    // The longest wait Graph asked for, for the partial-result note (N3).
+    // A long wait ends even a search that already has matches (#419).
     if (tally && isLongThrottle(error)) {
-      tally.retryAfter = Math.max(tally.retryAfter || 0, error.retryAfter);
+      tally.retryAfter = error.retryAfter;
     }
     if (tally && kind === 'refusal') tally.refusal = error;
-    if (tally && isOutage(tally, error, requestShape(args[2], args[3]))) {
+    if (tally && isOutage(tally, error, requestShape(path, params))) {
       throw new SearchAbort('unanswered', error);
     }
     if (read && kind !== 'auth' && kind !== 'forbidden') {
@@ -244,7 +253,9 @@ async function finishRead(accessToken, response, maxCount) {
 
   let rest;
   try {
-    rest = await graphPage(accessToken, 'GET', link, {}, left);
+    rest = await graphPage(accessToken, 'GET', link, {}, left, {
+      messageIds: new Set(response.value.map(usableId).filter(Boolean)),
+    });
   } catch (error) {
     const kind = classifyFailure(error);
     if (kind === 'auth' || kind === 'forbidden') throw error;
@@ -367,7 +378,7 @@ async function handleSearchEmails(args) {
             requestedCount,
             selectFields
           ),
-        (result) => result?.value?.length > 0,
+        (result) => tally.retryAfter || result?.value?.length > 0,
         noteBothSearches
       )
     );
@@ -394,7 +405,8 @@ async function handleSearchEmails(args) {
     // were kept, but the search did not read everything it meant to.
     const info = response?._searchInfo;
     if (tally.pageFailure && info && info.kqlRejected === undefined) {
-      const label = failureLabel(tally.pageFailure);
+      const label =
+        tally.pageFailure.listReason || failureLabel(tally.pageFailure);
       if (!info.incomplete) info.failure = label;
       info.incomplete = true;
       // A 4xx on a later page won't pass on a rerun: the advice changes.
@@ -416,8 +428,24 @@ async function handleSearchEmails(args) {
     }
 
     // A long 429 cut the search short: the note says how long to wait (N3).
-    if (tally.retryAfter && response?._searchInfo?.incomplete) {
-      response._searchInfo.retryAfter = tally.retryAfter;
+    if (tally.retryAfter && info) {
+      info.incomplete = true;
+      info.failure ||= failureLabel(tally.failure);
+      info.retryAfter = tally.retryAfter;
+      info.unsearchedFolders = tally.unsearchedFolders;
+      if (tally.unsearchedFolders?.length) tally.bodySpan = null;
+    }
+
+    // A fallback cannot supply a total or a date for unread bodies (#568).
+    if (tally.bodySpan !== undefined && info) {
+      delete response['@odata.count'];
+      if (!hadMore(response)) {
+        response._readSpan = nearerSpan(response._readSpan, tally.bodySpan);
+      }
+      response.hasMore = true;
+      info.undated ||= !tally.bodySpan;
+      info.partlyReadSpan = nearerSpan(info.partlyReadSpan, tally.bodySpan);
+      info.bodyStopped = true;
     }
 
     // Label the scope accurately — a cross-folder search is not "inbox". (#169)
@@ -909,10 +937,10 @@ function mergeSearchResults(result, held, maxCount) {
     const folderOf = new Map();
     for (const read of [held, result]) {
       read?._searchInfo?.foundIn?.forEach((name, i) => {
-        if (name) folderOf.set(read.value[i].id, name);
+        if (name) folderOf.set(usableId(read.value[i]) || read.value[i], name);
       });
     }
-    const foundIn = value.map((m) => folderOf.get(m.id));
+    const foundIn = value.map((m) => folderOf.get(usableId(m) || m));
     merged._searchInfo = { ...result._searchInfo };
     if (foundIn.some(Boolean)) merged._searchInfo.foundIn = foundIn;
     else delete merged._searchInfo.foundIn;
@@ -997,6 +1025,7 @@ async function runSearchLadder(
 ) {
   // Track search strategies attempted
   const searchAttempts = [];
+  const tally = graphTally.getStore();
 
   // 0. If raw KQL query provided, use it directly. The kqlQuery branch
   //    *terminates* — if Graph returns 0 (or throws), we surface that
@@ -1076,7 +1105,7 @@ async function runSearchLadder(
       };
       // Empty-but-successful is the other #217 shape: some tenants answer a
       // field-scoped expression with 0 rather than a 400.
-      if (matched === 0) {
+      if (matched === 0 && !tally?.retryAfter) {
         // Guarded like the error path below: if the translated ladder threw,
         // an unguarded call here would land in the catch and run the whole
         // retry a second time.
@@ -1254,6 +1283,7 @@ async function runSearchLadder(
         filterTerms,
         searchAttempts,
         scanState,
+        bodySearch: Boolean(params.$search),
         // Whether dates given with these words reach Graph: an earlier
         // `receivedBefore` then finds older mail (#339).
         datesReachGraph:
@@ -1280,6 +1310,7 @@ async function runSearchLadder(
         // Only an answered all-folders search with no passing row needs
         // the two omitted folders, even if the read stopped early (#566).
         if (!fromSearch && !/\/mailFolders\//i.test(endpoint)) {
+          tally.unsearchedFolders = LEFT_OUT_FOLDERS.map((f) => f.name);
           leftOutSearch = () => searchLeftOutFolders(endpoint, sent, narrowCtx);
         }
         const done = fromSearch && finishOrHold(fromSearch);
@@ -1323,6 +1354,7 @@ async function runSearchLadder(
       }
     } catch (error) {
       noteFailure(scanState, error);
+      if (!structuredQuery && searchTerms.query) recordBodyStop(null);
       if (classifyFailure(error) === 'refusal' && combinedKey) {
         refusedCombinedRequest = combinedKey;
       }
@@ -1337,6 +1369,7 @@ async function runSearchLadder(
   const searchPriority = ['from', 'to', 'subject', 'query'];
 
   for (const term of searchPriority) {
+    if (tally?.retryAfter) break;
     if (!searchTerms[term]) {
       continue;
     }
@@ -1600,12 +1633,14 @@ async function runSearchLadder(
     // A subject hit can itself be in either folder (#607). Keep body
     // matches alongside it, or hold them while the usual fallbacks run.
     if (term === 'query' && leftOutSearch) {
-      scanState.leftOut = await leftOutSearch();
+      if (!tally?.retryAfter) scanState.leftOut = await leftOutSearch();
       if (subjectMatches) {
         subjectMatches._searchInfo.finalStrategy = 'single-term-query';
         return subjectMatches;
       }
     }
+
+    if (tally?.retryAfter) break;
 
     // 2b. Client-side fallback — runs EXACTLY ONCE per term whether the
     // server-side attempt returned zero results OR threw. Only 'to' and
@@ -1690,7 +1725,10 @@ async function runSearchLadder(
     filterTerms.hasAttachments === true || filterTerms.unreadOnly === true;
   const hasDateFilters =
     filterTerms.receivedAfter || filterTerms.receivedBefore;
-  if (dateStepReadsMore(scanState, filterTerms, maxCount)) {
+  if (
+    !tally?.retryAfter &&
+    dateStepReadsMore(scanState, filterTerms, maxCount)
+  ) {
     try {
       log.debug('Attempting search with only boolean/date filters');
       searchAttempts.push('boolean-filters-only');
@@ -2057,7 +2095,7 @@ function classifyEmailFilter(val) {
   // (`@examplecorp`, `@my_host.example.com`, `@alice@example.com`): the
   // address is searched for the rest, so "@<address>" still finds that
   // sender. As a name it kept the `@` and matched nothing (#413 O1).
-  if (val.startsWith('@')) return 'domain';
+  if (val.startsWith('@') && val.length > 1) return 'domain';
   if (HOSTNAME_SHAPE.test(val)) return 'domain';
   if (ADDRESS_SHAPE.test(val)) return 'email';
   return 'name';
@@ -2367,12 +2405,13 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     const rows = [];
     let trimmed = false;
     for (const row of page?.value || []) {
-      if (row.id && seenIds.has(row.id)) continue;
+      const id = usableId(row);
+      if (id && seenIds.has(id)) continue;
       if (read.length + rows.length === NARROW_SCAN_LIMIT) {
         trimmed = true;
         break;
       }
-      if (row.id) seenIds.add(row.id);
+      if (id) seenIds.add(id);
       rows.push(row);
     }
     read.push(...rows);
@@ -2445,7 +2484,23 @@ async function collectNarrowed(first, narrow, ctx, stopBefore) {
     applyBooleanDateFilters(read, { receivedAfter, receivedBefore }),
     { capped: scanned >= NARROW_SCAN_LIMIT }
   );
+  if (
+    ctx.bodySearch &&
+    (failed ||
+      (more && (scanned >= NARROW_SCAN_LIMIT || ctx.scanState.pagingStopped)))
+  ) {
+    recordBodyStop(ctx.datesReachGraph ? span : null);
+  }
   return { kept, scanned, pages, more, crossed, cutOff, failed, span };
+}
+
+// Across folders and copied spellings, the first gap limits paging (#530).
+function recordBodyStop(span) {
+  const tally = graphTally.getStore();
+  if (!tally) return;
+  // Undefined until a read stops. A null span rules out a date for all.
+  tally.bodySpan =
+    span && tally.bodySpan !== null ? nearerSpan(tally.bodySpan, span) : null;
 }
 
 /**
@@ -2533,7 +2588,7 @@ function noteFailure(scanState, error, extraFolder) {
   // Even a refused request leaves an extra folder unchecked (#566).
   if ((kind === 'failure' || extraFolder) && scanState) {
     scanState.incomplete = true;
-    scanState.failure = failureLabel(error);
+    scanState.failure = error.listReason || failureLabel(error);
   }
 }
 
@@ -2542,7 +2597,10 @@ function newestFirstUnique(messages) {
   const time = (m) => Date.parse(m.receivedDateTime) || 0;
   const seen = new Set();
   return messages
-    .filter((m) => (seen.has(m.id) ? false : seen.add(m.id)))
+    .filter((m) => {
+      const id = usableId(m);
+      return !id || (!seen.has(id) && seen.add(id));
+    })
     .sort((a, b) => time(b) - time(a));
 }
 
@@ -2794,7 +2852,7 @@ const LEFT_OUT_FOLDERS = [
 
 /**
  * After an all-folders `$search` found no passing row, send the
- * `$search` Graph answered to the two folders it leaves out, side by side, and
+ * `$search` Graph answered to the two folders it leaves out, in turn, and
  * narrow what comes back in the same way. A folder that fails or isn't read to
  * its end leaves the search partial; one the mailbox doesn't have (404) is
  * skipped. (#371)
@@ -2809,9 +2867,15 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
   searchAttempts.push('junk-and-deleted-search');
   const after = Date.parse(filterTerms.receivedAfter || '');
   const narrow = (rows) => applyBooleanDateFilters(rows, filterTerms);
-  // Settled, not raced: neither is left running once the search has ended.
-  const reads = await Promise.allSettled(
-    LEFT_OUT_FOLDERS.map(async ({ path, name }) => {
+  const folderOf = new Map();
+  const total = { kept: [], scanned: 0, pages: 0, more: false, span: null };
+  let capped = false;
+  scanState.leftOutSearched = [];
+  const tally = graphTally.getStore();
+  for (const { path, name } of LEFT_OUT_FOLDERS) {
+    if (tally.retryAfter) break;
+    let read;
+    try {
       const first = await graphPage(
         ctx.accessToken,
         'GET',
@@ -2820,28 +2884,22 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
         ctx.pageSize,
         { onePage: true }
       );
-      return collectNarrowed(
+      read = await collectNarrowed(
         first,
         narrow,
         { ...ctx, extraFolder: name },
         Number.isNaN(after) ? undefined : after
       );
-    })
-  );
-
-  const folderOf = new Map();
-  const total = { kept: [], scanned: 0, pages: 0, more: false, span: null };
-  let capped = false;
-  scanState.leftOutSearched = [];
-  reads.forEach(({ reason, value: read }, i) => {
-    const { name } = LEFT_OUT_FOLDERS[i];
-    if (reason) {
-      if (failureDetails(reason).status === 404) return;
-      noteFailure(scanState, reason, name);
-      return;
+    } catch (error) {
+      if (failureDetails(error).status === 404) continue;
+      noteFailure(scanState, error, name);
+      recordBodyStop(null);
+      continue;
+    } finally {
+      if (!tally.retryAfter) tally.unsearchedFolders.shift();
     }
     scanState.leftOutSearched.push(name);
-    read.kept.forEach((m) => folderOf.set(m.id, name));
+    read.kept.forEach((m) => folderOf.set(m, name));
     total.kept.push(...read.kept);
     total.scanned += read.scanned;
     total.pages += read.pages;
@@ -2852,7 +2910,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
       }
       capped = capped || read.scanned >= NARROW_SCAN_LIMIT;
     }
-  });
+  }
 
   if (total.kept.length === 0) {
     scanState.leftOutUnread = total.more;
@@ -2869,7 +2927,8 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
   }
 
   const response = {};
-  finishNarrowed(response, total, maxCount, true);
+  total.kept = newestFirstUnique(total.kept);
+  finishNarrowed(response, total, maxCount, false);
   if (response._partialNarrowing) {
     response._partialNarrowing.capped = capped;
     response._partialNarrowing.folders = true;
@@ -2887,7 +2946,7 @@ async function searchLeftOutFolders(endpoint, request, ctx) {
     searchPageSize: total.scanned,
     searchPages: total.pages,
     datesReachGraph: ctx.datesReachGraph,
-    foundIn: response.value.map((m) => folderOf.get(m.id)),
+    foundIn: response.value.map((m) => folderOf.get(m)),
   };
   return response;
 }
@@ -3049,7 +3108,9 @@ async function fetchRecentCandidates(
     stoppedBy: response._pageFailure || null,
     // Graph had more but the read stopped short of the budget (a repeated
     // nextLink): the scan did not reach the end either.
-    cutShort: !truncated && hadMore(response),
+    cutShort:
+      !truncated &&
+      Boolean(hadMore(response) || response._pageFailure?.listReason),
     // The date window went to Graph, so every row read is inside it.
     windowRead,
   };
@@ -3142,7 +3203,7 @@ async function runClientSideFallback(
     noteFailure(scanState, stoppedBy);
     if (scanState) {
       scanState.incomplete = true;
-      scanState.failure = failureLabel(stoppedBy);
+      scanState.failure = stoppedBy.listReason || failureLabel(stoppedBy);
     }
   }
   // Record scan coverage even when nothing matches, so the eventual
@@ -3281,9 +3342,14 @@ async function readForGrouping(
   ) => {
     const read = rows.slice(0, limit);
     const { matched } = applySecondarySearchTerms(read, local, null);
+    // Graph can filter fractions it omits from the returned date (#530).
+    const { unreadOnly, hasAttachments } = filterTerms;
     return {
       messages: newestFirstUnique(
-        applyBooleanDateFilters(matched, filterTerms)
+        applyBooleanDateFilters(
+          matched,
+          noDates ? filterTerms : { unreadOnly, hasAttachments }
+        )
       ),
       read: read.length,
       more: more || rows.length > limit,
@@ -3293,7 +3359,8 @@ async function readForGrouping(
       atScanLimit: Boolean(local.to) && rows.length > limit,
       failure: failed
         ? {
-            label: failureLabel(failed),
+            label: failed.listReason || failureLabel(failed),
+            throttled: isLongThrottle(failed),
             advice: rerunAdvice({
               pageRefused: isRefusedPage(failed),
               retryAfter: isLongThrottle(failed) && failed.retryAfter,
@@ -3306,7 +3373,7 @@ async function readForGrouping(
   try {
     if (searchTerms.to) {
       const page = await request(searchTerms, GROUP_READ_LIMIT);
-      if (page?.value.length > 0) {
+      if (page?.value.length > 0 || page?._pageFailure) {
         return finish(page.value, GROUP_READ_LIMIT, {
           local: {},
           more: hadMore(page),
@@ -3629,6 +3696,10 @@ function rerunAdvice(searchInfo) {
       : '';
     return access + wait;
   }
+  if (searchInfo.unsearchedFolders?.length) {
+    const folders = searchInfo.unsearchedFolders.join(' and ');
+    return `${folders} could not be searched in full for body matches. ${retry}`;
+  }
   if (searchInfo.pageRefused) {
     return "Microsoft Graph refused a later page, so running the same search again won't help: narrow it (a `receivedAfter`/`receivedBefore` window or more specific terms) so fewer pages are read";
   }
@@ -3921,7 +3992,9 @@ function buildNoResultsSuggestions(
   } else if (
     searchAllFolders &&
     searchInfo.incomplete &&
-    (searchInfo.leftOutSearched || !partialCoverage)
+    (searchInfo.leftOutSearched ||
+      searchInfo.unsearchedFolders ||
+      !partialCoverage)
   ) {
     // A folder may not have answered (#566). The lead explains the failure.
   } else if (searchAllFolders && partialCoverage) {
@@ -4190,7 +4263,8 @@ function formatSearchResults(
         partialCoverage: true,
       }),
       // The other of two searches (`searchCopied`) wasn't finished.
-      ...(response._searchInfo.otherUnchecked && { partialCoverage: true }),
+      ...((response._searchInfo.otherUnchecked ||
+        response._searchInfo.bodyStopped) && { partialCoverage: true }),
       // Only subjects were matched against `query` (#492).
       ...(response._searchInfo.bodiesUnread && { partialCoverage: true }),
       // The page is one Graph did not sort, put in date order locally: not
@@ -4278,7 +4352,7 @@ function formatSearchResults(
         {
           type: 'text',
           text: lead
-            ? `${lead} No emails found in the part that was checked. Run the search again.`
+            ? `${lead} No emails found in the part that was checked. ${rerunAdvice(response._searchInfo)}.`
             : 'No emails found matching your search criteria.',
         },
       ],
@@ -4416,7 +4490,8 @@ function formatSearchResults(
       countAtMax,
       readCapped: Boolean(
         response._partialNarrowing?.capped ||
-        response._searchInfo?.pagingStopped
+        response._searchInfo?.pagingStopped ||
+        (response._searchInfo?.bodyStopped && !response.moreSeen)
       ),
       moreSeen: Boolean(response.moreSeen),
       older: pagesBackByDate(response) ? older : null,

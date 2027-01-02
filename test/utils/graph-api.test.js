@@ -607,12 +607,16 @@ describe('callGraphAPIPaginated', () => {
     expect(result['@odata.count']).toBe(0);
   });
 
-  it('should handle response without value array', async () => {
+  it('rejects a page without a value array', async () => {
     mockHttpsRequest(200, { someOtherField: 'data' });
 
-    const result = await callGraphAPIPaginated('token', 'GET', 'me/messages');
-
-    expect(result.value).toEqual([]);
+    await expect(
+      callGraphAPIPaginated('token', 'GET', 'me/messages')
+    ).rejects.toMatchObject({
+      ownMessage: true,
+      message: expect.stringContaining('incomplete list'),
+      nextStep: expect.stringContaining('Retry'),
+    });
   });
 
   it('a later page that fails: the error carries the pages already read (#413 R1)', async () => {

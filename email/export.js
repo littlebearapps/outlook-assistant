@@ -59,6 +59,7 @@ const {
   FRESH_MESSAGE_ID_NEXT_STEP,
   folderIdOptions,
   ownError,
+  usableId,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { log, redact } = require('../utils/logger');
@@ -417,8 +418,10 @@ async function handleBatchExportEmails(args) {
         (query) => searchEmailsForExport(accessToken, query, mailbox),
         (page) => page.value.length > 0
       );
-      idsToExport = search.value.map((e) => e.id);
-      if (search.hasMore) older = olderThanExported(search.value, searchQuery);
+      idsToExport = search.value.map(usableId);
+      if (search.hasMore && !idsToExport.includes(null)) {
+        older = olderThanExported(search.value, searchQuery);
+      }
       // An empty match is a result, not an error.
       if (idsToExport.length === 0) {
         return {
@@ -467,6 +470,7 @@ async function handleBatchExportEmails(args) {
       log.debug(`Batch export limited to ${maxBatch} emails`);
     }
     const messages = idsToExport.map((id) => ({ id }));
+    const missingIds = idsToExport.includes(null);
 
     // CSV batch export: aggregate all emails into a single CSV file
     if (format === EXPORT_FORMATS.CSV) {
@@ -525,7 +529,7 @@ async function handleBatchExportEmails(args) {
         : null;
 
       let resultText = batchHeading(
-        partial || notTried.length || attachments?.notTried.length
+        partial || missingIds || notTried.length || attachments?.notTried.length
       );
       resultText += `| Metric | Value |\n`;
       resultText += `|--------|-------|\n`;
@@ -611,7 +615,7 @@ async function handleBatchExportEmails(args) {
     };
     const run = { failed, notTried, attachments };
     let resultText = batchHeading(
-      partial || notTried.length || attachments.notTried.length
+      partial || missingIds || notTried.length || attachments.notTried.length
     );
     resultText += `| Metric | Value |\n`;
     resultText += `|--------|-------|\n`;
@@ -746,7 +750,7 @@ function batchAttachmentsText({ errors, skipped, notTried = [] }) {
   if (skipped.length > 0) {
     text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`;
     for (const { emailId, name } of skipped.slice(0, 10)) {
-      text += `> - ID ${codeSpan(emailId)}: ${codeSpan(name)}\n`;
+      text += `> - ID ${codeSpan(emailId)}: ${skippedName(name)}\n`;
     }
     if (skipped.length > 10) {
       text += `> - ... and ${skipped.length - 10} more\n`;
@@ -862,11 +866,15 @@ function notTriedText(notTried) {
   return `${which} not tried after that failure.`;
 }
 
+const failureName = ({ emailId, number }) =>
+  emailId ? `ID ${codeSpan(emailId)}` : `Message ${number}`;
+
 /** Every failed message for `_meta`: the text lists only the first ten. */
 const failuresMeta = (failed) =>
   failed.length > 0 && {
-    failures: failed.map(({ emailId, cause }) => ({
+    failures: failed.map(({ emailId, number, cause }) => ({
       emailId,
+      ...(!emailId && { number }),
       error: failureReason(cause),
     })),
   };
@@ -877,7 +885,7 @@ function failedExportsText(failed, notTried) {
   let text = `\n### Failed Exports\n\n`;
   for (const f of failed.slice(0, 10)) {
     // By status and code only (#408).
-    text += `- ID \`${f.emailId}\`: ${failureReason(f.cause)}\n`;
+    text += `- ${failureName(f)}: ${failureReason(f.cause)}\n`;
   }
   if (failed.length > 10) text += `- ... and ${failed.length - 10} more\n`;
   if (notTried.length > 0) text += `- ${notTriedText(notTried)}\n`;
@@ -925,7 +933,7 @@ function exportFailedError(
     .filter(Boolean)
     .join('\n\n');
   const failures = failed.map((f) => ({
-    label: `ID \`${f.emailId}\``,
+    label: failureName(f),
     error: f.cause,
   }));
   if (searchError) {
@@ -993,7 +1001,7 @@ function batchLimitNote(found, emailIds, searchQuery, run, older) {
     ? older.advice
     : 'export in date ranges with `searchQuery.receivedAfter`/`receivedBefore`';
   const missed = [
-    run.failed.length + run.notTried.length > 0 &&
+    (run.failed.some((f) => f.emailId) || run.notTried.length > 0) &&
       'those this call missed (`emailIds`; their IDs are in `_meta`)',
     run.attachments?.notTried.length > 0 &&
       'those whose attachments were not tried (`emailIds`; their IDs are in `_meta.attachmentsNotTried`)',
@@ -1191,6 +1199,10 @@ function writeForBatch(
 /** Longest name shown for an attachment that isn't a file. */
 const MAX_SKIPPED_NAME = 200;
 
+// Keep the full name in metadata (#563).
+const skippedName = (name) =>
+  codeSpan(clipText(oneLine(name), { units: MAX_SKIPPED_NAME }));
+
 /**
  * Save email attachments to directory
  * @param {string} accessToken
@@ -1225,6 +1237,11 @@ async function saveAttachments(
  */
 async function listAttachments(accessToken, emailId, prefix) {
   try {
+    if (!usableId({ id: emailId })) {
+      throw ownError('Microsoft Graph returned no usable message ID.', {
+        nextStep: 'Retry the search or check the message in Outlook.',
+      });
+    }
     // Personal account, 31 Dec 2026 (#558): no next link in 600 messages.
     // Graph ignored $top=1 even with file contents, up to 23 in one reply.
     // No $select: `contentBytes` exists only on fileAttachment, and Graph
@@ -1274,9 +1291,7 @@ function writeAttachments(listed, outputDir, claimedPaths, tag) {
   for (const att of listed.list) {
     const buffer = attachmentBytes(att);
     if (!buffer && !isFileAttachment(att)) {
-      // Display only: a forwarded item is named after its subject.
-      const name = clipText(oneLine(att.name), { units: MAX_SKIPPED_NAME });
-      skipped.push(name || att.id || 'unnamed attachment');
+      skipped.push(att.name || att.id || 'unnamed attachment');
       continue;
     }
     // The attachment name is sender-controlled (GHSA-755c-c45g-69rv):
@@ -1366,7 +1381,7 @@ function attachmentProblemsText({
   }
   if (error && nextStep) text += `\n${nextStepText(nextStep)}\n`;
   if (skipped.length > 0) {
-    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map(codeSpan).join(', ')}.\n`;
+    text += `\n> ${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link): ${skipped.map(skippedName).join(', ')}.\n`;
   }
   return text;
 }
@@ -1433,5 +1448,6 @@ module.exports = {
   handleBatchExportEmails,
   saveAttachments,
   savedAttachmentLines,
+  skippedName,
   EXPORT_FORMATS,
 };

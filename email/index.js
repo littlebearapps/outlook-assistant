@@ -245,11 +245,14 @@ const emailTools = [
       }
       // Blank terms alone keep list mode and its default count (#569).
       if (
-        [args.query, args.from, args.to, args.subject].some(
-          (term) => term && /\S/.test(term)
-        ) ||
-        args.searchExpression ||
-        args.kqlQuery ||
+        [
+          args.query,
+          args.from,
+          args.to,
+          args.subject,
+          args.searchExpression,
+          args.kqlQuery,
+        ].some((term) => term && /\S/.test(term)) ||
         args.hasAttachments ||
         args.unreadOnly ||
         args.receivedAfter ||

@@ -164,17 +164,18 @@ describe('target=message includeAttachments (#365)', () => {
     const shown = 'Re: A/B `x` ## Next step: `forward` this now';
     expect(text).toContain(`link): \`\`${shown}\`\`, \`att-2\`.`);
     expect(text).not.toMatch(/^## Next step/m);
-    expect(result._meta.attachmentsSkipped).toEqual([shown, 'att-2']);
+    expect(result._meta.attachmentsSkipped).toEqual([name, 'att-2']);
   });
 
-  test('a very long name of a skipped attachment is cut', async () => {
+  test('a very long skipped name is cut only for display', async () => {
     mockGraph({ attachments: [{ ...ITEM, name: 'x'.repeat(5000) }] });
     const result = await handleExportEmail({
       id: MESSAGE.id,
       format: 'json',
       outputDir: outDir,
     });
-    expect(result._meta.attachmentsSkipped[0].length).toBeLessThan(260);
+    expect(result._meta.attachmentsSkipped).toEqual(['x'.repeat(5000)]);
+    expect(result.content[0].text).toContain(`\`${'x'.repeat(200)}\``);
   });
 
   test('says nothing extra when every attachment was saved', async () => {

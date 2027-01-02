@@ -16,6 +16,7 @@ const {
   isOwnError,
   nothingWritten,
   ownError,
+  usableId,
 } = require('./graph-failure');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
@@ -871,13 +872,30 @@ async function callGraphAPI(
 
 // Reads that drop repeats can loop under fresh links (#558, #566).
 const MAX_STALLED_PAGES = 10;
+// Ordinary lists can have long runs of empty pages (#566). Bound even a
+// stream of fresh links that never delivers another message.
+const MAX_EMPTY_PAGES = 100;
+
+function incompleteList(reason) {
+  const detail = reason ? ` (${reason})` : '';
+  const error = ownError(
+    `Microsoft Graph returned an incomplete list${detail}.`,
+    {
+      nextStep:
+        'Retry the call. If this happens again, check the list in Outlook.',
+    }
+  );
+  error.listReason = reason || 'incomplete list';
+  return error;
+}
 
 /**
  * Calls Graph API with pagination support to retrieve all results up to maxCount
  *
  * Reports truncation (#279): `hasMore` is true when it stopped with more
  * available (at maxCount with items trimmed or a further page, or because
- * Graph repeated a nextLink or a distinctById read stalled). `@odata.count` is
+ * a plain read stalled). Reads tracking IDs throw on a stall, keeping
+ * earlier rows like any failed page (#558). `@odata.count` is
  * set only when every item was returned, so a page size is never presented
  * as a total. `@odata.nextLink` is kept only when it continues exactly after
  * the returned items.
@@ -894,7 +912,8 @@ const MAX_STALLED_PAGES = 10;
  * @param {boolean} [options.onePage] - Return one whole page with its link.
  *   A narrowing read decides how many pages it needs after filtering (#566).
  * @param {boolean} [options.distinctById] - Count overlapping IDs once (#558).
- * @returns {Promise<{value: Array<object>, hasMore: boolean, missingValue?: boolean, stalled?: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
+ * @param {Set} [options.messageIds] - Ordinary mail, including a resumed read.
+ * @returns {Promise<{value: Array<object>, hasMore: boolean, stalled?: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
  *   later page fails, the error carries `partial: {value, pages, nextLink}`:
@@ -907,7 +926,7 @@ async function callGraphAPIPaginated(
   path,
   queryParams = {},
   maxCount = 0,
-  { onePage = false, distinctById = false } = {}
+  { onePage = false, distinctById = false, messageIds } = {}
 ) {
   if (method !== 'GET') {
     throw new Error('Pagination only supports GET requests');
@@ -916,9 +935,9 @@ async function callGraphAPIPaginated(
   const allItems = [];
   let pagesRead = 0;
   const seenLinks = new Set();
-  const seenIds = distinctById ? new Set() : null;
+  const seenIds = distinctById ? new Set() : messageIds;
   let stalledPages = 0;
-  let missingValue = false;
+  const stallLimit = distinctById ? MAX_STALLED_PAGES : MAX_EMPTY_PAGES;
   let currentUrl = path;
   let currentParams = { ...queryParams };
   let nextLink;
@@ -934,24 +953,21 @@ async function callGraphAPIPaginated(
         currentParams
       );
 
+      const rows = response?.value;
+      if (!Array.isArray(rows)) {
+        throw incompleteList();
+      }
       pagesRead++;
       nextLink = response['@odata.nextLink'];
-      const rows = Array.isArray(response.value) ? response.value : null;
-      if (distinctById) {
-        // An absent list cannot prove a category is missing (#558).
-        if (!rows) missingValue = true;
-        const before = seenIds.size;
-        for (const row of rows || []) {
-          if (row?.id && seenIds.has(row.id)) continue;
-          seenIds.add(row?.id);
-          allItems.push(row);
-        }
-        stalledPages =
-          nextLink && seenIds.size === before ? stalledPages + 1 : 0;
-      } else if (rows) {
-        // Ordinary filtered reads can have any number of empty pages (#566).
-        allItems.push(...rows);
+      const before = distinctById ? seenIds.size : allItems.length;
+      for (const row of rows) {
+        const id = seenIds && usableId(row);
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        allItems.push(row);
       }
+      const after = distinctById ? seenIds.size : allItems.length;
+      stalledPages = after === before ? stalledPages + 1 : 0;
       if (onePage) {
         hasMore = Boolean(nextLink);
         break;
@@ -966,7 +982,14 @@ async function callGraphAPIPaginated(
       }
       if (!nextLink) break;
       // A repeated link would loop forever; stop and say there is more.
-      if (seenLinks.has(nextLink) || stalledPages === MAX_STALLED_PAGES) {
+      if (seenLinks.has(nextLink) || stalledPages === stallLimit) {
+        if (seenIds) {
+          throw incompleteList(
+            seenLinks.has(nextLink)
+              ? 'repeated page link'
+              : 'no new items for several pages in a row'
+          );
+        }
         hasMore = true;
         nextLink = undefined;
         break;
@@ -981,8 +1004,7 @@ async function callGraphAPIPaginated(
     return {
       value: finalItems,
       hasMore,
-      ...(missingValue && { missingValue: true }),
-      ...(stalledPages === MAX_STALLED_PAGES && { stalled: true }),
+      ...(hasMore && stalledPages === stallLimit && { stalled: true }),
       ...(allItems.length > finalItems.length && { moreSeen: true }),
       ...(!hasMore && { '@odata.count': finalItems.length }),
       ...(hasMore && nextLink && { '@odata.nextLink': nextLink }),
@@ -994,6 +1016,7 @@ async function callGraphAPIPaginated(
         value: allItems,
         pages: pagesRead,
         nextLink: currentUrl,
+        ...(error.listReason && { reason: error.listReason }),
       };
     }
     throw error;
@@ -1324,4 +1347,5 @@ module.exports = {
   callGraphAPIRaw,
   MAX_BATCH_REQUESTS,
   MAX_STALLED_PAGES,
+  MAX_EMPTY_PAGES,
 };

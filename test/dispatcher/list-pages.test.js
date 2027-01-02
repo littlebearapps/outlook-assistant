@@ -44,11 +44,14 @@ beforeEach(() => {
         body = { responses: [{ id: '1', status: 204 }] };
       } else if (method === 'GET') {
         const id = /\/messages\/(\w+)$/.exec(pathname)?.[1];
-        body = id && id !== 'missing' ? msg({ id }) : pages.shift();
+        body =
+          id && id !== 'missing'
+            ? msg({ id, att: id.startsWith('file') })
+            : pages.shift();
       }
       const res = new EventEmitter();
       res.statusCode = body === failed ? 500 : body?.status || 200;
-      res.headers = {};
+      res.headers = body?.status === 429 ? { 'retry-after': '120' } : {};
       callback(res);
       res.emit('data', JSON.stringify(body || {}));
       res.emit('end');
@@ -224,21 +227,18 @@ describe.each([
   ['CSV export', () => batch('csv')],
 ])('%s', (label, run) => {
   test.each([
-    ['failed', failed],
-    ['repeated', linked([])],
-  ])('%s page keeps the earlier matches and warns', async (_, last) => {
+    ['failed', failed, /500 PageFailed/],
+    ['repeated', linked([]), /repeated/i],
+    ['missing', {}, /incomplete/i],
+  ])('%s page keeps the earlier matches and warns', async (_, last, reason) => {
     pages = [linked([mail(1)]), last];
     const result = await run();
     expect(result.isError).toBeUndefined();
     expect(result.text).toMatch(/partial|cut short/i);
-    expect(result.text).toMatch(
-      last === failed ? /500 PageFailed/ : /repeated/i
-    );
+    expect(result.text).toMatch(reason);
     expect(result.text).toContain('Next step:');
     expect(result._meta.partialCoverage).toBe(true);
-    expect(result._meta.searchFailure).toMatch(
-      last === failed ? /500 PageFailed/ : /repeated/i
-    );
+    expect(result._meta.searchFailure).toMatch(reason);
     if (label === 'Message-ID') {
       expect(result._meta.emailIds).toEqual(['m1']);
     } else {
@@ -597,4 +597,358 @@ describe.each([
       expect(result.text).toMatch(/confirm/i);
     }
   );
+});
+
+const search = (args) => call('search-emails', args);
+const empty = { value: [] };
+const throttle = { status: 429 };
+
+test.each(['json', 'csv'])(
+  '%s counts messages without usable IDs without requesting them',
+  async (format) => {
+    pages = [
+      linked([mail(1)]),
+      { value: [{ id: '' }, { id: '  ' }, {}, { id: 42 }] },
+    ];
+    const result = await call('export', {
+      target: 'messages',
+      searchQuery: { subject: 'invoice' },
+      includeAttachments: true,
+      format,
+      outputDir,
+    });
+    expect(requests.map((r) => r.pathname).slice(2)).toEqual([
+      '/v1.0/me/messages/m1',
+    ]);
+    expect(result._meta).toMatchObject({ total: 5, successful: 1, failed: 4 });
+    expect(result._meta.failures).toHaveLength(4);
+    expect(result.text).toMatch(/message 2.*ID/i);
+    expect(result.text).not.toContain('Batch Export Complete');
+  }
+);
+
+test.each([401, 429])(
+  'after a %i search failure the export keeps earlier matches until its own refusal',
+  async (status) => {
+    pages = [
+      linked([mail(1), { id: 'missing' }, mail(3)]),
+      { status },
+      { status },
+    ];
+    const result = await call('export', {
+      target: 'messages',
+      searchQuery: { subject: 'invoice' },
+      outputDir,
+      format: 'json',
+    });
+    expect(result._meta).toMatchObject({
+      successful: 1,
+      failed: 1,
+      notTried: ['m3'],
+      partialCoverage: true,
+    });
+    expect(result.text).toMatch(/m3.*not tried/);
+  }
+);
+
+describe.each([
+  ['missing', {}],
+  ['repeated', linked([])],
+])('%s page', (_, last) => {
+  test.each([
+    {},
+    { subject: 'invoice' },
+    { groupByConversation: true, subject: 'invoice' },
+    { internetMessageId: 'x' },
+    { conversationId: 'c' },
+  ])('never proves absence for %j', async (args) => {
+    pages = [linked([]), last, empty, empty];
+    const result = await search(args);
+    expect(result.text).not.toMatch(
+      /every message there was checked|No Email Found|^No emails found|^No messages found/i
+    );
+    expect(result.text).toMatch(/partial|incomplete|repeated|truncated/i);
+  });
+  test.each([{}, { subject: 'invoice' }, { conversationId: 'c' }])(
+    'keeps earlier mail for %j',
+    async (args) => {
+      pages = [linked([mail(1)]), last];
+      const result = await search(args);
+      if (args.conversationId) expect(result._meta.messageCount).toBe(1);
+      else expect(result.text).toContain('m1');
+      expect(result.text).toMatch(/partial|incomplete|truncated/i);
+      expect(
+        result._meta.partialCoverage ||
+          result._meta.searchMetadata?.partialCoverage ||
+          result._meta.truncated
+      ).toBe(true);
+    }
+  );
+});
+
+const overlap = () => {
+  const rows = (...ids) =>
+    ids.map((n) => ({ ...mail(n), conversationId: 'c' }));
+  return [linked(rows(1, 2)), { value: rows(2, 3) }];
+};
+test.each([
+  {},
+  { subject: 'invoice' },
+  { conversationId: 'c' },
+  { groupByConversation: true },
+])('overlap counts once before the limit for %j', async (args) => {
+  pages = overlap();
+  const result = await search({ ...args, count: 3 });
+  const meta = result._meta;
+  expect(meta.returned ?? meta.messageCount ?? meta.totalMessagesScanned).toBe(
+    3
+  );
+  expect(result.text.match(/\bm2\b/g)?.length || 0).toBeLessThanOrEqual(1);
+  if (!args.groupByConversation && !args.conversationId) {
+    expect(result.text).toContain('m3');
+  }
+});
+test('overlap is downloaded and archived once', async () => {
+  pages = [...overlap(), mail(1), mail(2), mail(3), mail(4)];
+  const result = await call('export', {
+    target: 'conversation',
+    conversationId: 'c',
+    format: 'mbox',
+    outputDir,
+  });
+  expect(requests.slice(2).map((r) => r.pathname)).toEqual(
+    ['m1', 'm2', 'm3'].map((id) => `/v1.0/me/messages/${id}/$value`).reverse()
+  );
+  expect(
+    fs.readFileSync(result._meta.files[0], 'utf8').match(/^From /gm)
+  ).toHaveLength(3);
+});
+
+test.each([{}, { subject: 'invoice' }, { conversationId: 'c' }])(
+  'keeps both rows without IDs in %j',
+  async (args) => {
+    pages = [linked([{ subject: 'first' }]), { value: [{ subject: 'last' }] }];
+    const result = await search(args);
+    expect(result._meta.returned ?? result._meta.messageCount).toBe(2);
+  }
+);
+
+const bodyArgs = { query: 'invoice', unreadOnly: true };
+const hits = {
+  value: [1, 2].map((n) => ({ ...mail(n), isRead: false, subject: 'invoice' })),
+};
+test.each([
+  ['stalled', linked([])],
+  ['failed', failed],
+])(
+  'a %s body read with no dates cannot borrow the subject date',
+  async (_, last) => {
+    pages = [linked([]), last, hits];
+    const result = await search(bodyArgs);
+    expect(result._meta.returned).toBe(2);
+    expect(result._meta.totalAvailable).toBeFalsy();
+    expect(result._meta.hasMore).toBe(true);
+    expect(result._meta.nextReceivedBefore).toBeUndefined();
+    expect(result.text).not.toMatch(/2\/2|receivedBefore: /);
+    expect(result.text).toMatch(/may (?:be|have)|may exist/i);
+  }
+);
+test('a capped body read gives only its own safe date alongside older subject matches', async () => {
+  pages = [
+    ...freshLinks(
+      ...Array.from({ length: 5 }, (_, i) =>
+        Array.from({ length: 50 }, (row, j) => mail(i * 50 + j + 1))
+      )
+    ),
+    { value: [{ ...mail(300), isRead: false, subject: 'invoice' }] },
+  ];
+  const result = await search(bodyArgs);
+  expect(result._meta.returned).toBe(1);
+  expect(result._meta.hasMore).toBe(true);
+  expect(result._meta.totalAvailable).toBeFalsy();
+  expect(result.text).not.toContain('1/1');
+  expect(Date.parse(result._meta.nextReceivedBefore)).toBe(
+    Date.parse(mail(250).receivedDateTime)
+  );
+  expect(result.text).toMatch(/may be more|more emails may/i);
+});
+
+const all = { query: 'invoice', searchAllFolders: true };
+test('Junk and Deleted Items share a count after merging duplicate IDs', async () => {
+  pages = [
+    empty,
+    empty,
+    { value: [mail(1), mail(2)] },
+    { value: [mail(1), mail(3)] },
+    empty,
+  ];
+  const result = await search({ ...all, count: 2 });
+  expect(result.text.match(/\bm1\b/g)).toHaveLength(1);
+  expect(result.text).toContain('m2');
+  expect(result._meta.searchMetadata.foundIn).toEqual({ 'Junk Email': 2 });
+});
+
+test('a lone @ never matches a missing sender', async () => {
+  pages = [
+    empty,
+    empty,
+    { value: [{ ...mail(1), from: null, subject: 'invoice' }] },
+  ];
+  const result = await search({ from: ' @ ', subject: 'invoice' });
+  expect(result._meta.returned).toBe(0);
+  expect(requests[0].searchParams.get('$filter')).toContain("'@'");
+});
+test('export treats a lone @ literally', async () => {
+  pages = [empty];
+  await call('export', {
+    target: 'messages',
+    searchQuery: { from: ' @ ' },
+    outputDir,
+  });
+  expect(requests[0].searchParams.get('$filter')).toContain("'@'");
+});
+
+test.each([
+  ['subject', [empty, throttle]],
+  ['Junk Email', [empty, { value: [mail(1)] }, throttle]],
+])('long wait in %s stops all later searches', async (_, responses) => {
+  pages = [...responses, empty, empty, empty];
+  const result = await search(all);
+  expect(requests).toHaveLength(responses.length);
+  expect(result.text).toContain('120 seconds');
+  expect(result.text).toContain('Deleted Items');
+  expect(result.text).toContain('Junk Email');
+  expect(result.text).not.toContain('All folders were searched');
+  if (responses.length === 3) expect(result.text).toContain('m1');
+});
+test.each(['unreadOnly', 'hasAttachments'])(
+  'later %s page gives the wait',
+  async (field) => {
+    pages = [linked([]), throttle];
+    const result = await search({ [field]: true });
+    expect(result.text).toContain('120 seconds');
+    expect(requests).toHaveLength(2);
+  }
+);
+test.each(['searchExpression', 'kqlQuery'])(
+  'blank %s uses list defaults',
+  async (field) => {
+    pages = [empty];
+    const result = await search({ [field]: '   ' });
+    expect(requests[0].searchParams.get('$top')).toBe('25');
+    expect(result._meta?.searchMetadata).toBeUndefined();
+  }
+);
+
+test('grouping trusts a received date Graph filtered at higher precision', async () => {
+  pages = [
+    { value: [{ ...mail(1), receivedDateTime: '2026-03-01T22:30:00Z' }] },
+  ];
+  const result = await search({
+    groupByConversation: true,
+    receivedAfter: '2026-03-01T22:30:00.500Z',
+  });
+  expect(requests[0].searchParams.get('$filter')).toContain(
+    '2026-03-01T22:30:00.500Z'
+  );
+  expect(result._meta.messagesMatched).toBe(1);
+});
+test.each(['T', ' '])(
+  'refuse impossible offsets after "%s" before preview',
+  async (sep) => {
+    const result = await call('create-event', {
+      subject: 'test',
+      start: `2026-03-02${sep}09:00+99:00`,
+      end: '2026-03-02T10:00',
+      dryRun: true,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('Next step:');
+    expect(requests).toHaveLength(0);
+  }
+);
+
+test('a later search throttle still lets the export save all known messages', async () => {
+  pages = [
+    linked(Array.from({ length: 12 }, (_, i) => ({ id: `file${i}` }))),
+    throttle,
+    ...Array(12).fill(empty),
+  ];
+  const result = await call('export', {
+    target: 'messages',
+    searchQuery: { subject: 'invoice' },
+    includeAttachments: true,
+    format: 'json',
+    outputDir,
+  });
+  expect(result._meta).toMatchObject({ partialCoverage: true, successful: 12 });
+  expect(requests).toHaveLength(26);
+  expect(result.text).toContain('120 seconds');
+});
+
+test('a missing ID is a failed message even as the only match', async () => {
+  pages = [{ value: [{}] }];
+  const result = await batch();
+  expect(result.isError).toBe(true);
+  expect(result.text).toMatch(/Message 1.*ID/);
+  expect(result._meta.failed).toBe(1);
+  expect(requests).toHaveLength(1);
+});
+
+test('a failed first body request cannot borrow the subject total', async () => {
+  pages = [failed, hits];
+  const result = await search(bodyArgs);
+  expect(result._meta.returned).toBe(2);
+  expect(result._meta.hasMore).toBe(true);
+  expect(result._meta.totalAvailable).toBeFalsy();
+  expect(result._meta.nextReceivedBefore).toBeUndefined();
+});
+
+test('a long wait on a later body page keeps earlier hits and stops fallback', async () => {
+  pages = [linked([mail(1)]), throttle, empty, empty];
+  const result = await search(all);
+  expect(requests).toHaveLength(2);
+  expect(result.text).toContain('m1');
+  expect(result.text).toContain('120 seconds');
+  expect(result._meta.hasMore).toBe(true);
+});
+
+test('a long wait on a later plain list page keeps earlier emails', async () => {
+  pages = [linked([mail(1)]), throttle];
+  const result = await search({});
+  expect(result.text).toContain('m1');
+  expect(result.text).toContain('120 seconds');
+  expect(result._meta.partialCoverage).toBe(true);
+});
+
+test('overlap after retrying a failed page does not fill the count', async () => {
+  pages = [linked([mail(1)]), failed, { value: [mail(1), mail(2)] }];
+  const result = await search({ unreadOnly: true, count: 2 });
+  expect(result.text).toContain('m2');
+  expect(result._meta.returned).toBe(2);
+});
+
+test('a repeated fresh page cannot keep an ordinary list running indefinitely', async () => {
+  pages = freshLinks(...Array(102).fill([mail(1)]));
+  const result = await search({});
+  expect(result._meta).toMatchObject({ returned: 1, partialCoverage: true });
+  expect(requests.length).toBeGreaterThan(11);
+  expect(pages.length).toBeGreaterThan(0);
+});
+
+test('a missing ID at the limit gives no date or advice to use a missing ID', async () => {
+  pages = [{ value: [mail(1), {}, mail(3), mail(4)] }];
+  const result = await batch();
+  expect(result._meta).toMatchObject({ failed: 1, successful: 2 });
+  expect(result._meta.nextReceivedBefore).toBeUndefined();
+  expect(result.text).not.toContain('their IDs are in');
+});
+
+test('a refused body request cannot borrow a total from another step', async () => {
+  pages = [{ status: 400, error: { code: 'SearchWithFilter' } }, hits];
+  const result = await search(bodyArgs);
+  expect(result._meta.returned).toBe(2);
+  expect(result._meta.hasMore).toBe(true);
+  expect(result._meta.totalAvailable).toBeNull();
+  expect(result._meta.nextReceivedBefore).toBeUndefined();
 });

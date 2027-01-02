@@ -120,7 +120,7 @@ describe('classifyEmailFilter', () => {
     // for the rest, so "@<address>" finds that sender (#413 O1).
     ['@alice@example.com', 'domain'],
     ['@@example.com', 'domain'],
-    ['@', 'domain'],
+    ['@', 'name'], // Literal text, never an empty domain.
     ['@ Acme', 'domain'],
     ['@example.com ', 'domain'],
     ['Bob <bob@x.com>', 'name'],

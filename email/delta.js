@@ -10,6 +10,7 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
+  codeSpan,
   formatEmailMinimal,
   tableCell,
   VERBOSITY,
@@ -412,6 +413,7 @@ async function handleListEmailsDelta(args) {
     const tokenIsContinuation = !deltaLink && Boolean(nextLink);
     if (tokenIsContinuation) rememberPhase(nextLink, phase);
 
+    const mailboxArg = prefix === 'me' ? '' : ` sharedMailbox=${sharedMailbox}`;
     // Format output based on verbosity
     let resultText;
     const folderRow = folderPath
@@ -518,7 +520,7 @@ async function handleListEmailsDelta(args) {
       // Pagination info
       if (hasMoreChanges) {
         resultText += `\n### More Pages Available\n`;
-        resultText += `This page returned a continuation token. Call \`search-emails deltaMode=true deltaToken=<token>\` again to fetch the next page, and pass the same \`maxResults\` on every page to keep the page size. The real delta token only emits once paging completes.\n`;
+        resultText += `This page returned a continuation token. Call ${codeSpan(`search-emails deltaMode=true deltaToken=<token>${mailboxArg}`)} again to fetch the next page, and pass the same \`maxResults\` on every page to keep the page size. The real delta token only emits once paging completes.\n`;
       }
 
       // Token (delta or continuation)
@@ -531,6 +533,14 @@ async function handleListEmailsDelta(args) {
           resultText += `**Save this token for next sync call:**\n\`\`\`\n${newDeltaToken}\n\`\`\`\n`;
         }
       }
+    }
+
+    if (
+      newDeltaToken &&
+      mailboxArg &&
+      (verbosity === 'minimal' || !hasMoreChanges)
+    ) {
+      resultText += `\nPass ${codeSpan(mailboxArg)} again with this token.\n`;
     }
 
     return {

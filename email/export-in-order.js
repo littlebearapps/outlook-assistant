@@ -8,6 +8,8 @@ const {
   failureDetails,
   localRefusal,
   isOwnError,
+  ownError,
+  usableId,
   isCancelled,
 } = require('../utils/graph-failure');
 const { OutputPathError } = require('../utils/safe-write');
@@ -148,7 +150,15 @@ async function exportInOrder(
 ) {
   const failed = [];
   const shouldStop = createStopRule();
-  const reads = readInOrder(messages, read);
+  // An empty ID would request the whole collection.
+  const reads = readInOrder(messages, (message) => {
+    if (!usableId(message)) {
+      throw ownError('Microsoft Graph returned no usable message ID.', {
+        nextStep: 'Retry the search or check the message in Outlook.',
+      });
+    }
+    return read(message);
+  });
   let tried = 0;
   let stopped = false;
 

@@ -195,7 +195,7 @@ test('the widened date clause can include a row outside the exact dates', async 
   expect(text).toContain(`receivedBefore: "${next}"`);
 });
 
-test('two spellings can supply a paging date even when $search missed the window', async () => {
+test('two local scans cannot supply a date when neither body search reached the window', async () => {
   // Both local scans stopped at day 2. Graph ignored the date in $search.
   const inside = Array.from({ length: 501 }, (_, i) =>
     msg({ date: day(i + 1) })
@@ -210,9 +210,9 @@ test('two spellings can supply a paging date even when $search missed the window
     { search: () => outside }
   );
   expect(info.searchWindowUnreached).toBe(true);
-  expect(Date.parse(next)).toBe(Date.parse(day(2)));
-  const note = text.split('\n').find((line) => line.includes('beyond what'));
-  expect(note).toContain(`receivedBefore: "${next}"`);
+  expect(next).toBeUndefined();
+  expect(text).toContain('beyond what');
+  expect(text).not.toContain('receivedBefore: "');
 });
 
 test.each([

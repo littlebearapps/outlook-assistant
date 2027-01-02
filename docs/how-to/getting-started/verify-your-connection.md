@@ -73,7 +73,7 @@ The report includes the server version and a diagnostics table.
 
 - **Mailbox** shows the name and address when the mailbox check succeeds. **Client ID** tells you where the ID is set. **Audience** can show your tenant ID.
 - **Tools** and **Modules** give the tool count and module names. Check **Timezone**, **Test Mode** and **Read-only mode** here too.
-- **Session limits** says “Unlimited” when no limits are set. Otherwise it lists `send-email`, `draft`, `create-event` and `manage-rules`. For each positive limit you see how many calls you've used and what counts. Adding attendees with `manage-event` counts as `create-event`. A zero or invalid limit shows as BLOCKED.
+- **Session limits** says “Unlimited” when no limits are set. Otherwise it lists `send-email`, `draft`, `create-event` and `manage-rules`. For each positive limit you see how many calls you've used and what counts. A `manage-event` update counts as `create-event` if it adds attendees or may send previously unsent invitations. A zero or invalid limit shows as BLOCKED.
 - **Recipient Allowlist** shows every entry in `OUTLOOK_ALLOWED_RECIPIENTS` when set. If either the allowlist or session limits are missing, the report gives setup advice.
 - **Shared mailboxes** shows the configured mode and, when enabled, the status of the requested shared permissions. In `read` mode the server refuses changes even if you have write permission. **Send-as mailboxes** counts valid addresses in `OUTLOOK_SEND_AS_MAILBOXES` and warns about invalid entries.
 - **Scopes** counts the configured permissions. Below the table you can compare the configured and granted lists.

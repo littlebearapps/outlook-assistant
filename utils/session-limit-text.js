@@ -4,7 +4,7 @@ const RATE_LIMITED_TOOLS = {
   draft:
     'draft create, update, reply, reply-all and forward (draft send counts as send-email)',
   'create-event':
-    'create-event and manage-event updates that add attendees (new addresses)',
+    'create-event and manage-event updates that add attendees or may send unsent invitations',
   'manage-rules': 'manage-rules create, update, reorder and delete',
 };
 

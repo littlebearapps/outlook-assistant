@@ -541,15 +541,15 @@ function attendeeChanges(before, after, attendeesOnly) {
  * Who a manage-event update would email (#303): the attendees of an event
  * you organise, plus who is added or removed when `attendees` is replaced.
  * @param {string} accessToken
- * @param {{patch: object, event: object}} options - The PATCH body, and the
- *   event as read by `readGuardedEvent`
+ * @param {{patch: object, event: object, unsent: boolean}} options - The PATCH
+ *   body, event as read and whether earlier invitations may still go out
  * @returns {Promise<{lines: string[], notified: number, external: (number|null), recipients?: Array}>}
  */
-async function describeUpdateRecipients(accessToken, { patch, event }) {
+async function describeUpdateRecipients(accessToken, { patch, event, unsent }) {
   const title = eventTitle(event);
   const fields = Object.keys(patch);
 
-  if (!event.isOrganizer) {
+  if (!event.isOrganizer && !unsent) {
     return {
       lines: [
         `Updates ${title}. You aren't the organiser, so this changes only your copy and nobody is emailed.`,
@@ -560,13 +560,16 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   }
 
   const own = await ownAddressFor(accessToken, event);
-  const before = summariseAttendees(event.attendees, own);
+  const before = summariseAttendees(
+    Array.isArray(event.attendees) ? event.attendees : [],
+    own
+  );
   const after = patch.attendees
     ? summariseAttendees(patch.attendees, own, before)
     : before;
 
   const lines = [];
-  if (fields.every((field) => PERSONAL_FIELDS.has(field))) {
+  if (!unsent && fields.every((field) => PERSONAL_FIELDS.has(field))) {
     lines.push(
       `Updates ${title}. Only your own settings change (${fields.join(', ')}), so attendees aren't sent an update.`
     );
@@ -574,6 +577,15 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   }
 
   if (!before.byAddress.size && !after.byAddress.size) {
+    if (unsent) {
+      return {
+        lines: [
+          `Updates ${title}. The possible recipients couldn't be confirmed.`,
+        ],
+        notified: 0,
+        external: null,
+      };
+    }
     lines.push(
       after.includesSelf
         ? `Updates ${title}. ${ONLY_YOU}, so nobody else is emailed.`
@@ -591,7 +603,7 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
 
   // Graph doesn't say whether a type change alone sends mail. Include
   // those addresses in the maximum and name them separately (#579).
-  if (attendeesOnly) {
+  if (attendeesOnly && !unsent) {
     const definite = added.length + removed.length;
     const notified = definite + changed.length;
     if (!notified) {
@@ -621,6 +633,16 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   }
 
   const list = recipientList(after, removed);
+  if (unsent) {
+    return {
+      lines: [
+        `Updates ${title} and may email ${list.phrase}.`,
+        ...changeLines,
+        ...list.lines,
+      ],
+      ...list.meta,
+    };
+  }
   const nobodyLeft = !after.byAddress.size;
   const simple = list.meta.notified === after.people.length;
   let head = `Updates ${title} and emails ${simple ? 'an update to ' : ''}${list.phrase}.`;

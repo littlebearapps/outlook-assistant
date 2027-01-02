@@ -73,7 +73,7 @@ The preview starts with `DRY RUN — nothing was changed.` It counts and marks *
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every attendee, rooms included, must be on it. One address that isn't allowed refuses the whole event: nothing is created and nobody is invited, and the error lists the blocked addresses. A `dryRun` reports the same refusal. Each attendee must be a single plain email address. The same check applies to the attendee list you set with `manage-event` action=`update`. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist) for what the allowlist does and doesn't cover.
 
-Creating an event and [adding attendees to an existing event](manage-event-responses.md) share a session limit. The server uses `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. If both are unset, there is no limit. A limit of `0` blocks creating events and adding attendees. Dry runs still show previews.
+Creating an event and [adding attendees to an existing event](manage-event-responses.md) share a session limit. The server uses `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. If both are unset, there is no limit. An update to a meeting with unsent changes and attendees besides the organiser also counts, even if it adds nobody. A limit of `0` blocks all three. Dry runs still show previews.
 
 Previews, sign-in failures and clear refusals don't count towards the limit. A timeout or server error counts because the event may have been created.
 

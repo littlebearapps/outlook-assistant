@@ -120,7 +120,7 @@ Never switch tools, actions or recipients to get around a refusal.
 
 ### Session limits
 
-`OUTLOOK_MAX_EMAILS_PER_SESSION` sets the default cap; `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) overrides it for one tool. Unset means no limit. **Zero or invalid limits block only the actions they count.** The `draft` limit covers create, update, reply, reply-all and forward. The `manage-rules` limit covers create, update, reorder and delete. `draft` action=`send` counts against `send-email`, so a `send-email` limit of 0 blocks every send while drafting can stay on (`OUTLOOK_MAX_DRAFT_PER_SESSION`). A `manage-event` update that adds attendees counts against `create-event`. Session limits never cover dry runs, deleting drafts or listing rules. `auth action=about` lists each tool's limit.
+`OUTLOOK_MAX_EMAILS_PER_SESSION` sets the default cap; `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) overrides it for one tool. Unset means no limit. **Zero or invalid limits block only the actions they count.** The `draft` limit covers create, update, reply, reply-all and forward. The `manage-rules` limit covers create, update, reorder and delete. `draft` action=`send` counts against `send-email`, so a `send-email` limit of 0 blocks every send while drafting can stay on (`OUTLOOK_MAX_DRAFT_PER_SESSION`). A `manage-event` update that adds attendees or may send previously unsent invitations counts once against `create-event`. Session limits never cover dry runs, deleting drafts or listing rules. `auth action=about` lists each tool's limit.
 
 ## Allowlist and caps
 

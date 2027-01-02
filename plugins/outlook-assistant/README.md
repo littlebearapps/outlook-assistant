@@ -40,7 +40,7 @@ In Claude Code you can also enter the client ID when you enable the plugin.
 
 - `dryRun` previews for sending, drafts, rules, new events, every meeting action (update, decline, cancel, delete), automatic replies, and folder and contact deletes. Other calls refuse `dryRun`, so a preview never runs for real.
 - Pre-send recipient checks (out-of-office, full mailbox, external recipients); when the check is on, a send to a flagged recipient, or one that couldn't be checked, is refused until the warnings are acknowledged.
-- A per-session limit on sends (including sending a draft), creating and editing drafts, rule changes and invitations (10 each by default in this plugin; `0` blocks them, empty means no limit). Dry runs, deleting drafts and listing rules never count. Invitations are new events and updates that add attendees. Cancellations, declines and updates to people already on an event aren't limited.
+- A per-session limit on sends (including sending a draft), creating and editing drafts, rule changes and invitations (10 each by default in this plugin; `0` blocks them, empty means no limit). Dry runs, deleting drafts and listing rules never count. Invitations include new events and updates that add attendees or may send previously unsent invitations. Cancellations, declines and deletes are exempt.
 - An optional recipient allowlist for sends, drafts (including replies), rule forwards and meeting attendees.
 - An optional read-only mode that refuses every change before it runs.
 - MCP safety annotations on every tool.

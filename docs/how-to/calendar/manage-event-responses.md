@@ -55,7 +55,18 @@ If any attendee is given without a type, the event's current attendee list is re
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every address on the new `attendees` list, rooms included, must be on it. One blocked address refuses the whole update (`Event update refused: …`): nothing changes and nobody is emailed, and a `dryRun` reports the same refusal. The allowlist isn't checked when you change other fields without passing `attendees`, or on decline, cancel and delete. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist).
 
-If the server has a session limit on `create-event` (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`), an update that adds anyone the event doesn't have, rooms included, counts as one `create-event` call, however many it adds. With the limit at `0` or used up, the whole update is refused (`Event not updated: …`): nothing changes and nobody is emailed. A `dryRun` still previews it and says the real update would be refused. An update Microsoft Graph rejects (a 4xx error) doesn't count; a timeout or server error does, because the invitations may have gone out. If someone else changes the event while your attendee list is being saved, the list is checked once more against the latest event; if it changes again, nothing is saved and the error says to look at the event again. Nothing else here is limited: cancellations, declines, deletes and updates to people already on the event still go out with the limit at `0`. To stop those too, turn on read-only mode (`OUTLOOK_READ_ONLY=true`).
+### When an update counts as an invitation
+
+The `create-event` session limit comes from `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. An update counts once if either or both of these apply.
+
+- It adds an address the event doesn't have, including a room.
+- The meeting has changes saved without sending in Outlook and at least one attendee besides the organiser. Even changing the subject may send invitations for the first time.
+
+With a limit set, the server checks every update. If Microsoft Graph omits the draft status, the server treats the changes as unsent. If the attendee list is unreadable, it counts the update. Clearing the list with `attendees: []` never counts. Neither do cancellations, declines or deletes. These actions can still email people. To prevent all changes, set `OUTLOOK_READ_ONLY=true`.
+
+At `0` or with no slots left, the server refuses the whole update if it counts. For an unsent meeting, send or discard it in Outlook first. A dry run warns about possible first invitations even without a limit and says when the limit would block the update.
+
+If the event changes between the read and the write, the server checks the latest version once more for possible invitations. A second conflict stops the update. A clear refusal costs no slot. A timeout or server error keeps the slot because invitations may have gone out.
 
 Updates preserve attendee RSVP state — unlike delete-and-recreate, attendees keep their accepted/tentative status on the rescheduled event. Attendees are notified of the change.
 
@@ -150,7 +161,7 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 - **cancel**: "Cancels 'Team sync' on 3 Apr 2026, 9:00 am GMT+11:00 and emails a cancellation to 6 attendees (2 external)", followed by your message and the attendee list
 - **decline**: the organiser who would get your response (and whether they're external), or that nobody is told when `sendResponse: false`
 - **delete**: whether attendees get a cancellation (only for a meeting you organised that has attendees and isn't already cancelled), or that nobody is emailed
-- **update** shows the people and rooms affected, followed by the PATCH body. Nobody gets mail if there are no attendees, you aren't the organiser or you change only your own `categories`, `reminderMinutesBeforeStart` or `showAs`.
+- **update** shows the people and rooms affected, followed by the PATCH body. For a meeting you have already sent, changing only your own `categories`, `reminderMinutesBeforeStart` or `showAs` sends no update. With unsent changes, the preview includes anyone who might get a first invitation.
 
 If you organise the meeting and change only `attendees`, additions get invitations and removals get cancellations. Removing a distribution list can email everyone. Changing a type (for example, required to optional) **may** email that address. The preview lists type changes separately, marks external people and counts each address once, regardless of capitalisation. If you also change another field, everyone still on the event gets the update.
 

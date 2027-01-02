@@ -18,7 +18,7 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 ## Preview first
 
 - `create-event` with `dryRun: true` creates nothing and sends nothing. It shows who would be invited and how many are external.
-- `manage-event` with `dryRun: true` changes and sends nothing. Report who would or might get mail. Updates show the PATCH body. Nobody gets an update if there are no attendees, the user isn't the organiser or only their reminder, categories or show-as change.
+- `manage-event` with `dryRun: true` changes and sends nothing. Report who would or might get mail. Updates show the PATCH body. On a meeting already sent, changing only a reminder, categories or show-as sends no update. Report any warning about first invitations, even for these fields.
 - When only `attendees` changes, additions get invitations and removals get cancellations. Removing a distribution list can email everyone. Say that a type change **may** email that address. The headline, `_meta.notified` and `_meta.external` include possible recipients. If other fields change too, everyone still on the event gets the update.
 - Count each address once. People outside the signed-in user's domain are external, even if changed to a resource. Other rooms and resources count as recipients only.
 - Above 25 people, the list names every external person first, then internal people up to 25 in total. When the external count is unknown, it lists everyone. If the list is shortened, check `_meta.recipients` for every address, type and external status, including rooms and removals.
@@ -30,8 +30,9 @@ All of these are outward. Get the user's go-ahead with exact details (hard rules
 - Give each attendee one plain email address without a display name. Blank entries or several addresses together stop a create or update before sign-in.
 - With a recipient allowlist set, every `create-event` attendee (rooms included), and every address on the list you pass to `manage-event` `update`, must be allowed. One blocked address refuses the whole call (`Event refused` or `Event update refused`), and a dry run reports the same refusal. Tell the user; don't drop the attendee and retry unless they ask.
 - The allowlist doesn't cover cancellations, declines, or updates sent to attendees already on the event, so confirm those as usual.
-- `create-event` can count towards a per-session cap, and so does a `manage-event` `update` that adds anyone the event doesn't have (one call, however many are added). `Rate limit reached` is final until the server restarts. A limit of 0 (`create-event is blocked`) means the user has switched invitations off: don't try to invite people another way. A dry run still previews, and for `update` says the real call would be refused.
-- The cap doesn't cover cancellations, declines, or updates to people already on the event: they are emailed even at 0, so confirm those as usual. If an update is refused for adding someone, ask the user before making its other changes without them.
+- `create-event` can count towards a per-session cap, and so does a `manage-event` `update` that adds anyone the event doesn't have (one call, however many are added). `Rate limit reached` is final until the server restarts. A limit of 0 (`create-event is blocked`) means the user has switched invitations off: don't try to invite people another way. A dry run still previews the update and says when the limit would block it.
+- A meeting saved without sending in Outlook may still have unsent invitations. With attendees besides the organiser, any update counts once, even if it also adds people. If blocked, ask the user to send or discard the meeting in Outlook first.
+- Clearing the attendee list, cancelling, declining and deleting never count. These actions can still email people, so confirm them as usual. If an update is refused for adding someone, ask the user before making its other changes without them.
 
 ## Choosing the action
 

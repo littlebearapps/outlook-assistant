@@ -31,6 +31,11 @@ work account (#578), and the CSV files in Excel.
 
 Safety
 
+- **Unsent meeting invitations**. As a precaution, the `create-event`
+  session limit now covers updates to meetings saved without sending
+  when someone besides the organiser is on the attendee list. Even a
+  subject change may send first invitations. We haven't seen Microsoft
+  send such invitations.
 - **Calendar confirmations** show supplied time zones even when the
   clock comes before the date. They show attendee types and warn that
   a type change may email the attendee.
@@ -418,6 +423,10 @@ Development
 
 ### Upgrade notes
 
+- **Meeting updates**. With a `create-event` limit of `0` or no slots
+  left, `manage-event` can now refuse an update even if it adds nobody.
+  A dry run warns about possible first invitations. Send or discard the
+  meeting in Outlook first. Clearing the attendee list still takes no slot.
 - **Folder lookups** (#586). If Graph omits a folder list, `folders`
   now stops a delete or move by name even if it found a match elsewhere.
   Use `folderId` for a delete or `targetFolderId` for a move.

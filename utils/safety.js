@@ -93,9 +93,10 @@ function blockedTools() {
  * right before the write, and run the write through `writeWithSlot`.
  * @param {string} toolName - The tool name to rate-limit
  * @param {number} [limit] - Override limit (tests); default from the env
+ * @param {string} [advice] - Action-specific first step on refusal
  * @returns {object|null} - MCP error response if refused, null if OK
  */
-function checkRateLimit(toolName, limit) {
+function checkRateLimit(toolName, limit, advice) {
   const resolved =
     limit === undefined
       ? resolveSessionLimit(toolName)
@@ -105,7 +106,12 @@ function checkRateLimit(toolName, limit) {
   if (resolved.limit === null) return null;
 
   const nextStep = (change) =>
-    `Tell the user it was refused by their session limit. Do not retry, and do not use another tool or action to get around it. To allow it, the user can ${change} and restart the server.`;
+    [
+      advice,
+      `Tell the user it was refused by their session limit. Do not retry, and do not use another tool or action to get around it. To allow it, the user can ${change} and restart the server.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
   if (resolved.limit === 0) {
     const actions = RATE_LIMITED_TOOLS[toolName] || toolName;

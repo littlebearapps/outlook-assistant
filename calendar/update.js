@@ -23,12 +23,12 @@
  *
  * `dryRun: true` returns a preview of the PATCH payload without changing
  * anything — useful for confirming behaviour before mutating real data.
- * The event is read first, once: its type, because a series ID needs
+ * The event is read first for its type, because a series ID needs
  * `scope: "series"` (#405), its current attendees when an attendee has no
  * explicit type, so existing optional/resource attendees keep theirs (#249),
  * and whether it is online for a new body (#527) or isOnlineMeeting (#578).
- * With a session limit on create-event, the read also shows who is new
- * to the event: inviting them counts towards that limit.
+ * With a session limit on create-event, check for both new attendees and
+ * unsent invitations, even on a change to the subject alone.
  */
 const { callGraphAPI } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
@@ -109,27 +109,57 @@ function mayEmailAttendees(event, response) {
   return attendees.some((a) => a?.emailAddress?.address?.toLowerCase() !== own);
 }
 
-/** The session limit that new attendees count towards. */
+/** The session limit that invitations count towards. */
 const INVITE_LIMIT = 'create-event';
 
-/**
- * The session limit's refusal of an update that adds people, saying why an
- * update counts at all.
- * @param {object} refusal - From `checkRateLimit`
- * @param {string[]} added - The addresses the event doesn't have
- */
-function inviteRefusal(refusal, added) {
+// Outlook can save attendees without inviting them. Under a limit, an
+// incomplete read mustn't be taken as proof that invitations went out.
+function unsentWarning(event, patch, limited) {
+  if (patch.attendees?.length === 0) return null;
+  if (event.isDraft !== true && !limited) return null;
+  if (Array.isArray(event.attendees)) {
+    if (event.isDraft === false) return null;
+    const own = event.organizer?.emailAddress?.address?.toLowerCase();
+    const others = event.attendees.some(
+      (a) => !own || a?.emailAddress?.address?.toLowerCase() !== own
+    );
+    if (!others) return null;
+  }
+  const why =
+    event.isDraft === true
+      ? 'The meeting has changes that were never sent'
+      : 'Microsoft Graph did not confirm the attendee list and invitation status';
+  return `${why}, so the update may send invitations for the first time.`;
+}
+
+function inviteRefusal(refusal, added, warning) {
   const [first, ...rest] = refusal.content;
-  const text = `Event not updated: it would add ${added.join(', ')}, and adding attendees counts towards the ${INVITE_LIMIT} session limit. An update that adds nobody isn't limited. ${first.text}`;
+  const reason = added.length
+    ? `it would add ${inlineText(added.join(', '))}, and adding attendees counts towards the ${INVITE_LIMIT} session limit. `
+    : '';
+  const detail = [warning, first.text].filter(Boolean).join(' ');
+  const text = `Event not updated: ${reason}${detail}`;
   return { ...refusal, content: [{ ...first, text }, ...rest] };
 }
 
 /** For a preview: whether the session limit would refuse the real update. */
-function inviteLimitLines(added) {
-  if (added.length === 0 || !peekRateLimit(INVITE_LIMIT)) return [];
+function inviteLimitLines(added, warning) {
+  if (!warning && !added.length) return [];
+  const lines = warning ? [warning] : [];
   const { limit, envKey, raw } = resolveSessionLimit(INVITE_LIMIT);
+  if (limit === null) return lines;
+  if (!peekRateLimit(INVITE_LIMIT)) {
+    if (warning) {
+      lines.push(
+        `The real update would use one slot of the ${INVITE_LIMIT} session limit.`
+      );
+    }
+    return lines;
+  }
+  const reason = warning ? 'this update' : 'adding attendees';
   return [
-    `The real update would be refused: adding attendees counts towards the ${INVITE_LIMIT} session limit (${envKey}=${raw}), which ${limit === 0 ? 'allows none' : 'is used up'}.`,
+    ...lines,
+    `The real update would be refused: ${reason} counts towards the ${INVITE_LIMIT} session limit (${envKey}=${raw}), which ${limit === 0 ? 'allows none' : 'is used up'}.`,
   ];
 }
 
@@ -306,12 +336,10 @@ async function handleUpdateEvent(args, { signal } = {}) {
   const otherFields = fields.filter((field) => field !== 'isOnlineMeeting');
   // Even a flag-only update can email attendees (#578).
   const flagOnly = checkOnline && fields.length === 1;
-  const limited =
-    patch.attendees?.length > 0 &&
-    resolveSessionLimit(INVITE_LIMIT).limit !== null;
-  /** Who the update would invite, where a session limit makes that matter. */
-  const invited = (event) =>
-    limited ? newAddresses(patch.attendees, event) : [];
+  const limited = resolveSessionLimit(INVITE_LIMIT).limit !== null;
+  const checkList = limited && patch.attendees?.length > 0;
+  const added = (event) =>
+    checkList ? newAddresses(patch.attendees, event) : [];
 
   let attempted = false;
   let droppedLinks = [];
@@ -325,6 +353,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
         fields: [
           ...(untypedAttendees || limited || flagOnly ? ['attendees'] : []),
           ...(limited || flagOnly ? ['organizer'] : []),
+          ...(limited || dryRun ? ['isDraft'] : []),
           ...(flagOnly ? ['isOrganizer'] : []),
           ...(format ? ONLINE_MEETING_FIELDS : []),
           ...(checkOnline ? ['isOnlineMeeting'] : []),
@@ -334,7 +363,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
     if (refusal) return refusal;
     const online = format ? onlineMeetingRefusal(event) : null;
     if (online) return online;
-    if (limited && !event['@odata.etag'] && invited(event).length === 0) {
+    if (checkList && !event['@odata.etag'] && !added(event).length) {
       return noVersionRefusal();
     }
     if (format) {
@@ -357,6 +386,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       const staysOnline =
         event.isOnlineMeeting === true && patch.isOnlineMeeting === false;
       const fieldsChanged = staysOnline ? otherFields : fields;
+      const warning = unsentWarning(event, patch, limited);
       // Say who would be emailed, as the cancel/decline/delete previews do
       // (#303); the PATCH body follows.
       const { lines, ...recipients } = await describeUpdateRecipients(
@@ -364,6 +394,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
         {
           patch,
           event,
+          unsent: Boolean(warning),
         }
       );
       if (staysOnline) {
@@ -374,7 +405,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
       return dryRunResult(
         [
           ...lines,
-          ...inviteLimitLines(invited(event)),
+          ...inviteLimitLines(added(event), warning),
           ...(format ? [`Body format: ${bodyFormatLabel(format)}`] : []),
           ...droppedLinks,
           '',
@@ -399,16 +430,24 @@ async function handleUpdateEvent(args, { signal } = {}) {
     const endpoint = `me/events/${idSegment(eventId)}`;
 
     // A new body only goes to the version just read: someone may have made it
-    // an online meeting since. So do attendees under a session limit, which
-    // rests on who was on the event. Graph doesn't document If-Match for
+    // an online meeting since. A limit also depends on the attendees and
+    // whether changes were sent. Graph doesn't document If-Match for
     // events, but honours it (live test, Dec 2026).
     const versioned = Boolean(format) || limited;
     /** One try, for the event as `current`: refused by the limit, or sent. */
     const send = async (current) => {
-      const adding = invited(current);
-      const limitError =
-        adding.length > 0 ? checkRateLimit(INVITE_LIMIT) : null;
-      if (limitError) return { refused: inviteRefusal(limitError, adding) };
+      const adding = added(current);
+      const warning = limited && unsentWarning(current, patch, limited);
+      const counts = Boolean(warning) || adding.length > 0;
+      if (counts) {
+        const advice = warning
+          ? 'Send or discard the meeting in Outlook first.'
+          : undefined;
+        const limitError = checkRateLimit(INVITE_LIMIT, undefined, advice);
+        if (limitError) {
+          return { refused: inviteRefusal(limitError, adding, warning) };
+        }
+      }
       const version = versioned && current['@odata.etag'];
       const write = () =>
         callGraphAPI(
@@ -422,7 +461,7 @@ async function handleUpdateEvent(args, { signal } = {}) {
           { retry: 'throttle' }
         );
       attempted = true;
-      const response = await (adding.length > 0
+      const response = await (counts
         ? writeWithSlot(INVITE_LIMIT, write)
         : write());
       return { response };
@@ -435,9 +474,8 @@ async function handleUpdateEvent(args, { signal } = {}) {
       if (!checked || !isStaleWrite(error)) throw error;
       // Nothing was written, nobody emailed, and any slot was given back.
       // Exchange gives a new event a new version within a second of its
-      // creation (live test, Dec 2026), so look once more, recheck who is new
-      // against the latest event, and send it again if nothing that matters
-      // changed.
+      // creation (live test, Dec 2026), so look once more and recheck
+      // possible invitations against the latest event.
       const { event: now } = await read();
       if (!now || !mayResend(event, now, Boolean(format))) throw error;
       if (untypedAttendees) {

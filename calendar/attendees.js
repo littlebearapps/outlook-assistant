@@ -96,7 +96,7 @@ function preferAttendeeType(type, previous) {
  */
 function buildAttendees(list, current = []) {
   const currentTypes = new Map();
-  for (const attendee of current || []) {
+  for (const attendee of Array.isArray(current) ? current : []) {
     const address = attendee?.emailAddress?.address;
     if (typeof address !== 'string') continue;
     const key = address.toLowerCase();
@@ -124,8 +124,9 @@ function buildAttendees(list, current = []) {
  * @returns {string[]} each address once
  */
 function newAddresses(attendees, event) {
+  const current = Array.isArray(event.attendees) ? event.attendees : [];
   const known = new Set(
-    [event.organizer, ...(event.attendees || [])]
+    [event.organizer, ...current]
       .map((person) => person?.emailAddress?.address?.toLowerCase())
       .filter(Boolean)
   );

@@ -46,9 +46,10 @@ Key environment variables:
   OUTLOOK_ALLOWED_RECIPIENTS        Comma-separated recipient allowlist
   OUTLOOK_MAX_EMAILS_PER_SESSION    Default cap per session for every rate-limited tool
                                     (send-email, draft, create-event, manage-rules).
-                                    Draft send counts as send-email. Adding attendees in a
-                                    manage-event update counts as create-event. Dry runs,
-                                    draft delete and manage-rules list never count.
+                                    Draft send counts as send-email. A manage-event update
+                                    counts as create-event if it adds attendees or the meeting
+                                    was saved but never sent. Dry runs, draft delete and
+                                    manage-rules list never count.
                                     Unset or empty = no cap. 0 or an invalid value blocks
                                     only the actions that count towards that cap.
   OUTLOOK_MAX_<TOOL>_PER_SESSION    Per-tool cap overriding the default, tool name in upper

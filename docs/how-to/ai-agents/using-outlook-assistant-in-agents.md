@@ -15,6 +15,7 @@ This guide helps AI agents and their developers make effective use of Outlook As
 | Find/search/list emails | `search-emails` | `query`, `from`, `subject`, `folder` |
 | Read email content | `read-email` | `id`, `outputVerbosity` |
 | Send an email | `send-email` | `to`, `subject`, `body`, `dryRun` |
+| Check recipients before sending | `get-mail-tips` | `recipients` (personal accounts return no tips) |
 | Draft an email | `draft` | `action`, `to`, `subject`, `body`, `dryRun` |
 | Mark read/unread, flag | `update-email` | `action`, `id` (or `ids` for flags) |
 | List/download attachments | `attachments` | `messageId`, `action` |
@@ -68,7 +69,7 @@ Every tool includes MCP annotations, with all four hints set explicitly, that in
 
 ### Destructive Tools (clients that honour annotations prompt)
 
-`send-email`, `draft`, `create-event`, `manage-event`, `manage-rules` and `mailbox-settings` (all destructive + openWorld: they reach other people), plus `folders`, `manage-contact`, `manage-category` and `manage-focused-inbox` (destructive: they can delete) and `export` (destructive: with `overwrite: true` it can replace a local file)
+`send-email`, `draft`, `create-event`, `manage-event`, `manage-rules` and `mailbox-settings` (all destructive + openWorld: they reach other people), plus `folders`, `manage-contact`, `manage-category` and `manage-focused-inbox` (destructive: they can delete; `manage-contact` is also openWorld, because contact cards can hold other people's text) and `export` (destructive: with `overwrite: true` it can replace a local file)
 
 ### Other Tools
 

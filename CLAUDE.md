@@ -34,8 +34,8 @@ For `temporarily_unavailable` at any status, HTTP 5xx, 429 or 408, a code reques
 Full walkthrough: [`docs/how-to/getting-started/connect-outlook-to-claude.md`](docs/how-to/getting-started/connect-outlook-to-claude.md). The MCP server reads its own credentials from `.mcp.json` inline `kc_get` calls.
 
 **Azure prerequisites**:
-- Add platform: Authentication > Add a platform > Mobile and desktop applications > check `nativeclient` URI
-- Enable "Allow public client flows" in Authentication > Advanced settings
+- Add platform: Authentication > Add Redirect URI (older pages: Add a platform) > Mobile and desktop applications > check `nativeclient` URI
+- Enable "Allow public client flows" in Authentication > Settings (older pages: Advanced settings)
 - Use a **private/incognito browser** for `login.microsoft.com/device` (avoids cached session interference), and type the email address: a personal account's passkey picked on Microsoft's email page drops the device code (Microsoft bug, #480)
 
 **Client ID without env vars** (plugin marketplaces with static `mcp.json`): `auth action=authenticate clientId=<GUID>` validates and saves it to `~/.outlook-assistant-config.json` (0600, atomic) via `auth/client-config.js`, then signs in. Resolution is lazy everywhere (`AUTH_CONFIG.clientId` is a getter; `TokenStorage.getClientId()`): `OUTLOOK_CLIENT_ID` → `MS_CLIENT_ID` → saved file. A different env value wins, so the tool refuses rather than saving. If the effective ID changes, the pending code carries the earlier saved ID through a restart or scope fallback. Fallback requests keep the original app ID. On failure, recommend only the saved session's `client_id` if it differs from the effective ID, even on a repeat attempt. With no known session ID, name the replaced ID neutrally. Restoring the matching ID allows renewal if the session hasn't ended. Check with `auth action=status` (#548). Device code needs no secret; `outlook-auth-server.js` (browser) stays env-only.

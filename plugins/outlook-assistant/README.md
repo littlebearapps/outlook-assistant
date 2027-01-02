@@ -12,7 +12,7 @@ Outlook Assistant uses **your own** Azure app registration, so no third party ev
 2. Under **Authentication**, add the *Mobile and desktop applications* platform and turn on **Allow public client flows**.
 3. Copy the **Application (client) ID**. You don't need a client secret for the default device-code sign-in.
 
-Step-by-step guide with screenshots: [Connect Outlook to Claude](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/connect-outlook-to-claude.md).
+Step-by-step guide: [Connect Outlook to Claude](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/connect-outlook-to-claude.md).
 
 ## Install
 
@@ -138,7 +138,7 @@ More detail is in the [security policy](https://github.com/littlebearapps/outloo
 |---|---|---|
 | Azure application (client) ID | `OUTLOOK_CLIENT_ID` | asked for at sign-in |
 | Sign-in audience | `OUTLOOK_AUTH_AUDIENCE` | `common` |
-| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sends, creating and editing drafts, invitations and rule changes, but not cancellations, declines or updates to people already invited) |
+| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sends, creating and editing drafts, rule changes, new events, and event updates that add attendees or may send first invitations, but not cancellations, declines or other event updates) |
 | Allowed recipients | `OUTLOOK_ALLOWED_RECIPIENTS` | none (all allowed) |
 | Read-only mode | `OUTLOOK_READ_ONLY` | `false` |
 | Confirmation level (safety hook) | Claude Code plugin setting; `OUTLOOK_CONFIRM_LEVEL` in Copilot CLI, VS Code and Cursor; the guard plugin's `confirm_level` in Hermes Agent | `outward` |

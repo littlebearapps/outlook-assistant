@@ -51,8 +51,8 @@ body:
     id: version
     attributes:
       label: Outlook Assistant version
-      description: Run `outlook-assistant --version` or check package.json
-      placeholder: '3.0.0'
+      description: Run `outlook-assistant --version`, or ask your assistant to run `auth action=about` and copy only the version
+      placeholder: '3.14.8'
     validations:
       required: true
 

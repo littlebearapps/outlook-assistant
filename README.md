@@ -118,7 +118,7 @@ Outlook Assistant works with both personal and work/school Microsoft accounts, b
 - **Email forensics** — raw header access for DKIM, SPF, DMARC, delivery chain, X-Mailer, X-Originating-IP, and spam scores. Returns the full data so you can investigate phishing, audit compliance, or trace delivery issues. (Auto-verdict is on the roadmap; today the data is surfaced and analysed in-conversation.)
 - **Delta sync** — incremental inbox monitoring returns only what changed since your last check, with tokens for continuous polling. Designed for agent workflows that need to watch a mailbox.
 - **Batch operations** — flag, move, export, or categorise multiple emails in a single call. Search-driven export lets you batch-export results without collecting IDs manually.
-- **Pre-send intelligence** — check recipients for out-of-office, full mailbox, delivery restrictions, and moderation status before sending — no other Outlook MCP server offers this.
+- **Pre-send intelligence** — check recipients for out-of-office, full mailbox, delivery restrictions, and moderation status before sending.
 - **Compound automation** — rules, categories, folders, and Focused Inbox work together. Set up complete inbox management through your AI assistant in one conversation.
 
 ## Safety & Token Efficiency
@@ -186,7 +186,7 @@ npm install -g @littlebearapps/outlook-assistant
 Or run directly without installing:
 
 ```bash
-npx @littlebearapps/outlook-assistant
+npx -y @littlebearapps/outlook-assistant
 ```
 
 To check which version you have, or to see the available options:
@@ -204,11 +204,11 @@ terminal it will simply wait on stdin.
 
 You need a Microsoft Azure app registration to authenticate. See the **[Azure Setup Guide](docs/guides/azure-setup.md)** for a detailed walkthrough (including first-time Azure account creation), or if you've done this before:
 
-1. Create a new app registration at [portal.azure.com](https://portal.azure.com/)
-2. Add Microsoft Graph delegated permissions (Mail, Calendar, Contacts)
+1. Create a new app registration at [portal.azure.com](https://portal.azure.com/) for **Accounts in any organizational directory and personal Microsoft accounts**, and copy its **Application (client) ID**
+2. Add the Microsoft Graph delegated permissions listed under [Add Permissions](#add-permissions)
 3. _(Browser flow only)_ Create a client secret and copy the **Value** (not the Secret ID). The default device-code sign-in doesn't need one
-4. Under Authentication > **Add a platform** > **Mobile and desktop applications** — check `nativeclient` URI
-5. Enable **"Allow public client flows"** in Authentication > Advanced settings
+4. Under Authentication > **Add Redirect URI** (older pages: **Add a platform**) > **Mobile and desktop applications** — check `nativeclient` URI
+5. Turn on **"Allow public client flows"** in Authentication > Settings (older pages: Advanced settings) and save
 6. _(Browser flow only)_ Add a **Web** redirect URI: `http://localhost:3333/auth/callback`
 
 ### 3. Configure Your MCP Client
@@ -265,7 +265,7 @@ You need a Microsoft Azure app registration to authenticate. See the **[Azure Se
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
         "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
@@ -329,7 +329,7 @@ Or add manually to `.cursor/mcp.json`:
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
         "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
@@ -347,7 +347,7 @@ Or add manually to `.cursor/mcp.json`:
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
         "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
@@ -410,9 +410,17 @@ a server that would ignore it.
 3. Search for **App registrations** and click **New registration**
 4. Enter a name (e.g. "Outlook Assistant Server")
 5. Select **Accounts in any organizational directory and personal Microsoft accounts**
-6. Set redirect URI: platform **Web**, URI `http://localhost:3333/auth/callback`
+6. Leave the redirect URI empty for the default device-code sign-in. _(Browser flow only)_ Choose platform **Web** and enter `http://localhost:3333/auth/callback`
 7. Click **Register**
 8. Copy the **Application (client) ID**
+
+### Enable Device-Code Sign-In
+
+The default sign-in needs these settings:
+
+1. Go to **Authentication** > **Add Redirect URI** (older pages: **Add a platform**) > **Mobile and desktop applications**
+2. Check `https://login.microsoftonline.com/common/oauth2/nativeclient` and click **Configure**
+3. Open the **Settings** tab (older pages: **Advanced settings**), turn on **Allow public client flows** and save
 
 ### Add Permissions
 
@@ -515,7 +523,7 @@ No auth server needed. Works everywhere, including remote/headless environments.
 
 To switch accounts, run `auth action=authenticate force=true` and finish only the new code. A call already waiting on an older code can still sign you in while the new code is waiting. If the server discards a code, check the sign-in it kept with `auth action=status`. If it reports replacing a sign-in completed while the code was pending, check the active mailbox with `auth action=about`.
 
-> **Prerequisite**: Enable "Allow public client flows" in Azure Portal > your app > Authentication > Advanced settings.
+> **Prerequisite**: Turn on "Allow public client flows" for your Azure app: see [Enable Device-Code Sign-In](#enable-device-code-sign-in).
 >
 > The server saves the code to `~/.outlook-assistant-pending-auth.json` so you can finish signing in after a restart. If it says the code only works in this session, finish before the server restarts.
 >
@@ -617,7 +625,7 @@ If using browser flow: start the auth server first with `npm run auth-server`. I
 
 ### Device code "invalid_client"
 
-Enable "Allow public client flows" in Azure Portal > App registrations > Authentication > Advanced settings.
+Turn on "Allow public client flows" for your Azure app and save: see [Enable Device-Code Sign-In](#enable-device-code-sign-in). You don't need a client secret.
 
 ### Token refresh fails after ~60 minutes (device code auth)
 
@@ -666,7 +674,7 @@ Every request is answered from mock data, and nothing is sent over the network, 
 | [Supported Clients](docs/how-to/getting-started/supported-clients.md) | Install per client, what the skill and safety hook do in each, and known limits |
 | [Azure Setup Guide](docs/guides/azure-setup.md) | Azure account creation, app registration, permissions, and secrets |
 | [How-To Guides](docs/how-to/index.md) | 30 practical guides for email, calendar, contacts, and settings |
-| [Roadmap](ROADMAP.md) | Active milestones (v3.14.8, v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
+| [Roadmap](ROADMAP.md) | Active milestones (v3.15.0, v3.16.0, v4.0.0, v4.1.0+) and recent releases |
 | [Troubleshooting](docs/troubleshooting.md) | Known errors and fixes, including auth, search, export and shared mailboxes |
 | [FAQ](docs/faq/faq.md) | Install, accounts, permissions, tokens, updates, uninstall |
 | [Tools Reference](docs/quickrefs/tools-reference.md) | All 22 tools with parameters |

@@ -53,8 +53,6 @@ params:
 
 The dry run shows exactly what will be sent — recipients, subject, body and its format — without actually sending. Review it, then ask your AI assistant to send.
 
-![Dry-run preview with send confirmation](../../assets/screenshots/send-email-safely-01.png)
-
 ## Send an Email
 
 > "Send an email to sarah@company.com about the meeting tomorrow"
@@ -113,7 +111,7 @@ Options: `normal` (default), `high`, `low`.
 
 In Claude Code, `send-email` (and `create-event`) also carry the `anthropic/requiresUserInteraction` flag, so Claude Code asks before every call, dry runs included, even in auto-accept or bypass modes. Other clients ignore this flag. `draft` doesn't carry it, so `draft action=send` follows your normal permission settings.
 
-If you installed the Outlook Assistant plugin, its safety hook (unless its confirmation level is `off`) also asks before `send-email` and `draft action=send`, with a plain-English reason such as "Sends an email to sarah@company.com, subject 'Project Update'. It can't be unsent." Dry-run previews pass without a prompt from the hook. The plugin's `using-outlook-assistant` skill tells your assistant to draft first and send only when you ask. The hook runs in Claude Code, GitHub Copilot and (with limits) Cursor; see [Supported Clients and Their Limits](../getting-started/supported-clients.md) and the [plugin README](../../../plugins/outlook-assistant/README.md#skill-and-safety-hook).
+If you installed the Outlook Assistant plugin, its safety hook (unless its confirmation level is `off`) also asks before `send-email` and `draft action=send`, with a plain-English reason such as "Sends an email to sarah@company.com, subject 'Project Update'. It can't be unsent." Dry-run previews pass without a prompt from the hook. The plugin's `using-outlook-assistant` skill tells your assistant to draft first and send only when you ask. The hook runs in Claude Code, GitHub Copilot and (with limits) Cursor. Hermes Agent needs the separate `outlook-assistant-guard` plugin. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) and the [plugin README](../../../plugins/outlook-assistant/README.md#skill-and-safety-hook).
 
 On the server side, `send-email` offers `dryRun` previews and enforces the session rate limit and the recipient allowlist below, whatever your client does.
 
@@ -160,8 +158,6 @@ The allowlist applies to:
 - `manage-event` action=`update`: the whole attendee list you set
 
 It does **not** apply to cancellation messages (`manage-event` cancel, or deleting a meeting you organised), decline responses (`manage-event` decline), updates sent to attendees already on an event when you change other fields, or automatic replies set with `mailbox-settings`, including replies to external senders. A refused call changes nothing, and a `dryRun` reports the same refusal.
-
-![Safety configuration with allowed recipients and rate limiting](../../assets/screenshots/send-email-safely-02.png)
 
 ### Save to Sent Items
 

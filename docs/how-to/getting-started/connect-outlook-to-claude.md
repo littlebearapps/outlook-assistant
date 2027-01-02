@@ -12,11 +12,15 @@ Connect your Microsoft 365 or Outlook.com account so your AI assistant can searc
 
 If you use the plugin in Claude Code, GitHub Copilot, Cursor or Hermes Agent (see [Install the Plugin](#install-the-plugin-claude-code-github-copilot-cursor)), skip this step: the plugin runs a pinned version of the server with `npx`.
 
-Otherwise, install the package globally:
+Otherwise, you need Node.js 18.18 or later. The examples in [Add to Your AI Tool](#add-to-your-ai-tool) run the server with `npx`, which downloads it for you, so you can go straight to the next section.
+
+To start the auth server for [browser sign-in](#browser-redirect-flow-alternative), you need a copy of your own. Install the package globally:
 
 ```bash
 npm install -g @littlebearapps/outlook-assistant
 ```
+
+`npx` runs a global copy if it finds one, even an old one, so keep it updated with `npm install -g @littlebearapps/outlook-assistant@latest`.
 
 Or clone and install locally:
 
@@ -33,10 +37,10 @@ Outlook Assistant needs an Azure app registration to access the Microsoft Graph 
 Follow the full walkthrough in the [Azure Setup Guide](../../guides/azure-setup.md), or the short version:
 
 1. Go to [Azure Portal → App registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade)
-2. Click **New registration**. Leave the redirect URI empty for device code sign-in (the default). *Browser flow only:* choose the platform **Web** and enter `http://localhost:3333/auth/callback`
+2. Click **New registration**. Under **Supported account types**, select **Any Entra ID Tenant + Personal Microsoft accounts** (older pages: **Accounts in any organizational directory and personal Microsoft accounts**). Leave the redirect URI empty for device code sign-in (the default). *Browser flow only:* choose the platform **Web** and enter `http://localhost:3333/auth/callback`
 3. Copy the **Application (client) ID** from the app's **Overview** page. *Browser flow only:* under **Certificates & secrets**, also create a client secret and copy its **Value** (not the Secret ID). The default device code sign-in doesn't use a secret.
-4. Under **Authentication** > **Add a platform** > **Mobile and desktop applications** — check `https://login.microsoftonline.com/common/oauth2/nativeclient`
-5. Under **Authentication** > **Advanced settings** — set **"Allow public client flows"** to **Yes**
+4. Under **Authentication** > **Add Redirect URI** (older pages: **Add a platform**) > **Mobile and desktop applications** — check `https://login.microsoftonline.com/common/oauth2/nativeclient`
+5. Under **Authentication** > **Settings** (older pages: **Advanced settings**) — turn on **"Allow public client flows"** and click **Save**
 6. Under **API permissions**, add these Microsoft Graph **delegated** permissions:
    - `offline_access` — refresh tokens between sessions
    - `User.Read` — basic profile
@@ -99,7 +103,7 @@ The sections below add the server by hand instead. That works in any MCP client,
 
 ### Claude Desktop
 
-Add to your `claude_desktop_config.json`:
+Open **Settings > Developer > Edit Config** and add this to `claude_desktop_config.json`:
 
 ```json
 {
@@ -115,7 +119,7 @@ Add to your `claude_desktop_config.json`:
 }
 ```
 
-![Claude Desktop config file with Outlook Assistant entry highlighted](../../assets/screenshots/connect-outlook-to-claude-01.png)
+Save the file, then quit and reopen Claude Desktop.
 
 ### Claude Code
 
@@ -127,7 +131,7 @@ claude mcp add outlook \
   -- npx -y @littlebearapps/outlook-assistant
 ```
 
-Or add to your `.mcp.json` or project settings:
+Or add to `.mcp.json` in your project folder:
 
 ```json
 {
@@ -151,6 +155,8 @@ If your client supports Agent Skills, you can also copy the skill folder, `plugi
 
 `OUTLOOK_CLIENT_SECRET` is only used by the [browser redirect flow](#browser-redirect-flow-alternative). If you sign in that way, set it here as well as for the auth server: the MCP server needs it to renew your session about once an hour. With device code sign-in (the default) the examples above work as pasted and set just `OUTLOOK_CLIENT_ID`.
 
+**If you aren't in Melbourne, set your time zone.** Add `OUTLOOK_DEFAULT_TIMEZONE` to the `env` settings with an IANA name such as `Europe/London`. Dates are read and shown in that zone, and the default is `Australia/Melbourne`.
+
 ### Clients That Can't Set Environment Variables
 
 Some clients, such as the GitHub Copilot, Cursor and Hermes Agent plugins, install the server with a fixed configuration and give you nowhere to enter `OUTLOOK_CLIENT_ID`. In that case, give the client ID to your AI assistant when you sign in:
@@ -164,7 +170,7 @@ Your AI assistant calls the `auth` tool with `action: authenticate, clientId: <y
 - `OUTLOOK_CLIENT_ID` takes precedence when it's set. If it holds a different ID, the `auth` tool refuses the new one rather than saving an ID that would be ignored. Change or remove the environment variable instead.
 - `auth action=about` shows whether the client ID comes from the environment or the saved file (never the ID itself). To forget a saved ID, delete `~/.outlook-assistant-config.json`.
 
-Optional settings such as `OUTLOOK_AUTH_AUDIENCE`, `OUTLOOK_DEFAULT_TIMEZONE`, the send safety belts and `OUTLOOK_SHARED_MAILBOX` go in the same `env` block — see the [README's environment variables table](../../../README.md#environment-variables).
+Optional settings such as `OUTLOOK_AUTH_AUDIENCE`, the send safety belts and `OUTLOOK_SHARED_MAILBOX` go in the same `env` block — see the [README's environment variables table](../../../README.md#environment-variables).
 
 ### Trying It Out Safely
 
@@ -176,7 +182,7 @@ For your first sessions, consider adding `"OUTLOOK_READ_ONLY": "true"` to the `e
 
 The device code flow works everywhere — no auth server, no SSH tunnels, no port forwarding. Ideal for remote, headless, and standard setups alike.
 
-> **Azure prerequisite**: In Azure Portal > App registrations > your app > **Authentication** > Advanced settings, set **"Allow public client flows"** to **Yes**.
+> **Azure prerequisite**: **"Allow public client flows"** must be on for your app (step 5 in [Register an Azure App](#register-an-azure-app)).
 
 1. Ask your AI assistant to authenticate:
 
@@ -192,8 +198,6 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 > **Using a passkey?** On Microsoft's email page, type your email address and select **Next**, then use your passkey on the page after that. If you pick a passkey suggested on the email page itself, Microsoft can lose track of your code and send you to a page saying it "could be a sign of a phishing attempt", or "This is not the right page", with sign-in unfinished. This can happen with any password manager. If it does, open the URL again in a private window and enter the same code; it lasts about 15 minutes. If your assistant is already waiting on `device-code-complete`, leave it waiting. More in [Common Connection Problems](verify-your-connection.md#common-connection-problems).
 
-![Microsoft permissions consent screen during OAuth](../../assets/screenshots/connect-outlook-to-claude-02.png)
-
 4. Tell your AI assistant you've completed sign-in. It will call `auth` with `action: device-code-complete` to finish authentication. Tokens are saved to `~/.outlook-assistant-tokens.json`.
 
 > The server normally saves the code so you can finish after a restart. If the reply says it couldn't save the code, complete step 4 before the server restarts.
@@ -202,7 +206,7 @@ Your AI assistant will call the `auth` tool with `action: authenticate`. You'll 
 
 If you prefer the traditional OAuth browser redirect (e.g. for localhost development):
 
-> **Azure prerequisite**: Your app needs a **Web** redirect URI, `http://localhost:3333/auth/callback`, and a client secret. If you didn't add the URI when you registered the app, go to Azure Portal > App registrations > your app > **Authentication** > **Add a platform** > **Web** and enter it exactly as shown. Without it, Microsoft stops sign-in with `AADSTS50011`.
+> **Azure prerequisite**: Your app needs a **Web** redirect URI, `http://localhost:3333/auth/callback`, and a client secret. If you didn't add the URI when you registered the app, go to Azure Portal > App registrations > your app > **Authentication** > **Add Redirect URI** (older pages: **Add a platform**) > **Web** and enter it exactly as shown. Without it, Microsoft stops sign-in with `AADSTS50011`.
 
 1. Start the auth server. From a source checkout:
 
@@ -259,8 +263,6 @@ Ask your AI assistant:
 
 The `auth` tool is called with `action: status`. You should see "Authenticated and ready" with the time until the token expires. To confirm which mailbox is connected, ask for the server info (`auth` with `action: about`).
 
-![Auth tool success message showing authenticated status](../../assets/screenshots/connect-outlook-to-claude-03.png)
-
 Then try a simple read:
 
 > "Show me my last 5 emails"
@@ -272,7 +274,8 @@ If you see your recent emails, everything is connected.
 | Problem | Solution |
 |---------|----------|
 | "OUTLOOK_CLIENT_ID is not configured" | Set `OUTLOOK_CLIENT_ID` in your client's `env` block, or give your assistant the Application (client) ID so it can call `auth action=authenticate clientId=<id>` (see [Clients That Can't Set Environment Variables](#clients-that-cant-set-environment-variables)) |
-| `AADSTS7000215` (invalid secret) | Use the secret **Value**, not the Secret ID |
+| Device code sign-in fails with `invalid_client` or `AADSTS7000218` | Turn on **"Allow public client flows"** for your Azure app and save (step 5 in [Register an Azure App](#register-an-azure-app)). You don't need a client secret |
+| `AADSTS7000215` (invalid secret) | Browser flow only: use the secret **Value**, not the Secret ID |
 | A tool says `OUTLOOK_CLIENT_SECRET` is not set, wasn't accepted or has expired | Browser flow only: set the current secret's **Value** in your MCP client's `env` block (not only for the auth server) and restart the server. You don't need to sign in again |
 | `AADSTS50011` (redirect URI mismatch) | Browser flow only: add the **Web** redirect URI `http://localhost:3333/auth/callback` to your Azure app |
 | Auth server says "Different Client ID" | Give the auth server the same `OUTLOOK_CLIENT_ID` as the MCP server, and that app's secret, then restart it |

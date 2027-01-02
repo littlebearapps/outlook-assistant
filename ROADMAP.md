@@ -64,6 +64,7 @@ No milestone yet.
   error the advice says what to check before repeating a change (#570); replies say
   when Outlook kept something else (#578, #606); all-folders searches find more in
   Junk Email and Deleted Items (#566, #607); clearer sign-in messages (#547–#551).
+  Two community PRs, from @sambstudio (#610) and @Beehtrix (#614).
 - **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues)
   and a few more fixes. Reading a thread shows each message's real text and details (#526); going
   back to older mail no longer skips messages (#530), and grouped listings apply every

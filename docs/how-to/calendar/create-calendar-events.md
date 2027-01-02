@@ -20,7 +20,7 @@ params:
   end: "2026-03-02T09:30:00"
 ```
 
-For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. Times without a zone use your configured time zone (Australia/Melbourne by default). The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in.
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`, read as midnight), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. Times without a zone use your configured time zone (Australia/Melbourne by default). The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in.
 
 ## Add Attendees
 
@@ -102,6 +102,10 @@ params:
   body: "Agenda:\n1. Q2 goals review\n2. Resource planning\n3. Team feedback"
 ```
 
+## All-Day Events
+
+`create-event` can't make an all-day event, and `manage-event` can't turn an event into one. Create the event, then turn on **All day** in Outlook.
+
 ## Set a Location
 
 `create-event` doesn't take a location. Create the event, then set it with `manage-event`, using the ID from the response:
@@ -128,7 +132,7 @@ params:
 
 ## Timezone Handling
 
-The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone. For an all-day event with both times at midnight, the result shows the day or days in the event’s own zone, for example `All day: 24 Dec 2026`. If either time differs from midnight, the reply shows `All day: yes` followed by both times.
+The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone.
 
 Times are interpreted using the server's configured timezone (default: `Australia/Melbourne`). To ensure correct scheduling:
 

@@ -6,7 +6,7 @@ tags: [outlook-assistant, email, how-to, mail-tips]
 
 # How to Check Recipients Before Sending
 
-Check recipients for potential delivery issues before you send — out-of-office, full mailboxes, delivery restrictions, moderation, and more. This uses Microsoft's Mail Tips API, and no other Outlook MCP server offers this feature.
+Check recipients for potential delivery issues before you send — out-of-office, full mailboxes, delivery restrictions, moderation, and more. This uses Microsoft's Mail Tips API.
 
 ## Quick Check with get-mail-tips
 

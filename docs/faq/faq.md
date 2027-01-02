@@ -18,15 +18,16 @@ The fastest path is to use `npx` directly in your MCP client config — no globa
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
-        "OUTLOOK_CLIENT_ID": "your-application-client-id",
-        "OUTLOOK_CLIENT_SECRET": "your-client-secret-VALUE"
+        "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
     }
   }
 }
 ```
+
+Save the config and restart your MCP client, then ask your assistant to "connect to my Outlook account". You need Node.js 18.18 or later. Dates are read and shown in Melbourne time unless you add `OUTLOOK_DEFAULT_TIMEZONE` with your own zone, such as `Europe/London`.
 
 If you prefer a global install, `npm install -g @littlebearapps/outlook-assistant`. From source, clone the repo and run `npm install`. You also need a Microsoft Azure app registration (free tier is sufficient) — see the [Azure Setup Guide](../guides/azure-setup.md) for a full walkthrough including first-time Azure account creation.
 
@@ -143,7 +144,7 @@ For [tools that check fields by action](../quickrefs/tools-reference.md#fields-f
 
 Microsoft Graph (the API behind Outlook, Teams, OneDrive, etc.) requires every client application to be registered in Microsoft Entra ID before it can request delegated access on a user's behalf. The app registration gives Microsoft three things: (1) a client ID so they know which application is asking, (2) a redirect URI / public-client mode for the OAuth flow, and (3) a list of scopes the app may request. Without registration, OAuth would have no entry point.
 
-Microsoft does not offer a "shared multi-tenant client ID" that any open-source project can reuse — every published Outlook MCP server has the same requirement. We're tracking [#147](https://github.com/littlebearapps/outlook-assistant/issues/147) (publisher-verified shared multi-tenant app) for a future release where Little Bear Apps publishes a verified shared app users can authorise without creating their own registration. Until then, the [Azure Setup Guide](../guides/azure-setup.md) walks through the process in about 10 minutes.
+Microsoft does not offer a "shared multi-tenant client ID" that any open-source project can reuse — every published Outlook MCP server has the same requirement. [#147](https://github.com/littlebearapps/outlook-assistant/issues/147) records the idea of a publisher-verified shared app from Little Bear Apps that users could authorise without creating their own registration. It isn't planned for a release. For now, the [Azure Setup Guide](../guides/azure-setup.md) walks through the process in about 10 minutes.
 
 ## What's the difference between device code and browser authentication?
 
@@ -163,9 +164,9 @@ Most users should pick device code unless they have a specific reason to use the
 
 ## How do I update Outlook Assistant?
 
-Outlook Assistant is published to npm as **`@littlebearapps/outlook-assistant`**. The simplest path is to let your MCP client pick up the latest version automatically — most clients call `npx @littlebearapps/outlook-assistant`, which resolves to the latest published version subject to npm's cache — if you need a guaranteed registry check, add `--prefer-online`. To pin a version, replace `@littlebearapps/outlook-assistant` with `@littlebearapps/outlook-assistant@3.14.7` (or whichever version) in your MCP client config.
+Outlook Assistant is published to npm as **`@littlebearapps/outlook-assistant`**. The simplest path is to let your MCP client pick up the latest version automatically — most clients call `npx -y @littlebearapps/outlook-assistant`, which checks npm for a newer version each time the server starts. If you also installed it globally, `npx` runs that copy instead, however old it is: update it as below, or use `@littlebearapps/outlook-assistant@latest` in your config. To pin a version, replace `@littlebearapps/outlook-assistant` with `@littlebearapps/outlook-assistant@3.14.8` (or whichever version) in your MCP client config.
 
-To check which version you currently have, run `outlook-assistant --version` (v3.11.0 and later). Earlier versions have no `--version` flag and will start the MCP server instead, so if the command appears to hang you are on an older build. You can also ask your AI assistant to call the `auth` tool with `action=about`, which reports the running server's version.
+To check which version you currently have, run `npx -y @littlebearapps/outlook-assistant --version`, or `outlook-assistant --version` for a global install (v3.11.0 and later). Earlier versions have no `--version` flag and will start the MCP server instead, so if the command appears to hang you are on an older build. You can also ask your AI assistant to call the `auth` tool with `action=about`, which reports the running server's version.
 
 If you installed globally, `npm update -g @littlebearapps/outlook-assistant` (or `npm install -g @littlebearapps/outlook-assistant@latest`). If you cloned from source, `git pull && npm install`. If you run the Docker image, rebuild it; from v3.14.6 it runs as the `node` user, so a volume that keeps your sign-in must be mounted under `/home/node`, not `/root`, and be readable and writable by user ID 1000. The plugin pins an exact server version, so update the plugin itself: in Claude Code, `claude plugin marketplace update littlebearapps` then `claude plugin update outlook-assistant@littlebearapps`; in GitHub Copilot CLI, `copilot plugin update outlook-assistant@littlebearapps`; in Hermes Agent, `hermes plugins update outlook-assistant` and `hermes plugins update outlook-assistant-guard`. After updating, restart every MCP client that uses Outlook Assistant so the running server picks up the new code (a server still running a version before v3.14.4 can overwrite a new sign-in) — Node module caching means the previously-loaded source stays in memory until the server process is recycled.
 

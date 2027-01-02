@@ -257,7 +257,8 @@ Without a `format`, these targets write `markdown`. Any other pair is refused be
 ## Output Filenames
 
 Batch export names each file `<message-timestamp>_<subject>.<ext>`, e.g.
-`2023-06-15T01-26-00_Another_transfer.json`.
+`2023-06-15T01-26-00_Another_transfer.json`. If Microsoft gives no received time,
+the name starts with `undated`.
 
 The **time** matters: before v3.11.1 the name used the date only, so two messages
 from the same day sharing a subject — an ordinary same-day reply chain — resolved

@@ -198,6 +198,7 @@ The preview stops exploring deeper once it has counted 100 subfolders. If there 
 | `targetFolderId` | Destination folder ID (alternative to `targetFolder`) | `move` |
 | `folder` | Folder to get stats for (alias, path, or name) | `stats` |
 | `folderId` | Folder ID (stats or delete) | `stats`, `delete` |
+| `outputVerbosity` | `minimal` (counts only), `standard` (default) or `full` (adds IDs and exact times) | `stats` |
 | `folderName` | Folder name or path to delete (resolved to ID) | `delete` |
 | `dryRun` | Preview the folder, items and subfolders that would be lost, without deleting | `delete` |
 | `sharedMailbox` | Act on a shared mailbox's folders instead of your own (alias `email`; opt-in, `create`/`move`/`delete` need `OUTLOOK_SHARED_MAILBOX=true` or `send` and are refused with `read`) | All |

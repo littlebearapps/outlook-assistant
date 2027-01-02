@@ -42,7 +42,7 @@ Users must create an Azure app registration to get credentials:
 2. Search for "App registrations" → click "New registration"
 3. Name: "Outlook Assistant" (or any name)
 4. Supported account types: "Accounts in any organizational directory and personal Microsoft accounts"
-5. Redirect URI: platform "Web", URI `http://localhost:3333/auth/callback`
+5. Redirect URI: leave empty for the default device-code sign-in. Browser flow only: platform "Web", URI `http://localhost:3333/auth/callback`
 6. Click "Register"
 7. Copy the **Application (client) ID** → this is `OUTLOOK_CLIENT_ID`
 
@@ -60,9 +60,9 @@ The default device-code sign-in doesn't need a secret; skip this unless you'll u
 3. Click "Add permissions"
 
 ### Enable device code sign-in (the default auth method):
-1. Go to "Authentication" → "Add a platform" → "Mobile and desktop applications"
+1. Go to "Authentication" → "Add Redirect URI" (older pages: "Add a platform") → "Mobile and desktop applications"
 2. Check `https://login.microsoftonline.com/common/oauth2/nativeclient` and click "Configure"
-3. Under "Advanced settings", set "Allow public client flows" to **Yes** and save
+3. On the "Settings" tab (older pages: "Advanced settings"), turn on "Allow public client flows" and save
 
 ## First-Time Authentication
 
@@ -92,7 +92,7 @@ Add these to the same `env` block if needed:
 | `OUTLOOK_REQUEST_TIMEOUT_MS` | Per-attempt Graph inactivity timeout in milliseconds (default 60000); not an overall deadline |
 | `OUTLOOK_DEBUG` | `true` for detailed stderr logs while troubleshooting (addresses and IDs redacted). Off by default: one line per tool call, no arguments |
 
-Run `npx @littlebearapps/outlook-assistant --help` for the full list of environment variables.
+Run `npx -y @littlebearapps/outlook-assistant --help` for the full list of environment variables.
 
 `OUTLOOK_CONFIRM_LEVEL` is not a server variable: the plugin's safety hook reads it from the client's environment in GitHub Copilot, VS Code and Cursor (in Hermes Agent, only when the guard's own `confirm_level` setting isn't set). Don't put it in the server's `env` block.
 
@@ -129,7 +129,7 @@ After authentication, test with:
 | "Invalid client secret" (AADSTS7000215) | Use the secret **Value**, not the Secret ID. Also check it hasn't expired (`AADSTS7000222`) |
 | A tool names `OUTLOOK_CLIENT_SECRET` | Browser flow only: set the current secret's **Value** in the MCP server's `env` block and restart it. No new sign-in is needed |
 | Auth URL doesn't work | Browser flow only: start the auth server first. With the default device code flow, use the URL shown with the code (usually `login.microsoft.com/device`) |
-| Device code "invalid_client" | Enable "Allow public client flows" in Azure → Authentication → Advanced settings |
+| Device code "invalid_client" | Turn on "Allow public client flows" in Azure → Authentication → Settings (older pages: Advanced settings) and save |
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a passkey was picked on Microsoft's email page and the user ended on a page mentioning a phishing attempt. Leave the call waiting, open `login.microsoft.com/device` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address. If the call was cancelled, check `action=status` first |
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |

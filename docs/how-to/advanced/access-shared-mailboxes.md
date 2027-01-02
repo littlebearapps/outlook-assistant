@@ -170,7 +170,7 @@ Your account also needs permissions on the mailbox in Exchange (Exchange admin c
 
 Without these permissions, Graph answers 403 (often `ErrorSendAsDenied`) and nothing is sent; the tool says so and names all three permissions. `auth action=about` shows whether `Mail.Send.Shared` was granted.
 
-Tested live on a Microsoft 365 tenant with Full Access plus **Send As**. **Send on Behalf** follows Microsoft's documentation but hasn't been tested live, and neither has either permission without Full Access.
+A contributor tested this live on a Microsoft 365 tenant with Full Access plus **Send As** when it was added in v3.14.5; later versions haven't been tested there. **Send on Behalf** follows Microsoft's documentation but hasn't been tested live, and neither has either permission without Full Access.
 
 ## Required Permissions
 

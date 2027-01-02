@@ -68,7 +68,7 @@ Only grant permissions that are necessary for your use case.
 
 ## Best Practices
 
-1. Regularly rotate your Azure AD client secret
+1. If you use browser sign-in, regularly rotate your Azure AD client secret. The default device-code sign-in has none
 2. Monitor your Azure AD app for suspicious activity
 3. Use the principle of least privilege for permissions
 4. Keep dependencies updated (`npm audit`)

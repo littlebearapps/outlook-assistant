@@ -7,7 +7,7 @@ Built by [Little Bear Apps](https://littlebearapps.com).
 ## Key Information
 
 - **Package**: `@littlebearapps/outlook-assistant` on npm
-- **Install**: `npm install -g @littlebearapps/outlook-assistant` or `npx @littlebearapps/outlook-assistant`
+- **Install**: `npm install -g @littlebearapps/outlook-assistant` or `npx -y @littlebearapps/outlook-assistant`
 - **License**: MIT
 - **Node.js**: >= 18.18.0 (development tooling: 22.23.4+ in 22.x, 24.22.1+ in 24.x, or 26.12.1+)
 - **Authentication**: OAuth 2.0 with Microsoft Graph API (requires Azure app registration)
@@ -29,7 +29,7 @@ Built by [Little Bear Apps](https://littlebearapps.com).
 - **Email forensics**: Built-in header analysis for DKIM, SPF, DMARC authentication, delivery chains, and spam scores — useful for phishing investigation and compliance
 - **Delta sync**: The initial sync reads current messages. Use the resulting delta token to get new, modified and removed messages. Each page reports `_meta.syncType` as `initial`, `incremental` or `unknown`. A continuation is `unknown` if the server no longer remembers it, for example after a restart or once 200 newer continuation tokens have displaced it. Even `minimal` output lists changed and removed message IDs.
 - **Batch operations**: Flag, move, export, or categorise multiple emails in a single tool call; search-driven export for batch archiving without collecting IDs
-- **Pre-send intelligence**: Check recipients for out-of-office, mailbox full, delivery restrictions, and moderation before sending — no other Outlook MCP server offers this
+- **Pre-send intelligence**: Check recipients for out-of-office, mailbox full, delivery restrictions, and moderation before sending
 - **Compound automation**: Rules + categories + nested folders (addressable by path or ID) + Focused Inbox for complete inbox management in one conversation
 
 ## Safety & Token Efficiency
@@ -59,7 +59,7 @@ Built by [Little Bear Apps](https://littlebearapps.com).
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
         "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
@@ -97,5 +97,5 @@ Built by [Little Bear Apps](https://littlebearapps.com).
 - [CLAUDE.md](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/CLAUDE.md): Quick reference for development
 - [CONTRIBUTING](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/CONTRIBUTING.md): Contribution guidelines
 - [CHANGELOG](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/CHANGELOG.md): Version history (current: v3.14.8 — search dates and the dates shown follow your time zone, the advice after a timeout says what to check before repeating a change, and searches of Junk Email and Deleted Items find more)
-- [ROADMAP](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/ROADMAP.md): Active milestones (v3.14.8 small fixes from the code review; v3.15.0 structured outputs and paging; v3.16.0 calendar, tasks and contacts; v4.0.0 MCP 2026-07-28 and server-side confirmation; v4.1.0+ new Graph surfaces)
+- [ROADMAP](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/ROADMAP.md): Active milestones (v3.15.0 structured outputs and paging; v3.16.0 calendar, tasks and contacts; v4.0.0 MCP 2026-07-28 and server-side confirmation; v4.1.0+ new Graph surfaces)
 - [SECURITY](https://raw.githubusercontent.com/littlebearapps/outlook-assistant/main/SECURITY.md): Security policy (report vulnerabilities privately via GitHub private vulnerability reporting; acknowledged within 7 days), token handling, and MCP safety controls

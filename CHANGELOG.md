@@ -19,8 +19,8 @@ skipped (#563), and sign-in messages say how to recover (#547 to #551). Read
 the upgrade notes if you script calls: a date without a time zone can mean a
 different moment now, and some calls that used to be accepted are refused.
 
-One pull request in this release came from the community: #610 by
-**@sambstudio**. Thank you!
+Two pull requests in this release came from the community: #610 by
+**@sambstudio** and #614 by **@Beehtrix**. Thank you!
 
 We test live on a personal Outlook.com account, and the shared-mailbox code
 there with our own address as the shared mailbox. Not tested: Microsoft 365,
@@ -194,6 +194,10 @@ Tool arguments
 
 Sign-in
 
+- **The setup guides agree on the default sign-in** (#612, PR #614 by
+  @Beehtrix). Device-code sign-in needs no redirect address and no client
+  secret, and the examples now work as pasted. The README also says how to
+  turn device-code sign-in on in the Azure app.
 - **Device codes report overlapping sign-ins** (#550). A device
   code keeps a saved sign-in that started after the code was issued, even
   across server processes. Check it with `auth action=status`. If the code

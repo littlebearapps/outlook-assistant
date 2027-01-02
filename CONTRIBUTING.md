@@ -33,7 +33,7 @@ Feature requests are welcome! Use the [feature request template](https://github.
 
 ### Pull Requests
 
-1. **Fork the repository** and create your branch from `main`
+1. **Fork the repository** and create your branch from `main` (`feature/…`, `fix/…` or `docs/…`)
 2. **Install dependencies**: `npm install`
 3. **Make your changes** following the code style below
 4. **Add tests** for new functionality
@@ -105,6 +105,22 @@ fix: resolve folder stats API error
 docs: update installation instructions
 test: add tests for contacts module
 ```
+
+Keep each line to 100 characters or fewer, in the message body too. A git hook checks your messages with commitlint (it needs Node 22.12 or newer), and CI checks every commit in the pull request.
+
+## Checks on Your Pull Request
+
+These run on a pull request to `main`:
+
+- **Lint & Format**: `npm run lint` and `npm run format:check`
+- **Test**: `npm test` on Node 18, 20, 22 and 24
+- **Commit Lint**: every commit message
+- **Security Audit** and **Dependency Review**: fail on high-severity advisories
+- **Docker Build & Smoke Test**: builds the image and lists its tools
+- **Lint Workflows** (actionlint) and **CodeQL**
+- **Hermes Agent**: validates both plugins, only when the plugins or the code they call change
+
+[CodeRabbit](https://coderabbit.ai/) also reviews pull requests. Fix each comment, or reply with the reason it doesn't apply: it can be wrong. `main` doesn't merge while a review thread is open. It skips pull requests with more than 100 files, so split a bigger change.
 
 ## Testing
 

@@ -158,6 +158,18 @@ function simulateGraphAPIResponse(method, path, data, _queryParams) {
   }
 
   if (method === 'GET') {
+    // Empty lists. Without a list the tools report an error (#558)
+    if (/\/messages\/delta$/.test(path)) {
+      return {
+        value: [],
+        '@odata.deltaLink': `https://graph.microsoft.com/v1.0/${path}?$deltatoken=simulated`,
+      };
+    }
+    if (
+      /\/(?:events|calendarView|contacts|contactFolders|people)$/.test(path)
+    ) {
+      return { value: [] };
+    }
     // Test mode has no rooms. An absent list means the read failed (#584).
     if (path === 'places/microsoft.graph.room') return { value: [] };
     if (path === 'me') {

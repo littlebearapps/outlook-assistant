@@ -626,6 +626,34 @@ test.each([
   }
 });
 
+test.each([
+  ['a repeated link', { ...linked([]) }],
+  ['a long wait', throttle],
+])('a local scan ended by %s says there is more', async (_, last) => {
+  pages = [linked([mail(1), mail(2)]), last];
+  const { _meta: meta } = await search({
+    to: 'me@live.com',
+    searchAllFolders: true,
+    count: 50,
+  });
+  expect(meta.returned).toBe(2);
+  expect(meta.searchMetadata.partialCoverage).toBe(true);
+  expect(meta.hasMore).toBe(true);
+});
+
+test.each([
+  ['list-events', {}],
+  ['manage-contact', { action: 'list' }],
+  ['manage-contact', { action: 'search', query: 'a' }],
+  ['search-people', { query: 'a' }],
+  ['search-emails', { deltaMode: true }],
+])('test mode answers %s %j with an empty list', async (name, args) => {
+  jest.replaceProperty(config, 'USE_TEST_MODE', true);
+  const result = await call(name, args);
+  expect(result.isError).toBeFalsy();
+  expect(requests).toEqual([]);
+});
+
 describe('Graph list replies', () => {
   require('../helpers/shared-mailbox').enableSharedMailbox('read');
 

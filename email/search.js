@@ -4503,6 +4503,9 @@ function formatSearchResults(
   );
 
   const text = formattedOutput + searchNote;
+  // Set last: the advice above already covers a scan cut short (#419, #558).
+  const { scanCutShort, scanStopped, retryAfter } = response._searchInfo || {};
+  if (scanCutShort || (scanStopped && retryAfter)) meta.hasMore = true;
   noteNextDate(meta, older, text);
   return {
     content: [

@@ -108,8 +108,7 @@ Add to your `claude_desktop_config.json`:
       "command": "npx",
       "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
-        "OUTLOOK_CLIENT_ID": "your-client-id",
-        "OUTLOOK_CLIENT_SECRET": "your-secret-value"
+        "OUTLOOK_CLIENT_ID": "your-client-id"
       }
     }
   }
@@ -125,7 +124,6 @@ Add with the CLI:
 ```bash
 claude mcp add outlook \
   -e OUTLOOK_CLIENT_ID=your-client-id \
-  -e OUTLOOK_CLIENT_SECRET=your-secret-value \
   -- npx -y @littlebearapps/outlook-assistant
 ```
 
@@ -138,8 +136,7 @@ Or add to your `.mcp.json` or project settings:
       "command": "npx",
       "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
-        "OUTLOOK_CLIENT_ID": "your-client-id",
-        "OUTLOOK_CLIENT_SECRET": "your-secret-value"
+        "OUTLOOK_CLIENT_ID": "your-client-id"
       }
     }
   }
@@ -152,7 +149,7 @@ Any MCP-compatible client can use Outlook Assistant, including VS Code, Cursor, 
 
 If your client supports Agent Skills, you can also copy the skill folder, `plugins/outlook-assistant/skills/using-outlook-assistant/`, to wherever it loads skills from.
 
-`OUTLOOK_CLIENT_SECRET` is only used by the [browser redirect flow](#browser-redirect-flow-alternative). If you sign in that way, set it here as well as for the auth server: the MCP server needs it to renew your session about once an hour. With device code sign-in (the default) you can leave it out and set just `OUTLOOK_CLIENT_ID`.
+`OUTLOOK_CLIENT_SECRET` is only used by the [browser redirect flow](#browser-redirect-flow-alternative). If you sign in that way, set it here as well as for the auth server: the MCP server needs it to renew your session about once an hour. With device code sign-in (the default) the examples above work as pasted and set just `OUTLOOK_CLIENT_ID`.
 
 ### Clients That Can't Set Environment Variables
 
@@ -287,7 +284,7 @@ If you see your recent emails, everything is connected.
 
 ## Related
 
-- [Azure Setup Guide](../../guides/azure-setup.md) — full Azure walkthrough with screenshots
+- [Azure Setup Guide](../../guides/azure-setup.md) — app registration, permissions and client secret
 - [Verify Your Connection](verify-your-connection.md) — check auth status and re-authenticate
 - [Supported Clients and Their Limits](supported-clients.md) — what the skill and safety hook do in each client
 - [Find Emails](../email/find-emails.md) — your first search after connecting

@@ -12,7 +12,7 @@ Outlook Assistant uses **your own** Azure app registration, so no third party ev
 2. Under **Authentication**, add the *Mobile and desktop applications* platform and turn on **Allow public client flows**.
 3. Copy the **Application (client) ID**. You don't need a client secret for the default device-code sign-in.
 
-Step-by-step guide with screenshots: [Connect Outlook to Claude](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/connect-outlook-to-claude.md).
+Step-by-step guide: [Connect Outlook to Claude](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/connect-outlook-to-claude.md).
 
 ## Install
 
@@ -40,12 +40,12 @@ In Claude Code you can also enter the client ID when you enable the plugin.
 
 - `dryRun` previews for sending, drafts, rules, new events, every meeting action (update, decline, cancel, delete), automatic replies, and folder and contact deletes. Other calls refuse `dryRun`, so a preview never runs for real.
 - Pre-send recipient checks (out-of-office, full mailbox, external recipients); when the check is on, a send to a flagged recipient, or one that couldn't be checked, is refused until the warnings are acknowledged.
-- A per-session limit on sends, drafts, rule changes and invitations (10 each by default in this plugin; `0` blocks them, empty means no limit). Invitations are new events and updates that add attendees. Cancellations, declines and updates to people already on an event aren't limited.
+- A per-session limit on sends (including sending a draft), creating and editing drafts, rule changes and invitations (10 each by default in this plugin; `0` blocks them, empty means no limit). Dry runs, deleting drafts and listing rules never count. Invitations include new events and updates that add attendees or may send previously unsent invitations. Cancellations, declines and deletes are exempt.
 - An optional recipient allowlist for sends, drafts (including replies), rule forwards and meeting attendees.
 - An optional read-only mode that refuses every change before it runs.
 - MCP safety annotations on every tool.
 - Changing a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=true` or `send`; with `read` every change is refused.
-- Sending and drafting as a shared mailbox only with the server setting `OUTLOOK_SHARED_MAILBOX=send`, under the same checks.
+- Sending and drafting as a shared mailbox requires `OUTLOOK_SHARED_MAILBOX=send`. With `checkRecipients: true`, an empty mail tips list flags every recipient as unchecked.
 
 ## Skill and safety hook
 
@@ -62,14 +62,16 @@ The plugin adds two safety layers on top of the server's own checks.
 
 > Outlook Assistant: Creates the inbox rule «Invoices», which keeps acting on new mail until removed: it forwards matching mail to billing@example.net.
 
-- **Silent calls:** reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. When a `draft`, `manage-event` or `mailbox-settings` call gives a field that belongs to another action, it says the server should refuse it, and what the call does if an older server runs it.
+- **Silent calls:** valid reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. If a prompt covers a change with a field for another action, it explains the refusal and what an older server might do. This covers `draft`, `manage-event`, `mailbox-settings`, `folders`, `manage-rules`, `manage-contact`, `manage-category`, `manage-focused-inbox`, `attachments` and `update-email`. Reads stay silent. The server names unapplied fields above the result on the last seven tools.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
-- **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
-- **Errors:** if the hook can't classify a call or read its arguments, it asks you rather than letting it through.
+- **Untrusted results:** The hook reminds the model to treat results as data after `search-emails`, `read-email`, `send-email`, `draft`, `attachments`, `export`, `get-mail-tips`, `access-shared-mailbox`, `list-events`, `manage-event`, `manage-contact` and `search-people`. There is no reminder for `find-meeting-rooms`.
+- **Errors:** the hook asks if it can't classify a call or read its arguments. It also asks if a field contains an unexpected object, even on a read or preview. Use `dryRun: true` for a preview. An older server may drop `dryRun: {"value": null}` and send the email.
 - **How often it asks:** set this with the **Confirmation level** setting:
   - `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports;
   - `all-writes` also asks before flags, moves, drafts and other changes you can undo;
   - `off` never asks (not recommended).
+
+To [check the hook](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#check-the-plugins-safety-hook), use the exact `folders` call in the guide and decline any prompt. The server refuses to delete `Inbox` by name before sign-in. A dry run skips the hook's prompt. An ID or path could target another folder.
 
 **Using bypass permissions mode?** `send-email` and `create-event` still always ask, but Claude Code may auto-approve the hook's other prompts. To keep them, add ask rules to your settings. These also prompt for the reads of these tools (listing rules, folders or contacts):
 
@@ -112,9 +114,9 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 
 Hermes runs this plugin's server (tools appear as `mcp__outlook__send_email` and so on) and lists its skill, but it doesn't run the safety hook and doesn't pass the server's built-in rules to the model. The [`outlook-assistant-guard`](https://github.com/littlebearapps/outlook-assistant/tree/main/plugins/outlook-assistant-guard) plugin adds them:
 
-- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something, keep acting or export email to a file;
+- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something, keep acting (rules, forwarding, automatic replies) or export email to a file;
 - with nobody to answer (cron jobs, `hermes chat -q`), those calls are refused by default ([some Hermes settings](../outlook-assistant-guard/README.md) allow them, unless `confirm_level` is `block`);
-- it marks other people's content as untrusted, and gives the model the hard rules and a pointer to the skill.
+- it adds the same untrusted-content reminder, and gives the model the hard rules and a pointer to the skill.
 
 Without the guard you still get the server's own checks (dry runs, the send limit, refusals), but no prompts.
 
@@ -136,7 +138,7 @@ More detail is in the [security policy](https://github.com/littlebearapps/outloo
 |---|---|---|
 | Azure application (client) ID | `OUTLOOK_CLIENT_ID` | asked for at sign-in |
 | Sign-in audience | `OUTLOOK_AUTH_AUDIENCE` | `common` |
-| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sending, drafts, invitations and rule changes, but not cancellations, declines or updates to people already invited) |
+| Send limit per session | `OUTLOOK_MAX_EMAILS_PER_SESSION` | `10` (empty = no limit; `0` blocks sends, creating and editing drafts, rule changes, new events, and event updates that add attendees or may send first invitations, but not cancellations, declines or other event updates) |
 | Allowed recipients | `OUTLOOK_ALLOWED_RECIPIENTS` | none (all allowed) |
 | Read-only mode | `OUTLOOK_READ_ONLY` | `false` |
 | Confirmation level (safety hook) | Claude Code plugin setting; `OUTLOOK_CONFIRM_LEVEL` in Copilot CLI, VS Code and Cursor; the guard plugin's `confirm_level` in Hermes Agent | `outward` |

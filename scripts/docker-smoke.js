@@ -145,12 +145,26 @@ function checkResponses(init, list, expected) {
   return problems;
 }
 
+// A wrapper's descendants can keep its pipes open after SIGKILL. Give
+// buffered output a second to drain, then stop waiting for 'close' (#555).
+function killAndDrain(child, onTimeout) {
+  child.kill('SIGKILL');
+  const timer = setTimeout(() => {
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    onTimeout?.();
+  }, 1000);
+  child.once('close', () => clearTimeout(timer));
+}
+
 /**
- * Start `command`, send the requests and collect the two responses. Resolves
- * once both have arrived, the process has exited, or the timeout has passed.
+ * Start `command`, send the requests and collect the two responses. Wait
+ * for the last output unless the pipes stay open after our kill (#555).
  * @param {string[]} command - Program and arguments
  * @param {{timeoutMs?: number, env?: object}} [options]
- * @returns {Promise<{init?: object, list?: object, stderr: string, exitCode: number|null, timedOut: boolean, spawnError?: string}>}
+ * @returns {Promise<{init?: object, list?: object, stderr: string, exitCode: number|null, signal?: string, timedOut: boolean, spawnError?: string}>}
  */
 function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
   return new Promise((resolve) => {
@@ -160,42 +174,43 @@ function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
     });
     const outcome = { stderr: '', exitCode: null, timedOut: false };
     let buffer = '';
-    let settled = false;
     let exitTimer;
 
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(exitTimer);
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-      }
-      resolve(outcome);
-    };
     const timer = setTimeout(() => {
       outcome.timedOut = true;
-      finish();
+      stop();
     }, timeoutMs);
+
+    function stop() {
+      killAndDrain(child, () => finish(child.exitCode, child.signalCode));
+    }
 
     child.on('error', (error) => {
       outcome.spawnError = error.message;
-      finish();
     });
-    child.on('exit', (code) => {
+    // 'exit' can arrive before the last answer. Ignore only our own kill.
+    child.on('close', finish);
+    function finish(code, signal) {
+      child.off('close', finish);
+      clearTimeout(timer);
+      clearTimeout(exitTimer);
       outcome.exitCode = code;
-      finish();
-    });
+      if (signal && !(child.killed && signal === 'SIGKILL')) {
+        outcome.signal = signal;
+      }
+      resolve(outcome);
+    }
     child.stdin.on('error', () => {}); // the process may already be gone
+    child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
-      outcome.stderr = (outcome.stderr + chunk.toString()).slice(-4000);
+      outcome.stderr = (outcome.stderr + chunk).slice(-4000);
     });
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
-      buffer += chunk.toString();
-      let newline;
-      while ((newline = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
+      const lines = chunk.split('\n');
+      lines[0] = buffer + lines[0];
+      buffer = lines.pop();
+      for (const line of lines) {
         if (!line) continue;
         let message;
         try {
@@ -203,14 +218,15 @@ function exchange(command, { timeoutMs = DEFAULT_TIMEOUT_MS, env } = {}) {
         } catch {
           continue;
         }
-        if (message.id === 1) outcome.init = message;
-        if (message.id === 2) outcome.list = message;
+        if (message?.id === 1) outcome.init = message;
+        if (message?.id === 2) outcome.list = message;
       }
-      if (outcome.init && outcome.list && !exitTimer) {
+      if (outcome.init && outcome.list && !exitTimer && !outcome.timedOut) {
         // The server exits when stdin closes; give it a moment to do so, so
         // a container is gone before the cleanup command runs.
+        clearTimeout(timer);
         child.stdin.end();
-        exitTimer = setTimeout(finish, 3000);
+        exitTimer = setTimeout(stop, 3000);
       }
     });
 
@@ -255,6 +271,10 @@ async function runSmoke(options, pkg) {
   const problems = [];
   if (result.spawnError) {
     problems.push(`could not start ${launch.command[0]}: ${result.spawnError}`);
+  } else if (result.signal) {
+    problems.push(`server stopped by ${result.signal}`);
+  } else if (result.exitCode !== null && result.exitCode !== 0) {
+    problems.push(`server exited with code ${result.exitCode}`);
   }
   if (result.timedOut) {
     problems.push(`no complete answer within ${options.timeoutMs} ms`);
@@ -280,7 +300,8 @@ async function main() {
     console.error(
       'usage: docker-smoke.js --image <tag> [--runtime docker] | -- <command> [args...]'
     );
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const pkg = require(path.join(__dirname, '..', 'package.json'));
   const result = await runSmoke(options, pkg);
@@ -294,7 +315,7 @@ async function main() {
     console.error('--- last server stderr ---');
     console.error(result.stderr.trimEnd());
   }
-  process.exit(1);
+  process.exitCode = 1;
 }
 
 if (require.main === module) {
@@ -307,6 +328,7 @@ module.exports = {
   parseArgs,
   containerCommand,
   checkResponses,
+  killAndDrain,
   exchange,
   runSmoke,
 };

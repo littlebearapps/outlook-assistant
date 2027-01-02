@@ -12,9 +12,8 @@
 #   version bump on main → auto-tag → GitHub Release → publish.yml
 #   → npm publish + MCP Registry publish (via OIDC) → notify-website.yml
 #
-# Safe to re-run after a failure: each step runs only if its own result is
-# missing (#455), so a re-run finishes the rest, and does nothing once the
-# release is complete.
+# A re-run uses the original push's commit. An existing tag must point
+# there (#557), then only the missing steps run (#455).
 #
 # A prerelease version (e.g. 3.15.0-rc.1) is tagged and released as a GitHub
 # prerelease, published to npm under the `next` dist-tag, and skips the MCP
@@ -103,10 +102,12 @@ jobs:
           # One lookup per variable, so a failed one stops the job instead of
           # reading as "missing" or "already done".
           TAG="v$VERSION"
-          TAG_REFS=$(git ls-remote --tags origin "refs/tags/$TAG")
+          COMMIT=$(git rev-parse HEAD)
+          # An annotated tag's commit is on the ^{} line (#557).
+          TAG_REFS=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
           RELEASES=$(gh release list --limit 100 --json tagName,isDraft)
-          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json status,conclusion)
-          node scripts/release-check.js plan "$TAG" "$TAG_REFS" "$RELEASES" "$RUNS" >> "$GITHUB_OUTPUT"
+          RUNS=$(gh run list --workflow publish.yml --branch "$TAG" --json status,conclusion,headSha)
+          node scripts/release-check.js plan "$TAG" "$COMMIT" "$TAG_REFS" "$RELEASES" "$RUNS" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag
         if: steps.plan.outputs.create_tag == 'true'

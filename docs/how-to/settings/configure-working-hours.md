@@ -27,7 +27,7 @@ params:
 tool: mailbox-settings
 params:
   action: "set-working-hours"
-  startTime: "09:00"
+  startTime: "9:00"
   endTime: "17:30"
   daysOfWeek: ["monday", "tuesday", "wednesday", "thursday", "friday"]
 ```
@@ -56,26 +56,33 @@ params:
   timeZone: "Australia/Melbourne"
 ```
 
-This sets the time zone your working hours are in. Anything you leave out (start, end, days) keeps its current value.
+This changes only the time zone for working hours. Outlook may show its Windows name, such as `AUS Eastern Standard Time` for `Australia/Melbourne`.
 
 ## Parameter Reference
 
 | Parameter | What it does | Example |
 |-----------|-------------|---------|
 | `action` | Must be `set-working-hours` | `"set-working-hours"` |
-| `startTime` | Work start time (HH:MM) | `"09:00"` |
-| `endTime` | Work end time (HH:MM) | `"17:30"` |
-| `daysOfWeek` | Array of work days | `["monday", "friday"]` |
+| `startTime` | Work start time | `"9:00"` |
+| `endTime` | Work end time | `"17:30"` |
+| `daysOfWeek` | Work days, or `[]` to clear them all | `["monday", "friday"]` |
 | `timeZone` | IANA time zone name | `"Australia/Melbourne"` |
 
-A field that belongs to another action, such as `startDateTime` or `enabled`, is refused by name and nothing changes. Values that AI clients send for fields they aren't using (`null`, blank text, `0`, `false`, `[]`) count as left out, so `enabled: false` here is ignored: to switch automatic replies off, use `action: "set-auto-replies"`.
+Pass only the fields you want to change. Omitted fields keep their values. A field for another action, such as `startDateTime`, is refused before anything changes. Unused fields with filler values, such as `enabled: false`, count as left out. To switch automatic replies off, use `action: "set-auto-replies"`.
 
-## Tips
+- Use 24-hour times. `9:00`, `09:00` and `09:00:00` mean the same thing. Outlook stores whole minutes, so `9:05:30` becomes `09:05`.
+- The start must be before the end. To move the whole day past the current end, pass both times in one call.
+- Day names are case-insensitive. Outlook can reorder them. An empty `daysOfWeek` list clears the week and shows as **Work Days**: none.
 
-- Working hours affect scheduling suggestions and free/busy visibility
-- "The working hours change was accepted, but it could not be confirmed" means only the check afterwards failed. Look at `action: "get"` before you repeat the change
-- Time uses 24-hour format: `"09:00"` (or `"09:00:00"`), not `"9:00 AM"`
-- Day names are case-insensitive (`"monday"` or `"Monday"`); an unknown day is refused with the list of valid ones
+## Check the result
+
+The server reads the hours back before it starts another working-hours change in the same process. The result shows what Outlook stored.
+
+- If only some fields matched, the result names the ones that matched and shows both values for each difference. `_meta.notApplied` lists the fields that differed.
+- If none matched, the call reports an error. Check the stored hours in Outlook before making a different change. Don't repeat the same call.
+- If the server can't tell whether two time zone names mean the same thing, it shows both names without counting a mismatch.
+- If the check failed or a requested value was missing, `_meta.confirmed` is `false`. Read `section: "workingHours"` with `action: "get"` before repeating the change.
+- If Microsoft refuses a conflicting update with a 412 and the result says nothing changed, retry once.
 
 ## Related
 

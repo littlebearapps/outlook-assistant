@@ -25,7 +25,10 @@ const OVERRIDE = {
   senderEmailAddress: { address: 'news@example.com', name: 'News' },
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('token');

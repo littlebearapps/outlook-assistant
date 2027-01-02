@@ -48,14 +48,24 @@ const SECRET_KEY_RE = new RegExp(
 const QUERY_CODE_RE = /([?&]code=)[^&\s"']+/gi;
 const BEARER_RE = /\bBearer\s+[^\s"',]+/gi;
 const JWT_RE = /\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g;
-// Local part deliberately excludes `/` and quotes, so `users/<addr>/…` keeps
-// its path and a quoted address keeps its quotes. Letters, digits and marks
-// in any script count (josé@…, 用户@…). The lookbehind starts a match only at
-// the start of a run of local-part characters: a later start inside the same
-// run can't succeed where the run start failed, and without it a long run
-// with no @ costs quadratic time.
-const EMAIL_RE =
-  /(?<![\p{L}\p{N}\p{M}.!#$%&*+=?^_{|}~-])[\p{L}\p{N}\p{M}.!#$%&*+=?^_{|}~-]+(?:@|%40)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+/gu;
+// Check backwards from a semicolon so an entity can join parts of a name
+// without restarting a failed match inside it. Treat inspect's \' as one
+// character too. Include the twice-escaped apostrophe &amp;#39; (#546).
+// Check for a space only once we reach the &. Scanning leading zeroes
+// from every digit of a failed numeric reference would be quadratic.
+const SPACE = String.raw`&#(?:0*(?:32|160)|[xX]0*(?:20|[aA]0));`;
+const ENTITY = String.raw`(?!${SPACE})&(?:#(?:\d+|[xX][\da-fA-F]+)|apos|amp|amp;#39|AMP|rsquo|plus|period|lowbar);`;
+// Leave / out so users/<addr>/… keeps its path.
+const LOCAL = String.raw`\p{L}\p{N}\p{M}.!#$%&’*+=?^_{|}~-`;
+const ADDRESS =
+  String.raw`(?:[${LOCAL}]|\\'|(?<!\\)'|;(?<=${ENTITY}))+` +
+  String.raw`(?:@|%40|&#0*64;|&#[xX]0*40;|&commat;)[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)+`;
+// Apply the start guard once per run. Match adjacent addresses together
+// because the guard blocks a restart at an & or apostrophe after a domain (#546).
+const EMAIL_RE = new RegExp(
+  String.raw`(?<!['${LOCAL}]|${ENTITY})(?:${ADDRESS})+`,
+  'gu'
+);
 // Graph IDs, GUIDs, trace IDs, hashes: 32+ URL-safe chars mixing letters and
 // digits. Plain kebab-case words have no digits, so they are left alone.
 const OPAQUE_RE = /[A-Za-z0-9=_-]{32,}/g;
@@ -66,18 +76,24 @@ const OPAQUE_RE = /[A-Za-z0-9=_-]{32,}/g;
  * opaque IDs `<id>`, JWT/bearer tokens `<redacted-token>`, and values of
  * secret-bearing keys `<redacted>`.
  * @param {unknown} value
+ * @param {object} [options]
+ * @param {(id: string) => boolean} [options.keepId] - IDs to keep in a tool reply (#548).
  * @returns {string}
  */
-function redact(value) {
+function redact(value, { keepId } = {}) {
   if (value === undefined || value === null) return '';
   return String(value)
     .replace(SECRET_KEY_RE, '$1<redacted>')
     .replace(QUERY_CODE_RE, '$1<redacted>')
     .replace(BEARER_RE, 'Bearer <redacted-token>')
     .replace(JWT_RE, '<redacted-token>')
-    .replace(EMAIL_RE, '<redacted-email>')
+    .replace(EMAIL_RE, (address) => {
+      // The closing quote can follow more addresses or other text (#546).
+      const prefix = /^(?:[\w.$&-]+=)?'/.exec(address);
+      return prefix ? `${prefix[0]}<redacted-email>` : '<redacted-email>';
+    })
     .replace(OPAQUE_RE, (run) =>
-      /\d/.test(run) && /[A-Za-z]/.test(run) ? '<id>' : run
+      /\d/.test(run) && /[A-Za-z]/.test(run) && !keepId?.(run) ? '<id>' : run
     );
 }
 

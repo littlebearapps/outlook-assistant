@@ -117,7 +117,7 @@ params:
   section: "automaticRepliesSetting"
 ```
 
-This shows whether auto-replies are enabled, the schedule (UTC plus a labelled local time), and the current messages.
+This shows whether auto-replies are enabled. While they're on or scheduled, it also shows the schedule (UTC plus a labelled local time), the current messages and who gets the external reply.
 
 ![Mailbox settings output showing active auto-reply with dates](../../assets/screenshots/set-out-of-office-01.png)
 

@@ -33,7 +33,8 @@ Brief description of changes.
 - [ ] Documentation updated if needed
 - [ ] `docs/quickrefs/tools-reference.md` updated (if tools changed)
 - [ ] New tools and actions classified in `utils/risk-classes.js`, then `node scripts/sync-risk-map.js` run (if tools changed)
-- [ ] Plugin validates (`claude plugin validate --strict plugins/outlook-assistant`)
+- [ ] Plugin validates (`claude plugin validate --strict plugins/outlook-assistant`, if the plugin changed)
+- [ ] Every commit message follows [Conventional Commits](https://www.conventionalcommits.org/)
 - [ ] Follows code style guidelines
 
 ## Related Issues

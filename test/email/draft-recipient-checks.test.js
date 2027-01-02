@@ -182,7 +182,15 @@ describe('draft action=reply/reply-all checks the generated recipients', () => {
     expect(result.content[0].text).toContain('OUTLOOK_ALLOWED_RECIPIENTS');
     expect(result.content[0].text).toMatch(/deleted/i);
     expect(deleteCalls()).toEqual([
-      ['test_token', 'DELETE', 'me/messages/reply-draft-1'],
+      [
+        'test_token',
+        'DELETE',
+        'me/messages/reply-draft-1',
+        null,
+        {},
+        {},
+        { beforeRetry: expect.any(Function) },
+      ],
     ]);
   });
 

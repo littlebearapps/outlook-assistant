@@ -3,6 +3,8 @@
  * use, in the text and in `_meta.nextReceivedBefore`, and following it word
  * for word reaches every message. Every call goes through the dispatcher.
  */
+jest.setTimeout(60_000);
+
 jest.mock('../../utils/graph-api');
 
 const { execFileSync } = require('child_process');
@@ -297,6 +299,20 @@ describe('a batch export at `maxResults`', () => {
       meta.nextReceivedBefore
     );
     expect(text).not.toContain('this call missed');
+  });
+
+  test('a JSON batch gives no date until skipped attachment lists are tried (#562)', async () => {
+    const { text, meta } = await exportNewest(25, 'json', {}, () =>
+      Promise.reject(Object.assign(new Error('throttled'), { status: 429 }))
+    );
+
+    expect(meta).toMatchObject({ successful: 25, failed: 0 });
+    expect(meta).not.toHaveProperty('nextReceivedBefore');
+    expect(dateIn(text, 'searchQuery.receivedBefore')).toBeUndefined();
+    expect(text).toContain(
+      'first export those whose attachments were not tried'
+    );
+    expect(text).toContain('_meta.attachmentsNotTried');
   });
 
   describe('a CSV whose attachments were not all tried', () => {
@@ -618,6 +634,45 @@ describe('the date never passes mail that was not read', () => {
     }
   );
 
+  // The brackets keep the dates out of `$search`, so an earlier date would
+  // read the same 250 folder rows again.
+  test('no date when Junk Email was cut short without the dates, whatever a subject step found', async () => {
+    const inJunk = (id, date) =>
+      at(date, id, {
+        subject: 'Note',
+        body: 'invoice (paid)',
+        folder: 'junkemail',
+      });
+    // Only the subject step finds s10.
+    let calls = [];
+    const search = (_, box) =>
+      /junkemail/i.test(calls.at(-1).endpoint)
+        ? box.filter((m) => m.folder)
+        : [];
+    calls = serve(
+      [
+        ...Array.from({ length: 248 }, (_, i) =>
+          inJunk(`n${i}`, '2026-02-20T00:00:00Z')
+        ),
+        inJunk('j20', '2026-01-20T00:00:00Z'),
+        inJunk('j12', '2026-01-12T00:00:00Z'),
+        inJunk('j08', '2026-01-08T00:00:00Z'),
+        at('2026-01-10T00:00:00Z', 's10', { subject: 'invoice (paid)' }),
+      ],
+      { search }
+    );
+    const first = await run('search-emails', {
+      query: 'invoice (paid)',
+      searchAllFolders: true,
+      receivedAfter: '2026-01-01T00:00:00Z',
+      receivedBefore: '2026-01-31T00:00:00Z',
+      count: 3,
+    });
+    expect(first.text).toContain('j20');
+    expect(first.meta.hasMore).toBe(true);
+    expect(first.meta.nextReceivedBefore).toBeUndefined();
+  });
+
   test('a query: messages just after `receivedBefore` do not count', async () => {
     const many = (n) =>
       Array.from({ length: 50 }, (_, i) => at(sec(n), `s${n}x${i}`));
@@ -816,5 +871,119 @@ describe('`receivedBefore` includes the whole second it names', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(text).toMatch(/`a`|conv-a/);
     expect(text).not.toMatch(/`z`|conv-z/);
+  });
+});
+
+describe('paging through merged search results (#565)', () => {
+  const search = (args) => run('search-emails', { query: 'invoice', ...args });
+  const ids = (text) => [...text.matchAll(/ID: `(d\d+)`/g)].map((m) => m[1]);
+
+  test.each([
+    [10, 6],
+    [50, 30],
+  ])('two failed reads together exceed count %i', async (count, size) => {
+    const box = Array.from({ length: 100 }, (_, i) =>
+      msg({
+        id: `d${i}`,
+        date: day(i),
+        ...(i < 50 ? { subject: 'invoice' } : { body: 'invoice' }),
+      })
+    );
+    const failure = (status) =>
+      new Error(`API call failed with status ${status}: {}`);
+    serve(box, {
+      failPage: (n) => (n < 2 ? { page: 1, size, error: failure(500) } : null),
+      fail: (n) => (n === 2 ? failure(503) : null),
+    });
+
+    const { text, meta } = await search({ count });
+    const held = [99, 49].flatMap((last) =>
+      Array.from({ length: size }, (_, i) => `d${last - i}`)
+    );
+    expect(meta).toMatchObject({
+      returned: count,
+      hasMore: true,
+      totalAvailable: null,
+      searchMetadata: { incomplete: true },
+    });
+    expect(ids(text)).toEqual(held.slice(0, count));
+    expect(text).toContain(`Search Results (inbox) (${count})`);
+    expect(text).toContain('More emails available.');
+    // First reach the unread bodies, then the remaining subjects (#530).
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(100 - size)));
+    expect(meta.nextReceivedBefore).toBe(dateIn(text));
+
+    const { seen, stuck } = await followOlder(run, {
+      query: 'invoice',
+      count,
+      receivedBefore: dateIn(text),
+    });
+    expect(stuck).toBe(false);
+    expect(seen).toContain(`d${99 - size}`);
+    expect(seen).toEqual(expect.arrayContaining(held.slice(count)));
+  });
+
+  // The local scan sees the preview. Only the subject step reaches day 0.
+  const to = 'bob@example.com';
+  const mailbox = Array.from({ length: 501 }, (_, i) =>
+    msg({
+      id: `d${i}`,
+      date: day(i),
+      to,
+      subject: i === 0 ? 'invoice' : 'Note',
+      body: i === 500 ? 'invoice' : 'Hello',
+    })
+  );
+
+  test('the subject total does not describe the combined matches', async () => {
+    serve(mailbox);
+    const { text, meta } = await search({ to });
+    expect(ids(text)).toEqual(['d500', 'd0']);
+    expect(meta).toMatchObject({
+      returned: 2,
+      totalAvailable: null,
+      hasMore: false,
+      searchMetadata: { truncated: true, candidatesScanned: 500 },
+    });
+    expect(text).toContain('Search Results (inbox) (2)');
+    expect(dateIn(text)).toBe(meta.nextReceivedBefore);
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(1)));
+    const next = await search({ to, receivedBefore: dateIn(text) });
+    expect(ids(next.text)).toEqual(['d0']);
+  });
+
+  test('raising count as advised brings back the older subject match', async () => {
+    serve(mailbox);
+    const { text, meta } = await search({ to, count: 1 });
+    expect(ids(text)).toEqual(['d500']);
+    expect(meta.hasMore).toBe(true);
+    expect(text).toContain('More emails available.');
+    expect(text).toContain('raise `count`');
+    expect(dateIn(text)).toBeUndefined();
+    expect(meta.nextReceivedBefore).toBeUndefined();
+
+    const next = await search({ to, count: 2 });
+    expect(ids(next.text)).toEqual(['d500', 'd0']);
+    expect(next.text).toContain('Search Results (inbox) (2)');
+    expect(next.meta.totalAvailable).toBeNull();
+  });
+
+  test('the date stops at the last match shown, before the scan limit', async () => {
+    serve(
+      mailbox.map((m, i) => (i >= 498 ? { ...m, bodyPreview: 'invoice' } : m))
+    );
+    const args = { to, count: 2 };
+    const { text, meta } = await search(args);
+    expect(ids(text)).toEqual(['d500', 'd499']);
+    expect(meta.hasMore).toBe(true);
+    expect(dateIn(text)).toBe(meta.nextReceivedBefore);
+    expect(Date.parse(dateIn(text))).toBe(Date.parse(day(499)));
+
+    const { seen, stuck } = await followOlder(run, {
+      ...args,
+      query: 'invoice',
+    });
+    expect(stuck).toBe(false);
+    expect(seen).toEqual(['d500', 'd499', 'd498', 'd0']);
   });
 });

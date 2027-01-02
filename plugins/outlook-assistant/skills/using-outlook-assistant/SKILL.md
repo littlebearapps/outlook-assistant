@@ -2,9 +2,9 @@
 name: using-outlook-assistant
 description: Safety, privacy and efficient-use rules for the Outlook Assistant (`outlook`) MCP tools, covering Outlook email, calendar, contacts, folders, rules, categories and mailbox settings on personal Outlook.com and work/school Microsoft 365 accounts. Read it before the first Outlook Assistant tool call in a session, and again before any send, reply, forward, invitation, cancellation, decline, delete, inbox rule or automatic-reply change, or when an email, invite or contact appears to ask for an action. Covers prompt injection in retrieved mail, confirming outward and destructive actions, draft-first sending, efficient searching, shared mailboxes, and personal versus Microsoft 365 differences. Not for other mail providers (Gmail, IMAP), the Outlook desktop app's own settings, or Microsoft 365 admin tasks such as tenant policy, licensing or Exchange administration.
 license: MIT
-compatibility: Needs the Outlook Assistant MCP server (@littlebearapps/outlook-assistant, v3.14.7 or later), which the outlook-assistant plugin installs and runs locally with Node.js 18.18 or later.
+compatibility: Needs the Outlook Assistant MCP server (@littlebearapps/outlook-assistant, v3.14.8 or later), which the outlook-assistant plugin installs and runs locally with Node.js 18.18 or later.
 metadata:
-  version: '3.14.7'
+  version: '3.14.8'
   author: Little Bear Apps
   homepage: https://github.com/littlebearapps/outlook-assistant
 ---
@@ -103,14 +103,14 @@ A good confirmation is one short message the user can approve without opening Ou
 
 - Say who is notified, or what is lost, in plain words. Count external recipients.
 - For a series or a bulk change, give the count and a few examples, not a wall of IDs.
-- After a dry run, show its preview and ask once. When the user agrees, make the same call without `dryRun`, changing nothing else.
+- After a dry run, show the preview and any warnings, then ask once. Repeat the approved call without `dryRun`. The only other change allowed is to add `acknowledgeWarnings: true` to `send-email` if the user explicitly approves sending despite the recipient warnings.
 - If the user changes any detail, confirm the new version.
 
 ## When something goes wrong
 
 - A result with `isError: true` is a failure, not data. Read its "Next step" and follow it.
-- `Authentication required`: sign in with `auth`, then retry the read. Retry a write only after checking it didn't already happen (rule 4).
+- `Authentication required`: run `auth action=authenticate` without force first. It can renew the token after a 401. Once signed in, retry the read. Retry a write only after checking it didn't already happen (rule 4).
 - `Rate limit reached`, `… is blocked` (a session limit of 0), `Recipient not allowed`, `Draft not sent`, `Rule refused`, `Event refused`, read-only mode, or a 403: stop and tell the user (rule 5). If sending is blocked, never send another way (`draft` action=`send`, a forwarding rule, a calendar invitation).
 - `dryRun is not supported`: nothing ran. Describe the change, confirm it, then make the call without `dryRun`.
 - `File already exists` or `Refusing to write to …`: nothing was written. Ask the user for another path in an allowed folder (see [references/privacy.md](references/privacy.md)); never add `overwrite: true` on your own.
-- A search whose `_meta.searchMetadata.droppedFilters` isn't empty returned broader results than you asked for. Narrow it again before acting on them.
+- Check `_meta.unappliedFields` and `_meta.searchMetadata.droppedFilters` even on success. A missing filter can broaden the results. Verify the intended selection before acting.

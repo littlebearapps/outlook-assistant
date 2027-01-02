@@ -5,11 +5,13 @@
  */
 const config = require('../config');
 const { toolError } = require('../utils/tool-error');
-const { toUtcIso, formatLocal } = require('../calendar/list');
+const { inlineText, inlineTimeZone } = require('../utils/response-formatter');
+const { toUtcIso } = require('../calendar/list');
 const {
   parseIsoInstant,
+  withLocal,
   toGraphDateTimeTimeZone,
-  zonedWallTimeToUtcMs,
+  wallTimeMs,
 } = require('../utils/datetime');
 
 /**
@@ -22,11 +24,11 @@ const {
  */
 function formatScheduleTime(dtz) {
   try {
-    const utc = toUtcIso(dtz);
-    const local = formatLocal(utc, config.DEFAULT_TIMEZONE);
-    return local ? `${utc} (${local})` : utc;
+    return withLocal(toUtcIso(dtz));
   } catch (_error) {
-    return `${dtz?.dateTime} (${dtz?.timeZone || 'UTC'})`;
+    return dtz?.dateTime
+      ? `${inlineText(dtz.dateTime)} (${inlineTimeZone(dtz.timeZone || 'UTC')})`
+      : 'Unknown';
   }
 }
 
@@ -55,35 +57,38 @@ const WINDOWS_ZONE = /^(?:\S.* Standard Time(?: \([^()]+\))?|UTC[+-]\d{2})$/i;
  * Time"), which Graph knows: then it goes as given, with the zone.
  * @param {string} value
  * @param {string} param - The parameter, as the error names it
- * @returns {{zoned: boolean, ms: number, clockMs: number, envelope: object}}
- *   `ms` is the instant (NaN when the zone can't be converted), `clockMs`
- *   the clock time read as UTC, to compare two times in one unknown zone
+ * @returns {{zoned: boolean, ms: number, sentMs: number, clockMs: number, envelope: object}}
+ *   `ms` and `sentMs` are the instants as given and as sent (NaN when
+ *   the zone can't be converted). Use `clockMs` to compare clock times
+ *   in the same unknown zone.
  * @throws {InvalidDateTimeError}
  */
 function readTime(value, param) {
   const envelope = toGraphDateTimeTimeZone(value, param);
   const instant = parseIsoInstant(value);
   const zoned = !Number.isNaN(instant);
-  const ms = zoned ? instant : zonedWallTimeToUtcMs(value, envelope.timeZone);
+  const ms = zoned ? instant : wallTimeMs(envelope);
+  const sentMs = zoned ? ms : Math.floor(ms / 1000) * 1000;
   return {
     zoned,
     ms,
+    sentMs,
     clockMs: Date.parse(`${envelope.dateTime}Z`),
     envelope: Number.isNaN(ms)
       ? envelope
-      : { dateTime: new Date(ms).toISOString(), timeZone: 'UTC' },
+      : { dateTime: new Date(sentMs).toISOString(), timeZone: 'UTC' },
   };
 }
 
 /** Which zone the times without one were read in, or null if both had one. */
-function describeZone(start, end) {
+function describeZone(start, end, shown) {
   const names = [
     !start.zoned && '`startDateTime`',
     !end.zoned && '`endDateTime`',
   ].filter(Boolean);
   if (names.length === 0) return null;
   const were = names.length > 1 ? 'they were' : 'it was';
-  return `${names.join(' and ')} had no time zone, so ${were} read in ${config.DEFAULT_TIMEZONE} (OUTLOOK_DEFAULT_TIMEZONE).`;
+  return `${names.join(' and ')} had no time zone, so ${were} read in ${shown} (OUTLOOK_DEFAULT_TIMEZONE).`;
 }
 
 /**
@@ -132,10 +137,11 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
   }
 
   const zone = config.DEFAULT_TIMEZONE;
+  const shown = inlineTimeZone(zone);
   const zoneUnknown = [start, end].some((t) => !t.zoned && Number.isNaN(t.ms));
   if (zoneUnknown && !WINDOWS_ZONE.test(zone)) {
     return refuse(
-      `OUTLOOK_DEFAULT_TIMEZONE is "${zone}", which isn't a time zone name, so a time without a zone can't be read.`,
+      `OUTLOOK_DEFAULT_TIMEZONE is "${shown}", which isn't a time zone name, so a time without a zone can't be read.`,
       'Set OUTLOOK_DEFAULT_TIMEZONE to an IANA name such as Australia/Melbourne and restart the server, or retry with `Z` or an offset such as +11:00 on both times.'
     );
   }
@@ -144,17 +150,31 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
   // correctly; clock times only when both are in a zone Node doesn't know.
   if (zoneUnknown && start.zoned !== end.zoned) {
     return refuse(
-      `Only one of the times has a time zone, and OUTLOOK_DEFAULT_TIMEZONE is "${zone}", which this server can't convert, so the two can't be compared.`,
+      `Only one of the times has a time zone, and OUTLOOK_DEFAULT_TIMEZONE is "${shown}", which this server can't convert, so the two can't be compared.`,
       'Retry with `Z` or an offset such as +11:00 on both times, or on neither.'
     );
   }
   const length = zoneUnknown ? end.clockMs - start.clockMs : end.ms - start.ms;
-  const zoneNote = describeZone(start, end);
+  const zoneNote = describeZone(start, end, shown);
   if (length <= 0) {
-    const window = `${formatScheduleTime(start.envelope)} to ${formatScheduleTime(end.envelope)}`;
+    const display = (time) =>
+      zoneUnknown
+        ? formatScheduleTime(time.envelope)
+        : withLocal(new Date(time.ms).toISOString());
+    const window = `${display(start)} to ${display(end)}`;
     return refuse(
       `The schedule ${length === 0 ? 'ends when it starts' : 'ends before it starts'}: ${window}.${zoneNote ? ` ${zoneNote}` : ''}`,
       'Check both times with the user, then retry with an `endDateTime` later than `startDateTime`.'
+    );
+  }
+
+  // Dropping fractions from a local end can erase or reverse the window.
+  // Unconverted Windows times are sent as given (#444).
+  if (!zoneUnknown && end.sentMs <= start.sentMs) {
+    const when = end.sentMs === start.sentMs ? 'when' : 'before';
+    return refuse(
+      `The schedule ends ${when} it starts once local times are cut to whole seconds. ${zoneNote}`,
+      'Use whole seconds or include `Z` or an offset on both times, with `endDateTime` later than `startDateTime`.'
     );
   }
 
@@ -162,7 +182,7 @@ function readSchedule({ enabled, startDateTime, endDateTime }) {
     start: start.envelope,
     end: end.envelope,
     zoneNote,
-    uncheckedZone: zoneUnknown ? zone : null,
+    uncheckedZone: zoneUnknown ? shown : null,
   };
 }
 

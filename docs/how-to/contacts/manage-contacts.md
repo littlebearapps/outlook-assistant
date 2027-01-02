@@ -49,7 +49,9 @@ params:
   notes: "Met at the Melbourne conference"
 ```
 
-If `displayName` contains a space and you give no `firstName` or `lastName`, it's split at the first space into first and last name.
+On create, the server trims whitespace from both ends of each name. If you omit both `firstName` and `lastName`, it splits a multi-word `displayName` on runs of whitespace. The first word becomes the given name and the remaining words form the surname, joined with single spaces. For example, `Ann  van Lee` keeps both spaces in the display name and gives the surname `van Lee`. A single word stays a display name only.
+
+Supply a non-blank name or email address. Blank addresses are skipped. Without a name, the first non-blank address becomes the display name.
 
 ## Update an Existing Contact
 
@@ -77,7 +79,7 @@ params:
   emails: ["jane.smith@newcompany.com", "jane@home.example"]
 ```
 
-If you pass both, the list is replaced and `email` goes first in it.
+If you pass both, the list is replaced and `email` goes first in it. Blank entries are skipped. An update with only blank entries in `emails` and no non-blank `email` is refused before sign-in.
 
 To clear `firstName`, `lastName`, `mobilePhone`, `companyName`, `jobTitle` or `notes`, pass `""`; to remove every email address, pass `emails: []` (a blank `email` on its own is refused). `null` counts as left out, so it clears nothing.
 
@@ -108,6 +110,8 @@ params:
   id: "contact-id..."
 ```
 
+Check the ID first. The server refuses `delete` with a `displayName` or other contact details, even in a preview.
+
 A deleted contact doesn't go to **Deleted Items**, and Microsoft Graph doesn't document a way to restore it (Outlook's **Recover deleted items** may work for a limited time, but don't rely on it), so treat it as permanent. Add `dryRun: true` to check which contact an ID belongs to first. Nothing is deleted; the preview starts:
 
 ```
@@ -125,7 +129,7 @@ Deletes contact 'John Smith' (john@example.com; Acme Corp).
 | `displayName` | Full name. On `update`, leaves `firstName` and `lastName` as they are | `create`, `update` |
 | `firstName`, `lastName` | Given name and surname. Without `displayName`, `create` combines them to make it, and on `update` Outlook rebuilds it from them (it is kept when the only one is cleared) | `create`, `update` |
 | `email` | Primary email address. On `update`, replaces only the first address and keeps the others | `create`, `update` |
-| `emails` | Several email addresses; the first is primary. On `update`, replaces every address the contact has | `create`, `update` |
+| `emails` | Several email addresses. The first non-blank address is primary unless you supply `email`. On `update`, replaces every address the contact has | `create`, `update` |
 | `mobilePhone` | Mobile phone number | `create`, `update` |
 | `companyName` | Company name | `create`, `update` |
 | `jobTitle` | Job title | `create`, `update` |

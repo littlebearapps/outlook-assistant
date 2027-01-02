@@ -21,7 +21,10 @@ function run(name, args) {
 
 const textOf = (result) => result.content[0].text;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');

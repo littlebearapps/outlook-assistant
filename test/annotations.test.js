@@ -25,11 +25,11 @@ const OPEN_WORLD_TRUE = [
   'search-people', // external directory / people data
   'access-shared-mailbox', // external-sender content in a shared mailbox
   'get-mail-tips', // echoes recipients' out-of-office messages
+  'manage-contact', // notes and names from contact cards others sent (#544)
 ];
 
 const OPEN_WORLD_FALSE = [
   'update-email', // mutates local message state only
-  'manage-contact', // caller-controlled personal contact store
   'find-meeting-rooms', // bounded org-configured resource directory
 ];
 

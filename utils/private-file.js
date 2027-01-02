@@ -21,11 +21,6 @@ function restrict(chmod) {
   }
 }
 
-/** Set an existing file to 0600, where the filesystem allows it. */
-function restrictToOwner(filePath) {
-  restrict(() => fs.chmodSync(filePath, PRIVATE_MODE));
-}
-
 /** Write to a file opened with `flags`, with its mode set before any content. */
 function writeWithMode(filePath, flags, data) {
   const fd = fs.openSync(filePath, flags, PRIVATE_MODE);
@@ -68,4 +63,4 @@ function writePrivateFile(filePath, data) {
   }
 }
 
-module.exports = { writePrivateFile, restrictToOwner };
+module.exports = { writePrivateFile };

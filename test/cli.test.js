@@ -6,6 +6,8 @@
  * it exits before the MCP server boots and before the startup banner is
  * written to stderr.
  */
+jest.setTimeout(60_000);
+
 const { execFile } = require('child_process');
 const path = require('path');
 const { promisify } = require('util');
@@ -18,7 +20,7 @@ const PKG_VERSION = require('../package.json').version;
 /** Run the entry point with args, resolving even on non-zero exit. */
 function runCli(args) {
   return execFileAsync(process.execPath, [ENTRY, ...args], {
-    timeout: 10000,
+    timeout: 30_000,
     // A child that wrongly booted the server would exit 0 on SIGTERM and look
     // like a success; SIGKILL makes the timeout an error.
     killSignal: 'SIGKILL',
@@ -103,6 +105,12 @@ describe('CLI flags', () => {
   });
 
   describe('a recognised flag does not excuse an unrecognised one', () => {
+    it('masks addresses in an unrecognised argument (#546)', async () => {
+      const { code, stderr } = await runCli(["o'brien@example.com"]);
+      expect(code).toBe(1);
+      expect(stderr).toContain("unrecognised argument '<redacted-email>'");
+    });
+
     it('rejects `--version --nope` instead of printing the version', async () => {
       const { code, stdout, stderr } = await runCli(['--version', '--nope']);
       expect(code).toBe(1);

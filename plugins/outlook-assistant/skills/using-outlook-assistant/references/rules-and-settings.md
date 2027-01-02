@@ -19,8 +19,12 @@ Rules and automatic replies are persistent: they keep acting on every future ema
 ## Inbox rules
 
 - Rules apply to the signed-in user's own inbox.
+- Separate keywords with commas in one string. A keyword such as `[2026]` works as written. A JSON list of words is refused.
 - Preview with `dryRun: true` on `create` and `update`. Show the user the conditions, actions, exceptions and sequence from the preview, and every `WARNING` and `Removed from the rule's …` line above it. A rule made in Outlook can already forward or permanently delete mail, so preview before turning one on. After the write, the result shows the rule as stored; tell the user if it differs from what they agreed to.
-- `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A `reorder` result lists the new rule order and names any rule Exchange renumbered (old → new); tell the user if it did. If it says it couldn't list the rules afterwards, run action=`list` and tell the user the order.
+- A field for another action stops a change, previews included. A listing names any fields it left unapplied. To disable and move a rule, use `update` with `isEnabled: false` and `sequence`. A `reorder` changes only the sequence.
+- `reorder` and `delete` have no preview. Name the rule (`ruleName` or `ruleId`) and its effect, and get a yes. A confirmed `reorder` lists the new rule order and names any rule Exchange renumbered (old → new). Tell the user if it did. If the list did not confirm the changed rule's sequence, run action=`list` and tell the user the order.
+- If the result says a change may have been made, run `manage-rules` action=`list` with `includeDetails: true` before repeating it. Compare the IDs and settings even if an automatic retry got a refusal.
+- An incomplete list stops updates, reordering and deletion by name. A deletion by ID can proceed unless sign-in or access fails. Creation can also proceed. If the preview couldn't check for a duplicate name, tell the user. If the check after a change returns `_meta.confirmed: false`, list the rules again to check their order before repeating the change.
 - Several rules can share a name. `update`, `reorder` and `delete` refuse a `ruleName` that fits more than one and list each match's ID, sequence and state. Work out which one the user means (`list` with `includeDetails: true` shows what each ID does), ask if it's unclear, then pass its `ruleId`. Never pick one at random.
 - If a `create` or rename warns that the name is already taken, tell the user: it may be a duplicate of a rule they already have.
 - On `update`, a section you don't touch (conditions, actions or `except*` exceptions) is kept. A section you send, even with one value, replaces the old one: nothing is merged, and whatever you leave out is removed. So run `list` with `includeDetails: true` first, then send everything in that section the user wants to keep, not only what they asked to change.
@@ -57,7 +61,7 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 | `contactsOnly`     | Only senders in the user's contacts |
 | `all`              | Everyone outside the organisation   |
 
-- Leaving `externalAudience` out keeps the current setting, which may already be `all`. Check it with `mailbox-settings` action=`get`, `section: "automaticRepliesSetting"`, and state it in your confirmation.
+- Leaving `externalAudience` out keeps the current setting, which may already be `all`. A `dryRun` preview with `enabled: true` shows it, even while replies are off (the text of action=`get` shows it only while they're on). State it in your confirmation.
 - Prefer a schedule (`startDateTime` and `endDateTime`) over `enabled: true` with no end, so replies stop on their own. A schedule needs both times: one alone, a window that ends before it starts, or a schedule with `enabled: false` is refused. Ask the user for the missing time; don't guess it.
 - Pass local clock time without `Z`, for example `2026-03-10T09:00:00`: it is read in the configured zone (`OUTLOOK_DEFAULT_TIMEZONE`), which the result and preview name. If the user is in another zone, add its offset (`+01:00`). A date without a time is refused.
 - `startTime`, `endTime`, `daysOfWeek` and `timeZone` are for working hours. `set-auto-replies` refuses them and changes nothing: it can't repeat at set hours each day, so tell the user that and ask for a start and an end.
@@ -68,7 +72,11 @@ If the user reports odd mail behaviour (missing messages, replies they didn't se
 
 ## Working hours
 
-`mailbox-settings` action=`set-working-hours` takes `startTime`/`endTime` (`HH:MM`), `daysOfWeek` and optionally `timeZone`. It's reversible, but confirm the times and zone before changing them. Read the current values first with `section: "workingHours"`.
+`mailbox-settings` action=`set-working-hours` is reversible. Read the current values first with `section: "workingHours"` and confirm the times and zone with the user. Pass only the fields to change.
+
+- `startTime` must precede `endTime`. You can pass both together. Use 24-hour times such as `9:00` or `09:00`. Outlook stores whole minutes. An empty `daysOfWeek` list clears all work days.
+- Report what Outlook stored. Name any differences in `_meta.notApplied`, even on success. If nothing matched, don't repeat the same call. If `timeZone` comes back under a name the server can't compare, give both names without assuming the zone changed.
+- If `_meta.confirmed` is false, check with action=`get` and `section: "workingHours"` before repeating. For a 412 conflict that changed nothing, retry once.
 
 ## Categories and Focused Inbox overrides
 

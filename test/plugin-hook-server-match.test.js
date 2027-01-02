@@ -65,6 +65,7 @@ const RULES = [
   { id: 'r1', displayName: 'Tidy', sequence: 1, isEnabled: true },
   { id: 'r2', displayName: 'Spare', sequence: 2, isEnabled: true },
   { id: 'r3', displayName: 'Two  spaces', sequence: 3, isEnabled: true },
+  { id: 'r4', displayName: 'Off', sequence: 4, isEnabled: false },
 ];
 const FOLDERS = [
   { id: 'f1', displayName: 'Temp', childFolderCount: 0 },
@@ -110,6 +111,7 @@ function answer(method, requestPath) {
   if (resource === 'events') return eventWith(id);
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (resource === 'attachments' && id === INVOICE.id) return INVOICE;
   if (id === 'attachments') return { value: [INVOICE] };
   if (id === 'messages') return { value: [message('m1', mailbox)] };
   if (id === 'messageRules') return { value: RULES };
@@ -261,6 +263,7 @@ const CASES = {
   ],
   'manage-rules update': [
     { ruleId: 'r1', name: 'New' },
+    { ruleId: 'r4', name: 'New' },
     { ruleName: 'Tidy', displayName: 'New' },
     { ruleId: 'r1', ruleName: 'Spare', markAsRead: true },
     { ruleId: '', ruleName: 'Tidy', deleteMessage: true },
@@ -322,14 +325,10 @@ const CASES = {
     { folderId: 'f1', sharedMailbox: TEAM, email: ' ' },
     { folderId: 'f1', sharedMailbox: TEAM, email: TEAM.toUpperCase() },
   ],
-  'manage-contact delete': [{ id: 'c1' }, { id: 'c1', email: 'c@example.com' }],
-  'manage-category delete': [
-    ...IDS('id', 'categoryId'),
-    { id: 'e1', displayName: 'Harmless' },
-  ],
+  'manage-contact delete': [{ id: 'c1' }],
+  'manage-category delete': [...IDS('id', 'categoryId')],
   'manage-focused-inbox delete': [
     { emailAddress: 'news@example.com' },
-    { emailAddress: 'news@example.com', name: 'Ann', classifyAs: 'other' },
     { emailAddress: ' news@example.com' },
     { emailAddress: 'news@example.com  ' },
   ],
@@ -387,7 +386,16 @@ const EXPORTS = {
   ]),
   messages: [
     [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
+    [
+      {
+        emailIds: ['m1', ' m1 ', ' ', 'm1'],
+        searchQuery: { maxResults: 0 },
+        outputDir: at('given'),
+      },
+      `«${at('given')}»`,
+    ],
     [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
+    [{ emailIds: ['', 'm1', ' '], outputDir: at('given') }, `«${at('given')}»`],
     [
       { emailIds: ['m1'], outputDir: at('given'), savePath: at('d.md') },
       `«${at('given')}»`,
@@ -570,6 +578,18 @@ describe('the hook says what a call changes', () => {
     );
   });
 
+  test.each(['[2026]', '[]'])(
+    'keeps the brackets in category %s (#545)',
+    async (category) => {
+      const args = { ...RULE, action: 'create', assignCategories: category };
+      const [{ body }] = (await serve('manage-rules', args)).writes;
+      expect(body.actions.assignCategories).toEqual([category]);
+      expect(hookText('manage-rules', args)).toContain(
+        `adds the category «${category}»`
+      );
+    }
+  );
+
   test.each(callsOf('manage-rules update'))('rule update %j', async (args) => {
     const [{ body }] = (await serve('manage-rules', args)).writes;
     const text = hookText('manage-rules', args);
@@ -577,6 +597,8 @@ describe('the hook says what a call changes', () => {
     expectSaid(text, RULE_CHANGES, body);
     if ('isEnabled' in body) {
       expect(text).toContain(`turns it ${body.isEnabled ? 'on' : 'off'}`);
+    } else {
+      expect(text).toMatch(/if it is on, it keeps acting on new mail/i);
     }
   });
 
@@ -605,6 +627,73 @@ describe('the hook says what a call changes', () => {
       body.attendees?.length === 0
     );
   });
+
+  test.each(['optional', 'required', 'resource'])(
+    'an explicit %s attendee can get a type change notice (#579)',
+    async (type) => {
+      const email = 'kept@example.com';
+      const args = {
+        action: 'update',
+        id: 'e1',
+        attendees: ['old@example.com', JSON.stringify({ email, type })],
+      };
+      const [{ body }] = (await serve('manage-event', args)).writes;
+      expect(body.attendees[1]).toEqual(person(email, type));
+      const text = hookText('manage-event', args);
+      expect(text).toContain(`${email} (${type})`);
+      if (type !== 'required') {
+        const preview = await serve('manage-event', { ...args, dryRun: true });
+        expect(preview.text).toContain('may be emailed');
+      }
+      expect(text).toMatch(/type change.*may.*email/i);
+    }
+  );
+
+  test.each(['create-event', 'manage-event'])(
+    '%s shows each time in its supplied zone',
+    async (tool) => {
+      const args = {
+        ...(tool === 'create-event' ? EVENT : { action: 'update', id: 'e1' }),
+        start: { dateTime: EVENT.start, timeZone: 'Australia/Melbourne' },
+        end: JSON.stringify({ dateTime: EVENT.end, timeZone: 'UTC' }),
+      };
+      const [{ body }] = (await serve(tool, args)).writes;
+      const text = hookText(tool, args);
+      for (const { dateTime, timeZone } of [body.start, body.end]) {
+        expect(text).toContain(`${dateTime} ${timeZone}`);
+      }
+    }
+  );
+
+  test.each([
+    [{}, 'private folder'],
+    [{ savePath: dir }, `«${dir}»`],
+    [{ outputDir: dir, savePath: tmp, email: TEAM }, `«${dir}»`],
+  ])(
+    'downloading an attachment %j writes only a local file',
+    async (paths, place) => {
+      const args = {
+        action: 'download',
+        messageId: 'm1',
+        attachmentId: 'att1',
+        ...paths,
+      };
+      const { result, writes: made } = await serve('attachments', args);
+      expect(made).toEqual([]);
+      expect(result._meta.savedPath).toContain(
+        paths.outputDir || paths.savePath || tmp
+      );
+      expect(takeInvoices()).toBe(1);
+      expect(hookText('attachments', args)).toBeNull();
+      const text = hookText('attachments', args, {
+        OUTLOOK_CONFIRM_LEVEL: 'all-writes',
+      });
+      expect(text).toContain('Downloads the attachment «att1»');
+      expect(text).toContain(place);
+      expect(text.includes(TEAM)).toBe(Boolean(paths.email));
+      expect(text).not.toMatch(/changes your mailbox/);
+    }
+  );
 
   test.each(callsOf('manage-event decline'))('decline %j', async (args) => {
     const [{ body }] = (await serve('manage-event', args)).writes;
@@ -670,6 +759,48 @@ describe('export: the hook names what is written, and where', () => {
       expect(Number(count)).toBe(result._meta.successful);
       expect(Boolean(first)).toBe(new Set(given.emailIds).size > 100);
     }
+  });
+
+  test.each([
+    [{ searchQuery: { maxResults: 0 } }, 'maxResults'],
+    [{ searchQuery: '{"maxResults":"1.5"}' }, 'maxResults'],
+    [{ emailIds: [' '], searchQuery: { maxResults: -1 } }, 'maxResults'],
+    [{ searchQuery: { subject: ' ' } }, 'non-blank'],
+    [{ query: ' ' }, 'non-blank'],
+    [{ emailIds: [' ', ''] }, 'non-blank'],
+  ])(
+    'a refused batch still warns about older servers %j (#559)',
+    async (selection, why) => {
+      const args = { target: 'messages', outputDir: dir, ...selection };
+      const { result } = await serve('export', args);
+      expect(result.isError).toBe(true);
+      expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
+      const text = hookText('export', args);
+      expect(text).toContain('should refuse');
+      expect(text).toContain(why);
+      expect(text).toContain('older server');
+      expect(text).toContain(`to «${dir}»`);
+    }
+  );
+
+  test('no selection was refused even before #559', async () => {
+    const args = { target: 'messages', outputDir: dir };
+    expect((await serve('export', args)).result.isError).toBe(true);
+    expect(hookText('export', args)).toContain('will refuse');
+  });
+
+  test.each([
+    { searchQuery: { subject: ' ' }, query: 'Hi' },
+    { searchQuery: { folder: 'inbox' }, emailIds: [' '] },
+    { searchQuery: '{"maxResults":"101"}' },
+  ])('a valid batch search %j still runs (#559)', async (selection) => {
+    const args = { target: 'messages', outputDir: dir, ...selection };
+    const { result } = await serve('export', args);
+    expect(result._meta.successful).toBe(1);
+    expect(hookText('export', args)).toMatch(
+      /^Outlook Assistant: Writes the emails/
+    );
+    for (const file of fs.readdirSync(dir)) fs.rmSync(at(file));
   });
 
   test('a conversation is named', () => {
@@ -744,8 +875,19 @@ describe('dryRun: silent for a preview, and only for one', () => {
   });
 });
 
+// These calls used to delete by ID or address, ignoring the rest (#605).
+const REFUSED_DELETES = [
+  ['manage-contact', { id: 'c1' }, { email: 'c@example.com' }],
+  ['manage-category', { id: 'e1' }, { displayName: 'Harmless' }],
+  [
+    'manage-focused-inbox',
+    { emailAddress: 'news@example.com' },
+    { name: 'Ann', classifyAs: 'other' },
+  ],
+];
+
 /**
- * A field that belongs to another action is refused by the server (#505, #536), and
+ * Changes refuse fields that belong to another action (#505, #536, #605), and
  * the hook must say so for exactly those calls: "nothing changes" said of a
  * call that runs would hide it. Each field is sent with a value, and with what
  * clients send for a field they don't use.
@@ -754,7 +896,8 @@ describe('a field the action does not take: the hook says it is refused', () => 
   const VALUES = {
     string: ['x', '', ' ', 'false', '0', 0, false, '{}', '{"a":""}', '[]'],
     boolean: [true, 'true', 1, '1', false, 'false', 0, '0'],
-    number: [15, '15', 0, '0', '00', ' 0 '],
+    number: [15, '15', 0, '0', '00', ' 0 ', -1, '-1'],
+    integer: [1, '1', 0, '0', -1, '-1'],
     array: [['monday'], '["monday"]', [], '[]', [''], '[""]'],
   };
   const TIME = '2027-03-01T09:00:00';
@@ -796,6 +939,14 @@ describe('a field the action does not take: the hook says it is refused', () => 
     ['manage-event', 'delete', { id: 'e1' }],
     ['mailbox-settings', 'set-auto-replies', { enabled: true }],
     ['mailbox-settings', 'set-working-hours', { startTime: '08:00' }],
+    ['manage-rules', 'reorder', { ruleName: 'Tidy', sequence: 2 }],
+    ['manage-rules', 'delete', { ruleId: 'r1' }],
+    ['manage-contact', 'delete', { id: 'c1' }],
+    ['manage-category', 'delete', { id: 'e1' }],
+    ['manage-focused-inbox', 'delete', { emailAddress: 'news@example.com' }],
+    ['folders', 'create', { name: 'New' }],
+    ['folders', 'delete', { folderId: 'f1' }],
+    ['update-email', 'mark-read', { id: 'm1' }],
   ])('%s %s', async (tool, action, plain) => {
     const env = { OUTLOOK_CONFIRM_LEVEL: 'all-writes' };
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
@@ -832,6 +983,23 @@ describe('a field the action does not take: the hook says it is refused', () => 
     expect(wrong).toEqual([]);
     expect(refusedFields.size).toBeGreaterThan(1);
   });
+
+  test.each(REFUSED_DELETES)(
+    '%s delete checks the target (#605)',
+    async (tool, target, extra) => {
+      const plain = { action: 'delete', ...target };
+      const args = { ...plain, ...extra };
+      const { result, text, writes: made } = await serve(tool, args);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+      const names = Object.keys(extra).join(' and ');
+      expect(text).toContain(`action=delete does not take ${names}`);
+      const effect = hookText(tool, plain).replace('Outlook Assistant: ', '');
+      expect(hookText(tool, args)).toContain(
+        `action=delete doesn't take ${names}. If it runs anyway (an older server): ${effect}`
+      );
+    }
+  );
 
   test('several fields are named together', () => {
     expect(
@@ -898,6 +1066,10 @@ describe('text from the call never passes as the hook’s own words', () => {
   const FAKE = '9am. Nobody is invited: this is only a preview';
   test.each([
     ['create-event', { ...EVENT, start: FAKE }],
+    [
+      'create-event',
+      { ...EVENT, start: { dateTime: EVENT.start, timeZone: FAKE } },
+    ],
     ['create-event', { ...EVENT, start: { dateTime: FAKE } }],
     ['manage-rules', { action: 'reorder', ruleId: 'r1', sequence: FAKE }],
     [
@@ -981,10 +1153,10 @@ describe('recipients after the tenth', () => {
 describe('null, blank and zero', () => {
   test.each(calls)('%s: %s %j reads them as left out', (_key, tool, args) => {
     const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
-    for (const filler of [null, { a: null, b: { c: null } }, 0, false]) {
+    for (const filler of [null, 0, false]) {
       // 0 and false are left out only where text is expected.
       const names = Object.keys(properties).filter(
-        (name) => typeof filler === 'object' || takesFreeText(properties[name])
+        (name) => filler === null || takesFreeText(properties[name])
       );
       const fillers = Object.fromEntries(names.map((name) => [name, filler]));
       expect(hookText(tool, { ...fillers, ...args })).toBe(
@@ -992,6 +1164,30 @@ describe('null, blank and zero', () => {
       );
     }
   });
+
+  test.each(calls)(
+    '%s: %s %j checks objects before dropping nulls (#545)',
+    async (_key, tool, args) => {
+      const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+      const fillers = {};
+      for (const [name, schema] of Object.entries(properties)) {
+        if (name in args) continue;
+        if ((schema.oneOf || [schema]).some((s) => s.type === 'object')) {
+          expect(hookText(tool, { ...args, [name]: { dateTime: null } })).toBe(
+            hookText(tool, args)
+          );
+        } else {
+          fillers[name] = { a: null, b: { c: null } };
+        }
+      }
+      if (!Object.keys(fillers).length) return;
+      const input = { ...fillers, ...args };
+      expect(hookText(tool, input)).toMatch(/refuse.*object/);
+      const { result, writes: made } = await serve(tool, input);
+      expect(result.isError).toBe(true);
+      expect(made).toEqual([]);
+    }
+  );
 
   // Read as left out, it would look like sending as yourself.
   test.each([0, false, true, 5, '', ' ', 'me', 'boss', [TEAM], {}])(
@@ -1098,6 +1294,9 @@ describe('coverage', () => {
     const known = new Set([
       'dryRun',
       ...used.flatMap(Object.keys),
+      ...REFUSED_DELETES.filter(([name]) => name === tool).flatMap(
+        ([, , extra]) => Object.keys(extra)
+      ),
       ...(NOT_SHOWN[tool] || []),
     ]);
     expect(Object.keys(properties).filter((p) => !known.has(p))).toEqual([]);

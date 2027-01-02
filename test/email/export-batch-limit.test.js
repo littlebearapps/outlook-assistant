@@ -22,8 +22,11 @@ const message = (id) => ({
   body: { contentType: 'text', content: 'body' },
 });
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue('token');
   callGraphAPI.mockImplementation((_token, _method, endpoint) =>
@@ -49,7 +52,7 @@ test.each(['csv', 'json'])(
     expect(result.isError).toBeUndefined();
     const text = result.content[0].text;
     expect(text).toContain(
-      'Exported the first 100 of 250 requested messages (limit 100 per call)'
+      'This call covered the first 100 of 250 requested messages (limit 100 per call)'
     );
     expect(text).toContain('150');
     expect(callGraphAPI).toHaveBeenCalledTimes(100);
@@ -68,7 +71,7 @@ test('100 or fewer emailIds carry no limit note', async () => {
 test('a search that fills maxResults says more may match', async () => {
   callGraphAPI.mockImplementation((_token, _method, endpoint) =>
     endpoint.endsWith('/messages')
-      ? { value: ids(25).map((id) => ({ id })) }
+      ? { hasMore: true, value: ids(25).map((id) => ({ id })) }
       : message(endpoint.split('/').pop())
   );
 

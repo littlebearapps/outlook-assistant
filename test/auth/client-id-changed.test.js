@@ -320,10 +320,33 @@ test('a code issued to the earlier client ID saves that one', async () => {
 });
 
 test('an exchanged authorisation code records it too', async () => {
+  const started = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
   const storage = new TokenStorage({
     tokenStorePath: TOKEN_PATH,
     clientSecret: 'secret',
   });
-  await storage.exchangeCodeForTokens('code');
+  const exchange = storage.exchangeCodeForTokens('code');
+  clock.mockReturnValue(started + 100);
+  await exchange;
   expect(saved().client_id).toBe(NEW_ID);
+  expect(saved()).toMatchObject({
+    sign_in_started_at: started,
+    sign_in_completed_at: started + 100,
+  });
+});
+
+test('refresh keeps the original sign-in times (#550)', async () => {
+  const started = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
+  await call('auth', { action: 'authenticate', force: true });
+  clock.mockReturnValue(started + 1000);
+  await call('auth', { action: 'device-code-complete' });
+  clock.mockReturnValue(started + 3600000);
+  await call('auth', { action: 'status' });
+  expect(sent.at(-1).grant_type).toBe('refresh_token');
+  expect(saved()).toMatchObject({
+    sign_in_started_at: started,
+    sign_in_completed_at: started + 1000,
+  });
 });

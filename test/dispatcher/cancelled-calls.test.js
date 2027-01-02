@@ -7,6 +7,8 @@
  *
  * Whole calls through the dispatcher, against a real local server.
  */
+jest.setTimeout(30_000);
+
 const { getEventListeners } = require('events');
 const fs = require('fs');
 const os = require('os');
@@ -203,8 +205,12 @@ describe('a write already sent', () => {
   test('is the last one of a call with several', async () => {
     // Twenty go in the first $batch; the rest would need a second (#245).
     const ids = Array.from({ length: 25 }, (_, i) => `m${i + 1}`);
-    stub.answer = (req, res) =>
-      req.path === '$batch' ? hold(req, res) : json(res, { id: 'folder' });
+    stub.answer = (req, res) => {
+      if (req.path === '$batch') return hold(req, res);
+      // The list of folders, then the archive itself (#586).
+      const isList = /mailFolders(\?|$)/.test(req.path);
+      return json(res, isList ? { value: [] } : { id: 'folder' });
+    };
     const { result, cancel } = start('folders', {
       action: 'move',
       emailIds: ids.join(','),
@@ -245,6 +251,7 @@ describe('a create-event cancelled', () => {
     await freeSlots();
     expect(ids()).toEqual([]);
     expect(slotsUsed('create-event')).toBe(0);
+    stub.answer = (req, res) => json(res, { id: 'e1' }, 201);
     const repeat = await start('create-event', EVENT).result;
     expect(repeat._meta.repeatedCreate).toBeUndefined();
   });

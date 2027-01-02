@@ -59,7 +59,8 @@ const WELL_KNOWN_FOLDERS = {
  * @returns {string}
  */
 function scope(endpoint, prefix) {
-  return prefix === 'me' ? endpoint : endpoint.replace(/^me\//, `${prefix}/`);
+  // A dollar in the address can be a replacement pattern (#543).
+  return prefix + endpoint.slice('me'.length);
 }
 
 /**

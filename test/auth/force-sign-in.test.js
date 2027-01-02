@@ -25,6 +25,7 @@ jest.mock('../../utils/graph-api', () => ({
 }));
 
 const { ensureAuthenticated, tokenStorage } = require('../../auth');
+const { withTokenFileLock } = require('../../auth/token-file');
 const {
   initiateDeviceCodeFlow,
   pollForToken,
@@ -185,6 +186,136 @@ describe('without force', () => {
 describe('with force', () => {
   const force = { action: 'authenticate', force: true };
 
+  describe('a device code still being polled when starting over (#550)', () => {
+    let start;
+    let clock;
+    let finish;
+    let result;
+
+    beforeEach(async () => {
+      process.env.OUTLOOK_DEBUG = 'true';
+      start = Date.now();
+      clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+      signedIn();
+      expect(await ensureAuthenticated()).toBe('access-A');
+      await auth(force);
+      await new Promise((polling) => {
+        pollForToken.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({
+                  access_token: 'discarded-access',
+                  refresh_token: 'discarded-refresh',
+                  expires_in: 3600,
+                });
+              polling();
+            })
+        );
+        result = auth({ action: 'device-code-complete' });
+      });
+      clock.mockReturnValue(start + 100);
+      await auth({ ...force, method: 'browser' });
+      clock.mockReturnValue(start + 200);
+    });
+
+    test.each([
+      ['after the code', 150],
+      ['before the code but completed after the drop', -50],
+    ])('keeps a browser sign-in started %s', async (_name, offset) => {
+      signedIn({
+        access_token: 'browser',
+        sign_in_started_at: start + offset,
+        sign_in_completed_at: start + 200,
+      });
+      const before = fs.readFileSync(TOKEN_PATH, 'utf8');
+      const write = jest.spyOn(fs, 'writeFileSync');
+      finish();
+      const { text, isError } = await result;
+      expect(isError).toBe(true);
+      expect(text).toMatch(/older device code/i);
+      expect(text).toMatch(/newer browser sign-in/i);
+      expect(text).toMatch(/kept.*auth action=status/i);
+      expect(text).not.toMatch(/in use/i);
+      expect(text).toMatch(/auth action=authenticate force=true.*finish only/i);
+      expect(text + JSON.stringify(console.error.mock.calls)).not.toContain(
+        'discarded-'
+      );
+      expect(write).not.toHaveBeenCalled();
+      expect(fs.readFileSync(TOKEN_PATH, 'utf8')).toBe(before);
+      expect(fs.existsSync(PENDING_PATH)).toBe(false);
+      await auth({ action: 'about' });
+      expect(callGraphAPI.mock.calls.at(-1)[0]).toBe('browser');
+    });
+
+    test.each([
+      ['future start', 300, -10],
+      ['future completion', -100, 300],
+      ['both in the future', 300, 400],
+      ['older session', -100, -10],
+    ])('ignores unreliable sign-in times (%s)', async (_kind, began, ended) => {
+      signedIn({
+        sign_in_started_at: start + began,
+        sign_in_completed_at: start + ended,
+      });
+      finish();
+      const { text, isError } = await result;
+      expect(isError).toBe(false);
+      expect(text).not.toMatch(/replaced|action=about/i);
+      expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')).access_token).toBe(
+        'discarded-access'
+      );
+    });
+
+    test('checks the session saved while waiting for the lock (#550)', async () => {
+      await withTokenFileLock(TOKEN_PATH, async () => {
+        const { openSync } = fs;
+        await new Promise((waiting) => {
+          jest.spyOn(fs, 'openSync').mockImplementation((file, ...args) => {
+            if (file === `${TOKEN_PATH}.lock`) waiting();
+            return openSync(file, ...args);
+          });
+          finish();
+        });
+        signedIn({
+          access_token: 'browser',
+          sign_in_started_at: start + 150,
+          sign_in_completed_at: start + 200,
+        });
+      });
+      expect((await result).isError).toBe(true);
+      expect(await ensureAuthenticated()).toBe('browser');
+    });
+
+    test.each(['legacy', 'deleted', 'damaged', 'unreadable', 'earlier'])(
+      'still saves when no later sign-in is known (%s)',
+      async (kind) => {
+        if (kind === 'deleted') fs.rmSync(TOKEN_PATH);
+        if (kind === 'damaged') fs.writeFileSync(TOKEN_PATH, '{');
+        if (kind === 'earlier') {
+          signedIn({
+            sign_in_started_at: start - 100,
+            sign_in_completed_at: start + 50,
+          });
+        }
+        if (kind === 'unreadable') {
+          jest
+            .spyOn(fs.promises, 'readFile')
+            .mockRejectedValue(
+              Object.assign(new Error('permission denied'), { code: 'EACCES' })
+            );
+        }
+        finish();
+        expect((await result).isError).toBe(false);
+        expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'))).toMatchObject({
+          access_token: 'discarded-access',
+          sign_in_started_at: start,
+          sign_in_completed_at: start + 200,
+        });
+      }
+    );
+  });
+
   test('starts a sign-in over a working session', async () => {
     signedIn();
     const { text } = await auth(force);
@@ -211,8 +342,8 @@ describe('with force', () => {
     let posts;
 
     /** Session A is refreshed to A2, which the full disk can't take. */
-    async function unsavedSession() {
-      signedIn({ expires_at: Date.now() - 1000 });
+    async function unsavedSession(times) {
+      signedIn({ expires_at: Date.now() - 1000, ...times });
       posts = 0;
       jest.spyOn(https, 'request').mockImplementation((_url, _options, cb) => ({
         on() {},
@@ -236,6 +367,38 @@ describe('with force', () => {
       expect(await ensureAuthenticated()).toBe('access-A2');
       return () => full.mockRestore();
     }
+
+    test('discarding an older code keeps the unsaved refresh (#550)', async () => {
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      await auth(force);
+      let finish;
+      let result;
+      await new Promise((polling) => {
+        pollForToken.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({ access_token: 'late', expires_in: 3600 });
+              polling();
+            })
+        );
+        result = auth({ action: 'device-code-complete' });
+      });
+      clock.mockReturnValue(now + 100);
+      await auth({ ...force, method: 'browser' });
+      clock.mockReturnValue(now + 200);
+      const restore = await unsavedSession({
+        sign_in_started_at: now + 100,
+        sign_in_completed_at: now + 200,
+      });
+      finish();
+      expect((await result).text).toMatch(/discarded/);
+      restore();
+      await auth({ action: 'about' });
+      expect(callGraphAPI.mock.calls.at(-1)?.[0]).toBe('access-A2');
+      expect(posts).toBe(1);
+    });
 
     test('it works until the new sign-in is completed, and not after', async () => {
       const restore = await unsavedSession();

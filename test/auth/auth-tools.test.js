@@ -867,10 +867,12 @@ describe('handleAbout — F-1/F-2/F-48', () => {
         return text.split('\n').find((l) => l.startsWith('| Shared mailboxes'));
       };
       const scope = 'Mail.Read.Shared Mail.ReadWrite.Shared';
+      const Storage = jest.requireActual('../../auth/token-storage');
+      const unreadable = new Storage({ tokenStorePath: TEST_HOME });
       const rows = [
         await row(jest.fn().mockResolvedValue({ scope })),
         await row(jest.fn().mockResolvedValue(null)),
-        await row(jest.fn().mockRejectedValue(new Error('unreadable'))),
+        await row(() => unreadable.getTokens()),
       ];
       for (const line of rows) {
         expect(line).toContain(`Enabled (${mode})`);
@@ -1055,14 +1057,17 @@ describe('handleAbout — F-1/F-2/F-48', () => {
 
     test('an unreadable token store makes the scope rows unknown, not signed out', async () => {
       const auth = require('../../auth');
-      auth.tokenStorage = {
-        getTokens: jest.fn().mockRejectedValue(new Error('EACCES')),
-      };
-      callGraphAPI.mockResolvedValue({ userPrincipalName: 'u@example.com' });
+      // A directory gives a real read failure even as root (#547).
+      const Storage = jest.requireActual('../../auth/token-storage');
+      auth.tokenStorage = new Storage({ tokenStorePath: TEST_HOME });
+      auth.ensureAuthenticated.mockImplementationOnce(() =>
+        auth.tokenStorage.getValidAccessToken()
+      );
 
       try {
         const text = (await handleAbout()).content[0].text;
 
+        expect(text).toContain('EISDIR');
         expect(text).not.toMatch(/not signed in/i);
         expect(text).toMatch(/\*\*Granted scopes\*\*: unknown/);
         expect(text).toMatch(/Shared mailboxes \| Enabled[^|]*unknown/);

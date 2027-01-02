@@ -1,15 +1,12 @@
-/**
- * For sweeps that give every tool all its arguments: `draft`, `manage-event`
- * and `mailbox-settings` refuse a field their action doesn't take (#505,
- * #536), so leave those out, or the call would stop there and the sweep would
- * prove nothing.
- */
+/** Leave out fields the action doesn't take so sweeps reach the handler. */
 const { TOOL_RISK } = require('../../utils/risk-classes');
+const { DISPATCH_FIELDS } = require('../../utils/action-fields');
 const { DRAFT_ACTION_FIELDS } = require('../../email/draft-fields');
 const { EVENT_ACTION_FIELDS } = require('../../calendar/event-fields');
 const { SETTINGS_ACTION_FIELDS } = require('../../settings/action-fields');
 
 const SPECS = [
+  ...DISPATCH_FIELDS,
   DRAFT_ACTION_FIELDS,
   EVENT_ACTION_FIELDS,
   SETTINGS_ACTION_FIELDS,

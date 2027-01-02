@@ -2,6 +2,12 @@
  * Move emails functionality
  */
 const { callGraphAPIBatch } = require('../utils/graph-api');
+const config = require('../config');
+const {
+  codeSpan,
+  inlineText,
+  itemText,
+} = require('../utils/response-formatter');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { resolveFolder } = require('./resolve');
@@ -10,6 +16,7 @@ const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
   isOwnError,
+  usableId,
   failureReason,
   batchNextSteps,
   failedItem,
@@ -18,9 +25,12 @@ const {
 } = require('../utils/graph-failure');
 const { log, redact } = require('../utils/logger');
 
+const EMAIL_IDS_NEXT_STEP =
+  'Take message IDs from `search-emails` and pass them in `emailIds`, separated by commas.';
+
 /** A failed move, as `failureLines` takes it. */
-const emailFailure = ({ id, position, cause }) =>
-  failedItem('Email', position, id, cause);
+const emailFailure = ({ id, position, cause, unconfirmed }) =>
+  failedItem('Email', position, id, cause, unconfirmed);
 
 /**
  * Move emails handler
@@ -35,15 +45,16 @@ async function handleMoveEmails(args) {
   const sharedMailbox = namedMailbox(args);
 
   if (!emailIds) {
-    return toolError(
-      'Email IDs are required. Please provide a comma-separated list of email IDs to move.'
-    );
+    return toolError('Email IDs are required.', {
+      nextStep: EMAIL_IDS_NEXT_STEP,
+    });
   }
 
   if (!targetFolder && !targetFolderId) {
-    return toolError(
-      'Target folder is required — pass `targetFolder` (name or "Parent/Child" path) or `targetFolderId`.'
-    );
+    return toolError('Target folder is required.', {
+      nextStep:
+        'Pass `targetFolder` (name or "Parent/Child" path) or `targetFolderId`.',
+    });
   }
 
   try {
@@ -58,7 +69,9 @@ async function handleMoveEmails(args) {
       .filter((id) => id);
 
     if (ids.length === 0) {
-      return toolError('No valid email IDs provided.');
+      return toolError('No valid email IDs provided.', {
+        nextStep: EMAIL_IDS_NEXT_STEP,
+      });
     }
 
     // Move emails
@@ -193,7 +206,7 @@ async function moveEmailsToFolder(
         // immutable IDs are enabled — keep it, the old id is dead afterwards.
         results.successful.push({
           oldId: emailId,
-          newId: moved?.id || emailId,
+          newId: usableId(moved) || (config.USE_IMMUTABLE_IDS ? emailId : null),
         });
       } else {
         log.debug(`Error moving email ${emailId}: ${redact(error?.message)}`);
@@ -213,14 +226,20 @@ async function moveEmailsToFolder(
     let message = '';
 
     if (results.successful.length > 0) {
-      message += `Successfully moved ${results.successful.length} email(s) to "${targetLabel}".`;
+      message += `Successfully moved ${results.successful.length} email(s) to "${inlineText(targetLabel)}".`;
       // Small batches: show the id mapping inline so the caller can address
       // the moved messages without a re-search.
-      if (results.successful.length <= 5) {
+      const known = results.successful.filter(({ newId }) => newId);
+      if (known.length && results.successful.length <= 5) {
         message += '\n\nNew message IDs (old -> new):';
-        for (const { oldId, newId } of results.successful) {
-          message += `\n- ${oldId} -> ${newId}`;
+        for (const { oldId, newId } of known) {
+          message += `\n- ${itemText(oldId)} -> ${inlineText(newId)}`;
         }
+      }
+      const unknown = results.successful.filter(({ newId }) => !newId);
+      if (unknown.length) {
+        const ids = unknown.map(({ oldId }) => codeSpan(oldId)).join(', ');
+        message += `\n\nNew ID unknown for ${ids}. Use \`search-emails\` in the target folder to find the moved mail.`;
       }
     }
 

@@ -123,7 +123,7 @@ describe('a session that a setting stops from being renewed (#528)', () => {
   const forAction = (tool, action) => {
     const args = ARGS[`${tool.name} ${action}`] || ARGS[tool.name];
     if (!args) return fullArgs(tool, action);
-    return { ...args, ...(action && { action }) };
+    return takenArgs(tool.name, action, { ...args, ...(action && { action }) });
   };
   /** One call per tool and action; each has to reach the sign-in. */
   const reaching = TOOLS.filter((tool) => tool.name !== 'auth').flatMap(

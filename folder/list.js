@@ -2,7 +2,7 @@
  * List folders functionality
  */
 const { ensureAuthenticated } = require('../auth');
-const { namedMailbox } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   listChildFolders,
   misread,
@@ -12,11 +12,16 @@ const {
 const {
   graphFailureError,
   failureReason,
+  isLongThrottle,
   batchNextSteps,
 } = require('../utils/graph-failure');
 const { nextStepText } = require('../utils/tool-error');
 const { log, redact } = require('../utils/logger');
-const { countOf, codeSpan } = require('../utils/response-formatter');
+const {
+  countOf,
+  codeSpan,
+  inlineText,
+} = require('../utils/response-formatter');
 
 /**
  * List folders handler
@@ -30,30 +35,22 @@ async function handleListFolders(args) {
   const sharedMailbox = namedMailbox(args);
 
   try {
-    // Get access token
+    // Waiting for the folder walk to check would allow a token refresh (#543).
+    buildMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Get all mail folders
-    const { folders, warnings, failures, idNote } =
-      await getAllFoldersHierarchy(
-        accessToken,
-        includeItemCounts,
-        sharedMailbox
-      );
+    const { folders, warnings, step, idNote } = await getAllFoldersHierarchy(
+      accessToken,
+      includeItemCounts,
+      sharedMailbox
+    );
 
     let heading = sharedMailbox ? `\n\nMailbox: ${sharedMailbox}` : '';
     // The walk can skip branches (permission errors, depth cap) — say so
     // instead of presenting a partial tree as complete.
     if (warnings.length > 0) {
       heading += `\n\n**Partial listing — ${warnings.length} branch(es) incomplete:**\n${warnings.map((w) => `- ${w}`).join('\n')}`;
-      // Branches Graph failed to list: one next step by their status
-      // (#408, #420), the long-429 wait included (#419).
-      const step = nextStepText(
-        batchNextSteps(failures, {
-          sharedMailbox,
-          refused: 'folder listing',
-        })
-      );
       if (step) heading += `\n\n${step}`;
     }
 
@@ -89,7 +86,7 @@ async function handleListFolders(args) {
  * @param {string} accessToken - Access token
  * @param {boolean} includeItemCounts - Include item counts in response
  * @param {string|null} [sharedMailbox] - Shared mailbox email, or null for the signed-in account
- * @returns {Promise<{folders: Array, warnings: Array<string>, failures: Array<unknown>}>} - Folders plus any reasons the tree is incomplete, and the failed branches' errors
+ * @returns {Promise<{folders: Array, warnings: Array<string>, step: string, idNote: string}>} - Folders and advice for incomplete branches
  */
 async function getAllFoldersHierarchy(
   accessToken,
@@ -103,19 +100,27 @@ async function getAllFoldersHierarchy(
 
   // Full recursive, paginated walk so nested folders at ANY depth appear with
   // their complete path (not just one level). (#216 review)
+  const all = [];
+  const warnings = [];
+  const failures = [];
+  const interrupted = (what) => (error) => {
+    failures.push(error);
+    warnings.push(
+      `Could not finish ${what} because Microsoft Graph asked us to wait.`
+    );
+  };
   const top = await listChildFolders(
     accessToken,
     null,
     selectFields,
-    sharedMailbox
+    sharedMailbox,
+    { onThrottle: interrupted('listing top-level folders') }
   );
-  // Top-level folders whose name is a shortcut for another folder: a path
-  // through them doesn't lead back to them, so it is marked (#539).
-  const clashes = await shortcutClashes(accessToken, top, sharedMailbox);
-  const all = [];
-  const warnings = [];
-  // The errors of the branches that couldn't be listed.
-  const failures = [];
+  // A shortcut check can be the first request Graph throttles (#539).
+  const clashes = await shortcutClashes(accessToken, top, sharedMailbox, {
+    onThrottle: interrupted('checking folder shortcuts'),
+    stopped: failures.length > 0,
+  });
   const visited = new Set();
   const queue = top.map((folder) => ({
     folder,
@@ -143,20 +148,29 @@ async function getAllFoldersHierarchy(
       idOnly,
     });
 
-    if (folder.childFolderCount > 0 && depth >= 20) {
+    // Only a numeric zero rules out children (#586).
+    if (folder.childFolderCount === 0) continue;
+    if (isLongThrottle(failures.at(-1))) {
+      warnings.push(
+        `Skipped subfolders of "${inlineText(path)}" [id: ${inlineText(folder.id)}] after Microsoft Graph asked us to wait.`
+      );
+    } else if (depth >= 20) {
       warnings.push(
         `Depth limit (20) reached at "${path}" [id: ${folder.id}] — its subfolders were not listed.`
       );
-    }
-
-    if (folder.childFolderCount > 0 && depth < 20) {
+    } else {
       let children;
       try {
         children = await listChildFolders(
           accessToken,
           folder.id,
           selectFields,
-          sharedMailbox
+          sharedMailbox,
+          {
+            onThrottle: interrupted(
+              `listing subfolders of "${inlineText(path)}"`
+            ),
+          }
         );
       } catch (error) {
         log.debug(
@@ -189,7 +203,10 @@ async function getAllFoldersHierarchy(
   return {
     folders: all,
     warnings,
-    failures,
+    // Both listings need the same advice for unread branches (#586).
+    step: nextStepText(
+      batchNextSteps(failures, { sharedMailbox, refused: 'folder listing' })
+    ),
     idNote: idOnlyNote(all, clashes),
   };
 }
@@ -202,9 +219,10 @@ function idOnlyNote(folders, clashes) {
   if (!folders.some((f) => f.idOnly)) return '';
   const reasons = folders
     .filter((f) => clashes.has(f.id))
-    .map(
-      (f) =>
-        `${codeSpan(f.displayName)} is also a shortcut for Outlook's own "${clashes.get(f.id)}" folder.`
+    .map((f) =>
+      clashes.get(f.id) === null
+        ? `${codeSpan(f.displayName)} is also a shortcut, and we couldn't check whether this is the folder it means.`
+        : `${codeSpan(f.displayName)} is also a shortcut for Outlook's own "${clashes.get(f.id)}" folder.`
     );
   if (folders.some(misread)) {
     reasons.push(
@@ -252,7 +270,7 @@ function formatFolderList(folders, includeItemCounts) {
     }
 
     // Sort other folders alphabetically
-    return a.displayName.localeCompare(b.displayName);
+    return a.displayName.localeCompare(b.displayName, 'en-AU');
   });
 
   // Format each folder. Emit the full path and folder ID so callers can

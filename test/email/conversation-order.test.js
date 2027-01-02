@@ -371,7 +371,7 @@ describe('conversation list (groupByConversation)', () => {
     expect(text.indexOf('## 1. active')).toBeGreaterThan(-1);
     expect(text.indexOf('## 2. quiet')).toBeGreaterThan(-1);
     expect(text).toMatch(
-      /1\. active[\s\S]*?\*\*Date Range\*\*: 2026-01-01.* → 2026-12-20/
+      /1\. active[\s\S]*?\*\*Date Range\*\*: 1 Jan 2026 → 20 Dec 2026/
     );
   });
 

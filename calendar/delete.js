@@ -7,7 +7,12 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewDeleteEvent } = require('./preview');
-const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
+const {
+  EVENT_ID_STEPS,
+  eventCheck,
+  doneResult,
+  readGuardedEvent,
+} = require('./series');
 
 /**
  * Delete event handler
@@ -23,6 +28,7 @@ async function handleDeleteEvent(args, { signal } = {}) {
     return toolError('Event ID is required to delete an event.');
   }
 
+  let uncertainNextStep;
   try {
     // Get access token
     const accessToken = await ensureAuthenticated();
@@ -43,6 +49,7 @@ async function handleDeleteEvent(args, { signal } = {}) {
     const endpoint = `me/events/${idSegment(eventId)}`;
 
     // Make API call
+    uncertainNextStep = eventCheck('deleted');
     await callGraphAPI(accessToken, 'DELETE', endpoint);
 
     return doneResult(event, eventId, 'deleted');
@@ -50,6 +57,7 @@ async function handleDeleteEvent(args, { signal } = {}) {
     return graphFailureError(error, 'Error deleting event', {
       refused: 'event deletion',
       byStatus: EVENT_ID_STEPS,
+      uncertainNextStep,
     });
   }
 }

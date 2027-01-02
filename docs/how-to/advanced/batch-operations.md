@@ -8,9 +8,9 @@ tags: [outlook-assistant, advanced, how-to]
 
 Process multiple emails in a single operation — flag them, move them, export them, or apply categories in bulk.
 
-> From v3.14.6, batch flag/unflag/complete, `apply-category` and `folders` move send up to 20 messages in one Microsoft Graph `$batch` request. Batches go one after another, and `apply-category` with `add` or `remove` needs two per 20 messages, because it reads their categories first. A batch `export` reads up to four messages at once and keeps them in the order given.
+> From v3.14.6, batch flag/unflag/complete, `apply-category` and `folders` move send up to 20 messages in one Microsoft Graph `$batch` request. Batches go one after another. `complete` reads the flags first, then writes only messages it could read that aren't already complete. `apply-category` with `add` or `remove` reads categories before writing them. A batch `export` reads up to four messages at once and keeps them in the order given.
 >
-> Each message succeeds or fails by itself, and the result lists the ones that failed. For flags, categories and moves, that is each message's place in the list you passed and its ID, or its place only after the first ten (`Messages 14 to 30: 404 ErrorItemNotFound`). An `export` lists the IDs of the first ten and counts the rest, which are in `_meta.failures`. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no clear answer: check it before repeating the call. The same goes for any change that failed with a timeout, a server error or a dropped connection. A moved email may be in the target folder under a new ID, so look there first. In the result's `_meta`, each of these carries `unconfirmed: true`; a failure without it changed nothing. With `apply-category` `add` or `remove`, a message that changes between the read and the write is read again and tried once more; if it changes again, the result says it was changed somewhere else and nothing was written, or, if the first try may have gone through, that the change may or may not have been made.
+> Each message succeeds or fails by itself, and the result lists the ones that failed. For flags, categories and moves, that is each message's place in the list you passed and its ID, or its place only after the first ten (`Messages 14 to 30: 404 ErrorItemNotFound`). An `export` lists the IDs of the first ten and counts the rest, which are in `_meta.failures`. If Microsoft Graph asks for a pause (`429`), only the messages it turned away are sent again. A message reported with "the change may or may not have been made" got no clear answer: check it before repeating the call. Check first if an automatic retry was refused. After a timeout, server error or dropped connection alone you can set the same flag or categories again. A moved email may be in the target folder under a new ID, so look there first. In the result's `_meta`, each of these carries `unconfirmed: true`; a failure without it changed nothing. With `apply-category` `add` or `remove`, a message that changes between the read and the write is read again and tried once more; if it changes again, the result says it was changed somewhere else and nothing was written, or, if the first try may have gone through, that the change may or may not have been made.
 
 ## Batch Flag Emails
 
@@ -87,9 +87,11 @@ params:
   outputDir: "~/Documents/finance-export/"
 ```
 
-A batch export takes at most 100 messages per call, and a search stops at `searchQuery.maxResults` (default 25, max 100). When either limit leaves messages out, the result says so; export the rest in another call, or split a search into date ranges with `receivedAfter`/`receivedBefore`.
+A batch export takes at most 100 messages per call. Blank IDs are skipped. Without a non-blank ID, [give a search](../email/export-emails.md#batch-export-multiple-emails) with at least one non-blank field. A folder or `searchQuery.maxResults` alone selects the newest messages. For a search, omit `maxResults` for 25 or pass a whole number of at least 1 (capped at 100). When either limit leaves messages out, the result says so. Export the rest in another call, or split a search into date ranges with `receivedAfter`/`receivedBefore`.
 
 One message that can't be read doesn't stop the export. It does stop early if your sign-in is refused, Microsoft throttles it or keeps failing, or you cancel. The result then says which messages it didn't try.
+
+If only attachment requests stop, the export keeps saving messages. Retry the IDs in `_meta.attachmentsNotTried` with `includeAttachments: true` before moving on to older mail.
 
 ## Batch Apply Categories
 

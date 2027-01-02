@@ -13,6 +13,9 @@ const {
 const config = require('../config');
 const { createServer } = require('../server');
 const { serverInstructions } = require('../utils/server-instructions');
+const { mockSinglePage } = require('./helpers/graph-pages');
+
+jest.mock('../utils/graph-api');
 
 let client;
 let nextId;
@@ -157,6 +160,110 @@ describe('instructions match the read-only gate', () => {
       claimsReadOnly: readOnly,
       refusedByGate: readOnly,
     });
+  });
+});
+
+describe('instructions match session limits (#546)', () => {
+  let env;
+  const { tokenStorage } = require('../auth');
+  const call = async (name, args) =>
+    (await rpc('tools/call', { name, arguments: args })).result;
+
+  beforeEach(async () => {
+    env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      OUTLOOK_MAX_EMAILS_PER_SESSION: '',
+      OUTLOOK_MAX_SEND_EMAIL_PER_SESSION: '',
+      OUTLOOK_MAX_DRAFT_PER_SESSION: '0',
+      OUTLOOK_MAX_MANAGE_RULES_PER_SESSION: 'invalid',
+    });
+    jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('stub');
+    jest.spyOn(tokenStorage, 'getTokens').mockResolvedValue(null);
+    mockSinglePage();
+    require('../utils/graph-api').callGraphAPI.mockResolvedValue({
+      isDraft: true,
+      value: [],
+      mail: 'user@example.com',
+    });
+    await client.close();
+    await connect();
+  });
+  afterEach(() => {
+    tokenStorage.getValidAccessToken.mockRestore();
+    tokenStorage.getTokens.mockRestore();
+    env.restore();
+  });
+
+  test.each([
+    [
+      'draft',
+      { action: 'create' },
+      'draft create, update, reply, reply-all and forward',
+    ],
+    [
+      'manage-rules',
+      { action: 'create', name: 'Plans', sentToMe: true, markAsRead: true },
+      'manage-rules create, update, reorder and delete',
+    ],
+    [
+      'send-email',
+      { to: 'a@example.com', subject: 'Plans', body: 'Hi' },
+      'send-email and draft send',
+    ],
+    [
+      'create-event',
+      { subject: 'Plans', start: '2027-01-01T10:00', end: '2027-01-01T11:00' },
+      'create-event and manage-event updates that add attendees',
+    ],
+  ])(
+    'an unreadable %s limit names the same actions as zero',
+    async (tool, args, actions) => {
+      await initialize();
+      const key = `OUTLOOK_MAX_${tool.toUpperCase().replace(/-/g, '_')}_PER_SESSION`;
+      for (const value of ['abc', '0']) {
+        process.env[key] = value;
+        const result = await call(tool, args);
+        expect(result.isError).toBe(true);
+        const text = result.content[0].text;
+        expect(text).toContain(key);
+        if (value === 'abc') {
+          expect(text).not.toContain(`${tool} is blocked`);
+          expect(text).toMatch(/not a whole number.*fails closed/);
+        }
+        expect(text).toContain(actions);
+        expect(text).toContain('Next step:');
+      }
+    }
+  );
+
+  test('the draft limit leaves send, delete and previews alone', async () => {
+    const { instructions } = (await initialize()).result;
+    expect((await call('draft', { action: 'create' })).isError).toBe(true);
+    const preview = await call('draft', { action: 'create', dryRun: true });
+    expect(preview._meta.dryRun).toBe(true);
+    for (const action of ['send', 'delete']) {
+      const result = await call('draft', { action, id: action });
+      expect(result.isError).toBeUndefined();
+    }
+    expect(instructions).toContain(
+      'draft create, update, reply, reply-all and forward'
+    );
+    expect(instructions).toMatch(/draft send counts as send-email/i);
+    expect(instructions).toMatch(/dry runs/i);
+    expect(instructions).toContain('draft delete');
+    expect(instructions).not.toContain('every such call');
+  });
+
+  test('the rules limit leaves list alone, even for an invalid setting', async () => {
+    const { instructions } = (await initialize()).result;
+    expect(
+      (await call('manage-rules', { action: 'list' }))._meta.rules
+    ).toEqual([]);
+    const about = await call('auth', { action: 'about' });
+    for (const text of [about.content[0].text, instructions]) {
+      expect(text).toContain('manage-rules create, update, reorder and delete');
+      expect(text).toContain('manage-rules list');
+    }
   });
 });
 

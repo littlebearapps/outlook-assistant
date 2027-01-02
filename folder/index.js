@@ -15,7 +15,7 @@ const folderTools = [
   {
     name: 'folders',
     description:
-      "Manage mail folders. Address a folder by name, by path (e.g. `Inbox/Clients/Acme`, case-insensitive) or by ID; a bare name matches a unique top-level folder first, then nested ones (an ambiguous name returns the candidates). Shortcuts such as 'sent' or 'spam' mean Outlook's own folders; a change refuses one that is also another top-level folder's name. action=`list` (default) returns the tree with each folder's path and id (`includeItemCounts`, `includeChildren`). action=`create` makes `name` under the root or `parentFolder`/`parentFolderId`. action=`move` moves `emailIds` into `targetFolder`/`targetFolderId`. action=`stats` returns total/unread counts for `folder` or `folderId`. action=`delete` removes a folder (`folderName`/path or `folderId`) with everything in it, subfolders included. It skips Deleted Items and Graph documents no restore path; `dryRun: true` previews what would be lost. Protected folders (Inbox, Sent Items, etc.) can't be deleted. Every action accepts `sharedMailbox` (alias `email`).",
+      "Manage mail folders. Address a folder by name, by path (e.g. `Inbox/Clients/Acme`, case-insensitive) or by ID; a bare name matches a unique top-level folder first, then nested ones (an ambiguous name returns the candidates). Shortcuts such as 'sent' or 'spam' mean Outlook's own folders; a change refuses one that is also another top-level folder's name. action=`list` (default) shows IDs and paths (`includeChildren`: tree of names and IDs, `includeItemCounts`: counts). action=`create` makes `name` under the root or `parentFolder`/`parentFolderId`. action=`move` moves `emailIds` into `targetFolder`/`targetFolderId`. action=`stats` returns total/unread counts for `folder` or `folderId`. action=`delete` removes a folder (`folderName`/path or `folderId`) with everything in it, subfolders included. It skips Deleted Items and Graph documents no restore path; `dryRun: true` previews what would be lost. Protected folders (Inbox, Sent Items, etc.) can't be deleted. Every action accepts `sharedMailbox` (alias `email`).",
     ...toolMetadata('folders', 'Mail Folders'),
     inputSchema: {
       type: 'object',
@@ -89,7 +89,8 @@ const folderTools = [
         outputVerbosity: {
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
-          description: 'Output detail level (action=stats, default: standard)',
+          description:
+            'For stats, standard (default) shows a date range and full shows the oldest and newest times in OUTLOOK_DEFAULT_TIMEZONE. Minimal gives counts only.',
         },
         // delete/stats params
         folderId: {
@@ -104,7 +105,7 @@ const folderTools = [
         dryRun: {
           type: 'boolean',
           description:
-            'Preview only (action=delete): nothing is deleted. Shows the folder and how many items and subfolders would be lost. Other actions refuse dryRun and change nothing. Default false.',
+            'Preview only (action=delete): nothing is deleted. Counts items and subfolders, including hidden ones. Flags incomplete counts. Other actions refuse dryRun and change nothing. Default false.',
         },
       },
       additionalProperties: false,

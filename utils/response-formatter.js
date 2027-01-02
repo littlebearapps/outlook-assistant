@@ -7,6 +7,7 @@
  * - Truncation with metadata
  * - Response metadata (_meta blocks)
  */
+const { formatMoment, formatDay } = require('./datetime');
 const { WINDOWS_1252 } = require('./windows-1252');
 const { characterCount, clipText, wellFormed } = require('./clip-text');
 
@@ -48,8 +49,7 @@ const DEFAULT_LIMITS = {
  * @returns {string}
  */
 function truncatedAt(shown, total) {
-  const count = (n) => n.toLocaleString('en-AU');
-  return `Body truncated at ${count(characterCount(shown))} of ${count(total)} characters.`;
+  return `Body truncated at ${formatNumber(characterCount(shown))} of ${formatNumber(total)} characters.`;
 }
 
 /**
@@ -70,7 +70,7 @@ function bodyTruncationNote(email, cutAt, body, { atFull, sharedMailbox }) {
   const exportHint = `For the whole message, call export with target=message, ${id}${mailbox} and format=markdown (or eml), which writes it to a file.`;
   let note = cutAt;
   if (!atFull) {
-    note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${DEFAULT_LIMITS.maxFullBodyChars.toLocaleString('en-AU')} characters).`;
+    note += ` For more, call read-email with ${id}${mailbox} and outputVerbosity=full (up to ${formatNumber(DEFAULT_LIMITS.maxFullBodyChars)} characters).`;
     // The limits themselves are in UTF-16 units, as `length` is
     if (body.length > DEFAULT_LIMITS.maxFullBodyChars) note += ` ${exportHint}`;
   } else {
@@ -90,7 +90,7 @@ function formatEmailMinimal(email, index) {
   const from =
     email.from === undefined
       ? '(no sender)'
-      : email.from?.emailAddress?.address || 'unknown';
+      : shortAddress(email.from) || 'unknown';
   return `${index}. ${email.id} | ${inlineText(email.subject) || '(no subject)'} | ${inlineText(from)}`;
 }
 
@@ -107,16 +107,13 @@ const given = (value, line) => (value === undefined ? '' : line);
  * @returns {string} - Standard markdown format
  */
 function formatEmailStandard(email, index) {
-  const from = email.from?.emailAddress || {
-    name: 'Unknown',
-    address: 'unknown',
-  };
+  const from = formatEmailAddress(email.from?.emailAddress);
   const readStatus =
     email.isRead === undefined || email.isRead ? '' : '**[UNREAD]** ';
   const attachIcon = email.hasAttachments ? ' 📎' : '';
 
   return `${index}. ${readStatus}**${inlineText(email.subject) || '(no subject)'}**${attachIcon}
-${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
+${given(email.from, `   From: ${inlineText(from)}\n`)}${given(email.receivedDateTime, `   Date: ${formatDate(email.receivedDateTime)}\n`)}   ID: \`${email.id}\``;
 }
 
 /**
@@ -126,21 +123,15 @@ ${given(email.from, `   From: ${inlineText(`${from.name} <${from.address}>`)}\n`
  * @returns {string} - Full markdown format with all fields
  */
 function formatEmailFull(email, index) {
-  const from = email.from?.emailAddress || {
-    name: 'Unknown',
-    address: 'unknown',
-  };
+  const from = formatEmailAddress(email.from?.emailAddress);
   const to = formatRecipients(email.toRecipients);
   const cc = formatRecipients(email.ccRecipients);
   const rows = [
-    given(
-      email.from,
-      `From | ${tableCell(inlineText(`${from.name} <${from.address}>`))}`
-    ),
+    given(email.from, `From | ${tableCell(inlineText(from))}`),
     given(email.toRecipients, `To | ${tableCell(inlineText(to))}`),
     given(
       email.receivedDateTime,
-      `Date | ${formatDate(email.receivedDateTime)}`
+      `Date | ${tableCell(formatDate(email.receivedDateTime))}`
     ),
     given(email.isRead, `Status | ${email.isRead ? 'Read' : '**UNREAD**'}`),
     given(email.importance, `Importance | ${email.importance || 'normal'}`),
@@ -151,10 +142,7 @@ function formatEmailFull(email, index) {
     `ID | \`${email.id}\``,
     cc && `CC | ${tableCell(inlineText(cc))}`,
   ].filter(Boolean);
-  const bodyPreview = cleanBodyText(email.bodyPreview);
-  const preview = oneLine(
-    truncateText(bodyPreview, DEFAULT_LIMITS.bodyPreviewLength)
-  );
+  const preview = bodyPreviewLine(email.bodyPreview);
 
   let output = `### ${index}. ${inlineText(email.subject) || '(no subject)'}
 
@@ -175,7 +163,7 @@ ${rows.map((row) => `| ${row} |`).join('\n')}`;
  * @param {string} folder - Folder name
  * @param {string} verbosity - Verbosity level (minimal/standard/full)
  * @param {object} meta - Metadata (totalAvailable, hasMore)
- * @param {{countAtMax?: boolean, readCapped?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
+ * @param {{countAtMax?: boolean, readCapped?: boolean, bodySearchWithoutDates?: boolean, moreSeen?: boolean, older?: object|null, sentItems?: boolean, inUse?: {dates?: boolean, folder?: boolean, from?: boolean, to?: boolean}}} [options]
  *   countAtMax: `count` is already at its maximum; readCapped: the search
  *   stopped at its read limit, so a higher `count` would read no further;
  *   moreSeen: an email past those shown was read, so more certainly exist.
@@ -197,6 +185,7 @@ function formatEmailList(
   {
     countAtMax = false,
     readCapped = false,
+    bodySearchWithoutDates = false,
     moreSeen = false,
     older = null,
     sentItems = false,
@@ -252,8 +241,11 @@ function formatEmailList(
     output += `\n\n---\n_${more} To see ${them}, ${raise}add terms to the \`searchExpression\` (it takes no \`receivedAfter\`/\`receivedBefore\`)._`;
   } else if (meta.hasMore && older?.raiseOnly) {
     output += `\n\n---\n_${more} To see ${them}, ${older.advice}._`;
-  } else if (meta.hasMore && meta.searchMetadata?.orderedWithinPage) {
-    // A `query` answered by `$search`. When its dates don't go to Graph (a
+  } else if (
+    meta.hasMore &&
+    (meta.searchMetadata?.orderedWithinPage || bodySearchWithoutDates)
+  ) {
+    // A `query` or its fallback. When its dates don't go to Graph (a
     // quote or bracket in it), an earlier `receivedBefore` would re-read the
     // same messages, so it isn't suggested. (#261 follow-up, #339)
     const dated = back ? `${back}, or ` : '';
@@ -299,7 +291,7 @@ function formatEmailListAsTable(emails, folder, meta = {}) {
       email.from?.emailAddress?.name ||
       email.from?.emailAddress?.address ||
       'Unknown';
-    const date = formatDateShort(email.receivedDateTime);
+    const date = tableCell(formatDate(email.receivedDateTime));
     const status = email.isRead ? '📖' : '📬';
     const subject = truncateText(email.subject || '(no subject)', 40);
     const shortId = `${clipText(email.id, { units: 20 })}...`;
@@ -525,6 +517,11 @@ function formatEmailsAsCSV(emails) {
   return [CSV_HEADERS.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
 
+/** Compare header names without changing the spelling shown (#561). */
+function headerKey(name) {
+  return String(name ?? '').toLowerCase();
+}
+
 /**
  * Formats email headers for legal/forensic use
  * @param {Array} headers - Array of header objects
@@ -549,15 +546,14 @@ function formatEmailHeaders(headers, includeAll = false, maxChars = Infinity) {
     'X-MS-Has-Attach',
     'SPF',
     'DMARC',
-  ];
+  ].map(headerKey);
 
   const filteredHeaders = includeAll
     ? headers
-    : headers.filter((h) =>
-        importantHeaders.some((ih) =>
-          h.name.toLowerCase().startsWith(ih.toLowerCase())
-        )
-      );
+    : headers.filter((h) => {
+        const name = headerKey(h.name);
+        return importantHeaders.some((prefix) => name.startsWith(prefix));
+      });
 
   if (filteredHeaders.length === 0) return '';
 
@@ -615,40 +611,31 @@ function wrapMcpResponse(text, meta = null) {
 
 // ============ Helper Functions ============
 
-/**
- * Formats a date string
- */
-function formatDate(dateStr) {
-  if (!dateStr) return 'Unknown';
-  const date = new Date(dateStr);
-  return date.toLocaleString('en-AU', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
+// The configured zone can be arbitrary text. Cut it only for display (#444).
+function inlineTimeZone(zone) {
+  const configured = zone === require('../config').DEFAULT_TIMEZONE;
+  return inlineText(configured ? clipText(zone, { units: 40 }) : zone);
 }
 
-/**
- * Formats a date string (short version for tables)
- */
-function formatDateShort(dateStr) {
-  if (!dateStr) return 'Unknown';
-  const date = new Date(dateStr);
-  return date.toLocaleDateString('en-AU', {
-    day: '2-digit',
-    month: 'short',
-  });
-}
+// A fallback can be arbitrary Graph text. Tables also need tableCell (#587).
+const formatDate = (value) => inlineText(formatMoment(value));
+const formatDateRangeDay = (value) => inlineText(formatDay(value));
+const formatNumber = (value) => value.toLocaleString('en-AU');
 
 /**
  * Formats an email address object
  */
 function formatEmailAddress(addr) {
-  if (!addr) return 'Unknown';
-  return `${addr.name || addr.address} <${addr.address}>`;
+  const name = addr?.name?.trim();
+  const address = addr?.address?.trim();
+  if (!address) return name || 'Unknown';
+  return name ? `${name} <${address}>` : address;
+}
+
+/** Address-only lists can still show a name when that's all we have (#564). */
+function shortAddress(person) {
+  const who = person?.emailAddress;
+  return who?.address?.trim() || who?.name?.trim() || '';
 }
 
 /**
@@ -676,7 +663,7 @@ function joinWithin(items, separator, maxChars) {
  */
 function formatRecipients(recipients, maxChars = Infinity) {
   if (!recipients || recipients.length === 0) return '';
-  const people = recipients.map((r) => formatEmailAddress(r.emailAddress));
+  const people = recipients.map((r) => formatEmailAddress(r?.emailAddress));
   return joinWithin(people, ', ', maxChars);
 }
 
@@ -1009,31 +996,92 @@ function semicolonOptional(name) {
   return name !== 'apos' && HTML_ENTITIES[name] <= '\u00FF';
 }
 
-/**
- * Removes tags in one linear scan: `<…>` with no `<` inside is dropped
- * whole, and any other `<` (nested fragments such as `<scr<script>ipt>`,
- * or an unterminated tag) is dropped on its own, so no markup can
- * reassemble. A scanner rather than a repeated regex replace keeps deeply
- * nested input like `<<<…x…>>>` linear.
- * @param {string} text - HTML fragment
- * @returns {string} - Text with no `<` remaining
- */
-function removeTags(text) {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const lt = text.indexOf('<', i);
-    if (lt === -1) {
-      out += text.slice(i);
-      break;
+/** Only these '<'s can start a tag. Keep comparisons and hearts (#564). */
+const TAG_RE = /<(?:(\/?)([a-z][^\s/<>]*)|[!?]|\/(?=[^<>]*>))/gi;
+
+function nextTag(text, pos) {
+  TAG_RE.lastIndex = pos;
+  return TAG_RE.exec(text);
+}
+
+/** Only a quote opening an attribute value can protect a '>' (#564). */
+function tagEnd(html, pos, name) {
+  // Declarations and malformed closing tags have no attributes.
+  while (name && pos < html.length) {
+    while (pos < html.length && /[\s/]/.test(html[pos])) pos++;
+    if (pos === html.length || /[<>]/.test(html[pos])) return pos;
+    // The first character belongs to the name, even '=' (as in tagAttributes).
+    pos++;
+    while (pos < html.length && !/[\s/=<>]/.test(html[pos])) pos++;
+    while (pos < html.length && /\s/.test(html[pos])) pos++;
+    if (html[pos] !== '=') continue;
+    pos++;
+    while (pos < html.length && /\s/.test(html[pos])) pos++;
+    const quote = html[pos];
+    if (quote === '"' || quote === "'") {
+      // Stop before the next possible tag, so an unclosed value never
+      // scans through later tags. Comparisons like "a < b" are fine (#564).
+      let close = pos + 1;
+      let firstGt = -1;
+      while (close < html.length && html[close] !== quote) {
+        if (html[close] === '<' && /[a-z/!?]/i.test(html[close + 1])) break;
+        if (html[close] === '>' && firstGt === -1) firstGt = close;
+        close++;
+      }
+      if (html[close] !== quote) break;
+      // A quote starting a word after '>' can belong to the link text (#564).
+      if (firstGt !== -1 && !endsTagName(html[close + 1])) return firstGt;
+      pos = close + 1;
+    } else {
+      while (pos < html.length && !/[\s<>]/.test(html[pos])) pos++;
     }
-    out += text.slice(i, lt);
-    // Scan only to the next '<' or '>', so each character is visited once.
-    let j = lt + 1;
-    while (j < text.length && text[j] !== '<' && text[j] !== '>') j++;
-    i = text[j] === '>' ? j + 1 : lt + 1;
   }
-  return out;
+  while (pos < html.length && !/[<>]/.test(html[pos])) pos++;
+  return pos;
+}
+
+/** Never rescan a quoted run, even if the tag itself never ends (#564). */
+function* tags(text) {
+  let pos = 0;
+  let match;
+  while ((match = nextTag(text, pos))) {
+    const { index } = match;
+    const gt = tagEnd(text, index + match[0].length, match[2]);
+    if (text[gt] === '>') {
+      pos = gt + 1;
+      yield { index, end: pos, slash: match[1], name: match[2] };
+    } else {
+      pos = gt;
+      yield { index, end: index + 1 };
+    }
+  }
+}
+
+/**
+ * Remove each tag, keeping its layout mark if it has one. For a nested
+ * fragment such as `<scr<script>ipt>` or an unterminated tag, drop just
+ * its opening '<'. A stray '<' joined to a name when a tag goes mustn't
+ * reassemble into markup either (#564).
+ */
+function removeTags(text, mark) {
+  let out = '';
+  let copied = 0;
+  let plain = true;
+  for (const { index, end, slash, name } of tags(text)) {
+    out += text.slice(copied, index);
+    if (name) {
+      plain = false;
+      out += mark(text.slice(index, end), slash, name);
+    }
+    copied = end;
+  }
+  out += text.slice(copied);
+  // Consume the whole run even on a miss, so many literal '<'s stay linear.
+  const marked = out.replace(
+    /<+(\/?[a-z]|[!?])?/gi,
+    (run, start) => start || run
+  );
+  return { marked, plain };
 }
 
 /**
@@ -1118,8 +1166,9 @@ function removeHiddenMarkup(html) {
     return end;
   };
 
-  const elementEnd = (lt, name) => {
-    const gt = find('>', lt + 1 + name.length);
+  const elementEnd = (boundary, name) => {
+    // Even a malformed opener or close ends at the next '>' here (#414).
+    const gt = find('>', boundary);
     if (gt === -1) return -1;
     // None of these is a void element, so HTML ignores a self-closing
     // slash (`<script src=…/>` still runs to `</script>`).
@@ -1129,30 +1178,34 @@ function removeHiddenMarkup(html) {
       if (body !== -1 && (close === -1 || body < close)) return body;
     }
     if (close === -1) return gt + 1; // unclosed: drop the opening tag only
-    const closeGt = find('>', close);
+    const closeGt = find('>', tagEnd(lower, close + 2 + name.length, name));
     return closeGt === -1 ? lower.length : closeGt + 1;
   };
 
   let out = '';
   let copied = 0;
   let pos = 0;
-  for (;;) {
-    const lt = find('<', pos);
-    if (lt === -1) break;
+  let match;
+  while ((match = nextTag(lower, pos))) {
+    const lt = match.index;
     let end = -1;
     if (lower.startsWith('<!--', lt)) {
       end = commentEnd(lt);
     } else {
-      const name = HIDDEN_ELEMENTS.find(
-        (n) =>
-          lower.startsWith(n, lt + 1) && endsTagName(lower[lt + 1 + n.length])
-      );
-      if (name) end = elementEnd(lt, name);
+      const [, slash, name] = match;
+      const afterName = lt + match[0].length;
+      pos = tagEnd(lower, afterName, name);
+      // A script or style can itself contain what looks like a tag or
+      // comment. Jump straight to its close (#414, #564).
+      if (
+        !slash &&
+        HIDDEN_ELEMENTS.includes(name) &&
+        endsTagName(lower[afterName])
+      ) {
+        end = elementEnd(pos, name);
+      }
     }
-    if (end === -1) {
-      pos = lt + 1;
-      continue;
-    }
+    if (end === -1) continue;
     out += html.slice(copied, lt);
     copied = pos = end;
   }
@@ -1208,22 +1261,17 @@ function stripHtml(html) {
   const visible = removeHiddenMarkup(html.replace(LAYOUT_MARK_RE, ''));
   // A body with no tags at all (alerts, cron mail sent as text/html) has
   // nothing to lay out by: its line breaks are kept, as plain text (review).
-  const plain = !ANY_TAG_RE.test(visible);
-  const marked = markLayout(visible);
+  const { marked, plain } = markLayout(visible);
   // Line breaks inside <pre> stay as MARK.PRE_NEWLINE through
   // cleanBodyText, so its blank-line tidy can't squeeze them.
   return cleanBodyText(
-    layoutText(
-      stripZeroWidth(removeTags(marked).replace(HTML_ENTITY_RE, decodeEntity)),
-      { keepLineBreaks: plain }
-    )
+    layoutText(stripZeroWidth(marked.replace(HTML_ENTITY_RE, decodeEntity)), {
+      keepLineBreaks: plain,
+    })
   )
     .replace(PRE_NEWLINE_RE, '\n')
     .trim();
 }
-
-/** Any opening or closing tag, as `removeTags` would remove it. */
-const ANY_TAG_RE = /<\/?[a-zA-Z][^<>]*>/;
 
 /**
  * Marks `stripHtml` puts where layout tags stood (#414): control characters
@@ -1317,22 +1365,14 @@ const BLOCK_TAGS = new Set([
 /** Blocks that end with a blank line after them (they open with a line break). */
 const PARA_TAGS = new Set(['p', 'table', 'ul', 'ol', 'dl']);
 
-/**
- * Every tag with a name, opening or closing: `<…>` with no `<` inside, as
- * `removeTags` reads it. Each attempt starts at a `<` and stops at the next
- * `<` or `>`, so this stays linear.
- */
-const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s/>])[^<>]*>/g;
-
-/** The mark for one tag, or the tag itself (for `removeTags`) if it has none. */
-function layoutMark(tag, slash, rawName) {
-  const name = rawName.toLowerCase();
+/** The mark for one tag, or nothing if it has none. */
+function layoutMark(slash, name) {
   if (name === 'br') return MARK.BR;
   if (name === 'td' || name === 'th') return MARK.CELL;
   if (name === 'pre') return slash ? MARK.PRE_CLOSE : MARK.PRE_OPEN;
   if (PARA_TAGS.has(name)) return slash ? MARK.PARA : MARK.BLOCK;
   if (BLOCK_TAGS.has(name)) return MARK.BLOCK;
-  return tag;
+  return '';
 }
 
 /**
@@ -1341,7 +1381,7 @@ function layoutMark(tag, slash, rawName) {
  * kept, so `type=` inside another attribute's quoted value is not one. One
  * forward scan of the tag (linear); a quote with no closing one runs to the
  * tag's end.
- * @param {string} tag - One tag as `TAG_RE` matched it, `<…>`
+ * @param {string} tag - One complete tag, `<…>`
  * @returns {Map<string, string>}
  */
 function tagAttributes(tag) {
@@ -1488,8 +1528,8 @@ function listStyle(name, attrs) {
 function countListItems(html) {
   const counts = [];
   const open = [];
-  for (const [, slash, rawName] of html.matchAll(TAG_RE)) {
-    const name = rawName.toLowerCase();
+  for (const { slash, name: rawName } of tags(html)) {
+    const name = rawName?.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (slash) open.pop();
       else {
@@ -1574,7 +1614,7 @@ function markLayout(html) {
   // Only a reversed list needs its items counted first.
   const counts = /reversed/i.test(html) ? countListItems(html) : null;
   let opened = 0;
-  return html.replace(TAG_RE, (tag, slash, rawName) => {
+  return removeTags(html, (tag, slash, rawName) => {
     const name = rawName.toLowerCase();
     if (name === 'ul' || name === 'ol') {
       if (!slash) {
@@ -1593,7 +1633,7 @@ function markLayout(html) {
     if (name === 'li') {
       return slash ? MARK.ITEM_END + MARK.BLOCK : itemMarks(lists, tag);
     }
-    return layoutMark(tag, slash, rawName);
+    return layoutMark(slash, name);
   });
 }
 
@@ -1939,13 +1979,22 @@ function cleanBodyText(text) {
     .trimEnd();
 }
 
+/** Cut before escaping, as the same preview can go in a quote or a table. */
+function bodyPreviewLine(text, limit = DEFAULT_LIMITS.bodyPreviewLength) {
+  return oneLine(truncateText(cleanBodyText(text), limit));
+}
+
+// Some spreadsheet locales may also read full-width signs as formulas.
+const FORMULA_CHARS = '=+\\-@＝＋－＠';
+const FORMULA_AT_START = new RegExp(`^[${FORMULA_CHARS}\t\r\n]`);
+
 /**
  * Where a cell could start inside a value: after a semicolon or a tab when a
  * spreadsheet splits on those, or after a line break when it does (the quotes
  * around the value then no longer count). Quotes straight after it are
  * skipped, because a doubled quote opens and closes an empty string there.
  */
-const FORMULA_IN_VALUE = /([;\t\r\n])(?="*[=+\-@])/g;
+const FORMULA_IN_VALUE = new RegExp(`([;\t\r\n])(?="*[${FORMULA_CHARS}])`, 'g');
 
 /**
  * One CSV value. An apostrophe goes before anything a spreadsheet could take
@@ -1962,10 +2011,7 @@ function escapeCSV(value) {
     str.includes('"') ||
     str.includes('\n') ||
     str.includes('\r');
-  const formulaChars = ['=', '+', '-', '@', '\t', '\r', '\n'];
-  const isFormula = formulaChars.some((ch) => str.startsWith(ch));
-
-  if (isFormula) {
+  if (FORMULA_AT_START.test(str)) {
     return `"` + `'${str.replace(/"/g, '""')}"`;
   }
   if (needsQuoting) {
@@ -2001,20 +2047,27 @@ module.exports = {
   createResponseMeta,
   wrapMcpResponse,
   formatDate,
-  formatDateShort,
+  formatDateRangeDay,
+  formatNumber,
+  bodyPreviewLine,
   formatEmailAddress,
+  shortAddress,
   formatRecipients,
   truncateText,
   oneLine,
   codeSpan,
   codeBlock,
   inlineText,
+  inlineTimeZone,
   itemText,
   asStored,
   jsonText,
   quoteBlock,
+  headerKey,
   headerLine,
   tableCell,
+  htmlTags: tags,
+  layoutMark,
   stripHtml,
   stripZeroWidth,
   escapeCSV,

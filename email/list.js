@@ -9,7 +9,7 @@ const {
   callGraphAPIPaginated,
 } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
-const { namedMailbox } = require('../utils/mailbox');
+const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { resolveFolderPath } = require('./folder-utils');
 const {
   formatEmailList,
@@ -19,6 +19,10 @@ const {
 const { getEmailFields } = require('../utils/field-presets');
 const {
   graphFailureError,
+  isOwnError,
+  isLongThrottle,
+  failureReason,
+  retryNextStep,
   folderIdOptions,
 } = require('../utils/graph-failure');
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
@@ -66,7 +70,8 @@ async function handleListEmails(args) {
   const sharedMailbox = namedMailbox(args);
 
   try {
-    // Get access token
+    // Check before a possible token refresh, even for the default Inbox (#543).
+    buildMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
     // Resolve the folder path
@@ -88,13 +93,28 @@ async function handleListEmails(args) {
     };
 
     // Make API call with pagination support
-    const response = await callGraphAPIPaginated(
-      accessToken,
-      'GET',
-      endpoint,
-      queryParams,
-      requestedCount
-    );
+    let response;
+    let warning = '';
+    try {
+      response = await callGraphAPIPaginated(
+        accessToken,
+        'GET',
+        endpoint,
+        queryParams,
+        requestedCount,
+        { messageIds: new Set() }
+      );
+    } catch (error) {
+      if (
+        !error.partial?.value.length ||
+        !(isOwnError(error) || isLongThrottle(error))
+      ) {
+        throw error;
+      }
+      response = { ...error.partial, hasMore: true };
+      const advice = isOwnError(error) ? error.nextStep : retryNextStep(error);
+      warning = `\n\n> **Partial coverage**: ${failureReason(error)} ${advice}`;
+    }
 
     if (!response.value || response.value.length === 0) {
       return {
@@ -110,6 +130,7 @@ async function handleListEmails(args) {
     // Build response metadata
     const meta = {
       returned: response.value.length,
+      ...(warning && { partialCoverage: true }),
       totalAvailable: response['@odata.count'] || null,
       hasMore: Boolean(response.hasMore || response['@odata.nextLink']),
       verbosity: verbosity,
@@ -146,7 +167,7 @@ async function handleListEmails(args) {
       content: [
         {
           type: 'text',
-          text: formattedOutput,
+          text: formattedOutput + warning,
         },
       ],
       _meta: meta,

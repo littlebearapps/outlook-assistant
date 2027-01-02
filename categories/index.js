@@ -8,6 +8,7 @@ const {
   callGraphAPIBatch,
   MAX_BATCH_REQUESTS,
 } = require('../utils/graph-api');
+const { readFullList } = require('../utils/graph-lists');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
@@ -22,15 +23,20 @@ const {
 } = require('../utils/response-formatter');
 const {
   failureDetails,
+  shortLabel,
   failureReason,
+  uncertainWriteStep,
   batchNextSteps,
   itemLabel,
   failedItem,
   failureLines,
   batchFailureError,
   graphFailureError,
+  missingIdError,
   acceptedUnconfirmed,
   isStaleWrite,
+  nothingWritten,
+  isGraphFailure,
   ownError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
@@ -44,6 +50,11 @@ const NOT_APPLIED_NEXT_STEP =
   "Don't repeat the same update: tell the user the category kept the values above. They can change it in Outlook, or manage-category with action=create makes a new one.";
 const UNCONFIRMED_NEXT_STEP =
   'Use manage-category with action=list to see what is stored before repeating the update.';
+function categoryCheck(action) {
+  return `The category may have been ${action}. Check the name and colour with \`manage-category action=list\` before trying again.`;
+}
+const CHECK_OVERRIDE =
+  'The change may have been made. Check the address and classification with `manage-focused-inbox action=list` before trying again.';
 const OVERRIDES_NEXT_STEP =
   'Use manage-focused-inbox with action=list to see the saved overrides, then pass the address of one as `emailAddress`.';
 const MESSAGE_ID_STEPS = {
@@ -131,13 +142,12 @@ async function handleListCategories(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const response = await callGraphAPI(
+    // Personal account, 31 Dec 2026 (#558): $top=2 returned all six
+    // categories with no link. Larger lists were untested.
+    const categories = await readFullList(
       accessToken,
-      'GET',
       'me/outlook/masterCategories'
     );
-
-    const categories = response.value || [];
 
     if (categories.length === 0) {
       return {
@@ -155,7 +165,9 @@ async function handleListCategories(args) {
     output.push(`# Master Categories (${categories.length})\n`);
 
     if (outputVerbosity === 'minimal') {
-      output.push(categories.map((c) => `- ${c.displayName}`).join('\n'));
+      output.push(
+        categories.map((c) => `- ${itemText(c.displayName)}`).join('\n')
+      );
     } else {
       output.push('| Category | Color | ID |');
       output.push('|----------|-------|-----|');
@@ -195,7 +207,9 @@ async function handleCreateCategory(args) {
   const { displayName, color } = args;
 
   if (!displayName) {
-    return toolError('Category name (displayName) is required.');
+    return toolError('Category name (displayName) is required.', {
+      nextStep: 'Pass the new category name as `displayName`.',
+    });
   }
 
   // Validate color if provided
@@ -209,6 +223,7 @@ async function handleCreateCategory(args) {
     );
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -217,12 +232,16 @@ async function handleCreateCategory(args) {
       color: color || 'preset0', // Default to red
     };
 
+    uncertainNextStep = categoryCheck('created');
     const response = await callGraphAPI(
       accessToken,
       'POST',
       'me/outlook/masterCategories',
       categoryData
     );
+
+    const missing = missingIdError(response, 'a category', uncertainNextStep);
+    if (missing) return missing;
 
     const colorName = COLOR_NAMES[response.color] || response.color;
 
@@ -239,8 +258,9 @@ async function handleCreateCategory(args) {
     };
   } catch (error) {
     if (
-      failureDetails(error).status === 409 ||
-      String(error?.message).includes('already exists')
+      (!isGraphFailure(error) || nothingWritten(error)) &&
+      (failureDetails(error).status === 409 ||
+        String(error?.message).includes('already exists'))
     ) {
       return toolError(`A category named "${displayName}" already exists.`, {
         nextStep: CATEGORY_NEXT_STEP,
@@ -248,6 +268,7 @@ async function handleCreateCategory(args) {
     }
 
     return graphFailureError(error, 'Error creating category', {
+      uncertainNextStep,
       refused: 'category creation',
     });
   }
@@ -262,13 +283,15 @@ async function handleUpdateCategory(args) {
   const { displayName, color } = args;
 
   if (!id) {
-    return toolError(
-      'Category ID is required. Use manage-category with action=list to find category IDs.'
-    );
+    return toolError('Category ID is required.', {
+      nextStep: CATEGORY_NEXT_STEP,
+    });
   }
 
   if (!displayName && !color) {
-    return toolError('At least one of displayName or color must be provided.');
+    return toolError('At least one of displayName or color must be provided.', {
+      nextStep: 'Pass the new `displayName`, a `color` preset or both.',
+    });
   }
 
   // Validate color if provided
@@ -278,6 +301,8 @@ async function handleUpdateCategory(args) {
     );
   }
 
+  let accepted = false;
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -285,6 +310,7 @@ async function handleUpdateCategory(args) {
     if (displayName) updateData.displayName = displayName;
     if (color) updateData.color = color;
 
+    uncertainNextStep = categoryCheck('changed');
     await callGraphAPI(
       accessToken,
       'PATCH',
@@ -292,30 +318,20 @@ async function handleUpdateCategory(args) {
       updateData
     );
 
+    accepted = true;
     // F-35: Graph silently drops master-category color updates on
     // some account types. Re-fetch the category and diff requested
     // values against what Graph actually stored, so the caller
     // doesn't get a misleading "Category updated!" when nothing
     // changed.
-    let fresh;
-    try {
-      fresh = await callGraphAPI(
-        accessToken,
-        'GET',
-        `me/outlook/masterCategories/${idSegment(id)}`
-      );
-      // Without what was asked for in it, the answer confirms nothing.
-      if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
-        throw new Error('the read-back left out a requested value');
-      }
-    } catch (error) {
-      // The PATCH succeeded; only reading it back failed, so this is not a
-      // failed update (#583).
-      return acceptedUnconfirmed(error, 'Category update', {
-        details: `**ID**: ${id}`,
-        nextStep: UNCONFIRMED_NEXT_STEP,
-        meta: { categoryId: id },
-      });
+    const fresh = await callGraphAPI(
+      accessToken,
+      'GET',
+      `me/outlook/masterCategories/${idSegment(id)}`
+    );
+    // Without what was asked for in it, the answer confirms nothing.
+    if ((color && !fresh?.color) || (displayName && !fresh?.displayName)) {
+      throw new Error('the read-back left out a requested value');
     }
 
     const warnings = [];
@@ -358,7 +374,18 @@ async function handleUpdateCategory(args) {
       _meta: { category: formatCategory(fresh) },
     };
   } catch (error) {
+    if (accepted) {
+      // Only reading or formatting the accepted change failed (#583, #570).
+      return acceptedUnconfirmed(error, 'Category update', {
+        details: `**ID**: ${id}`,
+        nextStep: UNCONFIRMED_NEXT_STEP,
+        meta: { categoryId: id },
+      });
+    }
+
     return graphFailureError(error, 'Error updating category', {
+      safeToRepeat: true,
+      uncertainNextStep,
       refused: 'category update',
       byStatus: CATEGORY_STEPS,
     });
@@ -373,14 +400,16 @@ async function handleDeleteCategory(args) {
   const id = args.id || args.categoryId;
 
   if (!id) {
-    return toolError(
-      'Category ID is required. Use manage-category with action=list to find category IDs.'
-    );
+    return toolError('Category ID is required.', {
+      nextStep: CATEGORY_NEXT_STEP,
+    });
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
+    uncertainNextStep = categoryCheck('deleted');
     await callGraphAPI(
       accessToken,
       'DELETE',
@@ -397,13 +426,14 @@ async function handleDeleteCategory(args) {
     };
   } catch (error) {
     // By the Graph status, never by text in the message (#341, #408).
-    if (failureDetails(error).status === 404) {
+    if (failureDetails(error).status === 404 && nothingWritten(error)) {
       return toolError('Category not found.', {
         nextStep: CATEGORY_NEXT_STEP,
       });
     }
 
     return graphFailureError(error, 'Error deleting category', {
+      uncertainNextStep,
       refused: 'category deletion',
     });
   }
@@ -411,8 +441,8 @@ async function handleDeleteCategory(args) {
 
 /**
  * Which applied names aren't master categories (#376). Outlook still stores
- * them on the message but shows them without a colour. One GET of the
- * mailbox's master list; if it can't be read, nothing is reported.
+ * them on the message but shows them without a colour. If the mailbox's
+ * master list can't be read in full, nothing is reported.
  * @param {string} accessToken
  * @param {string} prefix - `me` or `users/{mailbox}`
  * @param {string[]} names - Category names that were applied
@@ -422,12 +452,10 @@ async function findNonMasterCategories(accessToken, prefix, names) {
   if (names.length === 0) return [];
   let master;
   try {
-    const response = await callGraphAPI(
+    master = await readFullList(
       accessToken,
-      'GET',
       `${prefix}/outlook/masterCategories`
     );
-    master = response?.value;
   } catch {
     return [];
   }
@@ -503,18 +531,17 @@ async function patchCategories(accessToken, prefix, messages) {
 }
 
 /** Graph answered 412: the message isn't the version that was read. */
-const isConflict = ({ error }) => failureDetails(error).status === 412;
+const isConflict = ({ error, categories }) =>
+  categories && failureDetails(error).status === 412;
 
 /**
  * Why a message whose write conflicted wasn't updated the second time either,
  * and whether it may have been all the same.
  * @returns {{error: Error, unconfirmed?: boolean}}
  */
-function secondFailure(first, second) {
-  const { error, categories, unconfirmed } = second;
-  // The first attempt met a 5xx, so it may have been the change.
-  const uncertain = first.error.afterServerError;
-  if (isStaleWrite(error) && !uncertain) {
+function secondFailure(first, second, mailbox) {
+  const { error, unconfirmed } = second;
+  if (second.categories && isStaleWrite(error) && !first.unconfirmed) {
     return {
       error: ownError(
         'it was changed somewhere else at the same moment, so nothing was changed here',
@@ -525,14 +552,22 @@ function secondFailure(first, second) {
       ),
     };
   }
-  // No later read showed whether it was.
-  const readFailed = !categories;
-  if (isConflict(second) || (readFailed && uncertain)) {
+  // Only add/remove can see the change is still needed. Another 412
+  // means the message changed again after that read (#570).
+  const stillNeeded = second.alreadyRight === false;
+  if (isConflict(second) || (first.unconfirmed && !stillNeeded)) {
+    const label = shortLabel(error);
     return {
-      error: ownError('the change may or may not have been made', {
-        nextStep:
-          'Check whether the change was made before repeating the call.',
-      }),
+      error: ownError(
+        `${label ? `${label}: ` : ''}the change may or may not have been made on the first attempt`,
+        {
+          nextStep: uncertainWriteStep(
+            error,
+            'Check whether the change was made before repeating the call.',
+            mailbox
+          ),
+        }
+      ),
       unconfirmed: true,
     };
   }
@@ -546,7 +581,13 @@ function secondFailure(first, second) {
  * change can also be this call's own, when the first attempt took effect but
  * was answered with a 5xx and sent again; then the second read shows it done.
  */
-async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
+async function writeCategoryBatch(
+  accessToken,
+  prefix,
+  mailbox,
+  ids,
+  ...change
+) {
   const messages = await wantedCategories(accessToken, prefix, ids, ...change);
   await patchCategories(
     accessToken,
@@ -573,7 +614,7 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
       return [
         first,
         second.error
-          ? { id: second.id, ...secondFailure(first, second) }
+          ? { ...second, ...secondFailure(first, second, mailbox) }
           : second,
       ];
     })
@@ -588,13 +629,21 @@ async function writeCategoryBatch(accessToken, prefix, ids, ...change) {
  *   One per ID, in order; with an `error`, the message wasn't updated or may
  *   not have been
  */
-async function writeCategories(accessToken, prefix, ids, categories, action) {
+async function writeCategories(
+  accessToken,
+  prefix,
+  mailbox,
+  ids,
+  categories,
+  action
+) {
   const outcomes = [];
   for (let start = 0; start < ids.length; start += MAX_BATCH_REQUESTS) {
     outcomes.push(
       ...(await writeCategoryBatch(
         accessToken,
         prefix,
+        mailbox,
         ids.slice(start, start + MAX_BATCH_REQUESTS),
         categories,
         action
@@ -615,7 +664,9 @@ async function handleApplyCategory(args) {
   const ids = messageIds || (messageId ? [messageId] : []);
 
   if (ids.length === 0) {
-    return toolError('Message ID (messageId) or IDs (messageIds) required.');
+    return toolError('Message ID (messageId) or IDs (messageIds) required.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
   }
 
   const applyAction = action || 'set'; // 'set', 'add', 'remove'
@@ -628,9 +679,10 @@ async function handleApplyCategory(args) {
 
   // Empty array is only valid for action=set (clears all categories)
   if (categories.length === 0 && applyAction !== 'set') {
-    return toolError(
-      'Categories array cannot be empty for add/remove. Use action=set with an empty array to clear all categories.'
-    );
+    return toolError('Categories array cannot be empty for add/remove.', {
+      nextStep:
+        'Pass the category names in `categories`. To clear all categories, use action=set with an empty array.',
+    });
   }
 
   try {
@@ -646,6 +698,7 @@ async function handleApplyCategory(args) {
     const outcomes = await writeCategories(
       accessToken,
       prefix,
+      mailbox,
       ids,
       categories,
       applyAction
@@ -667,15 +720,25 @@ async function handleApplyCategory(args) {
         error: failureReason(error),
         ...(unconfirmed && { unconfirmed }),
       });
-      failures.push(failedItem('Message', position, id, error));
+      failures.push({
+        ...failedItem('Message', position, id, error, unconfirmed),
+        // Only a PATCH has the categories it tried to set (#564).
+        write: Boolean(written),
+      });
     });
 
     // Every message failed: an error with the failures' next step (#420).
-    const failureOptions = {
+    // A failed read and an uncertain write can have the same status (#570).
+    const failureOptions = (index) => ({
       refused: 'category update',
       sharedMailbox: mailbox,
+      write: failures[index].write,
       byStatus: MESSAGE_ID_STEPS,
-    };
+      safeToRepeat: true,
+      uncertainNextStep: errors[index].unconfirmed
+        ? 'The categories may have been changed. Check those messages in Outlook before trying again.'
+        : undefined,
+    });
     if (results.length === 0 && failures.length > 0) {
       const verb = applyAction === 'remove' ? 'remove' : 'apply';
       const where = applyAction === 'remove' ? 'from' : 'to';
@@ -713,7 +776,7 @@ async function handleApplyCategory(args) {
     }
 
     if (notInMasterList.length > 0) {
-      const names = notInMasterList.map((n) => `"${n}"`).join(', ');
+      const names = notInMasterList.map((n) => `"${inlineText(n)}"`).join(', ');
       const one = notInMasterList.length === 1;
       const verb = one ? "isn't" : "aren't";
       const it = one ? 'it' : 'them';
@@ -780,13 +843,12 @@ async function handleGetFocusedInboxOverrides(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const response = await callGraphAPI(
+    // The personal account had no overrides on 31 Dec 2026 (#558), so
+    // we couldn't tell whether Graph splits a longer list.
+    const overrides = await readFullList(
       accessToken,
-      'GET',
       'me/inferenceClassification/overrides'
     );
-
-    const overrides = response.value || [];
 
     if (overrides.length === 0) {
       return {
@@ -907,18 +969,18 @@ async function handleSetFocusedInboxOverride(args) {
     return toolError("classifyAs must be 'focused' or 'other'.");
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     // Check if override already exists
-    const existingResponse = await callGraphAPI(
+    const overrides = await readFullList(
       accessToken,
-      'GET',
       'me/inferenceClassification/overrides'
     );
 
     // Every override for this address, with or without spaces around it.
-    const saved = (existingResponse.value || []).filter(
+    const saved = overrides.filter(
       (o) =>
         typeof o.senderEmailAddress?.address === 'string' &&
         o.senderEmailAddress.address.trim().toLowerCase() ===
@@ -961,6 +1023,7 @@ async function handleSetFocusedInboxOverride(args) {
         );
       }
 
+      uncertainNextStep = CHECK_OVERRIDE;
       await callGraphAPI(
         accessToken,
         'DELETE',
@@ -992,6 +1055,7 @@ async function handleSetFocusedInboxOverride(args) {
       },
     };
 
+    uncertainNextStep = CHECK_OVERRIDE;
     let response;
     if (existing) {
       // Update existing
@@ -1009,6 +1073,12 @@ async function handleSetFocusedInboxOverride(args) {
         'me/inferenceClassification/overrides',
         overrideData
       );
+      const missing = missingIdError(
+        response,
+        'an override',
+        'The override may have been created. Check the address and classification with `manage-focused-inbox action=list` before trying again.'
+      );
+      if (missing) return missing;
     }
 
     const sender = overrideSender({
@@ -1041,9 +1111,19 @@ async function handleSetFocusedInboxOverride(args) {
       },
     };
   } catch (error) {
-    return graphFailureError(error, 'Error setting Focused Inbox override', {
-      refused: 'Focused Inbox update',
-    });
+    const removing = overrideAction === 'delete';
+    const operation = removing ? 'removing' : 'setting';
+    return graphFailureError(
+      error,
+      `Error ${operation} Focused Inbox override`,
+      {
+        safeToRepeat: overrideAction === 'set',
+        uncertainNextStep,
+        refused: removing
+          ? 'Focused Inbox override removal'
+          : 'Focused Inbox update',
+      }
+    );
   }
 }
 
@@ -1126,7 +1206,7 @@ const categoriesTools = [
   {
     name: 'apply-category',
     description:
-      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: up to 20 messages per Graph `$batch` request). Any name is applied; the result notes names missing from the target mailbox's master category list, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
+      "Tag or untag email messages with categories, by display name. action=`set` (default) replaces the message's category set with the supplied `categories` array. action=`add` appends categories to whatever's already on the message. action=`remove` removes only the named categories, leaving the rest. Accepts either `messageId` (single) or `messageIds` (batch: up to 20 messages per Graph `$batch` request). Any name is applied. If the full master list can be read, the result notes missing names, which Outlook shows without a colour. `manage-category` adds names to the signed-in account's master list only, not a shared mailbox's. Pass `sharedMailbox` (or alias `email`) to categorise messages in a shared/delegated mailbox (default: the signed-in account; requires Mail.ReadWrite.Shared + delegate access). Returns per-message confirmation.",
     ...toolMetadata('apply-category', 'Apply Categories'),
     inputSchema: {
       type: 'object',
@@ -1188,7 +1268,8 @@ const categoriesTools = [
         // set/delete params
         emailAddress: {
           type: 'string',
-          description: 'Sender email address (action=set/delete, required)',
+          description:
+            'Required for set and delete. For set, give one plain email address without the name. For delete, give the saved address.',
         },
         name: {
           type: 'string',

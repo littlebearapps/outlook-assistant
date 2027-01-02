@@ -159,7 +159,8 @@ describe('folders tool — sharedMailbox routing', () => {
       TOKEN,
       null,
       expect.any(String),
-      MAILBOX
+      MAILBOX,
+      { onThrottle: expect.any(Function) }
     );
     expect(result.content[0].text).toContain(`Mailbox: ${MAILBOX}`);
   });
@@ -180,6 +181,7 @@ describe('folders tool — sharedMailbox routing', () => {
       id: '',
       mailbox: MAILBOX,
       forChange: true,
+      change: 'created',
       params: { path: 'parentFolder', id: 'parentFolderId' },
     });
     expect(callGraphAPI.mock.calls[0][2]).toBe(

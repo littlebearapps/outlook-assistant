@@ -17,8 +17,11 @@ jest.mock('../../auth');
 
 const mockAccessToken = 'test_token';
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
 });
@@ -1147,7 +1150,9 @@ describe('handleGetMimeContent', () => {
 
   it('should require email ID', async () => {
     const result = await handleGetMimeContent({});
-    expect(result.content[0].text).toBe('Email ID is required.');
+    expect(result.content[0].text).toMatch(
+      /^Email ID is required\.\n\nNext step: .*search-emails/
+    );
   });
 
   it('should handle auth error', async () => {

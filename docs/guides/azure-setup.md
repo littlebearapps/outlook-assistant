@@ -8,7 +8,7 @@ This guide walks through the full Azure setup from scratch, including creating a
 
 - A web browser
 - A Microsoft account (personal Outlook.com/Hotmail, or work/school)
-- Node.js 18.18+ and Outlook Assistant installed ([see README](../../README.md#quick-start))
+- Node.js 18.18 or later. The configuration in [Step 6](#6-configure-outlook-assistant) uses `npx`, which downloads Outlook Assistant for you
 
 ## 1. Create an Azure Account
 
@@ -54,15 +54,17 @@ App registration is part of **Microsoft Entra ID Free tier** and costs nothing. 
 | Field | What to Enter |
 |-------|---------------|
 | **Name** | `Outlook Assistant Server` (or any name you like — you can change it later) |
-| **Supported account types** | Select **Accounts in any organizational directory and personal Microsoft accounts** |
-| **Redirect URI — Platform** | Select **Web** |
-| **Redirect URI — URI** | `http://localhost:3333/auth/callback` |
+| **Supported account types** | Select **Any Entra ID Tenant + Personal Microsoft accounts** (older pages call it **Accounts in any organizational directory and personal Microsoft accounts**) |
+| **Redirect URI — Platform** | Leave empty. *Browser sign-in only:* select **Web** |
+| **Redirect URI — URI** | Leave empty. *Browser sign-in only:* `http://localhost:3333/auth/callback` |
+
+> **Default sign-in:** the default device code flow doesn't use the **Web** redirect URI. You add a different one in [Step 5](#5-enable-device-code-flow-recommended).
 
 5. Click **Register**
 
 ### Copy Your Application ID
 
-After registration, you'll see the app's **Overview** page. Copy the **Application (client) ID** — this is a UUID like `12345678-abcd-1234-efgh-123456789012`.
+After registration, you'll see the app's **Overview** page. Copy the **Application (client) ID** — this is a UUID like `12345678-abcd-1234-abcd-123456789012`.
 
 This becomes your `OUTLOOK_CLIENT_ID`.
 
@@ -70,7 +72,7 @@ This becomes your `OUTLOOK_CLIENT_ID`.
 
 ### Account Type Explained
 
-The recommended setting — "any organizational directory and personal Microsoft accounts" — means:
+The recommended setting — "Any Entra ID Tenant + Personal Microsoft accounts" — means:
 
 | Account Type | Supported |
 |--------------|-----------|
@@ -78,7 +80,7 @@ The recommended setting — "any organizational directory and personal Microsoft
 | Work/school (Microsoft 365) | Yes |
 | Any organisation's Microsoft 365 | Yes |
 
-If you only use a personal Outlook.com account, you could select "Personal Microsoft accounts only" instead, but then you must also set `OUTLOOK_AUTH_AUDIENCE=consumers` in your MCP client's `env` block, or sign-in fails with `AADSTS9002331`. Likewise, a work-only ("this organizational directory only") app needs `OUTLOOK_AUTH_AUDIENCE` set to `organizations` or the tenant ID. The broader setting works for everyone without it.
+If you only use a personal Outlook.com account, you could select "Personal accounts only" instead, but then you must also set `OUTLOOK_AUTH_AUDIENCE=consumers` in your MCP client's `env` block, or sign-in fails with `AADSTS9002331`. A "Single tenant only" app needs `OUTLOOK_AUTH_AUDIENCE` set to your Directory (tenant) ID, or sign-in fails with `AADSTS50194`. The broader setting works for everyone without it.
 
 ## 3. Add API Permissions
 
@@ -117,7 +119,7 @@ Outlook Assistant needs permission to access your mailbox data. These are **dele
 | `Mail.Send.Shared` | Send as a shared mailbox (`send-email` and `draft` with `sharedMailbox`). Requested only with `OUTLOOK_SHARED_MAILBOX=send`; also needs Full Access plus "Send As" or "Send on Behalf" on the mailbox in Exchange |
 | `Place.Read.All` | Full meeting room list for `find-meeting-rooms` (requires admin consent; the server doesn't request it at sign-in yet, [#337](https://github.com/littlebearapps/outlook-assistant/issues/337)) |
 
-> **Tip**: You can add all permissions now, or start with the required ones and add optional ones later. You'll need to re-authenticate (`auth action=authenticate force=true`) after adding new permissions — a token refresh keeps the scopes you were originally granted. See [Access Shared Mailboxes](../how-to/advanced/access-shared-mailboxes.md) for turning on the `.Shared` scopes.
+> **Tip**: You can add all permissions now, or start with the required ones and add optional ones later. You'll need to re-authenticate (`auth action=authenticate force=true`) after adding new permissions — a token refresh requests the scopes you were originally granted. See [Access Shared Mailboxes](../how-to/advanced/access-shared-mailboxes.md) for turning on the `.Shared` scopes.
 
 ### For Work/School Accounts: Admin Consent
 
@@ -178,18 +180,18 @@ Set a calendar reminder before your secret expires. To rotate:
 
 The device code flow lets you authenticate without running the auth server — ideal for remote, headless, and container environments.
 
-1. From your app registration, click **Authentication** in the left sidebar
-2. Click **Add a platform**
+1. From your app registration, click **Authentication** in the left sidebar (it may say **Authentication (Preview)**)
+2. Click **Add Redirect URI** (**Add a platform** on the older page)
 3. Select **Mobile and desktop applications**
 4. Check the box for `https://login.microsoftonline.com/common/oauth2/nativeclient`
 5. Click **Configure**
-6. Scroll down to **Advanced settings**
-7. Set **Allow public client flows** to **Yes**
+6. Open the **Settings** tab (on the older page, scroll down to **Advanced settings**)
+7. Turn on **Allow public client flows** (**Yes** on the older page)
 8. Click **Save**
 
-> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method. The native client redirect URI tells Microsoft to handle device code sign-in correctly. Device code state is saved to disk (`~/.outlook-assistant-pending-auth.json`), so sign-in survives an MCP server restart.
+> **Why?** Device code flow is a "public client" flow that doesn't require the client secret during authentication. This is the default auth method. The native client redirect URI tells Microsoft to handle device code sign-in correctly. The server saves the pending code to `~/.outlook-assistant-pending-auth.json` so sign-in survives a restart. If it warns that it couldn't save the code, finish signing in before restarting.
 >
-> If you skip this step, you can still authenticate using the browser redirect flow (`method=browser`), but you'll need to run the auth server on port 3333.
+> If you skip this step, you can still authenticate using the browser redirect flow (`method=browser`), but you'll need the **Web** redirect URI from [Step 2](#create-the-registration), the client secret from [Step 4](#4-create-a-client-secret) and the auth server running on port 3333.
 
 > **Tip**: When signing in at `login.microsoft.com/device`, use a **private/incognito browser window**. Cached sessions from previous OAuth flows can interfere with device code authentication.
 
@@ -210,15 +212,20 @@ Add to your MCP client config (example for Claude Desktop `claude_desktop_config
   "mcpServers": {
     "outlook": {
       "command": "npx",
-      "args": ["@littlebearapps/outlook-assistant"],
+      "args": ["-y", "@littlebearapps/outlook-assistant"],
       "env": {
-        "OUTLOOK_CLIENT_ID": "your-application-client-id",
-        "OUTLOOK_CLIENT_SECRET": "your-client-secret-VALUE"
+        "OUTLOOK_CLIENT_ID": "your-application-client-id"
       }
     }
   }
 }
 ```
+
+> **Browser redirect flow only:** add `"OUTLOOK_CLIENT_SECRET": "your-client-secret-VALUE"` to the `env` block as well. The default device code sign-in doesn't use a client secret.
+
+In Claude Desktop, **Settings > Developer > Edit Config** opens the folder that holds this file. Save it, then quit and reopen your AI client so it starts the server. Other clients are in the [README](../../README.md#3-configure-your-mcp-client).
+
+If you aren't in Melbourne, also add `"OUTLOOK_DEFAULT_TIMEZONE"` with your own zone, such as `"Europe/London"`. Dates are read and shown in that zone, and the default is `Australia/Melbourne`.
 
 ### Option B: Environment File (auth server only)
 
@@ -236,12 +243,12 @@ USE_TEST_MODE=false
 
 ### 1. Authenticate (Device Code Flow)
 
-In your AI assistant, use the `auth` tool with `action=authenticate`. With the default device code flow it returns a short code and a URL (usually `login.microsoft.com/device`).
+Ask your AI assistant to "connect to my Outlook account". It calls the `auth` tool with `action=authenticate`. With the default device code flow it returns a short code and a URL (usually `login.microsoft.com/device`).
 
 1. Open the URL in a private/incognito browser window, on any device
 2. Enter the code and sign in with your Microsoft account. Type your email address and select **Next**: if you pick a suggested passkey on that page, sign-in can stop early (see [Common Connection Problems](../how-to/getting-started/verify-your-connection.md#common-connection-problems))
 3. Review and accept the requested permissions
-4. Back in your AI assistant, use the `auth` tool with `action=device-code-complete`
+4. Tell your AI assistant you've signed in. It calls the `auth` tool with `action=device-code-complete`
 
 Tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically. No auth server is needed.
 
@@ -251,13 +258,21 @@ Tokens are saved to `~/.outlook-assistant-tokens.json` and refresh automatically
 
 In your AI assistant, use the `auth` tool with `action=status`. You should see "Authenticated and ready" with the token's remaining lifetime. Use `action=about` to see which mailbox is connected and which scopes were granted.
 
-Then try `search-emails` to confirm email access is working.
+Then ask "Show me my last 5 emails" (the `search-emails` tool) to confirm email access is working.
 
 ## Troubleshooting
 
+### AADSTS7000218 or `invalid_client`: Public Client Flows Are Off
+
+**Cause** (device code flow): **Allow public client flows** is off for your app, so Microsoft asks for a client secret that this sign-in doesn't use.
+
+**Fix**: Follow [Step 5](#5-enable-device-code-flow-recommended), click **Save**, then ask your assistant to connect again. You don't need a client secret.
+
+---
+
 ### AADSTS7000215: Invalid Client Secret
 
-**Cause**: You're using the Secret **ID** instead of the Secret **Value**.
+**Cause** (browser flow only): You're using the Secret **ID** instead of the Secret **Value**.
 
 **Fix**: Go to Azure Portal > your app > **Certificates & secrets**. If you can still see the Value, copy it. If not, create a new secret and copy the Value immediately.
 
@@ -296,12 +311,7 @@ Then try `search-emails` to confirm email access is working.
 
 **Cause**: Refresh tokens can expire after extended inactivity (90+ days) or when passwords change.
 
-**Fix**: Re-authenticate with `auth action=authenticate force=true` (device code flow), then `auth action=device-code-complete`. If the token file itself is corrupted, delete it first:
-
-```bash
-rm ~/.outlook-assistant-tokens.json
-# Then use the auth tool with action=authenticate in your AI assistant
-```
+Run `auth action=status` first. For a temporary failure, wait a minute and retry. If the saved sign-in couldn't be read, check the token file's owner and permissions. If you're signed out, run `auth action=authenticate`. To replace a session, use `auth action=authenticate force=true`. With device code sign-in, finish with `auth action=device-code-complete`. You don't need to delete the token file.
 
 ---
 

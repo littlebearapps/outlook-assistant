@@ -18,7 +18,7 @@ params:
   searchExpression: "from:sarah@company.com AND subject:quarterly"
 ```
 
-A `searchExpression` takes the place of the other search parameters (`from`, `subject`, `query`) and goes to Graph `$search`.
+A `searchExpression` takes the place of the separate text parameters (`from`, `to`, `subject`, `query`) and goes to Graph `$search`.
 
 ### How it is sent (v3.14.2)
 
@@ -96,6 +96,8 @@ Two terms on the same field with no operator between them (`subject:invoice subj
 
 ## Date Ranges
 
+A date alone in `searchExpression` means a UTC day, so use a full UTC time such as `invoice AND received>=2026-03-01T13:00:00Z` for the start of 2 March in Melbourne.
+
 ```
 searchExpression: "received>=2026-01-01 AND received<=2026-01-31"
 ```
@@ -106,7 +108,7 @@ searchExpression: "sent>=2026-02-01"
 
 `received:2026-10-08` (or `received=`) is that whole day in UTC; `received<=2026-10-08` includes it. A full timestamp works too: `received>=2026-10-08T00:00:00Z AND received<2026-10-08T06:00:00Z`. Keywords such as `received:today` and `received:"this week"` are accepted.
 
-The `receivedAfter`/`receivedBefore` parameters (and `hasAttachments`/`unreadOnly`) do **not** apply to a `searchExpression` answered by `$search`. Since v3.14.2 they are listed in `_meta.searchMetadata.droppedFilters` with a note (#329). Put the date in the expression.
+The `receivedAfter`/`receivedBefore` parameters (and `hasAttachments`/`unreadOnly`) do **not** apply to a `searchExpression` answered by `$search`. Since v3.14.2 they are listed in `_meta.searchMetadata.droppedFilters` with a note (#329). Use the UTC bounds suggested in the note. They allow two seconds on each side for hidden fractions. Check results at the edges, since a raw expression has no local date check. The separate date parameters use `OUTLOOK_DEFAULT_TIMEZONE` when you omit the zone.
 
 ## Attachment and Flag Filters
 
@@ -133,7 +135,7 @@ Field names are case-insensitive (`hasAttachment:true` and `hasattachments:true`
 
 ## What `$search` covers
 
-- **Folders.** With `searchAllFolders: true`, Graph `$search` leaves out **Deleted Items and Junk Email** (a `query` that finds nothing else is run in those two as well, v3.14.6; a `searchExpression` isn't). On the test mailbox, six messages in Deleted Items were found by the same expression only when `folder: "deleteditems"` was named, and none of the first 50 hits for four broad expressions sat in either folder (708 and 604 messages). The structured filters (`from`, `to`, `subject`, dates) are OData `$filter` and do cover every folder.
+- **Folders.** With `searchAllFolders: true`, Graph `$search` leaves out **Deleted Items and Junk Email**. For `query`, an answer with no result passing the filters triggers a separate search of both folders, even after 250 messages or a subject match. If Microsoft throttles the search (429) and asks for a wait over 60 seconds, the search stops and keeps earlier matches. `searchExpression` skips that step. On the test mailbox, six messages in Deleted Items were found by the same expression only when `folder: "deleteditems"` was named, and none of the first 50 hits for four broad expressions sat in either folder (708 and 604 messages). The structured filters (`from`, `to`, `subject`, dates) are OData `$filter` and do cover every folder.
 - **Order.** Results come back newest first.
 - **How far back.** On the test mailbox Graph stopped after 275 results, so a common word reached back only months. A `received` condition in the expression chooses which mail those 275 come from.
 - **Body matches.** An unscoped term matches the whole message including the body, so a hit can have an unrelated-looking subject.
@@ -146,9 +148,11 @@ Field names are case-insensitive (`hasAttachment:true` and `hasattachments:true`
 | `query` param | `$search` alone, date window inside it (v3.14.6), boolean filters applied to its results (at most 250 read); auto-fallback | Full support | Free-text search over subject, body and sender |
 | `searchExpression` param | With operators, comparisons or several words: KQL sent as one quoted string (v3.14.2), so `AND`/`OR`/`NOT`, dates and flags work. Only `from:`/`to:`/`subject:` terms: answered by OData filters, as before | Same requests; not yet verified live | Boolean logic, date ranges inside the expression, fields the filters don't have (`body:`, `cc:`) |
 
-> **Important**: Microsoft's `$search` takes no `$filter` or `$orderby`. Since v3.14.2 `query` sends `$search` on its own, with a date window inside it (v3.14.6), and applies boolean filters to its results (reading at most 250; `partialCoverage` says when more remained), or with `from`, `to` or `subject` sends those as the filter and matches `query` locally; if nothing passes, it falls back to a subject match, then to a client-side scan unless `$search` already read every match. `searchExpression` falls back only for the expressions it can reproduce as filters (`from:`, `to:`, `subject:` — see below); anything else ends with an explicit "no results", never a broader search you didn't ask for.
+If Graph refuses the dates or `query` contains a quote, bracket or backslash, Outlook Assistant checks dates locally. If that read leaves part of the window unchecked, even a newer match in the body can be missing. Copy the suggested UTC bounds into `searchExpression`, for example `invoice AND received<=2025-10-01T00:00:02Z`. For Junk Email or Deleted Items, name the `folder` as well.
+
+> **Important**: Microsoft's `$search` takes no `$filter` or `$orderby`. Since v3.14.2 `query` sends `$search` on its own, with a date window inside it when possible (v3.14.6), and applies boolean filters to its results (reading at most 250; `partialCoverage` says when more remained), or with `from`, `to` or `subject` sends those as the filter and matches `query` locally; if nothing passes, it falls back to a subject match, then to a client-side scan unless `$search` already read every match. `searchExpression` falls back only for the expressions it can reproduce as filters (`from:`, `to:`, `subject:` — see below); anything else ends with an explicit "no results", never a broader search you didn't ask for.
 >
-> Whatever runs, `_meta.searchMetadata` tells you which strategy answered (`raw-kql` for `$search`, `raw-kql-translated` for the filter retry) and `droppedFilters` lists any filter that could not be honoured. Anything in `droppedFilters` means the result set is broader than your query (#229); the expected case is a date or boolean parameter passed with a `searchExpression` (#329).
+> In search mode, `_meta.searchMetadata` names the strategy that answered (`raw-kql` for `$search`, `raw-kql-translated` for the filter retry). Both the text and `droppedFilters` name any separate filters left out, even when nothing matched. A separate `from`, `to`, `subject` or `query` never applies alongside an expression, even on the filter retry.
 >
 > **Unscoped expressions and `query` both reach `$search`.** `searchExpression: "invoice"` and `query: "invoice"` send the same `$search` (before v3.14.2, `query` always fell back to a subject substring match on personal accounts, #261). With `receivedAfter`/`receivedBefore`, `query` becomes `(invoice) AND received>=…` for you (v3.14.6); with `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched locally instead. Use `query` when you also want those filters; use `searchExpression` for KQL the filters can't express.
 

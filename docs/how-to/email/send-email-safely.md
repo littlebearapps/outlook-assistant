@@ -53,8 +53,6 @@ params:
 
 The dry run shows exactly what will be sent — recipients, subject, body and its format — without actually sending. Review it, then ask your AI assistant to send.
 
-![Dry-run preview with send confirmation](../../assets/screenshots/send-email-safely-01.png)
-
 ## Send an Email
 
 > "Send an email to sarah@company.com about the meeting tomorrow"
@@ -69,7 +67,7 @@ params:
 
 `send-email` is marked as destructive, so clients that honour MCP annotations (such as Claude Code with its default permissions) ask for your confirmation before sending, even without dry run. Whether you're asked depends on your client and its permission settings — see [Confirmation Prompt](#confirmation-prompt) below.
 
-If you cancel the call while the email is still waiting its turn, it isn't sent later (v3.14.6). Once the request is on its way to Microsoft, cancelling can't stop it, and the email may arrive in Sent Items a little later. So look there before you send it again, and remember that not finding it yet doesn't prove it wasn't sent.
+If you cancel the call while the email is still waiting its turn, it isn't sent later (v3.14.6). Once the request is on its way to Microsoft, cancelling can't stop it, and the email may arrive in Sent Items a little later. If you requested a copy, look there before sending again. A missing copy never proves the email wasn't sent.
 
 ## Send to Multiple Recipients
 
@@ -113,7 +111,7 @@ Options: `normal` (default), `high`, `low`.
 
 In Claude Code, `send-email` (and `create-event`) also carry the `anthropic/requiresUserInteraction` flag, so Claude Code asks before every call, dry runs included, even in auto-accept or bypass modes. Other clients ignore this flag. `draft` doesn't carry it, so `draft action=send` follows your normal permission settings.
 
-If you installed the Outlook Assistant plugin, its safety hook (unless its confirmation level is `off`) also asks before `send-email` and `draft action=send`, with a plain-English reason such as "Sends an email to sarah@company.com, subject 'Project Update'. It can't be unsent." Dry-run previews pass without a prompt from the hook. The plugin's `using-outlook-assistant` skill tells your assistant to draft first and send only when you ask. The hook runs in Claude Code, GitHub Copilot and (with limits) Cursor; see [Supported Clients and Their Limits](../getting-started/supported-clients.md) and the [plugin README](../../../plugins/outlook-assistant/README.md#skill-and-safety-hook).
+If you installed the Outlook Assistant plugin, its safety hook (unless its confirmation level is `off`) also asks before `send-email` and `draft action=send`, with a plain-English reason such as "Sends an email to sarah@company.com, subject 'Project Update'. It can't be unsent." Dry-run previews pass without a prompt from the hook. The plugin's `using-outlook-assistant` skill tells your assistant to draft first and send only when you ask. The hook runs in Claude Code, GitHub Copilot and (with limits) Cursor. Hermes Agent needs the separate `outlook-assistant-guard` plugin. See [Supported Clients and Their Limits](../getting-started/supported-clients.md) and the [plugin README](../../../plugins/outlook-assistant/README.md#skill-and-safety-hook).
 
 On the server side, `send-email` offers `dryRun` previews and enforces the session rate limit and the recipient allowlist below, whatever your client does.
 
@@ -135,9 +133,9 @@ Set a per-session send limit to prevent runaway sends:
 OUTLOOK_MAX_EMAILS_PER_SESSION=10
 ```
 
-Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, each counted separately (dry runs don't count). A `manage-event` update that adds attendees counts towards `create-event`; cancellations, declines and updates to people already on an event aren't limited. Only a call that sent or changed something, or may have, counts: a refusal, a sign-in failure or a request Microsoft Graph rejects (a 4xx error) doesn't, but a timeout or a server error (5xx) does. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
+Add this to your MCP server environment variables. Once the limit is reached, further sends are refused with a "Rate limit reached" error until the server restarts. Sending a draft (`draft action=send`) counts towards the same limit. The value is also the default cap for `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event`, each counted separately (dry runs don't count). A `manage-event` update counts once towards `create-event` if it adds attendees or may send previously unsent invitations. Cancellations, declines and deletes are exempt. Only a call that sent or changed something, or may have, counts: a clear refusal or a sign-in failure doesn't count. A timeout (including 408) or a server error (5xx) counts even if an automatic retry gets a 4xx. Set `OUTLOOK_MAX_<TOOL>_PER_SESSION` (for example `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`) to override one tool.
 
-> **`0` means blocked, not unlimited.** Leave the setting unset for no limit. Since v3.14.1, `0` refuses every real call to that tool (dry runs still preview), and so does any value that isn't a whole number. Before v3.14.1, `0` meant no limit. To let the AI write drafts but never send, set `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` and `OUTLOOK_MAX_DRAFT_PER_SESSION=20`. `auth action=about` lists each tool's limit, and blocked tools are named in the instructions the server gives the AI.
+> **`0` means blocked, not unlimited.** Leave the setting unset for no limit. Since v3.14.1, `0` and invalid values block only the actions that count towards that limit. Dry runs, deleting drafts and listing rules never count. Before v3.14.1, `0` meant no limit. To let the AI write drafts but never send, set `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION=0` and `OUTLOOK_MAX_DRAFT_PER_SESSION=20`. `auth action=about` lists each tool's limit, and the server tells the AI which actions are blocked.
 
 ### Recipient Allowlist
 
@@ -154,14 +152,12 @@ Each recipient must be a single plain address. While the allowlist is set, a str
 The allowlist applies to:
 
 - `send-email`: `to`, `cc` and `bcc`
-- `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; a refused draft is deleted); and the draft's current recipients when you send it
+- `draft`: create, update and forward; reply and reply-all (the people you add, and the recipients Graph fills in; the server tries to delete a reply draft that fails the check and reports the outcome); and the draft's current recipients when you send it
 - `manage-rules`: `forwardTo` and `redirectTo`, and the recipients a rule already has when a call [turns it on or changes what it matches](../organise/create-inbox-rules.md#forwarding-a-rule-already-has)
 - `create-event`: every attendee, rooms included
 - `manage-event` action=`update`: the whole attendee list you set
 
 It does **not** apply to cancellation messages (`manage-event` cancel, or deleting a meeting you organised), decline responses (`manage-event` decline), updates sent to attendees already on an event when you change other fields, or automatic replies set with `mailbox-settings`, including replies to external senders. A refused call changes nothing, and a `dryRun` reports the same refusal.
-
-![Safety configuration with allowed recipients and rate limiting](../../assets/screenshots/send-email-safely-02.png)
 
 ### Save to Sent Items
 
@@ -175,6 +171,8 @@ params:
   body: "..."
   saveToSentItems: false
 ```
+
+With this setting, a send can succeed without leaving any copy in Sent Items. If the connection drops, the request times out or Graph returns a server error, tell the user that sending again could deliver two copies. Let them decide whether to send again.
 
 ## Parameter Reference
 

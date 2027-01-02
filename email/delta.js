@@ -10,6 +10,7 @@ const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
   formatEmailList,
+  codeSpan,
   formatEmailMinimal,
   tableCell,
   VERBOSITY,
@@ -23,7 +24,12 @@ const {
 } = require('../utils/mailbox');
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
 const { toolError } = require('../utils/tool-error');
-const { failureDetails, graphFailureError } = require('../utils/graph-failure');
+const {
+  failureDetails,
+  graphFailureError,
+  listRows,
+  isUnknownMailbox,
+} = require('../utils/graph-failure');
 
 /** A mailbox named by object ID, as in Graph's own `users('<guid>@<tenant>')`. */
 const MAILBOX_ID = /^[A-Za-z0-9_-]+(@[A-Za-z0-9-]+)?$/;
@@ -135,13 +141,12 @@ function deltaTokenMailbox(token) {
  * Graph may name a shared mailbox by object ID in the links it returns. That
  * can't be matched to an address here, so with the opt-in on it goes through;
  * with it off no sync of ours can have produced one.
- * @param {string} token
+ * @param {object|null} mailbox - As read by deltaTokenMailbox
  * @param {string} prefix - Mailbox prefix for this call (`me` or `users/...`)
  * @returns {object|null} - MCP error response, or null when the token is fine
  * @throws {Error} The opt-in refusal (`ownError`), as for `sharedMailbox`
  */
-function deltaTokenRefusal(token, prefix) {
-  const mailbox = deltaTokenMailbox(token);
+function deltaTokenRefusal(mailbox, prefix) {
   if (!mailbox) {
     return toolError(
       'The `deltaToken` is not a messages delta link from Microsoft Graph, so it was not used.',
@@ -158,8 +163,11 @@ function deltaTokenRefusal(token, prefix) {
   const tokenPrefix = buildMailboxPrefix(mailbox.address);
   if (tokenPrefix.toLowerCase() === prefix.toLowerCase()) return null;
   return toolError(
-    `Delta token mailbox mismatch: the token belongs to \`${tokenPrefix}\` but this call targets \`${prefix}\`.\n\n` +
-      'A delta token is bound to the mailbox and folder it was issued for. Use the token from that same mailbox/folder, or omit `deltaToken` to start a fresh initial sync here.'
+    `Delta token mailbox mismatch: the token belongs to \`${tokenPrefix}\` but this call targets \`${prefix}\`.`,
+    {
+      nextStep:
+        'Use the token from that same mailbox and folder, or omit `deltaToken` to start a fresh initial sync here.',
+    }
   );
 }
 
@@ -303,9 +311,13 @@ async function handleListEmailsDelta(args) {
   // the signed-in account. Accepts a custom/localized folder name or path.
   const sharedMailbox = namedMailbox(args);
   const prefix = buildMailboxPrefix(sharedMailbox);
+  // An object ID can't be matched to the supplied address (#564).
+  let mailbox = sharedMailbox || 'me';
+  const tokenMailbox = deltaToken && deltaTokenMailbox(deltaToken);
   if (deltaToken) {
-    const refusal = deltaTokenRefusal(deltaToken, prefix);
+    const refusal = deltaTokenRefusal(tokenMailbox, prefix);
     if (refusal) return refusal;
+    mailbox = tokenMailbox.id || tokenMailbox.address || 'me';
   }
 
   try {
@@ -355,7 +367,7 @@ async function handleListEmailsDelta(args) {
 
     // Process results
     const phase = syncPhase(deltaToken);
-    const emails = response.value || [];
+    const emails = listRows(response);
     const nextLink = response['@odata.nextLink'];
     const deltaLink = response['@odata.deltaLink'];
 
@@ -402,6 +414,7 @@ async function handleListEmailsDelta(args) {
     const tokenIsContinuation = !deltaLink && Boolean(nextLink);
     if (tokenIsContinuation) rememberPhase(nextLink, phase);
 
+    const mailboxArg = prefix === 'me' ? '' : ` sharedMailbox=${sharedMailbox}`;
     // Format output based on verbosity
     let resultText;
     const folderRow = folderPath
@@ -508,7 +521,7 @@ async function handleListEmailsDelta(args) {
       // Pagination info
       if (hasMoreChanges) {
         resultText += `\n### More Pages Available\n`;
-        resultText += `This page returned a continuation token. Call \`search-emails deltaMode=true deltaToken=<token>\` again to fetch the next page, and pass the same \`maxResults\` on every page to keep the page size. The real delta token only emits once paging completes.\n`;
+        resultText += `This page returned a continuation token. Call ${codeSpan(`search-emails deltaMode=true deltaToken=<token>${mailboxArg}`)} again to fetch the next page, and pass the same \`maxResults\` on every page to keep the page size. The real delta token only emits once paging completes.\n`;
       }
 
       // Token (delta or continuation)
@@ -523,6 +536,14 @@ async function handleListEmailsDelta(args) {
       }
     }
 
+    if (
+      newDeltaToken &&
+      mailboxArg &&
+      (verbosity === 'minimal' || !hasMoreChanges)
+    ) {
+      resultText += `\nPass ${codeSpan(mailboxArg)} again with this token.\n`;
+    }
+
     return {
       content: [
         {
@@ -532,7 +553,7 @@ async function handleListEmailsDelta(args) {
       ],
       _meta: {
         syncType: phase,
-        mailbox: sharedMailbox || 'me',
+        mailbox,
         // With a token the folder comes from the token, not the `folder` arg
         // (which is ignored) — don't echo a value we didn't use.
         folder: deltaToken ? null : folder,
@@ -557,8 +578,20 @@ async function handleListEmailsDelta(args) {
       );
     }
 
+    // Only a new sync can change the object ID in the token (#564).
+    if (tokenMailbox?.id && isUnknownMailbox(error, mailbox)) {
+      let nextStep = 'Start a new sync without `deltaToken`.';
+      if (sharedMailbox) {
+        nextStep += ' Check `sharedMailbox` with the user before starting it.';
+      }
+      return graphFailureError(
+        error,
+        'Delta sync failed for the mailbox in `deltaToken`',
+        { nextStep }
+      );
+    }
     return graphFailureError(error, 'Delta sync failed', {
-      sharedMailbox,
+      sharedMailbox: mailbox === 'me' ? null : mailbox,
       refused: 'sync',
     });
   }

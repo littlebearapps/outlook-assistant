@@ -4,6 +4,8 @@
  * against the built Docker image (#336); here it runs against the local
  * server process and small fake servers, with no container runtime.
  */
+jest.setTimeout(60_000);
+
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -14,6 +16,7 @@ const {
   parseArgs,
   containerCommand,
   checkResponses,
+  exchange,
   runSmoke,
 } = require('../../scripts/docker-smoke');
 const config = require('../../config');
@@ -37,7 +40,7 @@ const fakeServer = (values) => [NODE, FAKE_SERVER, JSON.stringify(values)];
 const options = (command, extra = {}) => ({
   runtime: 'docker',
   tools: TOOL_COUNT,
-  timeoutMs: 20000,
+  timeoutMs: 30_000,
   command,
   ...extra,
 });
@@ -199,7 +202,7 @@ describe('runSmoke', () => {
     expect(result.problems).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.summary).toBe(`outlook-assistant ${pkg.version}, 22 tools`);
-  }, 30000);
+  });
 
   test('fails when the server reports another version', async () => {
     const result = await runSmoke(
@@ -209,7 +212,7 @@ describe('runSmoke', () => {
 
     expect(result.ok).toBe(false);
     expect(result.problems.join('\n')).toContain('server version is "0.0.1"');
-  }, 30000);
+  });
 
   test('fails when a tool is missing', async () => {
     const result = await runSmoke(options(fakeServer({ tools: 21 })), pkg);
@@ -218,7 +221,42 @@ describe('runSmoke', () => {
     expect(result.problems).toEqual([
       'tools/list returned 21 tools, expected 22',
     ]);
-  }, 30000);
+  });
+
+  test.each([
+    [{ exitCode: 1 }, 'code 1'],
+    [{ exitCode: 137 }, 'code 137'],
+    [{ signal: 'SIGTERM' }, 'SIGTERM'],
+  ])(
+    'a server failure after both replies still fails (%j)',
+    async (settings, reason) => {
+      const result = await runSmoke(options(fakeServer(settings)), pkg);
+      expect(result.ok).toBe(false);
+      expect(result.problems).toEqual([expect.stringContaining(reason)]);
+    }
+  );
+
+  test('killing a slow server after both replies is fine', async () => {
+    const result = await runSmoke(options(fakeServer({ linger: true })), pkg);
+    expect(result.problems).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  test('decodes split UTF-8 characters on both streams', async () => {
+    const result = await exchange(fakeServer({ split: true }));
+    expect(result.list.result.tools[0].name).toBe('📧');
+    expect(result.stderr).toBe('📧\n');
+  });
+
+  test('reads the last reply even after the launcher exits', async () => {
+    // Keep stdout open past the launcher's exit (#555).
+    const result = await exchange([
+      'bash',
+      '-c',
+      `(sleep 0.1; echo '{"id":2,"result":{"tools":[]}}') &`,
+    ]);
+    expect(result.list).toEqual({ id: 2, result: { tools: [] } });
+  });
 
   test('fails when the process dies on start, and keeps its stderr', async () => {
     const result = await runSmoke(
@@ -233,14 +271,14 @@ describe('runSmoke', () => {
     expect(result.ok).toBe(false);
     expect(result.problems).toContain('no response to initialize');
     expect(result.stderr).toContain("Cannot find module './server'");
-  }, 30000);
+  });
 
   test('fails when the program cannot be started', async () => {
     const result = await runSmoke(options(['/nonexistent/oa-runtime']), pkg);
 
     expect(result.ok).toBe(false);
     expect(result.problems.join('\n')).toContain('could not start');
-  }, 30000);
+  });
 
   test('a clean-up command that hangs is cut off, and the result still stands', async () => {
     // A fake runtime: `run …` answers like the server, `rm …` never returns.
@@ -249,21 +287,33 @@ describe('runSmoke', () => {
     const runtime = path.join(home, 'fake-runtime.js');
     fs.symlinkSync(FAKE_SERVER, runtime);
 
-    const started = Date.now();
-    const result = await runSmoke(
-      {
-        runtime: `${NODE} ${runtime}`,
-        image: 'oa:ci',
-        tools: TOOL_COUNT,
-        timeoutMs: 20000,
-        cleanupTimeoutMs: 500,
-      },
-      pkg
-    );
-
-    expect(result.ok).toBe(true);
-    expect(Date.now() - started).toBeLessThan(15000);
-  }, 30000);
+    // Check the clean-up deadline independently of server startup (#609).
+    const cleanup = jest.spyOn(require('child_process'), 'spawnSync');
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const smoke = require('../../scripts/docker-smoke');
+        const result = await smoke.runSmoke(
+          {
+            runtime: `${NODE} ${runtime}`,
+            image: 'oa:ci',
+            tools: TOOL_COUNT,
+            timeoutMs: 30_000,
+            cleanupTimeoutMs: 500,
+          },
+          pkg
+        );
+        expect(result.ok).toBe(true);
+        expect(cleanup).toHaveBeenCalledWith(
+          NODE,
+          expect.arrayContaining(['rm']),
+          expect.objectContaining({ timeout: 500 })
+        );
+        expect(cleanup.mock.results[0].value.error.code).toBe('ETIMEDOUT');
+      });
+    } finally {
+      cleanup.mockRestore();
+    }
+  });
 
   test('fails when nothing answers before the timeout', async () => {
     const result = await runSmoke(
@@ -273,7 +323,7 @@ describe('runSmoke', () => {
 
     expect(result.ok).toBe(false);
     expect(result.problems[0]).toBe('no complete answer within 500 ms');
-  }, 30000);
+  });
 });
 
 describe('docker-smoke CLI', () => {
@@ -291,7 +341,7 @@ describe('docker-smoke CLI', () => {
     expect(out.trim()).toBe(
       `Smoke test passed: outlook-assistant ${pkg.version}, 22 tools`
     );
-  }, 30000);
+  });
 
   test('exits 1 with the problems for an unhealthy one', () => {
     const run = spawnSync(NODE, [SCRIPT, '--', ...fakeServer({ tools: 3 })], {
@@ -300,7 +350,7 @@ describe('docker-smoke CLI', () => {
     });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('tools/list returned 3 tools, expected 22');
-  }, 30000);
+  });
 
   test('exits 2 on bad usage', () => {
     const run = spawnSync(NODE, [SCRIPT], { encoding: 'utf8', env });

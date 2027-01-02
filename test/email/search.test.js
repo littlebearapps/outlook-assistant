@@ -9,6 +9,7 @@ const {
   filterSubjectClientSide,
 } = require('../../email/search');
 const { callGraphAPIPaginated } = require('../../utils/graph-api');
+const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolderPath } = require('../../email/folder-utils');
 
@@ -45,13 +46,14 @@ function mockEmail(overrides = {}) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
   resolveFolderPath.mockResolvedValue(INBOX_ENDPOINT);
 });
 
 afterEach(() => {
-  console.error.mockRestore();
+  jest.restoreAllMocks();
 });
 
 describe('date-filter validation', () => {
@@ -118,7 +120,7 @@ describe('classifyEmailFilter', () => {
     // for the rest, so "@<address>" finds that sender (#413 O1).
     ['@alice@example.com', 'domain'],
     ['@@example.com', 'domain'],
-    ['@', 'domain'],
+    ['@', 'name'], // Literal text, never an empty domain.
     ['@ Acme', 'domain'],
     ['@example.com ', 'domain'],
     ['Bob <bob@x.com>', 'name'],
@@ -3742,8 +3744,8 @@ describe('handleSearchEmails — whole-quoted searchExpression (#333)', () => {
     expect(meta.filterApplied).toBe(false);
     const text = result.content[0].text;
     expect(text).toContain('`receivedBefore` was not applied');
-    // The advice no longer asks the caller to quote anything.
-    expect(text).toContain('`invoice AND received>=2026-01-01`');
+    // Keep the upper bound when moving receivedBefore into KQL (#568).
+    expect(text).toContain('`invoice AND received<=2023-01-01T00:00:02Z`');
     expect(text).not.toContain('quoted as a whole');
   });
 
@@ -4096,7 +4098,7 @@ describe('handleSearchEmails — a window beyond $search paging (#261)', () => {
       'Graph `$search` returned its 250 newest results and none fell inside the date window'
     );
     expect(text).toContain('against the subject, newest first');
-    expect(text).toContain('`<words> AND received<=2025-10-01`');
+    expect(text).toContain('`<words> AND received<=2025-10-01T00:00:02Z`');
     expect(text).not.toContain('Raise `count`');
   });
 
@@ -4525,7 +4527,7 @@ describe('handleSearchEmails — local narrowing keeps old-mail matches (N1)', (
       .map((c) => c[3])
       .find((p) => p.$orderby && !/toRecipients/.test(p.$filter || ''));
     expect(scan.$filter).toBe(
-      'receivedDateTime ge 2021-01-01T00:00:00.000Z and receivedDateTime le 2022-01-01T00:00:00.999Z'
+      'receivedDateTime ge 2020-12-31T13:00:00.000Z and receivedDateTime le 2021-12-31T13:00:00.999Z'
     );
   });
 

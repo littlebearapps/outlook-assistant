@@ -17,8 +17,8 @@ const {
   ruleAfterWrite,
   warningLines,
 } = require('./format');
-const { getInboxRules } = require('./list');
-const { findRule, duplicateNameWarning } = require('./lookup');
+const { getInboxRules, ruleCheck } = require('./list');
+const { LIST_RULES_STEP, findRule, duplicateNameWarning } = require('./lookup');
 const { refuseRemovals } = require('./removals');
 const {
   alreadySo,
@@ -66,7 +66,8 @@ async function handleUpdateRule(args) {
 
   if (!ruleName && !ruleId) {
     return toolError(
-      'Either ruleName or ruleId is required to identify the rule to update.'
+      'Either ruleName or ruleId is required to identify the rule to update.',
+      { nextStep: LIST_RULES_STEP }
     );
   }
 
@@ -96,6 +97,7 @@ async function handleUpdateRule(args) {
     if (limitError) return limitError;
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -182,9 +184,10 @@ async function handleUpdateRule(args) {
     // Check that something is actually being changed
     if (Object.keys(patch).length === 0) {
       if (already.length === 0) {
-        return toolError(
-          `No changes specified for rule ${currentName}. Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions, or exceptions).`
-        );
+        return toolError(`No changes specified for rule ${currentName}.`, {
+          nextStep:
+            'Provide at least one parameter to update (name, isEnabled, sequence, conditions, actions or exceptions).',
+        });
       }
       if (!dryRun) return nothingToSend(currentRule, already);
       allWarnings.push(
@@ -226,6 +229,7 @@ async function handleUpdateRule(args) {
     if (rateLimitError) return rateLimitError;
 
     // Execute PATCH; Graph returns the updated rule
+    uncertainNextStep = ruleCheck('changed');
     const updated = await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -240,14 +244,16 @@ async function handleUpdateRule(args) {
     // The same listing names any other rule Exchange renumbered (#410).
     // Without it, one note covers both the number and the other rules.
     let sequenceReport = null;
+    let confirmed = true;
     if (patch.sequence) {
       const after = await readBackRules(accessToken);
       const stored = pickStoredSequence(after, resolvedId, updated);
-      if (after) {
-        sequenceReport = describeSequence(stored, patch.sequence);
+      confirmed = stored.source === 'listing';
+      sequenceReport = after
+        ? describeSequence(stored, patch.sequence)
+        : describeUnlistedSequence(stored, patch.sequence);
+      if (confirmed) {
         sequenceReport.note += `\n\n${renumberNote(rules, after, resolvedId)}`;
-      } else {
-        sequenceReport = describeUnlistedSequence(stored, patch.sequence);
       }
     }
 
@@ -295,11 +301,14 @@ async function handleUpdateRule(args) {
 
     return {
       content: [{ type: 'text', text }],
+      ...(!confirmed && { _meta: { confirmed } }),
     };
   } catch (error) {
     // Status and code only: a 400 body is not echoed (#408).
     return graphFailureError(error, 'Error updating rule', {
       refused: 'rule update',
+      safeToRepeat: true,
+      uncertainNextStep,
       byStatus: { 400: RULE_REFUSED_NEXT_STEP },
     });
   }

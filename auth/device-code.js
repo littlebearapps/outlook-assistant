@@ -12,10 +12,12 @@ const https = require('https');
 const querystring = require('querystring');
 const config = require('../config');
 const {
+  isServiceProblem,
   readReply,
   parseReply,
   requireAccessToken,
 } = require('./sign-in-response');
+const { ownError } = require('../utils/graph-failure');
 const { refuseNetworkInTestMode } = require('../utils/test-mode');
 
 // Fail fast if the OAuth endpoint is unreachable (e.g. blocked outbound
@@ -60,7 +62,10 @@ function postRequest(url, postData) {
           try {
             resolve({
               statusCode,
-              body: parseReply(data, statusCode, postData),
+              // An outage page needn't be JSON (#547).
+              body: isServiceProblem(statusCode)
+                ? { error: 'temporarily_unavailable' }
+                : parseReply(data, statusCode, postData),
             });
           } catch (error) {
             reject(error);
@@ -90,6 +95,12 @@ async function initiateDeviceCodeFlow(clientId, scopes) {
   const endpoint = config.AUTH_CONFIG.deviceCodeEndpoint;
   const { statusCode, body } = await postRequest(endpoint, postData);
 
+  if (body.error === 'temporarily_unavailable') {
+    throw ownError("Microsoft's sign-in service is having problems.", {
+      nextStep:
+        'Wait a minute and try again with the same call, including any `force` or `clientId` you supplied.',
+    });
+  }
   if (statusCode < 200 || statusCode >= 300) {
     const error = new Error(
       body.error_description ||
@@ -142,8 +153,9 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
 
   while (Date.now() < deadline) {
     await new Promise((resolve) => {
-      setTimeout(resolve, pollInterval * 1000);
+      setTimeout(resolve, Math.min(pollInterval * 1000, deadline - Date.now()));
     });
+    if (Date.now() >= deadline) break;
 
     const postData = querystring.stringify({
       client_id: clientId,
@@ -153,6 +165,14 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
 
     const { statusCode, body } = await postRequest(endpoint, postData);
 
+    // A temporary refusal leaves the code valid until its usual expiry (#547).
+    if (
+      body.error === 'temporarily_unavailable' ||
+      body.error === 'slow_down'
+    ) {
+      pollInterval += 5;
+      continue;
+    }
     if (statusCode >= 200 && statusCode < 300) {
       return requireAccessToken(body);
     }
@@ -160,10 +180,6 @@ async function pollForToken(clientId, deviceCode, interval, expiresIn) {
     switch (body.error) {
       case 'authorization_pending':
         // User hasn't completed auth yet — keep polling
-        break;
-      case 'slow_down':
-        // Server asked us to slow down — increase interval by 5s
-        pollInterval += 5;
         break;
       case 'authorization_declined':
         throw new Error('Authentication was declined by the user.');

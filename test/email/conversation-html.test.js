@@ -35,7 +35,6 @@ afterEach(() => {
 });
 
 const message = (body, extra = {}) => ({
-  id: 'm1',
   subject: 'Hello',
   from: { emailAddress: { name: 'Sam', address: 'sam@example.com' } },
   receivedDateTime: '2026-09-30T00:00:00Z',
@@ -45,7 +44,9 @@ const message = (body, extra = {}) => ({
 const html = (content) => message({ contentType: 'html', content });
 
 async function exportHtml(...messages) {
-  callGraphAPI.mockResolvedValue({ value: messages });
+  callGraphAPI.mockResolvedValue({
+    value: messages.map((m, i) => ({ ...m, id: `m${i + 1}` })),
+  });
   const result = await handleExportConversation({
     conversationId: 'c1',
     format: 'html',

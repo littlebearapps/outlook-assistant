@@ -74,4 +74,4 @@ function duplicateNameWarning(rules, name, ownId) {
   return `${who} already named ${quoted(name)}: ${taken.map(ruleSummary).join('; ')}. To update, reorder or delete any of them, pass \`ruleId\`.`;
 }
 
-module.exports = { findRule, duplicateNameWarning };
+module.exports = { LIST_RULES_STEP, findRule, duplicateNameWarning };

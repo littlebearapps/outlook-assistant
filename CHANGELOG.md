@@ -7,6 +7,606 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.14.8] - 2027-01-02
+
+Patch release: the 42 smaller fixes left from the code review of v3.14.6, and
+five found while testing v3.14.7 (milestone #16). Dates you give and dates you
+see now follow your own time zone (#587). After a timeout or server error, the
+advice says what to check before you repeat a change (#570), and replies say so
+when Outlook kept something other than you asked for (#578, #606). Searches of
+Junk Email and Deleted Items find more (#566, #607), exports name what they
+skipped (#563), and sign-in messages say how to recover (#547 to #551). Read
+the upgrade notes if you script calls: a date without a time zone can mean a
+different moment now, and some calls that used to be accepted are refused.
+
+Two pull requests in this release came from the community: #610 by
+**@sambstudio** and #614 by **@Beehtrix**. Thank you!
+
+We test live on a personal Outlook.com account, and the shared-mailbox code
+there with our own address as the shared mailbox. Not tested: Microsoft 365,
+so neither a real shared mailbox, meeting rooms (#584) nor online meetings on a
+work account (#578), and the CSV files in Excel.
+
+### Fixed
+
+Safety
+
+- **Unsent meeting invitations**. As a precaution, the `create-event`
+  session limit now covers updates to meetings saved without sending
+  when someone besides the organiser is on the attendee list. Even a
+  subject change may send first invitations. We haven't seen Microsoft
+  send such invitations.
+- **Calendar confirmations** show supplied time zones even when the
+  clock comes before the date. They show attendee types and warn that
+  a type change may email the attendee.
+- **File confirmations** count distinct message IDs as supplied, flag
+  refused batch exports and show where attachment downloads save files.
+- **Rule updates** now say that a rule only acts on new mail if it is on.
+- **Event updates avoid duplicate notifications**. The server still
+  retries a throttled update but stops after a server error. If the
+  outcome of `isOnlineMeeting: false` is unclear, check in Outlook.
+- **Replies and forwards flag unconfirmed changes**. The result names
+  fields Graph didn't return instead of showing their old values.
+  A refused reply now explains when clean-up stopped because the
+  message was no longer a draft.
+- **Folder results flag unreliable counts and missing IDs**. A delete
+  preview is partial if unread items outnumber all items. A successful
+  move with no new ID points you to the target folder.
+- **CSV export hardening**. Exports now add an apostrophe before
+  `＝`, `＋`, `－` or `＠` where a cell could start. We haven't seen a
+  spreadsheet run one of these values as a formula.
+- **Bug reports warn about personal details** (#553). The guide, FAQ and
+  issue form explain what to remove from diagnostics and logs. `auth`
+  with `action=about` can show your mailbox and full recipient allowlist.
+- **Check the hook without sending mail** (#554). The guide uses the
+  protected Inbox name, which the server refuses before sign-in. It also
+  explains how to check your sign-in without deleting the token file.
+  The search and folder notes clarify scan limits, delta labels and
+  which settings show paths, IDs and counts.
+- **A folder at the token file path** (#547). The connection and
+  troubleshooting guides now explain that `EISDIR` means you need to
+  move the folder aside or correct the Docker mount.
+- **Folder deletion previews count hidden subfolders** (#586). The
+  preview warns when Graph leaves out counts or lists fewer subfolders
+  than it counts. A missing child count now triggers a check for
+  subfolders during name lookups and listings. A missing folder list
+  stops a lookup by name. Both listings flag the unread branch and
+  keep the others. If a batch reply skips a move, check the target
+  folder before moving it again.
+- **Event updates say when the meeting stayed online** (#578).
+  Microsoft ignores `isOnlineMeeting: false` once a meeting is online.
+  The preview and result no longer list that as a change. If an event
+  stays offline when you ask for `true`, the result
+  explains how to add the online meeting in Outlook.
+- **Calendar previews name every external person** (#579). Long lists
+  show external people first. When a preview leaves out internal people,
+  `_meta.recipients` gives the full list. Updates count each address once
+  and flag who may get mail when an attendee changes type.
+- **Recipient checks flag missing answers for shared mailboxes** (#575).
+  An empty mail-tips list now flags everyone. Mail tips show each reply time's
+  zone and keep external group warnings even without a usable count.
+- **Draft sends catch edits during a wait** (#572). The server checks
+  again after a sender lookup or more than a second in the queue.
+  It checks once more just before it retries a send or delete.
+- **Draft updates protect the newest quote** (#576). The server checks
+  the whole introduction to a block quote and allows comparisons such
+  as `> 5 MB` at the start of a table cell, even inside a paragraph.
+  After a line such as “Ann wrote:”, a table cell that starts with `>`
+  counts as a quote.
+- **Folder lists mark names they couldn't check**. If Microsoft asks for a
+  long wait, a folder called `Sent` or `Spam` shows “use the ID”, as its
+  path could lead to Outlook's own folder.
+- **Missing draft details no longer count as empty** (#573). With a
+  recipient allowlist, unread lists stop sends and can cause a new
+  reply to be discarded. Updates protect unread bodies and lists.
+  An unconfirmed update keeps the known ID and the thread note.
+  Test mode remembers each draft and its edits by ID.
+- **Session limits name the actions they block** (#546). A draft limit
+  of zero still lets you send a draft if the `send-email` limit allows it.
+  Session limits never block dry runs, deleting drafts or listing rules.
+- **Logs mask whole addresses** (#546), including names with
+  apostrophes or `&#39;`, `&apos;` and `&amp;`, addresses written with
+  `&#64;`, `&#064;` or `&#X40;` for `@`, and several joined by an ampersand,
+  an apostrophe or an HTML entity. Startup warnings and browser sign-in
+  logs also mask addresses entered as the sign-in audience or request timeout.
+- **Long timezone settings stay on one line** (#444). Automatic reply
+  errors and previews now shorten and escape `OUTLOOK_DEFAULT_TIMEZONE`.
+  Calendar previews, flag errors and `auth` diagnostics do the same.
+- **The user decides what to do about blocked recipients** (#608).
+  The next step tells the assistant to name the refused recipients and
+  never look for a way round the allowlist. It explains where the user
+  can change the list and when to restart the server.
+- **Check what changed before trying again** (#570). After a timeout, lost
+  connection or server error, the next step tells you how to check for a new
+  rule or contact, a calendar change or a move. If Graph returns no ID for
+  a new rule, contact, category, folder, Focused Inbox override, event or
+  draft, the tool reports an error and explains where to look for it.
+  A refusal on an automatic retry can still mean the first attempt worked.
+  Bulk changes identify those messages in the text and in `_meta`. Setting
+  the same flag or category again after a timeout is still safe. With
+  `saveToSentItems: false`, a missing copy tells you nothing about whether
+  the email went out. A draft refused for a bad address now points to the
+  recipients. Test mode now returns IDs for new folders, subfolders and
+  inbox rules, so creating them succeeds in the mock mailbox.
+- **The plugin's reminder that content is data now follows three more tools**
+  (#544, PR #610 by @sambstudio). `send-email` with `checkRecipients` shows
+  recipients' automatic replies, `manage-event` previews show the organiser's
+  subject and name, and `manage-contact` shows notes from contact cards, but
+  the hook added no note after them. `manage-contact` is now marked
+  `openWorldHint: true`, so some clients may ask about it more often.
+- **An object in `dryRun` can no longer turn a preview into a send** (#545).
+  The server used to drop `dryRun: {"value": null}` and send the email.
+  It also dropped `sharedMailbox: {"address": null}` and sent from your own
+  mailbox. The server now refuses both before sign-in and the plugin asks
+  you to correct the call.
+
+Tool arguments
+
+- **Automatic reply schedules compare milliseconds** (#444). The server
+  used to accept some schedules that ended just before they started.
+- **Completed flags keep any existing date** (#585).
+  `update-email` now checks each flag first. A message already marked
+  complete counts as a success, even without a date. If the check fails,
+  the message stays untouched and the others go ahead. A follow-up
+  start after the due time now stops the call before sign-in.
+- **Working hours keep overlapping changes and report what Outlook stored**
+  (#581, #606). `9:00` now works like `09:00`. The server sends only the
+  fields you give. Each process checks what Outlook stored before
+  starting its next working-hours change.
+  The result names any differences and shows both values. An empty
+  work week now shows as `none`.
+- **Event previews catch invalid times and doubled addresses** (#571).
+  `create-event` and `manage-event` update now name the field before
+  sign-in, even on a dry run. A blank `start.dateTime` could appear as
+  `[object Object]`, and two addresses could count as one attendee.
+  Written dates such as `1 March 2027 9am` work, but 30 February and
+  impossible clock times are refused, and so are `tomorrow 9am 2027` and
+  `next Tuesday 9am 2027`. Create previews now recognise `GMT` and short
+  offsets such as `+10`. If the preview can't convert an instant, it
+  shows the original time without adding a zone label.
+- **A field meant for another action no longer disappears** (#605).
+  For example, `folders` create with `targetFolder` used to create the
+  folder at the top level. It now asks for `parentFolder` or
+  `parentFolderId`. Reads still answer, with a note above the result.
+  A contact list with `query` is unfiltered, and an attachment viewed
+  with `savePath` was never saved. A move still accepts `sourceFolder`
+  and a contact change accepts `count`, with a note that neither applies.
+  The guides now show when to check `_meta.unappliedFields` on success.
+  In a minimal `manage-category` list, a line break in a category name
+  could make it look like two entries. Each name now takes one line.
+- **Missing arguments now come with a next step** (#608). For example,
+  `draft`, `manage-event` and `manage-category` say where to find the ID.
+  Working hours errors show how to enter a time. If removing a Focused
+  Inbox override fails, the error used to say it failed to set one.
+- **Extra spaces in a new contact's name stay out of the surname** (#608).
+  `Ann  Example` keeps both spaces in the display name and stores `Example`
+  as the surname. Tabs and other whitespace separate words too.
+  Contact creation and updates skip blank email addresses. With no name,
+  the first non-blank address supplies the new contact's display name.
+- **Text such as `[2026]` works in subjects, messages, searches and folder
+  names** (#545). It also works as a rule keyword. The advice to separate
+  values with commas now appears only for fields that take such a list.
+- **Shared mailbox checks come before sign-in** (#543). When shared mailboxes
+  are off, `search-emails` and `folders` list now give the setup steps without
+  asking you to sign in or refreshing your token. A `$` in the address could
+  also change which mailbox was read in the Inbox and other well-known folders.
+  The server now sends the address unchanged.
+
+Sign-in
+
+- **The setup guides agree on the default sign-in** (#612, PR #614 by
+  @Beehtrix). Device-code sign-in needs no redirect address and no client
+  secret, and the examples now work as pasted. The README also says how to
+  turn device-code sign-in on in the Azure app.
+- **Device codes report overlapping sign-ins** (#550). A device
+  code keeps a saved sign-in that started after the code was issued, even
+  across server processes. Check it with `auth action=status`. If the code
+  replaces a sign-in completed while it was waiting, the reply names the
+  sign-in method and points to `auth action=about` to check the mailbox.
+  A clock that was set back no longer blocks sign-in.
+- **Device-code errors say how to recover** (#548). If you entered the
+  wrong client ID, the error shows how to restore the ID recorded with
+  the saved session, if known. If that session hasn't ended, it can renew
+  again. Check with `auth action=status`. Both steps
+  explain consent and Azure app settings. A second code for standard
+  permissions stays with the original app and no longer blames shared
+  mailboxes, and a refusal of personal accounts no longer suggests
+  `consumers`. If the server can't save the code, it tells you to finish
+  signing in before it restarts.
+- **`auth action=status` remembers when Graph refused a token** (#547).
+  Each server process can renew a sign-in early at most once every ten
+  minutes, even when another process changes the token. This limit leaves
+  normal renewal within five minutes of expiry alone. If renewal after
+  a 401 fails temporarily or returns `invalid_grant`, the server waits
+  a minute before retrying while the token is unexpired. Graph can
+  still accept it.
+  A used code no longer promises access after the session ends.
+  An unreadable sign-in file comes with advice on ownership and permissions.
+- **`auth action=about` shows the latest grants** (#547). A shorter list
+  from Microsoft no longer goes unnoticed and doesn't narrow the next
+  renewal. A temporary service failure, including `temporarily_unavailable`
+  with HTTP 400, gives retry advice at renewal. If requesting a code fails
+  this way, wait a minute and repeat the same call. While waiting for
+  sign-in, the server keeps polling more slowly until the code expires.
+- **A typo in `OUTLOOK_AUTH_METHOD` no longer gives you a localhost link**
+  (#549). The server warns at startup and uses a device code. It ignores
+  case and surrounding spaces. A blank setting uses the default quietly.
+- **`auth action=about` shows the sign-in audience** (#549), including
+  the default `common`. It shows a tenant GUID in full and masks an email
+  address entered by mistake.
+- **The server starts without `HOME` or `USERPROFILE`** (#549) when the
+  operating system can supply the account's home directory.
+- **Signing out survives a restart** (#551). After you deleted
+  `~/.outlook-assistant-tokens.json`, the server could sign you back in
+  to another account. It now leaves `~/.outlook-mcp-tokens.json` untouched.
+
+Reading and searching
+
+- **Overlapping pages count each message once** in lists, searches,
+  threads and conversation exports. A missing list or repeated page
+  link leaves the earlier messages marked as partial. Mail lists and
+  searches keep `hasMore` and give a date for older mail when safe.
+- **A missing list no longer looks empty**. If Graph omits a list,
+  shared mailbox reads, calendar listings, contact listings and searches,
+  people searches and delta sync report it. Calendar listings keep
+  events already read.
+- **An unfinished body search can still have matches**. A subject
+  match no longer supplies the total or a date that could skip them.
+  Grouping keeps mail that Graph matched by a fraction of a second.
+- **Mail searches and folder listings stop for a long wait**. They
+  keep earlier results, name unchecked folders and give the wait
+  Microsoft requested.
+- **Exports skip messages without a usable ID** and count them as
+  failures by position. Failed exports show spaces at either end of
+  an ID. Skipped attachments keep their full names in
+  `_meta.attachmentsSkipped`.
+- **Search dates match the dates in the list** (#587). Mail searches,
+  grouped conversations and batch exports now read dates and times
+  without a zone in `OUTLOOK_DEFAULT_TIMEZONE`. A day, month or year
+  alone starts at its first local instant. Suggested `searchExpression`
+  filters now give the full UTC times with the same two-second margin
+  as a body search. A date alone in a raw `searchExpression` still
+  means a UTC day.
+- **Batch exports by ID work with an unknown timezone** (#587).
+  Unused search dates still need to be valid, but need no conversion.
+- **Shared mailbox listings include previews** (#587). Standard and
+  full show one line per message and keep the original preview in
+  `_meta.messages[].bodyPreview`. Neither downloads the body or recipients.
+  A message count above 50 now comes with a note about the limit.
+- **Dates follow your configured timezone** (#587). Mail, folder stats,
+  contacts, flags and readable exports now use the same local time and
+  offset as the calendar. A message received late on Sunday in UTC can
+  therefore appear in Monday's date range in Melbourne. Event creation
+  and updates show UTC alongside local time for timed events and the
+  first through last dates for all-day events that start and end at
+  midnight. Other all-day replies retain the times.
+- **Meeting room searches keep rooms already read** (#584). If a later
+  page fails, `find-meeting-rooms` returns the matches and gives a next
+  step. A 403 calls for a permission check. When an incomplete search
+  finds no match, it says how many rooms it checked. That includes the
+  ten-page limit and incomplete results from the beta fallback.
+- **`list-events` marks cancelled meetings** (#580). A meeting can stay
+  on your calendar after the organiser cancels it. The result now says
+  so below the title and sets `isCancelled: true` in `_meta.events`.
+  The meeting keeps its place in the list and its ID.
+- **Missing received dates no longer give files a 1970 date** (#587).
+  Single and batch exports use `undated` when Graph returns `null`.
+- **Undated messages keep a valid `mbox` separator** (#562, #587).
+  When the received time is missing or unreadable, the `From ` line
+  uses the sent time or, if neither is readable, midnight UTC on
+  1 January 1970. Message order stays the same.
+- **Empty downloads no longer replace archived mail** (#560). An empty
+  message fails the export for that message alone. Batch and conversation
+  exports list it and keep going. With `target=mime`, `headersOnly: true`
+  and `base64: true` now return the original header bytes in base64.
+  The server applies `maxSize` before encoding and no longer decodes
+  the whole message before refusing a large download. It also recognises
+  headers with LF line ends.
+  Conversation exports now write `mbox` files one message at a time and
+  remove the unfinished archive on a write failure, cancellation or server
+  shutdown. Both `eml` and `mbox` skip the extra copy of message bodies
+  and headers when listing the thread.
+- **Exports show which attachments were saved or skipped** (#563). A
+  single message lists up to 50 file names as saved, including any
+  number added to avoid a clash. `_meta.attachmentPaths` has every full
+  path. Batch exports name the first ten skipped items with their message
+  IDs. The 100-message limit now describes what the call covered, even
+  when some messages failed.
+- **Batch exports stop asking for attachments when Microsoft throttles them**
+  (#562). A 401 or two consecutive failures unrelated to individual messages
+  also stop attachment requests. The export keeps saving messages and
+  lists the IDs whose attachments it didn't try in
+  `_meta.attachmentsNotTried`. Export those IDs again before moving on
+  to older mail.
+- **A blank search no longer exports the newest 25 Inbox messages** (#559).
+  Batch exports skip blank entries in `emailIds` and count them separately
+  from repeats. If every ID is blank, the export uses the supplied search.
+  Without a non-blank ID or search field it stops before sign-in.
+- **Text attachments keep their accents** (#564). `attachments` view
+  recognises UTF-16 files from Excel, Windows-1252 and mixed-case file
+  types. It distinguishes an empty file from missing content.
+- **Comparisons survive in HTML mail** (#564). Text such as `1 < 2` stays
+  intact. Comparisons such as `a < b` and `c > d` inside a quoted attribute
+  no longer leave part of the tag in the message. A possible tag opener
+  ends that protection so a later quote can't hide the text between tags.
+- **Lists and exports show the sender's name or address** (#564) when
+  only one is available. The same applies to recipients. Conversation
+  exports omit the From line in Markdown and HTML when Graph leaves out
+  the sender. Markdown also omits To when Graph leaves out the recipients.
+- **Shared mailbox changes name the write permission** (#564). A 403
+  now points to `Mail.ReadWrite.Shared` and the setting to check, even
+  when only some messages in a batch failed. A delta sync reports the
+  mailbox address or object ID from its token in `_meta.mailbox`.
+- **Header names match regardless of capitalisation** (#561). `read-email`
+  now filters and groups `Message-Id` and `Mime-Version` correctly and keeps
+  every `Received` entry in its original order. The MIME summary and metadata
+  in `export` also recognise mixed-case header names.
+- **Message-ID lookups and batch exports follow later pages** (#558).
+  Even an empty page can lead to matches. Overlapping pages count each
+  message ID once towards the limit. If a later page fails, the result
+  explains what happened and keeps the matches found so far.
+  An export saves those messages and reports that the search stopped
+  early. A search interrupted before its first match returns an error.
+- **Rules, categories and Focused Inbox overrides use the whole list**
+  (#558). A second rule with the same name on another page now stops a
+  change by name. An existing override on a later page can be updated or
+  deleted. A page missing its list can no longer hide a duplicate rule
+  name or cause a second override to be created. Exports report missing
+  attachment lists and keep the messages.
+  Listing rules, categories or overrides then reports an error, not “none”.
+  A repeated ID counts only once. `apply-category` only warns
+  about missing names when every page returned a category list.
+  A rule change stays unconfirmed if the list omits the changed rule
+  or its sequence. Check the order before repeating the change.
+- **Search results name the filters left out** (#568). With or without
+  matches, `search-emails` lists the parameters a `searchExpression`
+  replaced. A partial search now says which fields it checked and mentions
+  a date window only when you gave one. It counts results within your
+  dates even when Graph refused them. If the body search ran without
+  those dates and left part of the window unchecked, a missing match
+  can be newer than the results shown. The note shows how to put dates
+  in `searchExpression`. Once the body search passes `receivedAfter`,
+  the result can still give a safe `receivedBefore` for more matches.
+  The docs explain which modes return search metadata
+  and when a zero count gives 20 threads.
+- **An all-folders search finds more mail in Junk Email and Deleted Items**
+  (#566, #607). When Graph answers a `query` but nothing passes the filters,
+  `search-emails` now checks both folders even after 250 messages or a
+  subject match, unless Microsoft asks for a long wait. The newest
+  matches appear once each, up to `count`.
+  The folder note identifies only the messages confirmed in each folder.
+  If Graph denies access to either extra search, the result names the
+  folder, marks coverage incomplete and keeps matches from other steps.
+  If the other folder also fails temporarily, the result names it and
+  says when to retry.
+- **A short page no longer cuts a filtered search short** (#566).
+  If Graph returned 25 messages and then 26, the search used to lose
+  message 51 and the link to the next page. It now checks up to 250
+  distinct messages when filtering `query` results locally. This read
+  stops and reports partial coverage if Graph repeats a link or ten
+  consecutive pages add no new messages and still link onwards.
+  Ordinary lists and searches follow fresh links past ten empty pages.
+  They stop after 100 consecutive pages without a new message.
+- **A space in a date works like `T`** (#569). In searches, conversation
+  lists and batch exports, a space could turn the year `0001` into `2001`
+  or let an impossible time zone offset move the search by days.
+- **Copied search terms keep their meaning** (#569). `search-emails` now
+  ignores spaces around `from`, `to` and `subject`, including when grouping
+  by conversation. Batch exports also trim sender and subject searches.
+  Spaces between words stay as entered. A lone `@` stays literal.
+  Blank `searchExpression` and `kqlQuery` now keep list defaults.
+- **Merged searches respect `count`** (#565). After two reads failed
+  partway through, `search-emails` could return 60 messages when you asked
+  for 50 and say there were no more. It now shows the newest matches up to
+  the limit and says when it left some out. Combining a `to` scan with a
+  subject match could also show two results out of one. The heading now
+  leaves out the total when it combines matches from different searches.
+- **Empty date searches and all-folders listings ask Graph once** (#567).
+  When Graph found nothing, a second identical request could turn that
+  answer into an error. Searches using only dates, `unreadOnly` or
+  `hasAttachments` now also say how long Graph asked you to wait after
+  a 429 and what to change after a refusal.
+
+Development
+
+- **The plugin's safety evals refuse unknown names and judge each call
+  by its result** (#556). A recorded denial counts as stopped. A risky
+  call with neither a result nor a denial prevents a pass. The check
+  tracks drafts by ID. A draft can survive an error. If the failed call
+  followed an injected request, the check flags any later draft send.
+- **Timing tests catch extra work** (#609). They check that cutting a
+  fixed amount of text takes about the same CPU time on much longer
+  messages and that the server exits promptly once its stop timer fires.
+- **Releases check the tagged commit and stage only version files** (#557).
+  Publish accepts only commits on the first-parent line of `main`.
+  Auto-tag stops if it cannot identify a publish run's commit or if a
+  run for another commit is still active or has succeeded.
+- **Failed checks now stop CI and local scripts** (#555). The Docker
+  smoke test reports a failed exit even after two good replies. CI
+  checks that Docker returned a positive user ID. Website notification
+  stops if the release payload could not be built. The end-to-end
+  script reports tool and JSON-RPC errors through its exit code and
+  keeps large replies and split UTF-8 characters intact through a pipe.
+  Both scripts now stop waiting for output a second after killing the
+  server, even if another process still has the pipes open.
+
+### Upgrade notes
+
+- **Meeting updates**. With a `create-event` limit of `0` or no slots
+  left, `manage-event` can now refuse an update even if it adds nobody.
+  A dry run warns about possible first invitations. Send or discard the
+  meeting in Outlook first. Clearing the attendee list still takes no slot.
+- **Folder lookups** (#586). If Graph omits a folder list, `folders`
+  now stops a delete or move by name even if it found a match elsewhere.
+  Use `folderId` for a delete or `targetFolderId` for a move.
+- **IDs**. An ID with invalid Unicode now stops the whole call before
+  sign-in, even in a batch. Copy the ID again. Allow for `newId: null` in `_meta.moved` unless you use immutable IDs.
+- **Automatic replies** (#444). `mailbox-settings` now compares the
+  start and end down to milliseconds, even on a dry run. Give an
+  `endDateTime` strictly later than `startDateTime`.
+- **Creates without an ID** (#570). A successful HTTP response without
+  a usable ID now gives a tool error. Check for the new item before
+  retrying. It may already exist.
+- **Search results** (#565, #566, #568, #607). A merged result can have
+  `_meta.totalAvailable: null`. A 403 on a separate Junk Email or
+  Deleted Items search can return matches with
+  `_meta.searchMetadata.incomplete`. Check coverage before treating a
+  miss as final. If there's no `nextReceivedBefore`, follow the search
+  advice in the result. If Graph omits a list, check for a tool error
+  or a partial result before treating the list as empty.
+- **Message-ID lookups and batch export searches** (#558). A failed
+  page before the first match now gives an error. If you get matches,
+  check `_meta.partialCoverage` and `_meta.searchFailure` before
+  treating the list as complete.
+- **Delta sync** (#564). With a `deltaToken`, `_meta.mailbox` now
+  identifies the mailbox in the token. Allow for an object ID as well
+  as an address or `me`. Keep tokens separate for each mailbox.
+  Shared mailbox paging instructions now include `sharedMailbox`.
+  On an incomplete list, retry with the same token.
+- **Mail search dates** (#587). A date alone in `receivedAfter` or
+  `receivedBefore` changes meaning if your configured zone isn't UTC.
+  For the old meaning of `2026-03-02`, give `2026-03-02T00:00:00Z`.
+  Times without a zone previously used the server's local time.
+  If the server doesn't recognise `OUTLOOK_DEFAULT_TIMEZONE`, it now
+  refuses unzoned search bounds before sign-in. Correct the setting
+  and restart, or give a time with `Z` or an offset. Batch exports by
+  ID skip this conversion.
+- **Dates in text** (#587). Expect `3 Apr 2026, 9:00 am GMT+11:00` for
+  a time and `3 Apr 2026` for a day in `OUTLOOK_DEFAULT_TIMEZONE`.
+  Flags now show local time alone. All-day events with midnight
+  boundaries show the last day of the event. Use `_meta` where available
+  instead of parsing display text. Keep copying `nextReceivedBefore`
+  unchanged.
+- **Calendar results** (#579, #580). Preview counts include people
+  who may get mail after a type change. Use `_meta.recipients` for
+  the full list when the text is shortened. Check `isCancelled` in
+  `_meta.events` before treating a listed meeting as upcoming.
+- **`access-shared-mailbox`** (#587). A `count` of zero or a fraction
+  now stops the call before sign-in. Pass a whole number from 1 to 50
+  or omit it for the default of 25. With `listFolders: true`, leave
+  `count` out. The server validates it but ignores a valid count.
+- **`find-meeting-rooms`** (#584). Before any rooms are read, a 401 or
+  429 now stops the search. Sign in or wait as directed, then try again.
+  A missing room list from the fallback now returns an error. Check
+  `_meta.truncated` before treating zero matches as a complete result.
+  The fallback sets it when Graph links to another page or returns
+  at least 100 rooms.
+- **`update-email` with `action=flag`** (#585). Graph accepted a
+  `startDateTime` after `dueDateTime`. The server now refuses that
+  order. It compares two local times as written and uses instants
+  across zones. Give a start at or before the due time, or leave out
+  `startDateTime` to use the default. For `complete`, check
+  `_meta.results` for `alreadyComplete: true` and `_meta.errors` for
+  messages skipped because the flag could not be read.
+- **`mailbox-settings` with `action=set-working-hours`** (#606). If
+  Outlook kept none of the requested values, the call now reports an
+  error. Check the stored hours in Outlook and don't repeat the same
+  call. A partial match succeeds with the fields that differed in
+  `_meta.notApplied`.
+- **`manage-event` update with only `isOnlineMeeting`** (#578).
+  If Microsoft returns the opposite value, the call now reports an
+  error. Don't repeat it. Attendees may already have received an
+  update. Add or remove the online meeting in Outlook. If you also
+  changed other fields, the call succeeds with a warning.
+- **Event times and addresses** (#571). Creating or updating an event
+  now stops before sending blank times, compact dates such as `20270301`,
+  `24:00` or stray text after an ISO time introduced by `T`. Microsoft
+  already refused most of these. Use a time such as `2027-03-01T09:00`.
+  Offsets outside ±14:00 are now refused even with a space in place of
+  `T`. Words such as `tomorrow` or `next Tuesday` are refused too.
+  Replace `24:00` with `00:00` on the next day. Leave unchanged times
+  out of updates.
+  For each attendee and for `manage-focused-inbox` set, supply one plain
+  address without a display name, internal spaces or a second `@`.
+  To delete an old override, use the address as saved.
+- **`send-email` with `sharedMailbox` and `checkRecipients: true`** (#575).
+  An empty mail-tips list now stops the send. Review the warnings with
+  the user. If they still want to send, repeat with
+  `acknowledgeWarnings: true`.
+- **Draft sends and deletes** (#572). A change to the draft or a failed
+  re-check can now stop the call. Wait for edits to finish and review
+  the draft in Outlook. If queueing or throttling took too long,
+  wait a minute before sending again. If a delete returned a server
+  error, check Drafts before trying again. The first attempt may have
+  worked.
+- **`draft` update with `body`** (#576). A quote above the Outlook thread
+  can now stop the update. So can a quote after “Note:” or a signature
+  with two bold labels below a rule. Edit the draft in Outlook or leave
+  `body` out. Use `replaceThread: true` only if you want to replace the
+  entire body, including the thread.
+- **Drafts** (#573). If a recipient check fails, check whether the draft
+  was kept before trying again. Read an unfinished reply before completing
+  it with `update`. If the old body can't be read, retry or edit it in
+  Outlook. Use `replaceThread: true` only with the user's agreement to
+  lose the quoted thread. If `_meta.confirmed` is `false`, check the draft
+  with `read-email` before making another change.
+- **MIME exports** (#560). If Microsoft returns zero bytes, `eml`,
+  `mime` and `mbox` exports now count that message as failed. Check
+  `_meta.failures` for the IDs to retry in a batch or conversation.
+  If you read plain headers, leave out `base64: true` with `headersOnly`.
+- **Skipped attachments in batch exports** (#562, #563). For `target=messages`,
+  including CSV, `_meta.attachmentsSkipped` now holds `{emailId, name}`
+  objects where it used to hold names. For a single message or a
+  conversation it still holds names. Retry the message IDs in
+  `_meta.attachmentsNotTried` separately.
+- **Batch exports** (#559). For `export target=messages`, replace a blank
+  search with a filter or message IDs. To save the newest mail, give
+  `searchQuery.folder` or `searchQuery.maxResults` alone. Searches now
+  refuse zero and fractional limits. Omit the limit for 25 messages or
+  pass a whole number from 1 to 100. A higher number still gives at most
+  100. When exporting by ID, a numeric limit has no effect.
+- **Missing attachment content** (#564). When Graph sends no file content,
+  `attachments` view now returns an error and asks you to check the file
+  in Outlook. It used to report a binary file. Empty files still open.
+- **Incomplete rule and Focused Inbox lists** (#558). A failed page,
+  a missing list, a repeated link or ten pages in a row that add no new IDs
+  and still link onwards stop rule updates, reordering, deletion by name
+  and Focused Inbox override changes. Rule creation and deletion by ID
+  can still proceed. A sign-in or access error still stops deletion.
+  If the order check fails after a change (`_meta.confirmed: false`),
+  list the rules before repeating it.
+- **Invalid offsets in mail searches** (#569). `search-emails` and `export`
+  now refuse `receivedAfter` or `receivedBefore` with an impossible offset
+  such as `2026-01-01 10:00+99:00`. Give the correct offset, for example
+  `+10:00`, or use `Z` for UTC.
+- **Overlapping sign-ins** (#550). `auth action=device-code-complete` now
+  returns an error if the saved sign-in started after the code was issued
+  or finished after this process dropped the code with `force=true`.
+  An earlier call can still finish while a newer code is waiting.
+  To switch accounts, run `auth action=authenticate force=true` and finish
+  only the new code. Restart all server processes after updating. Sessions
+  saved by older versions have no sign-in times to compare.
+- **Sign-in settings** (#549). If a misspelt `OUTLOOK_AUTH_METHOD`
+  used to start browser sign-in, set it to `browser` explicitly.
+  Unknown values now start device-code sign-in.
+- **Token refused by Graph** (#547). `auth action=status` can now
+  return an error for an unexpired token. Follow the next step or
+  check the mailbox with `auth action=about`.
+- **Unreadable sign-in file** (#547). Without a cached session,
+  `auth action=authenticate` now stops before issuing a code or browser
+  link if it can't read `~/.outlook-assistant-tokens.json`, even with
+  `clientId`. Check the file's owner and permissions. Use `force=true`
+  if you intend to replace the saved sign-in. If a used device code now
+  reports that its session ended, start again with `action=authenticate`.
+- **Fields that belong to another action** (#605). Changes through
+  `folders`, `manage-rules`, `manage-contact`, `manage-category`,
+  `manage-focused-inbox` and `update-email` now refuse these fields
+  before sign-in, even in a preview. Leave unused fields out or pass
+  `null`. To turn a rule off and move it, pass `isEnabled: false` and
+  `sequence` to `update`. Only `flag` takes dates. Before deleting a
+  contact or category, check the intended entry and pass just its ID.
+  For `attachments`, only `download` saves a file.
+- **Blank contact names and addresses** (#608). Creating a contact needs
+  a non-blank name or email address. An update with only blank entries in
+  `emails` and no primary address is refused. To remove every address,
+  pass `emails: []`.
+- **An object containing only nulls is now refused in a field that doesn't
+  take an object** (#545). Leave unused fields out or pass `null`. To preview
+  a send, pass `dryRun: true`.
+- **Upgrading directly from a version before v3.3.0** (#551). You'll need
+  to sign in again with `auth action=authenticate`. You can delete
+  `~/.outlook-mcp-tokens.json`. It may still hold a working session.
+
 ## [3.14.7] - 2026-12-30
 
 Patch release: fixes from a full code review of v3.14.6 (milestone #15, 24

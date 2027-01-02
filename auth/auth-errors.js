@@ -12,6 +12,10 @@
  * that searching for the code still works.
  */
 
+// AADSTS500200 mentions personal accounts to say they aren't supported (#548).
+const PERSONAL_ONLY =
+  /\bAADSTS9002331\b|\b(?:is configured for (?:use by )?|accepts |supports )(?:Microsoft Account users|personal (?:Microsoft )?accounts) only\b/i;
+
 /**
  * Known Azure error signatures and their remediation hints.
  * Ordered most-specific first; every matching entry contributes a hint.
@@ -32,15 +36,15 @@ const AUTH_ERROR_HINTS = [
     hint: 'The client secret has expired. In Azure → App registrations → your app → Certificates & secrets, create a new one and copy its *Value* into `OUTLOOK_CLIENT_SECRET`.',
   },
   {
-    test: /AADSTS9002331|personal.*account/i,
+    test: PERSONAL_ONLY,
     hint: 'This app registration appears to accept personal Microsoft accounts only. Set `OUTLOOK_AUTH_AUDIENCE=consumers` (or the correct tenant GUID) in your MCP env and retry.',
   },
   {
     test: /AADSTS7000218|unauthorized_client|invalid_client/i,
-    // AADSTS7000215 is also delivered as error=invalid_client, but it means the
-    // secret is wrong, not that public client flows are disabled. Suppress the
-    // generic hint so the specific one above is not drowned out.
-    notWhen: /AADSTS7000215|AADSTS7000222/i,
+    // invalid_client can also mean the secret, app ID or audience is wrong.
+    notWhen: (msg) =>
+      /AADSTS7000215|AADSTS7000222|AADSTS700016|AADSTS500200/i.test(msg) ||
+      PERSONAL_ONLY.test(msg),
     hint: "Enable 'Allow public client flows' under Azure → App registration → Authentication → Advanced settings, and add the `nativeclient` redirect URI (Mobile and desktop applications platform).",
   },
   {
@@ -49,6 +53,7 @@ const AUTH_ERROR_HINTS = [
   },
   {
     test: /invalid_grant|AADSTS700082|AADSTS50173/i,
+    refreshOnly: true,
     hint: 'The refresh token is expired or has been revoked (refresh tokens last ~90 days). Re-authenticate with the `auth` tool: `action=authenticate`, then `action=device-code-complete`.',
   },
 ];
@@ -64,13 +69,16 @@ function toMessage(input) {
 /**
  * Return remediation hints for a Microsoft auth error.
  * @param {Error|string|null|undefined} input - Error or error_description
+ * @param {object} [options]
+ * @param {boolean} [options.deviceCode] - No refresh token was sent (#548).
  * @returns {string[]} - Zero or more hints; empty when the error is unknown
  */
-function getAuthErrorHints(input) {
+function getAuthErrorHints(input, { deviceCode = false } = {}) {
   const msg = toMessage(input);
   if (!msg) return [];
   return AUTH_ERROR_HINTS.filter(
-    (e) => e.test.test(msg) && !(e.notWhen && e.notWhen.test(msg))
+    (e) =>
+      !(deviceCode && e.refreshOnly) && e.test.test(msg) && !e.notWhen?.(msg)
   ).map((e) => e.hint);
 }
 

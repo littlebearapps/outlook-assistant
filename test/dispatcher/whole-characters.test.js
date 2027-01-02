@@ -20,6 +20,7 @@ const { toGraphDateTimeTimeZone } = require('../../utils/datetime');
 const { planReads } = require('../../calendar/list');
 const { formatEmailListAsTable } = require('../../utils/response-formatter');
 const { batchThrough } = require('../helpers/graph-batch');
+const { mockSinglePage } = require('../helpers/graph-pages');
 const { enableSharedMailbox } = require('../helpers/shared-mailbox');
 
 enableSharedMailbox();
@@ -276,16 +277,21 @@ const CUTS = [
   ].map(([tool, args]) => [
     `${tool} message label`,
     512,
-    (text) => {
+    async (text) => {
       graph.callGraphAPI.mockImplementation((_token, _method, path) =>
         decodeURIComponent(path).includes('fail')
           ? Promise.reject(notFound())
           : Promise.resolve({ value: [], categories: [] })
       );
+      mockSinglePage();
       graph.callGraphAPIBatch.mockImplementation(
         batchThrough(graph.callGraphAPI)
       );
-      return run(tool, args([`${text}ok`, `${text}fail`]));
+      const result = await run(tool, args([`${text}ok`, `${text}fail`]));
+      if (tool === 'apply-category') {
+        expect(result._meta.notInMasterList).toEqual(['x']);
+      }
+      return result;
     },
   ]),
 ];

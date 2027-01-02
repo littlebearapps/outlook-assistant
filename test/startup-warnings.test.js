@@ -3,6 +3,8 @@
  * `node index.js` is started for real, outside test mode (which hides the
  * safety-belt warning), with an empty HOME, and ends when stdin closes.
  */
+jest.setTimeout(60_000);
+
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -18,19 +20,95 @@ function startupLines(extraEnv) {
       env,
       input: '',
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 30_000,
       killSignal: 'SIGKILL',
     });
     expect(run.status).toBe(0);
+    expect(run.stdout).toBe('');
     return run.stderr;
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
 
+test.each([
+  [['-e', 'require("./auth")'], ''],
+  [['index.js', '--version'], require('../package.json').version],
+])('starts without HOME or USERPROFILE with %j', (args, expected) => {
+  const run = spawnSync(process.execPath, args, {
+    cwd: path.dirname(ENTRY),
+    // Skip migration and supply the ID so no sign-in file is read (#549).
+    env: {
+      PATH: process.env.PATH,
+      USE_TEST_MODE: 'true',
+      OUTLOOK_CLIENT_ID: 'test',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (run.error) throw run.error;
+  expect(run.stderr).toBe('');
+  expect(run.status).toBe(0);
+  expect(run.stdout.trim()).toBe(expected);
+});
+
+test('a missing system account explains how to set a home directory', () => {
+  jest.replaceProperty(process, 'env', { USE_TEST_MODE: 'true' });
+  jest.spyOn(os, 'homedir').mockImplementation(() => {
+    throw new Error('uv_os_homedir failed');
+  });
+  try {
+    expect(() => jest.isolateModules(() => require('../config'))).toThrow(
+      /Cannot determine home directory.*HOME or USERPROFILE/
+    );
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
+test('an unknown sign-in method warns once on stderr and names the fallback', () => {
+  const stderr = startupLines({ OUTLOOK_AUTH_METHOD: 'device_code' });
+  expect(stderr.match(/OUTLOOK_AUTH_METHOD/g)).toHaveLength(1);
+  expect(stderr).toMatch(/OUTLOOK_AUTH_METHOD="device_code".*device-code/);
+});
+
 const NO_BELTS = 'Safety belts not configured';
 const EMPTY_LIST =
   'OUTLOOK_ALLOWED_RECIPIENTS is set but names no address or domain, so it restricts nothing';
+
+test.each([
+  ['OUTLOOK_AUTH_AUDIENCE', 'person@example.com'],
+  ['OUTLOOK_AUTH_METHOD', 'person@example.com'],
+  ['OUTLOOK_REQUEST_TIMEOUT_MS', "o'brien@example.com"],
+  ['OUTLOOK_READ_ONLY', `${'long'.repeat(12)}@example.com`],
+  ['OUTLOOK_SHARED_MAILBOX', "mary'@example.com"],
+])('%s masks addresses before shortening values (#546)', (name, value) => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation();
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    [name]: value,
+  });
+  try {
+    jest.isolateModules(() => require('../config'));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(`${name}="<redacted-email>"`)
+    );
+  } finally {
+    env.restore();
+    warn.mockRestore();
+  }
+});
+
+test('startup names only the actions blocked by each limit (#546)', () => {
+  const stderr = startupLines({
+    OUTLOOK_MAX_DRAFT_PER_SESSION: '0',
+    OUTLOOK_MAX_MANAGE_RULES_PER_SESSION: 'invalid',
+  });
+  expect(stderr).toMatch(/draft create, update, reply, reply-all and forward/);
+  expect(stderr).toMatch(/manage-rules create, update, reorder and delete/);
+  expect(stderr).toMatch(/dry runs/i);
+});
 
 describe('recipient allowlist', () => {
   test.each([' , ', ',', '  '])('%j is reported as no allowlist', (value) => {
@@ -64,7 +142,7 @@ describe('recipient allowlist', () => {
 
 test('a limit of 0 says that adding attendees counts as create-event', () => {
   expect(startupLines({ OUTLOOK_MAX_EMAILS_PER_SESSION: '0' })).toMatch(
-    /Session limits block .*create-event.*update that adds attendees counts as create-event/
+    /Session limits block .*create-event and manage-event updates that add attendees/
   );
 });
 

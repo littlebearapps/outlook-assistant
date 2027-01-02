@@ -26,7 +26,7 @@
  * `outward`.
  *
  * Fails closed at `outward` and `all-writes`: an unknown Outlook tool or
- * action, unreadable arguments or an internal error produces `ask`, never
+ * action, unreadable arguments, a misplaced object or an error gives `ask`, never
  * `allow`. At `off` the user has turned the checks off, so those calls pass
  * silently too; only an internal error or unreadable hook input still asks.
  *
@@ -295,7 +295,7 @@ function given(value) {
  * server splits them (utils/recipients.js, rules/rule-builder.js), so the
  * prompt lists the recipients the server will use.
  */
-function listItems(value) {
+function listValues(value) {
   if (!value) return [];
   let items = Array.isArray(value) ? value : null;
   if (!items) {
@@ -311,8 +311,11 @@ function listItems(value) {
       }
     }
   }
-  if (!items) items = String(value).split(',');
-  return items
+  return items || String(value).split(',');
+}
+
+function listItems(value) {
+  return listValues(value)
     .map((item) =>
       item && typeof item === 'object' ? (item.email ?? item.address) : item
     )
@@ -320,19 +323,29 @@ function listItems(value) {
     .map((item) => String(item).trim());
 }
 
-/**
- * The attendees of an event. One given as the JSON text of an object is read
- * as that object, as the server reads it (utils/schema-coerce.js).
- */
+/** Event times, attendees and export searches can arrive as JSON text. */
+function objectOrText(value) {
+  return typeof value === 'string' && value.trimStart().startsWith('{')
+    ? (readInput(value) ?? value)
+    : value;
+}
+
 function attendees(value) {
-  return listItems(value).flatMap((item) => {
-    if (!item.startsWith('{')) return [item];
-    try {
-      return listItems([JSON.parse(item)]);
-    } catch {
-      return [item];
-    }
-  });
+  return listValues(value)
+    .map(objectOrText)
+    .filter((item) => present(isObject(item) ? item.email : item));
+}
+
+/** Only the server's three attendee types can appear outside quotes (#579). */
+function addressLabel(item, domainOnly = false) {
+  const address = oneLine(item.email ?? item);
+  const shown =
+    domainOnly && PLAIN_ADDRESS.test(address)
+      ? cleanDomain(address.split('@')[1])
+      : cleanAddress(address);
+  return ['required', 'optional', 'resource'].includes(item.type)
+    ? `${shown} (${item.type})`
+    : shown;
 }
 
 /**
@@ -340,17 +353,16 @@ function attendees(value) {
  * and 4 more (at x.com, evil.example)". The domains of the ones left out are
  * always named, so an extra recipient can't hide at the end of a long list,
  * and one that isn't a plain address is shown as it would be earlier on.
- * @param {string[]} items - as given, from `listItems` or `attendees`
+ * @param {Array<string|object>} items - from `listItems` or `attendees`
  */
 function list(items) {
-  const shown = items.slice(0, MAX_LIST).map(cleanAddress).join(', ');
+  const shown = items
+    .slice(0, MAX_LIST)
+    .map((item) => addressLabel(item))
+    .join(', ');
   const hidden = items.slice(MAX_LIST);
   if (!hidden.length) return shown;
-  const places = hidden.map((item) =>
-    PLAIN_ADDRESS.test(oneLine(item))
-      ? cleanDomain(item.split('@')[1])
-      : cleanAddress(item)
-  );
+  const places = hidden.map((item) => addressLabel(item, true));
   return `${shown} and ${hidden.length} more (at ${[...new Set(places)].join(', ')})`;
 }
 
@@ -606,6 +618,21 @@ function mailbox(tool, input, as = 'in') {
  * @returns {string}
  */
 function describe(tool, action, input, env) {
+  const effect = describeEffect(tool, action, input, env);
+  const entry = loadRiskMap()[tool];
+  if (
+    !entry?.fields ||
+    !Object.hasOwn(entry.actions, action) ||
+    entry.actions[action] === 'read'
+  ) {
+    return effect;
+  }
+  // A server from before the field check may still make the change (#605).
+  const stray = strayFields(entry, action, input);
+  return stray.length ? strayReason(stray, action, effect) : effect;
+}
+
+function describeEffect(tool, action, input, env) {
   // Left unsaid, these would read as sending as yourself. The server refuses
   // them all, blank and `me` included (`resolveSendMailbox`).
   const { sharedMailbox } = input;
@@ -643,7 +670,7 @@ function describe(tool, action, input, env) {
       return `Deletes ${named('draft', input, ['id'])}${mailbox(tool, input)}.`;
     case 'create-event:': {
       const invited = attendees(input.attendees);
-      const when = input.start ? ` at ${eventTime(input.start)}` : '';
+      const when = eventTimes(input);
       return invited.length
         ? `Creates the event ${quoted(input.subject, '(no subject)')}${when} and sends invitations to ${list(invited)} (${invited.length}).`
         : `Creates the event ${quoted(input.subject, '(no subject)')}${when} on your calendar.`;
@@ -676,6 +703,13 @@ function describe(tool, action, input, env) {
       return `Deletes ${named('contact', input, ['id'])}.`;
     case 'manage-category:delete':
       return `Deletes ${named('category', input, CATEGORY_ID)} from your category list.`;
+    case 'attachments:download': {
+      const place = quoted(
+        input.outputDir || input.savePath,
+        'a private folder in the system temp directory'
+      );
+      return `Downloads ${named('attachment', input, ['attachmentId'])} from ${named('email', input, ['messageId'])}${mailbox(tool, input)} to ${place} on this computer. This saves a file and leaves your mailbox unchanged.`;
+    }
     case 'export:':
       return describeExport(input, env);
     case 'manage-focused-inbox:delete':
@@ -687,10 +721,25 @@ function describe(tool, action, input, env) {
   }
 }
 
-/** A start time: bare if it is only digits and signs, otherwise quoted. */
-function eventTime(start) {
-  const text = oneLine(start.dateTime ?? start);
-  return /^[\dT:.Z+-]+$/i.test(text) ? clean(text) : quoted(text);
+/** Keep a supplied zone beside each wall time, including a date alone (#571). */
+function eventTime(value) {
+  const time = objectOrText(value);
+  const text = oneLine(time.dateTime ?? time);
+  const shown = /^[\dT:.Z+-]+$/i.test(text) ? clean(text) : quoted(text);
+  const zone = time.timeZone;
+  // The offset must follow the clock. A date can come last (#571).
+  const offset =
+    /:\d{1,2}(?:[.,]\d+)?(?:\s*[ap]m)?\s*(?:GMT)?[+-]\d{1,2}(?::?\d{2})?$/i.test(
+      text
+    );
+  if (!present(zone) || offset || /Z$/i.test(text)) return shown;
+  return `${shown} ${/^[\w/+.-]+$/.test(zone) ? clean(zone) : quoted(zone)}`;
+}
+
+function eventTimes({ start, end }) {
+  if (start && end) return ` from ${eventTime(start)} to ${eventTime(end)}`;
+  if (start) return ` at ${eventTime(start)}`;
+  return end ? ` ending at ${eventTime(end)}` : '';
 }
 
 /** A rule position as the server reads it; anything it refuses is quoted. */
@@ -704,7 +753,7 @@ function describeEventUpdate(input) {
   const fields = EVENT_FIELDS.filter((field) =>
     EVENT_VALUES.has(field) ? input[field] != null : given(input[field])
   );
-  const what = `Updates ${eventTarget(input)} (${fields.join(', ') || 'no fields'})`;
+  const what = `Updates ${eventTarget(input)} (${fields.join(', ') || 'no fields'})${eventTimes(input)}`;
   // Only the server can tell which it is (calendar/online-meeting.js, #527).
   const online = fields.includes('body')
     ? " If it's an online meeting, the server changes nothing: a new body could remove its join link."
@@ -715,7 +764,11 @@ function describeEventUpdate(input) {
       return `${what} and removes every attendee. If you organise it, they are sent a cancellation.${online}`;
     }
     const others = fields.length > 1 ? ', and the rest the update' : '';
-    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.${online}`;
+    const notice =
+      !others && invited.some((item) => item.type)
+        ? ' An attendee whose type changes may be emailed.'
+        : '';
+    return `${what} and sets its attendees to ${list(invited)}, replacing the current list. If you organise it, anyone added is sent an invitation, anyone dropped a cancellation${others}.${notice}${online}`;
   }
   if (fields.length && fields.every((field) => PERSONAL_FIELDS.has(field))) {
     return `${what}. Only your own settings change, so attendees aren't sent an update.`;
@@ -751,6 +804,27 @@ function isFolder(savePath, env) {
   }
 }
 
+/** With no IDs, a blank search or an invalid limit stops the batch (#559). */
+function batchSearchReason({ searchQuery, query }, blankIds, effect) {
+  const search = objectOrText(searchQuery) || {};
+  const limit = search.maxResults;
+  if (limit != null) {
+    const n = Number(limit);
+    if (!Number.isInteger(n) || n < 1) {
+      return orOlderServer(
+        'searchQuery.maxResults must be a whole number of at least 1',
+        effect
+      );
+    }
+  }
+  const fields = Object.values(search);
+  if (present(query) || fields.some(present)) return effect;
+  const why = 'there is no non-blank email ID or search field';
+  return blankIds || query || fields.length
+    ? orOlderServer(why, effect)
+    : refusal(why);
+}
+
 /** What an export writes, and where (email/export.js). */
 function describeExport(input, env) {
   const target = input.target || 'message';
@@ -762,12 +836,16 @@ function describeExport(input, env) {
 
   let what = named('email', input, ['id']);
   let savePath = null;
+  let blankIds;
   if (target === 'messages') {
     if (!outputDir) return refusal('several emails need an outputDir');
-    const ids = new Set(listItems(input.emailIds)).size;
+    // Whitespace counts inside a non-blank ID, even at the ends (#559).
+    const raw = listValues(input.emailIds).map(String);
+    const ids = new Set(raw.filter(present)).size;
+    if (!ids) blankIds = raw.length;
     what = count(ids, 'email');
     if (ids > MAX_EXPORT) what = `the first ${MAX_EXPORT} of ${what}`;
-    // Off by default here, on for one message or a conversation.
+    // Batches save separate attachments only on request.
     if (truthy(input.includeAttachments)) what += ' and their attachments';
   } else if (target === 'conversation') {
     what = named('conversation', input, ['conversationId']);
@@ -785,7 +863,10 @@ function describeExport(input, env) {
   const beside = attachmentsBeside(target, input)
     ? ' Any attachments are saved beside it.'
     : '';
-  return `Writes ${what}${from} to ${place} on this computer${replace}.${beside}`;
+  const effect = `Writes ${what}${from} to ${place} on this computer${replace}.${beside}`;
+  return blankIds === undefined
+    ? effect
+    : batchSearchReason(input, blankIds, effect);
 }
 
 /**
@@ -810,14 +891,14 @@ function refusal(why) {
 }
 const WILL_REFUSE = 'The server will refuse this and change nothing:';
 
-/** A refusal that servers before v3.14.7 don't make: they run the call. */
+/** An older server may run a call the current one refuses. */
 function orOlderServer(why, effect) {
   if (effect.startsWith(WILL_REFUSE)) return effect;
   return `The server should refuse this, because ${why}. If it runs anyway (an older server): ${effect}`;
 }
 
 /**
- * The reason for a call with fields of another action. Servers before v3.14.7
+ * The reason for a call with fields of another action. Older servers
  * ignore those on some tools and run the call, and the user may have set up
  * their own server, so what the call does is still said.
  */
@@ -878,7 +959,8 @@ function ruleEffects(input) {
       `marks matching mail as ${known ? importance : quoted(importance)} importance`
     );
   }
-  const categories = listItems(input.assignCategories);
+  // The brackets in a category such as [2026] are part of its name (#545).
+  const categories = listItems(String(input.assignCategories || '').split(','));
   if (categories.length) {
     const noun = categories.length === 1 ? 'category' : 'categories';
     effects.push(
@@ -933,9 +1015,11 @@ function describeRule(action, input) {
     off || effects.length
       ? ''
       : " It keeps the actions it already has, any forwarding or permanent deletion included; this prompt can't see them, but a dryRun preview shows them.";
-  return off
-    ? `${rule} and turns it off, so it stops acting on new mail. While on, it keeps acting until removed${does}.${replaces}${order}`
-    : `${rule}, which keeps acting on new mail until removed${does}.${keeps}${replaces}${order}`;
+  if (off) {
+    return `${rule} and turns it off, so it stops acting on new mail. While on, it keeps acting until removed${does}.${replaces}${order}`;
+  }
+  const when = truthy(input.isEnabled) ? 'It' : 'If it is on, it';
+  return `${rule}. ${when} keeps acting on new mail until removed${does}.${keeps}${replaces}${order}`;
 }
 
 const ISO_TIME =
@@ -974,6 +1058,16 @@ function checkWindow(start, end) {
   }
   const [from, to] = times;
   const length = to.ms - from.ms;
+  // Only the server knows whether it can convert local times to UTC.
+  // If it can, it sends whole seconds and this window disappears (#444).
+  if (
+    !from.zoned &&
+    !to.zoned &&
+    length > 0 &&
+    Math.floor(from.ms / 1000) === Math.floor(to.ms / 1000)
+  ) {
+    return { unsure: true };
+  }
   const comparable =
     (from.zoned && to.zoned) ||
     Math.abs(length) > DAY_MS ||
@@ -1086,20 +1180,20 @@ function ask(reason, client = 'claude') {
   return output;
 }
 
-/**
- * A copy without null fields, or objects holding only nulls: a copy of
- * utils/without-nulls.js, which the hook can't require.
- */
-function withoutNulls(value) {
-  if (Array.isArray(value)) return value.map(withoutNulls);
-  if (value === null || typeof value !== 'object') return value;
+// Copy of utils/without-nulls.js, which the hook can't require (#545).
+const isObject = (value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function withoutNulls(value, objects = []) {
+  if (Array.isArray(value)) return value.map((item) => withoutNulls(item));
+  if (!isObject(value)) return value;
   const kept = [];
   for (const [name, field] of Object.entries(value)) {
     if (field === null) continue;
     const rest = withoutNulls(field);
     const emptied =
-      !Array.isArray(field) &&
-      typeof field === 'object' &&
+      isObject(field) &&
+      objects.includes(name) &&
       Object.keys(field).length > 0 &&
       Object.keys(rest).length === 0;
     if (!emptied) kept.push([name, rest]);
@@ -1113,8 +1207,7 @@ function withoutNulls(value) {
  * often a read, instead of the action the call runs. A JSON string is parsed
  * once (Cursor sends one). A missing, null or empty tool_input means no
  * arguments, as it does to the server (utils/schema-coerce.js), and is how a
- * client may report a plain read such as `folders` list. A null argument is
- * dropped, as the server drops it (utils/without-nulls.js).
+ * client may report a plain read such as `folders` list.
  * @param {*} toolInput
  * @returns {object|null}
  */
@@ -1129,7 +1222,7 @@ function readInput(toolInput) {
   }
   if (input == null) return {};
   if (typeof input !== 'object' || Array.isArray(input)) return null;
-  return withoutNulls(input);
+  return input;
 }
 
 /**
@@ -1183,6 +1276,7 @@ function asksForSomething(value, { text = false, object = false } = {}) {
 
 /** Whether a value is the field's default, which some clients fill in. */
 function isDefault(value, standard) {
+  if (typeof standard === 'number') return Number(value) === standard;
   return standard === true ? truthy(value) : value === standard;
 }
 
@@ -1192,7 +1286,7 @@ function isDefault(value, standard) {
  * refuses an unknown one too, but it could carry any text.
  */
 function strayFields(entry, action, input) {
-  const { common, actions, objects = [], defaults = {} } = entry.fields ?? {};
+  const { common, actions, defaults = {} } = entry.fields ?? {};
   if (!actions) return [];
   const taken = new Set([...common, ...actions[action]]);
   const known = new Set(Object.values(actions).flat());
@@ -1204,10 +1298,21 @@ function strayFields(entry, action, input) {
       !isDefault(input[name], defaults[name]) &&
       (asksForSomething(input[name], {
         text: text.has(name),
-        object: objects.includes(name),
+        object:
+          entry.objects.includes(name) || entry.objectItems?.includes(name),
       }) ||
         (defaults[name] === true && falsy(input[name])))
   );
+}
+
+// A time, search or attendee can have null fields, but none of those
+// fields takes another object (#545).
+function unexpectedObject(value, takesObject, takesObjectItems) {
+  if (Array.isArray(value)) {
+    return value.some((item) => unexpectedObject(item, takesObjectItems));
+  }
+  if (!isObject(value)) return false;
+  return !takesObject || Object.values(value).some((v) => unexpectedObject(v));
 }
 
 /**
@@ -1222,6 +1327,8 @@ function preToolUse(payload, env = process.env, client = 'claude') {
   if (!tool) return null;
   const level = confirmLevel(env);
   if (level === 'off') return null;
+  const riskMap = loadRiskMap();
+  const entry = riskMap[tool];
   const args = readInput(payload.tool_input);
   if (!args) {
     return ask(
@@ -1230,9 +1337,31 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     );
   }
 
-  const riskMap = loadRiskMap();
-  const entry = riskMap[tool];
-  const input = withoutFiller(args, entry);
+  // Check before a default action or a dry run can silence the hook.
+  // Older servers can drop the whole field and really send (#545).
+  const wrong = Object.keys(args).find((key) =>
+    unexpectedObject(
+      args[key],
+      entry?.objects?.includes(key),
+      entry?.objectItems?.includes(key)
+    )
+  );
+  if (wrong !== undefined) {
+    // Even an older server refuses an explicit empty mailbox object.
+    if (
+      wrong === 'sharedMailbox' &&
+      SEND_TOOLS.has(tool) &&
+      isObject(args[wrong]) &&
+      !Object.keys(args[wrong]).length
+    ) {
+      return ask(describe(tool, args.action, args, env), client);
+    }
+    return ask(
+      `The server should refuse this call because ${quoted(wrong, 'a field')} contains an unexpected object. An older server may drop the field and run the call. Correct it before allowing.`,
+      client
+    );
+  }
+  const input = withoutFiller(withoutNulls(args, entry?.objects), entry);
   const riskClass = classify(riskMap, tool, input);
   const action = entry ? effectiveAction(entry, input) : input.action;
   if (riskClass === undefined) {
@@ -1256,15 +1385,11 @@ function preToolUse(payload, env = process.env, client = 'claude') {
     const call = action ? `${tool} action=${action}` : tool;
     return ask(refusal(`${call} has no dryRun preview`), client);
   }
-  const effect = describe(tool, action, input, env);
   if (namesTwoMailboxes(tool, input)) {
+    const effect = describeEffect(tool, action, input, env);
     return ask(orOlderServer('sharedMailbox and email differ', effect), client);
   }
-  const stray = strayFields(entry, action, input);
-  return ask(
-    stray.length ? strayReason(stray, action, effect) : effect,
-    client
-  );
+  return ask(describe(tool, action, input, env), client);
 }
 
 /**
@@ -1499,4 +1624,5 @@ module.exports = {
   outlookTool,
   postToolUse,
   preToolUse,
+  withoutNulls,
 };

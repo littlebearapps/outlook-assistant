@@ -14,6 +14,8 @@ Outlook Assistant is a standard MCP server, so it runs in any MCP client. What c
 
 Test results for each client and model are in the [cross-client verification matrix](../../cross-client-matrix.md).
 
+To [check the hook](verify-your-connection.md#check-the-plugins-safety-hook), use the guide's exact `folders` call and decline any prompt. The server refuses to delete `Inbox` by name before sign-in. A dry run skips the hook's prompt. A generic client prompt alone doesn't tell you whether the hook ran.
+
 ## At a Glance
 
 | Client | How to install | Skill | Safety hook | Confirmation level | Known limits |
@@ -32,14 +34,14 @@ The confirmation level sets how often the hook asks:
 - `off` never asks (not recommended).
 - `block` (Hermes guard only) refuses those calls instead of asking.
 
-The hook never asks before reads, or before `dryRun: true` previews on calls that support them. (Claude Code still asks before every `send-email` and `create-event` call, dry runs included, because of those tools' own flag.)
+Valid reads and supported `dryRun: true` previews pass the hook silently. With checks on, the hook asks if a field contains an unexpected object, even on a read or preview. (Claude Code still asks before every `send-email` and `create-event` call, dry runs included, because of those tools' own flag.)
 
 ## What Works in Every Client
 
 These checks run inside the server, so they apply whichever client you use and whether or not the plugin is installed:
 
 - **Read-only mode** (`OUTLOOK_READ_ONLY=true`) refuses every call that isn't a read before it runs. See [Trying It Out Safely](connect-outlook-to-claude.md#trying-it-out-safely).
-- **The optional recipient allowlist and per-session cap** (`OUTLOOK_ALLOWED_RECIPIENTS`, `OUTLOOK_MAX_EMAILS_PER_SESSION`; a cap of `0` blocks the tool, unset means no limit). The allowlist covers sends, drafts (including replies, and the draft's current recipients on send), rule forwards and event attendees; the cap covers `send-email`, `draft`, `manage-rules` and `create-event` (with `manage-event` updates that add attendees), but not cancellations, declines or updates to people already on an event. See the [README's environment variables table](../../../README.md#environment-variables).
+- **The optional recipient allowlist and per-session cap** (`OUTLOOK_ALLOWED_RECIPIENTS`, `OUTLOOK_MAX_EMAILS_PER_SESSION`; a cap of `0` blocks the actions it counts, unset means no limit). The allowlist covers sends, drafts (including replies, and the draft's current recipients on send), rule forwards and event attendees; the cap covers `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event` (with `manage-event` updates that add attendees or may send previously unsent invitations), but not cancellations, declines or deletes. See the [README's environment variables table](../../../README.md#environment-variables).
 - **`dryRun: true` previews** for `send-email`, `draft` create, `create-event`, `manage-event` update/decline/cancel/delete, `mailbox-settings` set-auto-replies, `manage-rules` create/update, and `folders` and `manage-contact` delete. `dryRun: true` on any other call is refused, so a preview never makes the change for real.
 - **Pre-send recipient checks.** With `checkRecipients: true`, `send-email` refuses to send to a flagged recipient, or one that couldn't be checked, until you repeat the call with `acknowledgeWarnings: true`. See [Check Recipients Before Sending](../email/check-recipients-before-sending.md).
 - **Rules and events refused whole.** When the allowlist blocks a rule's forward or redirect address, or an event attendee, `manage-rules`, `create-event` or `manage-event` update refuses the whole call rather than saving it without that address. A rule that already sends mail to such an address can't be turned on, and while it is on its conditions, exceptions and order can't be changed.
@@ -134,7 +136,7 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 Once they're listed in the Hermes plugin catalog, `hermes plugins install outlook-assistant --enable` (and `outlook-assistant-guard`) works too. Start a new session after installing. Checked with Hermes v0.21.5 and v1.0.8 (installed with `uv`, then `hermes pm install`), with a scripted stand-in for the model and the mock mailbox; see the [matrix](../../cross-client-matrix.md).
 
 - **`outlook-assistant`** is the same Agent Plugins folder Copilot uses. Hermes runs its MCP server (tools appear as `mcp__outlook__send_email` and so on) and lists its skill. Hermes doesn't run its hook, doesn't pass the server instructions to the model and ignores the annotations other than `readOnlyHint`.
-- **`outlook-assistant-guard`** is a native Hermes plugin that puts those layers back. Before a call that reaches other people, deletes something, keeps acting or exports email to a file, it sends the call to Hermes's own approval gate with the hook's plain-English reason: a prompt in the terminal (allow once, for the session, always, or deny), or an approval message in the messaging gateway, answered with its buttons or with `/approve` and `/deny`. It adds the untrusted-content note after reads, and puts the hard rules and a pointer to the skill in the system prompt.
+- **`outlook-assistant-guard`** is a native Hermes plugin that puts those layers back. Before a call that reaches other people, deletes something, keeps acting (rules, forwarding, automatic replies) or exports email to a file, it sends the call to Hermes's own approval gate with the hook's plain-English reason: a prompt in the terminal (allow once, for the session, always, or deny), or an approval message in the messaging gateway, answered with its buttons or with `/approve` and `/deny`. It adds the untrusted-content note after reads, and puts the hard rules and a pointer to the skill in the system prompt.
 - **Nobody to ask:** by default cron jobs, `hermes chat -q`, webhooks and subagents in a terminal session refuse these calls instead of waiting.
 - **"Always"** approves only an identical call again (the same recipients, subject, body and options), not every later email.
 - **Long reasons are cut short** by Hermes (after 300 characters on Discord, 500 on Telegram and Slack), which can hide recipients. The guard puts a warning first; if the end is missing, deny it.

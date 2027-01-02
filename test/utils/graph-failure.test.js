@@ -598,3 +598,34 @@ describe('a disk error and a network error with the same code (#491)', () => {
     expect(textFor(error)).toContain(uncertainNextStep);
   });
 });
+
+describe('the last response after a server error (#570)', () => {
+  const { graphFailureError } = require('../../utils/graph-failure');
+  const error = { status: 404, graphCode: 'Gone', afterServerError: true };
+  const hints = {
+    byCode: { Gone: 'code' },
+    byStatus: { 404: 'status' },
+    nextStep: 'generic',
+  };
+  const step = (options) =>
+    graphFailureError(error, 'Failed', options).content[0].text;
+
+  test('an attempted write takes precedence over the last refusal', () => {
+    expect(step({ ...hints, uncertainNextStep: 'check' })).toContain(
+      'Next step: check'
+    );
+  });
+
+  test('a repeatable write still checks a refusal after a server error', () => {
+    expect(
+      step({ ...hints, safeToRepeat: true, uncertainNextStep: 'check' })
+    ).toContain('Next step: check');
+  });
+
+  test('a read still uses the code, status, caller step or default', () => {
+    expect(step(hints)).toContain('Next step: code');
+    expect(step({ ...hints, byCode: {} })).toContain('Next step: status');
+    expect(step({ nextStep: 'generic' })).toContain('Next step: generic');
+    expect(step({})).toContain('look up a current ID');
+  });
+});

@@ -146,7 +146,7 @@ def main() -> int:
         # server must get {} too (here: list the rules), or the guard would
         # have checked a different call.
         out = call("manage_rules", ["delete"])
-        check("inbox rules (sorted" in out, "arguments that aren't an object run as none at all", out[:400])
+        check("No inbox rules found" in out, "arguments that aren't an object run as none at all", out[:400])
 
         run(str(HERMES), "config", "set",
             "plugins.entries.outlook-assistant-guard.settings.confirm_level", "block")

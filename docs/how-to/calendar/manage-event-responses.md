@@ -22,13 +22,21 @@ params:
   attendees: ["alex@example.com", "sarah@example.com"]
 ```
 
-Update changes only the fields you pass; everything else stays as it was. Available fields: `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying. A `start` or `end` in words or on a date that doesn't exist is refused before anything is sent, and so is an attendee entry that holds several addresses.
+An update sends only the fields you pass. You can include `subject`, `start`, `end`, `attendees` (full replacement list), `body` (replaces the whole body; plain text or HTML, see `bodyFormat`; refused on an online meeting), `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart`. Use `dryRun: true` to preview without applying.
 
-**Online meetings**: a new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in. Leave unchanged times out of the update. The reply shows UTC and local times when available. For an all-day event with both times at midnight the reply shows the actual days, for example `All day: 26 Dec 2026 to 28 Dec 2026`. The end in `_meta` is midnight on 29 December in this example. If either time differs from midnight, the reply shows `All day: yes` followed by both times.
+
+To add **online meeting** details, pass `isOnlineMeeting: true` on the update. If the event stays offline, your account may have no online meeting provider. Try adding the online meeting in Outlook. Microsoft ignores `isOnlineMeeting: false` once a meeting is online. Remove the online meeting in Outlook. In that case the preview shows `false` in the PATCH and leaves it out of the list of changes.
+
+If Microsoft returns the opposite value, the update reports a warning alongside any other changes, or an error if you asked only for `isOnlineMeeting`. Don't repeat the call. Attendees may already have received an update. If Microsoft leaves the flag out of its reply, check the event in Outlook to see whether the change took effect.
+
+A new `body` is refused on an online meeting such as Teams, and a `dryRun` gives the same refusal. Microsoft keeps the join details in the event's body, so replacing the text could leave people with no way to join. Nothing is changed, even if you passed other fields too. Edit the text in Outlook, or leave `body` out to change the time, subject, attendees or location. To send people an agenda without changing the meeting, email it to them. If Microsoft doesn't say whether the event is an online meeting, the new body is refused as well.
 
 If an ordinary event has a Teams, Zoom, Google Meet or Webex link in its body and your new `body` leaves it out, the update goes ahead, and the preview and the result show the link so you can put it back. Such a link can include the meeting's passcode, and one without its passcode, or for another meeting, counts as left out. If someone else changes the event's text, or makes it an online meeting, while a new `body` is being saved, the update is refused and nothing is changed.
 
-**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The error says so: look at the event with `list-events` before repeating the update. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
+**After a server error or timeout**: Microsoft may have saved an update, and emailed the attendees, before the error came back. The server won't repeat the update after such an error. If you passed `isOnlineMeeting: false`, don't repeat it either. Check the event in Outlook and remove the online meeting there if needed. For other updates, check with `list-events` before trying again. That shows only the start of the body, so if it can't show whether the change was made, open the event in Outlook. If a new `body` left out a join link, the error shows the link too.
+
+Give each attendee one plain email address without a display name. A blank entry, spaces inside an email address or several addresses in one entry stop the update before sign-in.
 
 When you change `attendees`, everyone already on the event keeps their attendee type: an optional attendee stays optional and a booked room stays a resource. Anyone new is added as a required attendee. To set or change a type, pass an object instead of an address — an explicit type always wins:
 
@@ -47,7 +55,18 @@ If any attendee is given without a type, the event's current attendee list is re
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every address on the new `attendees` list, rooms included, must be on it. One blocked address refuses the whole update (`Event update refused: …`): nothing changes and nobody is emailed, and a `dryRun` reports the same refusal. The allowlist isn't checked when you change other fields without passing `attendees`, or on decline, cancel and delete. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist).
 
-If the server has a session limit on `create-event` (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`), an update that adds anyone the event doesn't have, rooms included, counts as one `create-event` call, however many it adds. With the limit at `0` or used up, the whole update is refused (`Event not updated: …`): nothing changes and nobody is emailed. A `dryRun` still previews it and says the real update would be refused. An update Microsoft Graph rejects (a 4xx error) doesn't count; a timeout or server error does, because the invitations may have gone out. If someone else changes the event while your attendee list is being saved, the list is checked once more against the latest event; if it changes again, nothing is saved and the error says to look at the event again. Nothing else here is limited: cancellations, declines, deletes and updates to people already on the event still go out with the limit at `0`. To stop those too, turn on read-only mode (`OUTLOOK_READ_ONLY=true`).
+### When an update counts as an invitation
+
+The `create-event` session limit comes from `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. An update counts once if either or both of these apply.
+
+- It adds an address the event doesn't have, including a room.
+- The meeting has changes saved without sending in Outlook and at least one attendee besides the organiser. Even changing the subject may send invitations for the first time.
+
+With a limit set, the server checks every update. If Microsoft Graph omits the draft status, the server treats the changes as unsent. If the attendee list is unreadable, it counts the update. Clearing the list with `attendees: []` never counts. Neither do cancellations, declines or deletes. These actions can still email people. To prevent all changes, set `OUTLOOK_READ_ONLY=true`.
+
+At `0` or with no slots left, the server refuses the whole update if it counts. For an unsent meeting, send or discard it in Outlook first. A dry run warns about possible first invitations even without a limit and says when the limit would block the update.
+
+If the event changes between the read and the write, the server checks the latest version once more for possible invitations. A second conflict stops the update. A clear refusal costs no slot. A timeout or server error keeps the slot because invitations may have gone out.
 
 Updates preserve attendee RSVP state — unlike delete-and-recreate, attendees keep their accepted/tentative status on the rescheduled event. Attendees are notified of the change.
 
@@ -137,14 +156,20 @@ params:
   dryRun: true
 ```
 
-The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. An all-day event is named by its date or dates, as in `list-events`, for example "on 2026-12-26 to 2026-12-28 (all day)". It says exactly who would be emailed:
+The preview reads the event (nothing is written) and starts with `DRY RUN — nothing was changed.` For a recurring event it says whether one occurrence or the whole series would change. An all-day event is named by its date or dates, as in `list-events`, for example "on 2026-12-26 to 2026-12-28 (all day)". It explains who would or might get mail.
 
 - **cancel**: "Cancels 'Team sync' on 3 Apr 2026, 9:00 am GMT+11:00 and emails a cancellation to 6 attendees (2 external)", followed by your message and the attendee list
 - **decline**: the organiser who would get your response (and whether they're external), or that nobody is told when `sendResponse: false`
 - **delete**: whether attendees get a cancellation (only for a meeting you organised that has attendees and isn't already cancelled), or that nobody is emailed
-- **update**: for a meeting you organise, the attendees who would be emailed an update (with the external count); with `attendees`, who would be added (sent an invitation) and who removed (sent a cancellation). If you change only `attendees`, Graph emails just those people, not the rest (unless a removed address is a distribution list, when it emails everyone). Rooms and resources count as recipients too. It says plainly when nobody is emailed: the event has no attendees, you aren't the organiser (only your copy changes), or you changed only your own `categories`, `reminderMinutesBeforeStart` or `showAs`. The PATCH body that would be sent follows
+- **update** shows the people and rooms affected, followed by the PATCH body. For a meeting you have already sent, changing only your own `categories`, `reminderMinutesBeforeStart` or `showAs` sends no update. With unsent changes, the preview includes anyone who might get a first invitation.
 
-"External" means an address whose domain differs from your own signed-in address. The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise. A cancel or decline preview says when the event is already cancelled. If the event no longer exists or can't be read, the preview is an error, like the real call: follow the next step it gives.
+If you organise the meeting and change only `attendees`, additions get invitations and removals get cancellations. Removing a distribution list can email everyone. Changing a type (for example, required to optional) **may** email that address. The preview lists type changes separately, marks external people and counts each address once, regardless of capitalisation. If you also change another field, everyone still on the event gets the update.
+
+For example, adding one attendee and changing two types emails one recipient and may email two more. The headline and `_meta.notified` count all three, and `_meta.external` includes any external people among them.
+
+A person is external if their domain differs from yours. Rooms count as recipients. A room counts as external only if the address was also an external person. With more than 25 people, the list names every external person first, then fills any remaining places up to 25. If your domain is unknown, it lists everyone. When the list leaves people out, `_meta.recipients` gives every recipient's `address`, `type` and `external` status, including rooms and anyone getting a cancellation.
+
+The preview also warns when Graph would refuse the action, for example cancelling a meeting you didn't organise. A cancel or decline preview says when the event is already cancelled. If the event no longer exists or can't be read, the preview is an error, like the real call: follow the next step it gives.
 
 ## Update vs Decline vs Cancel vs Delete
 
@@ -164,9 +189,10 @@ The preview reads the event (nothing is written) and starts with `DRY RUN — no
 | `scope` | `series` acts on every occurrence; needs the series ID | Only for a whole recurring series |
 | `comment` | Message sent with decline/cancel | No (decline/cancel only) |
 | `sendResponse` | `false` declines without notifying the organiser (default `true`) | No (decline only; the other actions refuse `false`) |
-| `subject`, `start`, `end`, `attendees`, `body`, `location`, `isOnlineMeeting`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `subject`, `start`, `end`, `attendees`, `body`, `location`, `sensitivity`, `showAs`, `importance`, `categories`, `reminderMinutesBeforeStart` | Event fields to change | No (update only — pass only what changes) |
+| `isOnlineMeeting` | Pass `true` to make the event an online meeting. Microsoft ignores `false` once it's online. | No (update only) |
 | `bodyFormat` | `text` or `html`: how `body` is written. Guessed when left out, refused without `body` | No (update only) |
-| `dryRun` | Preview any action without changing or sending anything: who would be emailed, with an external count (update also lists who is added or removed, and the PATCH body) | No |
+| `dryRun` | Preview any action without changing or sending anything: who would or might be emailed, with an external count (update also shows additions, removals, type changes and the PATCH body) | No |
 
 A field that belongs to another action, such as `subject` on `cancel` or `comment` on `delete`, is refused by name before anything is sent, dry runs included. The exceptions are values that AI clients send for fields they aren't using: `null`, blank text, `0`, `false`, `[]`, `sendResponse: true`, and a time or attendee whose `dateTime` or `email` is blank count as left out there. A blank `importance`, `showAs`, `sensitivity`, `bodyFormat` or `scope` is still refused as an invalid value: leave it out or send `null`. `sendResponse: false` never does, and there `0` means `false` too: only `decline` takes it.
 

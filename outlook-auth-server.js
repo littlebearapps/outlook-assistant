@@ -33,18 +33,20 @@ const TOKEN_REQUEST_TIMEOUT_MS = 15000;
 const pendingStates = new Map();
 const STATE_LIFETIME_MS = 10 * 60 * 1000;
 
-/** Use a state up: true when it was issued here and hasn't expired. */
+/** Use a state up and return its issue time only while valid (#550). */
 function consumeState(state) {
   const issuedAt = pendingStates.get(state);
   pendingStates.delete(state);
-  return issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS;
+  if (issuedAt !== undefined && Date.now() - issuedAt <= STATE_LIFETIME_MS) {
+    return issuedAt;
+  }
 }
 
 // Load environment variables from .env file
 require('dotenv').config();
 
 // Import scopes and token path from central config to stay in sync
-const { AUTH_CONFIG: centralAuth } = require('./config');
+const { AUTH_CONFIG: centralAuth, TENANT_GUID_CHARS } = require('./config');
 // Console output never includes the secret, the CSRF state or an auth code,
 // and Azure error text is redacted (it can carry the user's address) (#278).
 const { redact } = require('./utils/logger');
@@ -53,6 +55,7 @@ const {
   readReply,
   parseReply,
   requireAccessToken,
+  signInScopes,
 } = require('./auth/sign-in-response');
 const {
   clientSecretProblem,
@@ -98,7 +101,7 @@ const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url, true);
   const pathname = parsedUrl.pathname;
 
-  console.log(`Request received: ${pathname}`);
+  console.log(`Request received: ${redact(pathname)}`);
 
   if (pathname === '/auth/callback') {
     const query = parsedUrl.query;
@@ -138,7 +141,8 @@ const server = http.createServer((req, res) => {
 
     if (query.code) {
       // Validate OAuth state parameter for CSRF protection
-      if (!consumeState(query.state)) {
+      const startedAt = consumeState(query.state);
+      if (startedAt === undefined) {
         console.error('Invalid or missing OAuth state parameter');
         res.writeHead(403, SECURITY_HEADERS);
         res.end(`
@@ -165,7 +169,7 @@ const server = http.createServer((req, res) => {
       console.log('Authorization code received, exchanging for tokens...');
 
       // Exchange code for tokens
-      exchangeCodeForTokens(query.code)
+      exchangeCodeForTokens(query.code, startedAt)
         .then((_tokens) => {
           console.log('Token exchange successful');
           res.writeHead(200, SECURITY_HEADERS);
@@ -336,9 +340,11 @@ const server = http.createServer((req, res) => {
     // Use the audience from config (defaults to "common"; configurable via
     // OUTLOOK_AUTH_AUDIENCE for personal-only / single-tenant Azure apps).
     const authUrl = `${AUTH_CONFIG.authorizeEndpoint}?${querystring.stringify(authParams)}`;
-    console.log(
-      `Redirecting to Microsoft sign-in: ${AUTH_CONFIG.authorizeEndpoint}`
-    );
+    // Keep even a mistyped tenant GUID visible in the log (#546).
+    const endpoint = TENANT_GUID_CHARS.test(centralAuth.audience)
+      ? AUTH_CONFIG.authorizeEndpoint
+      : redact(AUTH_CONFIG.authorizeEndpoint);
+    console.log(`Redirecting to Microsoft sign-in: ${endpoint}`);
 
     // Redirect to Microsoft's login page
     res.writeHead(302, { Location: authUrl });
@@ -375,7 +381,7 @@ const server = http.createServer((req, res) => {
   }
 });
 
-function exchangeCodeForTokens(code) {
+function exchangeCodeForTokens(code, startedAt) {
   return new Promise((resolve, reject) => {
     const postData = querystring.stringify({
       client_id: AUTH_CONFIG.clientId,
@@ -427,13 +433,15 @@ function exchangeCodeForTokens(code) {
           }
           const tokens = {
             ...requireAccessToken(reply),
+            granted_scopes: signInScopes(reply.scope, AUTH_CONFIG.scopes),
             // Easier to check than expires_in
             expires_at: Date.now() + reply.expires_in * 1000,
             // The only app that can renew them (#484)
             client_id: AUTH_CONFIG.clientId,
+            sign_in_started_at: startedAt,
           };
           await saveSignIn(AUTH_CONFIG.tokenStorePath, tokens);
-          console.log(`Tokens saved to ${AUTH_CONFIG.tokenStorePath}`);
+          console.log(`Tokens saved to ${redact(AUTH_CONFIG.tokenStorePath)}`);
           resolve(tokens);
         } catch (error) {
           reject(error);
@@ -456,7 +464,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(
     `Waiting for authentication callback at ${AUTH_CONFIG.redirectUri}`
   );
-  console.log(`Token will be stored at: ${AUTH_CONFIG.tokenStorePath}`);
+  console.log(`Token will be stored at: ${redact(AUTH_CONFIG.tokenStorePath)}`);
 
   if (!AUTH_CONFIG.clientId || !AUTH_CONFIG.clientSecret) {
     console.log('\n⚠️  WARNING: Microsoft Graph API credentials are not set.');

@@ -66,8 +66,11 @@ const mockRuleWithExceptions = {
   },
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetAllMocks();
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation();
   ensureAuthenticated.mockResolvedValue(mockAccessToken);
 });
@@ -361,7 +364,9 @@ describe('handleCreateRule', () => {
   it('should require rule name', async () => {
     const result = await handleCreateRule({});
 
-    expect(result.content[0].text).toBe('Rule name is required.');
+    expect(result.content[0].text).toMatch(
+      /^Rule name is required\.\n\nNext step: .*`name`/
+    );
   });
 
   it('should require at least one condition', async () => {

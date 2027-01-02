@@ -287,7 +287,7 @@ describe('handleUpdateEvent', () => {
     expect(eventReads).toHaveLength(1);
     expect(eventReads[0][4]).toEqual({
       $select:
-        'type,seriesMasterId,subject,start,end,isAllDay,isOrganizer,isCancelled,organizer,attendees',
+        'type,seriesMasterId,subject,start,end,isAllDay,isOrganizer,isCancelled,organizer,attendees,isDraft',
     });
     expect(eventReads[0][5]).toEqual({ Prefer: 'outlook.timezone="UTC"' });
     expect(result.content[0].text).toMatch(/^DRY RUN — nothing was changed\./);

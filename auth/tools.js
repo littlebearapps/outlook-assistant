@@ -4,11 +4,15 @@
 const config = require('../config');
 const { getAuthErrorHints, authErrorLogLabel } = require('./auth-errors');
 const tokenManager = require('./token-manager');
+const { wasRefused, renewalProblem } = require('./graph-refusal');
+const { signInScopes } = require('./sign-in-response');
+const { readTokenFile, TOKEN_FILE_UNREADABLE } = require('./token-file');
 const { CLIENT_ID_CHANGED, CLIENT_SECRET_REFUSED } = require('./token-storage');
 const {
   CONFIG_FILE_NAME,
   isValidClientId,
   isSameClientId,
+  loadSavedClientId,
   saveClientId,
   getEnvClientId,
   getClientIdSource,
@@ -32,6 +36,7 @@ const {
 } = require('./pending-code');
 const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
+const { LIMIT_EXCEPTIONS } = require('../utils/session-limit-text');
 const {
   describeSessionLimits,
   resolveSessionLimit,
@@ -40,7 +45,11 @@ const {
 } = require('../utils/safety');
 const { checkSendAsMailboxes } = require('../utils/mailbox');
 const { log, redact } = require('../utils/logger');
-const { tableCell } = require('../utils/response-formatter');
+const {
+  tableCell,
+  inlineText,
+  inlineTimeZone,
+} = require('../utils/response-formatter');
 const {
   classifyFailure,
   failureLabel,
@@ -56,88 +65,140 @@ const SAVED_CONFIG_DISPLAY_PATH = `~/${CONFIG_FILE_NAME}`;
 /**
  * Error shown when no client ID resolves (no env var, nothing saved). Written
  * for the AI client: it tells it what to ask the user and which call to make.
- * @returns {object} - MCP response ({ content, isError: true })
+ * @param {string} [previousClientId] - The ID this sign-in replaced
+ * @returns {Promise<object>} - MCP error response
  */
-function buildMissingClientIdResponse() {
-  return {
-    content: [
-      {
-        type: 'text',
-        text: [
-          'Error: OUTLOOK_CLIENT_ID is not configured, so sign-in cannot start.',
-          '',
-          '1. Ask the user for the **Application (client) ID** of their Azure app registration (Azure portal → App registrations → their app → Overview). It is a GUID such as `00000000-0000-0000-0000-000000000000`.',
-          `2. Call \`auth action=authenticate clientId=<id>\`. The ID is saved to \`${SAVED_CONFIG_DISPLAY_PATH}\` (it is not a secret) and device-code sign-in starts.`,
-          '',
-          'The client secret is not needed for device-code sign-in (the default); only the browser flow uses it.',
-          `No app registration yet? Follow the setup guide: ${SETUP_GUIDE_URL}`,
-          'Alternatively, set OUTLOOK_CLIENT_ID in the MCP server environment and restart it.',
-        ].join('\n'),
-      },
-    ],
-    isError: true,
-  };
+async function buildMissingClientIdResponse(previousClientId) {
+  const message =
+    'Error: OUTLOOK_CLIENT_ID is not configured, so sign-in cannot start.';
+  if (previousClientId !== undefined) {
+    const saved = await savedIdAdvice(previousClientId);
+    return toolError(`${message}\n\n${saved}`, {
+      nextStep: 'Check that this server can read the saved configuration file.',
+    });
+  }
+  return toolError(message, {
+    nextStep: [
+      '1. Ask the user for the **Application (client) ID** of their Azure app registration (Azure portal → App registrations → their app → Overview). It is a GUID such as `00000000-0000-0000-0000-000000000000`.',
+      `2. Call \`auth action=authenticate clientId=<id>\`. The ID is saved to \`${SAVED_CONFIG_DISPLAY_PATH}\` (it is not a secret) and device-code sign-in starts.`,
+      '',
+      'The client secret is not needed for device-code sign-in (the default); only the browser flow uses it.',
+      `No app registration yet? Follow the setup guide: ${SETUP_GUIDE_URL}`,
+      'Alternatively, set OUTLOOK_CLIENT_ID in the MCP server environment and restart it.',
+    ].join('\n'),
+  });
 }
 
 /**
  * Validate and save a client ID supplied via `auth action=authenticate`.
  * @param {unknown} clientId
- * @returns {{error: object}|{saved: string}} - An MCP error response, or the saved ID
+ * @param {boolean} [force]
+ * @returns {Promise<{error: object}|{previousClientId?: string}>}
  */
-function applyClientIdArg(clientId) {
+async function applyClientIdArg(clientId, force) {
   if (!isValidClientId(clientId)) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: [
-              'Error: `clientId` is not a valid Azure Application (client) ID.',
-              '',
-              'It must be the GUID shown as **Application (client) ID** on the app registration Overview page in the Azure portal, e.g. `00000000-0000-0000-0000-000000000000`. Do not use the Directory (tenant) ID, the Object ID or a client secret.',
-              `Setup guide: ${SETUP_GUIDE_URL}`,
-            ].join('\n'),
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        'Error: `clientId` is not a valid Azure Application (client) ID.',
+        {
+          nextStep: [
+            'Use the GUID shown as **Application (client) ID** on the app registration Overview page in the Azure portal, e.g. `00000000-0000-0000-0000-000000000000`. Do not use the Directory (tenant) ID, the Object ID or a client secret.',
+            `Setup guide: ${SETUP_GUIDE_URL}`,
+          ].join('\n'),
+        }
+      ),
     };
   }
 
   const env = getEnvClientId();
   if (env && !isSameClientId(env.value, clientId)) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: [
-              `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored.`,
-              '',
-              `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`. Nothing was saved.`,
-            ].join('\n'),
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        `Error: the ${env.name} environment variable is set to a different client ID, and it takes precedence over a saved one, so the \`clientId\` you supplied would be ignored. Nothing was saved.`,
+        {
+          nextStep: `To use the new ID, change or remove ${env.name} in the MCP server configuration, restart the server, then call \`auth action=authenticate force=true\`.`,
+        }
+      ),
     };
   }
 
+  // A new ID skips the mailbox check, but only force lets us replace
+  // a sign-in we couldn't read (#547).
+  if (!force) await require('./index').tokenStorage?.getTokens();
   try {
-    return { saved: saveClientId(clientId) };
+    // #548: remember only a saved ID. An environment value always wins.
+    const previous = env ? env.value : loadSavedClientId();
+    const saved = saveClientId(clientId);
+    return isSameClientId(previous, saved)
+      ? {}
+      : { previousClientId: previous };
   } catch (error) {
     return {
-      error: {
-        content: [
-          {
-            type: 'text',
-            text: `Error: could not save the client ID to ${SAVED_CONFIG_DISPLAY_PATH}: ${error.message}`,
-          },
-        ],
-        isError: true,
-      },
+      error: toolError(
+        `Error: could not save the client ID to ${SAVED_CONFIG_DISPLAY_PATH}: ${error.message}`,
+        {
+          nextStep:
+            'Check that the server can write to its home directory, then try again.',
+        }
+      ),
     };
   }
+}
+
+// #548: undefined means unchanged, an empty string means the first ID.
+function savedIdNotice(previousClientId) {
+  return previousClientId === undefined
+    ? ''
+    : `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
+}
+
+/**
+ * Check the file at failure time. The user may already have restored the
+ * right ID, or another sign-in may have replaced the session (#548).
+ * @param {string} [previousClientId] - The ID this sign-in replaced
+ * @returns {Promise<string>} What was saved and whether it affects renewal
+ */
+async function savedIdAdvice(previousClientId) {
+  const saved = savedIdNotice(previousClientId);
+
+  const { tokens } = await readTokenFile(config.AUTH_CONFIG.tokenStorePath);
+  const current = config.AUTH_CONFIG.clientId;
+  const issuedTo = tokens?.client_id;
+  const restored =
+    isValidClientId(previousClientId) &&
+    isSameClientId(previousClientId, current);
+  const notice = restored
+    ? `${saved} The earlier ID is already in effect.`
+    : saved;
+
+  // A replaced ID might itself be a typo. Only the session knows its app (#548).
+  if (!isValidClientId(issuedTo)) {
+    if (!saved || restored) return notice;
+    const replaced = isValidClientId(previousClientId)
+      ? ` It replaced \`${previousClientId.trim()}\`.`
+      : '';
+    return `${saved}${replaced} To supply another ID, call \`auth action=authenticate clientId=<id>\`.`;
+  }
+
+  // Browser sessions have no auth_method and need this server's secret (#528).
+  const canTry =
+    tokens.refresh_token &&
+    (tokens.auth_method === 'device-code' || config.AUTH_CONFIG.clientSecret);
+  const check = 'Check with `auth action=status`.';
+  if (isSameClientId(issuedTo, current)) {
+    return saved && canTry
+      ? `${notice} The saved session is still in place and can renew if it hasn't ended. ${check}`
+      : notice;
+  }
+
+  const env = getEnvClientId();
+  const restore = env
+    ? `To go back, set ${env.name} to \`${issuedTo.trim()}\` and restart the server.`
+    : `To go back, call \`auth action=authenticate clientId=${issuedTo.trim()}\`.`;
+  const advice = canTry
+    ? `The saved session can't be renewed with the new ID. ${restore} If it hasn't ended, it can renew again without finishing another sign-in. ${check}`
+    : restore;
+  return notice ? `${notice} ${advice}` : advice;
 }
 
 /**
@@ -162,21 +223,18 @@ function setToolCount(count) {
 }
 
 /**
- * Scopes recorded as granted in a stored token object. Prefers the
- * `granted_scopes` array; falls back to the token response's `scope` string
- * (token files written before granted_scopes existed). Full-URI forms such as
+ * Prefer the current token's scope over the refresh list (#547).
+ * Full-URI forms such as
  * `https://graph.microsoft.com/Mail.Read` are reduced to the bare scope name.
  * @param {object|null} tokens
  * @returns {string[]|null} - null when no token is stored
  */
 function grantedScopesOf(tokens) {
   if (!tokens) return null;
-  let raw = [];
-  if (Array.isArray(tokens.granted_scopes) && tokens.granted_scopes.length) {
-    raw = tokens.granted_scopes;
-  } else if (typeof tokens.scope === 'string') {
-    raw = tokens.scope.split(' ');
-  }
+  const raw = signInScopes(
+    tokens.scope,
+    Array.isArray(tokens.granted_scopes) ? tokens.granted_scopes : []
+  );
   return raw.map((scope) => String(scope).split('/').pop()).filter(Boolean);
 }
 
@@ -265,7 +323,12 @@ const CLIENT_ID_CHANGED_NOTE =
  */
 function describeMailboxFailure(error) {
   if (error?.message === 'Authentication required') return NOT_SIGNED_IN;
-  if (needsSettingFixed(error)) return `${error.message} ${error.nextStep}`;
+  if (
+    needsSettingFixed(error) ||
+    (isOwnError(error) && error.code === TOKEN_FILE_UNREADABLE)
+  ) {
+    return `${error.message} ${error.nextStep}`;
+  }
   const kind = classifyFailure(error);
   if (kind === 'auth') return NOT_SIGNED_IN;
   log.debug(`auth about: GET me failed: ${redact(error?.message)}`);
@@ -308,7 +371,10 @@ function describeGrantedScopes(granted) {
   }
   if (!granted) return 'not signed in';
   return (
-    granted.filter((s) => s !== 'offline_access').join(', ') || 'none recorded'
+    granted
+      .filter((s) => s !== 'offline_access')
+      .map((s) => inlineText(s))
+      .join(', ') || 'none recorded'
   );
 }
 
@@ -330,7 +396,7 @@ async function handleAbout() {
   // whitespace alone do not create an effective allowlist.
   const allowlistConfigured = Boolean(getRecipientAllowlist());
   const rateLimit = rateLimitConfigured
-    ? sessionLimits.join('; ')
+    ? `${sessionLimits.join('; ')}. ${LIMIT_EXCEPTIONS}`
     : 'Unlimited (no limit set; 0 would block)';
   const allowlist = allowlistConfigured
     ? process.env.OUTLOOK_ALLOWED_RECIPIENTS
@@ -341,29 +407,30 @@ async function handleAbout() {
   // GET /me round-trip when a valid token is available; degrades
   // gracefully when not authenticated.
   let identity;
-  // Granted scopes come from the stored token file (scope names only — the
-  // tokens themselves are never surfaced). undefined: the store couldn't be
-  // read, which is not the same as signed out (#411).
-  let granted = null;
-  let clientIdNote = '';
-  try {
-    const { tokenStorage } = require('./index');
-    if (tokenStorage && typeof tokenStorage.getTokens === 'function') {
-      granted = grantedScopesOf(await tokenStorage.getTokens());
-      if (tokenStorage.isClientIdChanged()) {
-        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
-      }
-    }
-  } catch (error) {
-    log.debug(`Reading the token store failed: ${redact(error?.message)}`);
-    granted = undefined;
-  }
+  let mailboxError;
   try {
     identity = await readMailboxIdentity();
   } catch (error) {
+    mailboxError = error;
     identity = describeMailboxFailure(error);
-    // That row already says so.
-    if (isClientIdChanged(error)) clientIdNote = '';
+  }
+
+  // The mailbox check may have just refreshed the scopes (#547).
+  let granted;
+  let clientIdNote = '';
+  const { tokenStorage } = require('./index');
+  if (mailboxError?.code !== TOKEN_FILE_UNREADABLE) {
+    try {
+      granted = grantedScopesOf(await tokenStorage?.getTokens());
+      if (
+        tokenStorage?.isClientIdChanged() &&
+        !isClientIdChanged(mailboxError)
+      ) {
+        clientIdNote = `. ${CLIENT_ID_CHANGED_NOTE}`;
+      }
+    } catch (error) {
+      log.debug(`Reading the token store failed: ${redact(error?.message)}`);
+    }
   }
 
   const lines = [
@@ -374,9 +441,10 @@ async function handleAbout() {
     `|---------|-------|`,
     `| Mailbox | ${tableCell(identity)} |`,
     `| Client ID | ${describeClientIdStatus()}${clientIdNote} |`,
+    `| Audience | ${tableCell(config.AUTH_CONFIG.shownAudience)} |`,
     `| Tools | ${_toolCount} across 9 modules |`,
     `| Modules | auth, email, calendar, folder, rules, contacts, categories, settings, advanced |`,
-    `| Timezone | ${tableCell(config.DEFAULT_TIMEZONE)} |`,
+    `| Timezone | ${tableCell(inlineTimeZone(config.DEFAULT_TIMEZONE))} |`,
     `| Test Mode | ${testMode} |`,
     `| Session limits | ${tableCell(rateLimit)} |`,
     `| Recipient Allowlist | ${tableCell(allowlist)} |`,
@@ -441,7 +509,7 @@ async function alreadySignedIn() {
   } catch (error) {
     if (isSecretRefused(error)) return { secretRefused: error.message };
     if (isClientIdChanged(error)) return {};
-    // The sign-in service didn't answer: a new sign-in needs it too.
+    // A read failure or outage needs attention before starting over (#547).
     if (isOwnError(error)) throw error;
     if (describeMailboxFailure(error) === NOT_SIGNED_IN) return {};
   }
@@ -472,27 +540,23 @@ async function handleAuthenticate(args) {
   // plugin marketplaces): validate, refuse if an env var would override it,
   // save, then carry on with the normal flow.
   // null / blank counts as not supplied: some clients send empty optionals.
-  let savedPrefix;
+  let applied;
   const suppliedClientId = args?.clientId;
   if (
     suppliedClientId !== undefined &&
     suppliedClientId !== null &&
     String(suppliedClientId).trim() !== ''
   ) {
-    const result = applyClientIdArg(suppliedClientId);
-    if (result.error) {
-      return result.error;
-    }
-    savedPrefix = `Saved your Azure Application (client) ID to \`${SAVED_CONFIG_DISPLAY_PATH}\`.`;
+    applied = await applyClientIdArg(suppliedClientId, args.force);
+    if (applied.error) return applied.error;
   }
 
   let secretRefused;
   if (args?.force) {
-    // Start over. The old session stays, in the token file and in memory (the
-    // only copy, if it couldn't be saved), so it still works if this sign-in
-    // is never completed. Once completed, the new one replaces both (#430).
+    // Keep the old session until sign-in finishes (#430). Renewing it
+    // still requires its original client ID (#548).
     await dropPendingCode();
-  } else if (!savedPrefix) {
+  } else if (!applied) {
     // Supplying a client ID asks for a sign-in with it, whatever the current
     // session was issued to.
     const session = await alreadySignedIn();
@@ -503,16 +567,17 @@ async function handleAuthenticate(args) {
   const method = args?.method || config.AUTH_CONFIG.defaultAuthMethod;
 
   if (method === 'device-code') {
-    return handleDeviceCodeAuth(savedPrefix);
+    return handleDeviceCodeAuth(applied?.previousClientId);
   }
 
   // Browser redirect flow (existing behaviour)
   const clientId = config.AUTH_CONFIG.clientId;
   if (!clientId) {
-    return buildMissingClientIdResponse();
+    return buildMissingClientIdResponse(applied?.previousClientId);
   }
   const authUrl = `${config.AUTH_CONFIG.authServerUrl}/auth?client_id=${encodeURIComponent(clientId)}`;
   const lines = [];
+  const savedPrefix = savedIdNotice(applied?.previousClientId);
   if (savedPrefix) {
     lines.push(savedPrefix, '');
   }
@@ -550,43 +615,41 @@ async function handleAuthenticate(args) {
 /**
  * Device code flow step 1 — request a code for the user to enter.
  * Returns the code + URL immediately. Call device-code-complete to finish.
- * State is persisted to disk so it survives MCP server restarts.
- * @param {string} [prefix] - Optional leading line (e.g. "client ID saved")
- * @returns {object} - MCP response
+ * @param {string} [previousClientId] - The ID this sign-in replaced (#548)
+ * @returns {Promise<object>} - MCP response
  */
-async function handleDeviceCodeAuth(prefix) {
-  const clientId = config.AUTH_CONFIG.clientId;
-  if (!clientId) {
-    return buildMissingClientIdResponse();
-  }
-
+function handleDeviceCodeAuth(previousClientId) {
   log.debug('[AUTH] Starting device code flow...');
-  // Attempt the configured scope set (base, plus `.Shared` when
-  // OUTLOOK_SHARED_MAILBOX opts in). If the account can't consent to
-  // `.Shared`, handleDeviceCodeComplete re-issues with base scopes.
-  return initiateDeviceCode(config.AUTH_CONFIG.scopes, 'full', prefix);
+  return initiateDeviceCode(
+    config.AUTH_CONFIG.clientId,
+    'full',
+    previousClientId
+  );
 }
 
 /**
- * Shared helper: request a device code for a given scope set, persist the
- * pending state (tagging which scope set was used so the completion step can
- * decide whether a fallback is still available), and build the MCP response.
- * @param {string[]} scopes - OAuth scopes to request
- * @param {'full'|'base'} scopesUsed - Label recording which scope set was used
- * @param {string} [prefix] - Optional leading line (used for the fallback case)
- * @param {object} [replaces] - The pending code this one is a fallback for: if
- *   another has taken its place by then, that one is kept (#427)
- * @returns {Promise<object>} - MCP response
+ * Request a device code and keep it for completion.
+ * @param {string} clientId - The app that started this sign-in, even on fallback (#548)
+ * @param {'full'|'base'} scopesUsed - Configured scopes or standard permissions only
+ * @param {string} [previousClientId] - The ID this sign-in replaced
+ * @param {object} [replaces] - The pending code rejected at completion. Only
+ *   replace that code, keeping any newer sign-in intact (#427).
+ * @returns {Promise<object>} MCP sign-in instructions or a tool error
  */
-async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
-  const clientId = config.AUTH_CONFIG.clientId;
+async function initiateDeviceCode(
+  clientId,
+  scopesUsed,
+  previousClientId,
+  replaces
+) {
+  if (!clientId) return buildMissingClientIdResponse(previousClientId);
+  const scopes =
+    scopesUsed === 'base'
+      ? config.AUTH_CONFIG.fallbackScopes
+      : config.AUTH_CONFIG.scopes;
 
-  // #213 — initiation can throw (blocked network egress in a sandboxed
-  // connector, AADSTS9002331 audience mismatch, invalid_client, non-JSON
-  // proxy page). Without this guard the exception propagates to the
-  // top-level dispatcher, which returns a content-less error and the client
-  // renders EMPTY OUTPUT. Mirror the try/catch that step 2
-  // (handleDeviceCodeComplete) already has, and surface actionable hints.
+  // Catch request errors here so clients see the cause and how to fix it
+  // even when a connector blocks the request before sign-in (#213).
   let response;
   try {
     response = await initiateDeviceCodeFlow(clientId, scopes);
@@ -602,13 +665,12 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
       log.debug(
         '[AUTH] Shared-mailbox scopes rejected at device-code request; retrying with base scopes.'
       );
-      return initiateDeviceCode(
-        config.AUTH_CONFIG.fallbackScopes,
-        'base',
-        "Your account doesn't support shared-mailbox access; signing in with the standard scopes instead."
-      );
+      return initiateDeviceCode(clientId, 'base', previousClientId);
     }
-    return buildDeviceCodeErrorResponse(error);
+    return buildDeviceCodeErrorResponse(error, {
+      scopesUsed,
+      previousClientId,
+    });
   }
 
   // Store in memory and persist to disk. The client ID is recorded because
@@ -618,14 +680,21 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
     interval: response.interval,
     expiresIn: response.expiresIn,
     expiresAt: Date.now() + response.expiresIn * 1000,
+    // A fallback continues the original sign-in, even after restart (#550).
+    signInStartedAt: replaces?.signInStartedAt ?? replaces?.issuedAt,
     scopesUsed,
     clientId,
+    previousClientId,
   };
-  if (!(await savePendingCode(code, replaces))) {
+  const state = await savePendingCode(code, replaces);
+  if (state === 'replaced') {
     return deviceCodeFailure(
       'This sign-in was replaced by a later one.',
       replaces,
-      'If you still need to sign in, call `auth` with action=authenticate.'
+      {
+        nextStep:
+          'If you still need to sign in, call `auth` with action=authenticate.',
+      }
     );
   }
 
@@ -635,8 +704,21 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
   );
 
   const lines = [];
-  if (prefix) {
-    lines.push(prefix, '');
+  const saved = savedIdNotice(previousClientId);
+  if (saved) lines.push(saved, '');
+  if (scopesUsed === 'base') {
+    lines.push(
+      replaces
+        ? "Your account doesn't support shared-mailbox access; enter this new code to finish signing in."
+        : "Your account doesn't support shared-mailbox access; signing in with the standard scopes instead.",
+      ''
+    );
+  }
+  if (state === 'memory') {
+    lines.push(
+      "This code couldn't be saved. It works only until this server restarts. Finish signing in during this session.",
+      ''
+    );
   }
   lines.push(
     `## Device Code Authentication\n`,
@@ -661,19 +743,54 @@ async function initiateDeviceCode(scopes, scopesUsed, prefix, replaces) {
   };
 }
 
+// Consent is remediable at either step. A fallback code never requested
+// shared permissions, even when shared mailboxes are enabled (#548).
+function consentAdvice(scopesUsed) {
+  const shared = scopesUsed === 'full' && config.SHARED_SCOPES.length > 0;
+  const scopes = shared
+    ? ` for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')})`
+    : '';
+  const advice = `An administrator may need to grant consent${scopes}, or re-run \`auth action=authenticate force=true\` and approve every requested permission.`;
+  return shared
+    ? `${advice} If your organisation will not consent to them, unset OUTLOOK_SHARED_MAILBOX and restart the server to sign in with the standard scopes. No scopes were changed — your configured capability is unchanged.`
+    : advice;
+}
+
 /**
- * Build a visible, actionable MCP error result for a failed device-code
- * initiation. Adds remediation hints for the common remote-connector
- * failure modes. (#213)
- * @param {Error} error
- * @returns {object} - MCP response ({ content, isError: true })
+ * Give the same advice for a failed code request or poll (#548).
+ * @param {Error} error - The sign-in failure, with OAuth details when available
+ * @param {object} flow - The pending code or the request's scopesUsed and previousClientId
+ * @returns {Promise<object>} MCP tool error with the next step
  */
-function buildDeviceCodeErrorResponse(error) {
-  const msg = (error && error.message) || String(error);
-  const code = error && error.code;
-  // Shared AADSTS hint table (#69) so this path and the token-endpoint paths in
-  // token-storage.js cannot drift apart.
-  const hints = getAuthErrorHints(msg);
+function buildDeviceCodeErrorResponse(error, flow) {
+  const raw = error.message || String(error);
+  const env = getEnvClientId();
+  // Only a validated GUID is safe to match as a case-insensitive pattern.
+  const hidden = isValidClientId(env?.value)
+    ? new RegExp(env.value, 'gi')
+    : env?.value;
+  const msg = hidden ? raw.replaceAll(hidden, '<id>') : raw;
+  const code = error.code;
+  const step = flow.deviceCode ? 'device-code-complete' : 'device-code';
+  log.note('auth', authErrorLogLabel(`${step}-failed`, error));
+  log.debug(`[AUTH] ${step} failed: ${msg}`);
+
+  if (isOwnError(error)) {
+    return deviceCodeFailure(msg, flow, { nextStep: error.nextStep });
+  }
+  if (isConsentRequiredError(error)) {
+    return deviceCodeFailure(
+      'Authentication failed: consent was not granted (AADSTS65001).',
+      flow,
+      { hints: consentAdvice(flow.scopesUsed) }
+    );
+  }
+
+  const oauth = error.oauth?.error;
+  const hints = getAuthErrorHints(
+    typeof oauth === 'string' ? `${oauth} ${msg}` : msg,
+    { deviceCode: true }
+  );
 
   if (
     code === 'ENOTFOUND' ||
@@ -689,18 +806,12 @@ function buildDeviceCodeErrorResponse(error) {
     );
   }
 
-  const lines = ['## Device Code Authentication Failed', '', `Error: ${msg}`];
-  if (hints.length) {
-    lines.push('', 'Suggested fixes:', ...hints.map((h) => `- ${h}`));
-  }
-
-  log.note('auth', authErrorLogLabel('device-code-failed', error));
-  log.debug(`[AUTH] Device code initiation failed: ${msg}`);
-
-  return {
-    content: [{ type: 'text', text: lines.join('\n') }],
-    isError: true,
-  };
+  // The caller needs the app, trace and correlation IDs for support (#548).
+  const detail = inlineText(redact(msg, { keepId: isValidClientId }));
+  const message = flow.deviceCode
+    ? `Authentication failed: ${detail}`
+    : `## Device Code Authentication Failed\n\nError: ${detail}`;
+  return deviceCodeFailure(message, flow, { hints });
 }
 
 /** Make the session the tools share read the token file at its next use. */
@@ -713,9 +824,13 @@ function forgetSharedSession() {
  * The answer once the sign-in with `code` is saved. A newer code is kept: it
  * may be for another account or client ID, or already entered (#427).
  * @param {object} code
+ * @param {string} [replacedMethod] - A sign-in completed meanwhile (#550)
  * @returns {object} - MCP response
  */
-function deviceCodeSuccess(code) {
+function deviceCodeSuccess(code, replacedMethod) {
+  const overlap = replacedMethod
+    ? ` This replaced a ${replacedMethod} sign-in completed while the code was pending. Run \`auth action=about\` to see which mailbox is in use now.`
+    : '';
   const newerNote = hasNewerCode(code)
     ? ' This was an earlier device code: a newer one is still waiting. Ignore it, unless it was meant for a different account or client ID; then finish it with `auth` action=device-code-complete.'
     : '';
@@ -723,7 +838,7 @@ function deviceCodeSuccess(code) {
     content: [
       {
         type: 'text',
-        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${newerNote}`,
+        text: `Authentication successful! Tokens saved. You can now use Outlook tools.${overlap}${newerNote}`,
       },
     ],
   };
@@ -734,14 +849,21 @@ function deviceCodeSuccess(code) {
  * issued meanwhile, that one can still be finished (#427).
  * @param {string} message
  * @param {object} code - The code this sign-in used
- * @param {string} [nextStep] - When there is no newer code
- * @returns {object} - MCP response
+ * @param {object} [options]
+ * @returns {Promise<object>} MCP error response
  */
-function deviceCodeFailure(message, code, nextStep) {
-  return toolError(message, {
-    nextStep: hasNewerCode(code)
-      ? 'A newer device code is waiting: once the user has entered that one, call `auth` with action=device-code-complete.'
-      : nextStep,
+async function deviceCodeFailure(message, code, { nextStep, hints } = {}) {
+  const saved = await savedIdAdvice(code.previousClientId);
+  if (code.deviceCode && hasNewerCode(code)) {
+    nextStep =
+      'A newer device code is waiting: once the user has entered that one, call `auth` with action=device-code-complete.';
+  }
+  if (!nextStep && !hints?.length) {
+    nextStep =
+      'Check the sign-in error with the user before starting `auth action=authenticate` again.';
+  }
+  return toolError(saved ? `${message}\n\n${saved}` : message, {
+    nextStep: [nextStep, hints],
   });
 }
 
@@ -755,6 +877,18 @@ function deviceCodeFailure(message, code, nextStep) {
 async function handleDeviceCodeComplete() {
   const pending = await getPendingCode();
   if (!pending && (await hasFinishedSignIn())) {
+    const { tokenStorage: shared } = require('./index');
+    // The code was used, but the session it gave may have ended (#547).
+    const token = await shared.getValidAccessToken();
+    if (wasRefused(token)) return refusedTokenError(token, shared);
+    if (!token) {
+      return toolError(
+        'This device code has been used and the session it gave has ended.',
+        {
+          nextStep: 'Sign in again with `auth action=authenticate`.',
+        }
+      );
+    }
     return {
       content: [
         {
@@ -772,11 +906,10 @@ async function handleDeviceCodeComplete() {
 
   if (Date.now() > pending.expiresAt) {
     await clearPendingCode(pending);
-    return deviceCodeFailure(
-      'Device code has expired.',
-      pending,
-      'Start a new authentication with action=authenticate (add force=true to replace a session that still works).'
-    );
+    return deviceCodeFailure('Device code has expired.', pending, {
+      nextStep:
+        'If you still need to sign in, call `auth action=authenticate` (add force=true to replace a session that still works).',
+    });
   }
 
   // Poll with the client ID the code was issued to (older state files don't
@@ -784,7 +917,7 @@ async function handleDeviceCodeComplete() {
   const clientId = pending.clientId || config.AUTH_CONFIG.clientId;
   if (!clientId) {
     await clearPendingCode(pending);
-    return buildMissingClientIdResponse();
+    return buildMissingClientIdResponse(pending.previousClientId);
   }
   const scopesUsed = pending.scopesUsed || 'full';
   // The scopes we attempted — used as the granted_scopes fallback when the
@@ -800,7 +933,7 @@ async function handleDeviceCodeComplete() {
       clientId,
       pending.deviceCode,
       pending.interval,
-      Math.ceil((pending.expiresAt - Date.now()) / 1000)
+      (pending.expiresAt - Date.now()) / 1000
     );
 
     // Save tokens using TokenStorage — mark as device-code auth
@@ -816,9 +949,7 @@ async function handleDeviceCodeComplete() {
     // Persist the GRANTED scopes so token refresh re-requests exactly what was
     // granted (not the full configured set) — otherwise a base-only fallback
     // would re-request `.Shared` on refresh ~1h later and log the user out.
-    const grantedScopes = tokenResponse.scope
-      ? tokenResponse.scope.split(' ').filter(Boolean)
-      : attemptedScopes;
+    const grantedScopes = signInScopes(tokenResponse.scope, attemptedScopes);
 
     tokenStorage.tokens = {
       access_token: tokenResponse.access_token,
@@ -831,16 +962,32 @@ async function handleDeviceCodeComplete() {
       auth_method: 'device-code',
       client_id: clientId,
       sign_in_id: signInId(pending),
+      sign_in_started_at: pending.signInStartedAt ?? pending.issuedAt,
     };
     // First: the code has been used, so these are the only tokens it gives.
-    await tokenStorage._saveTokensToFile();
+    const saved = await tokenStorage._saveTokensToFile({ pending });
     await clearPendingCode(pending);
-    // The next tool call uses the new session, not the one in memory (#424).
-    forgetSharedSession();
 
+    if (saved === false) {
+      const method =
+        tokenStorage.tokens.auth_method === 'device-code'
+          ? 'device-code'
+          : 'browser';
+      return deviceCodeFailure(
+        `This older device code was discarded. The newer ${method} sign-in was kept. Check it with \`auth action=status\`.`,
+        pending,
+        {
+          hints:
+            'To switch accounts, call `auth action=authenticate force=true` and finish only that new code.',
+        }
+      );
+    }
+
+    // A discarded code must leave an unsaved refresh in memory (#430, #550).
+    forgetSharedSession();
     log.debug('[AUTH] Device code flow completed successfully.');
 
-    return deviceCodeSuccess(pending);
+    return deviceCodeSuccess(pending, pending.replacedMethod);
   } catch (error) {
     // Another call polled the same code and was given the tokens (#490).
     if (await hasSignedInElsewhere(pending, error)) {
@@ -868,9 +1015,9 @@ async function handleDeviceCodeComplete() {
       // Not cleared here: initiateDeviceCode replaces it.
       try {
         const fallbackResponse = await initiateDeviceCode(
-          config.AUTH_CONFIG.fallbackScopes,
+          clientId,
           'base',
-          "Your account doesn't support shared-mailbox access; enter this new code to finish signing in.",
+          pending.previousClientId,
           pending
         );
         // initiateDeviceCode reports its own failures as { isError: true }
@@ -882,44 +1029,38 @@ async function handleDeviceCodeComplete() {
         return fallbackResponse;
       } catch (reissueError) {
         await clearPendingCode(pending);
-        return deviceCodeFailure(
-          `Authentication failed: ${reissueError.message}`,
-          pending
-        );
+        return buildDeviceCodeErrorResponse(reissueError, {
+          ...pending,
+          scopesUsed: 'base',
+        });
       }
     }
 
     await clearPendingCode(pending);
-    log.note('auth', authErrorLogLabel('device-code-complete-failed', error));
-    log.debug(`[AUTH] Device code completion failed: ${error.message}`);
-
-    // Consent required (AADSTS65001) — remediable, so surface it instead of
-    // silently downgrading to base scopes (which would strip shared-mailbox
-    // access for every future refresh).
-    // Only when the shared scopes were requested — otherwise the generic
-    // path below (with its AADSTS hint table) is unchanged.
-    if (config.SHARED_SCOPES.length > 0 && isConsentRequiredError(error)) {
-      return deviceCodeFailure(
-        [
-          'Authentication failed: consent was not granted (AADSTS65001).',
-          '',
-          `An administrator may need to grant consent for the shared-mailbox scopes (${config.SHARED_SCOPES.join(', ')}), or re-run \`auth action=authenticate force=true\` and approve every requested permission.`,
-          'If your organisation will not consent to them, unset OUTLOOK_SHARED_MAILBOX and restart the server to sign in with the standard scopes.',
-          'No scopes were changed — your configured capability is unchanged.',
-        ].join('\n'),
-        pending
-      );
-    }
-
-    return deviceCodeFailure(
-      `Authentication failed: ${error.message}`,
-      pending
-    );
+    return buildDeviceCodeErrorResponse(error, pending);
   }
 }
 
+// A 401 alone cannot tell us whether the session has ended (#547).
+function refusedTokenError(token, storage) {
+  const problem = renewalProblem(token);
+  const message = 'Microsoft Graph refused the access token on the last call.';
+  if (problem === 'invalid_grant') {
+    return toolError(`${message} Microsoft refused to renew the session.`, {
+      nextStep: 'Sign in again with `auth action=authenticate`.',
+    });
+  }
+  const retry = problem ? 'Wait a minute and retry' : 'Try again';
+  const advice = storage.isClientIdChanged()
+    ? CLIENT_ID_CHANGED_NOTE
+    : 'If it keeps happening, sign in again with `auth action=authenticate force=true`.';
+  return toolError(problem ? `${message} ${problem.message}` : message, {
+    nextStep: `${retry} or run \`auth action=about\` to check the mailbox. ${advice}`,
+  });
+}
+
 /**
- * Check authentication status — attempts token refresh if expired.
+ * Check local status and renew if due, without calling Graph (#547).
  * @returns {object} - MCP response
  */
 async function handleCheckAuthStatus() {
@@ -939,6 +1080,10 @@ async function handleCheckAuthStatus() {
     return {
       content: [{ type: 'text', text }],
     };
+  }
+
+  if (wasRefused(accessToken)) {
+    return refusedTokenError(accessToken, tokenStorage);
   }
 
   const expiresAt = tokenStorage.getExpiryTime();
@@ -968,7 +1113,7 @@ const authTools = [
   {
     name: 'auth',
     description:
-      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, refreshing an expired access token while the refresh token is still valid (~90 days); call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). A session that already works is reported and kept; `force: true` drops any pending code and signs in again. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
+      'Manage authentication with the Microsoft Graph API. action=`status` (default) returns the current auth state, renewing an expired access token or trying to renew one Graph refused; call it first to check before other tools. action=`authenticate` starts sign-in: `method: "device-code"` (default, works headlessly) returns a code + URL for the user to visit; `method: "browser"` uses the local auth server on :3333 (run `npm run auth-server` first). With a working session, pass `clientId` or `force: true` to start sign-in again. Only force drops any pending code first. If sign-in reports that OUTLOOK_CLIENT_ID is not configured, ask the user for their Azure Application (client) ID and pass it as `clientId`. action=`device-code-complete` finishes device-code sign-in once the browser shows it succeeded. action=`about` returns server version, configured audience, scope list and other diagnostics. Tokens persist to `~/.outlook-assistant-tokens.json` and survive server restarts.',
     ...toolMetadata('auth', 'Authentication'),
     inputSchema: {
       type: 'object',
@@ -987,12 +1132,12 @@ const authTools = [
         force: {
           type: 'boolean',
           description:
-            'Sign in again even if a session already works, e.g. to switch accounts or pick up new permissions (action=authenticate only). The old session keeps working until the new sign-in is completed.',
+            'Start over and drop the pending device code (action=authenticate only). The current session stays until a sign-in finishes and can only renew with its original client ID. A poll already running can still sign you in while a newer code is waiting. It reports any overlapping sign-in it keeps or replaces. To switch accounts, finish only the new code.',
         },
         clientId: {
           type: 'string',
           description:
-            "Optional, action=authenticate only. The user's Azure Application (client) ID (a GUID from the app registration's Overview page). Saved to `~/.outlook-assistant-config.json` and used from then on; it is not a secret. The OUTLOOK_CLIENT_ID environment variable takes precedence when set.",
+            "Optional, action=authenticate only. The user's Azure Application (client) ID (a GUID from the app registration's Overview page). Saved to `~/.outlook-assistant-config.json` before sign-in, even if sign-in then fails. It is not a secret. The OUTLOOK_CLIENT_ID environment variable takes precedence when set.",
         },
       },
       additionalProperties: false,

@@ -26,7 +26,10 @@ const mockCategory = {
   color: 'preset0',
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.clearAllMocks();
   callGraphAPIBatch.mockImplementation(batchThrough(callGraphAPI));
   jest.spyOn(console, 'error').mockImplementation();
@@ -503,6 +506,24 @@ describe('handleApplyCategory', () => {
         { categories: ['Important', 'Typo'] },
         { categories: ['Important', 'Typo'] },
       ]);
+    });
+
+    it('keeps a name with a line break on one line (#605 review)', async () => {
+      callGraphAPI.mockImplementation((_t, method, path) =>
+        Promise.resolve(
+          method === 'GET' && path === 'me/outlook/masterCategories'
+            ? { value: [] }
+            : {}
+        )
+      );
+      const { content } = await handleApplyCategory({
+        messageId: 'msg-1',
+        categories: ['Red\n- Blue'],
+      });
+      expect(content[0].text).not.toMatch(/^- Blue/m);
+      expect(content[0].text).toMatch(
+        /Red.*Blue.* in the master category list/
+      );
     });
 
     it('says nothing when every name is a master category', async () => {

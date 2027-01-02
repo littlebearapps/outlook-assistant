@@ -5,8 +5,7 @@
       "args": ["/path/to/outlook-assistant/index.js"],
       "env": {
         "USE_TEST_MODE": "false",
-        "OUTLOOK_CLIENT_ID": "your-client-id-here",
-        "OUTLOOK_CLIENT_SECRET": "your-client-secret-here"
+        "OUTLOOK_CLIENT_ID": "your-client-id-here"
       }
     }
   }

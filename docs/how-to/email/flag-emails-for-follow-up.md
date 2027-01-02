@@ -8,6 +8,8 @@ tags: [outlook-assistant, email, how-to]
 
 Manage email read status and follow-up flags to stay on top of important messages.
 
+Only `flag` takes `startDateTime` and `dueDateTime`. Supplying either time on another action stops the call before sign-in.
+
 ## Mark an Email as Read
 
 > "Mark that email as read"
@@ -75,8 +77,12 @@ params:
   dueDateTime: "2026-03-06T17:00:00"
 ```
 
-The reply shows each date in UTC and in your configured timezone, so you can
-check the flag landed where you meant.
+The start may equal the due time. A later start stops the call before
+sign-in. The server compares two local times as written, even if the clocks
+skip an hour. Across time zones it compares instants.
+If it doesn't recognise your timezone, it can only compare times in the
+same zone. The reply shows both times in your configured timezone with their
+offsets. In Melbourne the due time above appears as `6 Mar 2026, 5:00 pm GMT+11:00`.
 
 ## Mark a Flag as Complete
 
@@ -88,6 +94,15 @@ params:
   action: "complete"
   id: "AAMkAGR..."
 ```
+
+The server checks each flag before marking it complete. An already completed
+message counts as a success (`alreadyComplete: true` in `_meta.results`)
+and keeps any existing date. If the flag can't be read, that message stays
+unchanged and the result lists it as a failure.
+
+On a personal Outlook account, Microsoft Graph dropped the start and due
+dates and kept only the UTC day of completion. For example, 8 am on
+2 December in Melbourne was recorded as 1 December.
 
 ## Clear a Flag
 
@@ -126,7 +141,7 @@ See [Batch Operations](../advanced/batch-operations.md) for more bulk workflows.
 | `id` | Single email ID | All actions |
 | `ids` | Array of email IDs (batch) | `flag`, `unflag`, `complete` |
 | `dueDateTime` | Follow-up due date-time (ISO 8601; `Z`/offset = exact instant, no zone = configured timezone) | `flag` |
-| `startDateTime` | Follow-up start date-time (same format; defaults to 9 am on the due date) | `flag` |
+| `startDateTime` | Follow-up start date-time (same format, at or before the due time, defaults to 9 am or the due time if earlier) | `flag` |
 | `sharedMailbox` | Shared mailbox the messages belong to (alias `email`; needs `OUTLOOK_SHARED_MAILBOX=true` or `send`) | All actions |
 
 ## Tips

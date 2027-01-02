@@ -42,7 +42,7 @@ Users must create an Azure app registration to get credentials:
 2. Search for "App registrations" → click "New registration"
 3. Name: "Outlook Assistant" (or any name)
 4. Supported account types: "Accounts in any organizational directory and personal Microsoft accounts"
-5. Redirect URI: platform "Web", URI `http://localhost:3333/auth/callback`
+5. Redirect URI: leave empty for the default device-code sign-in. Browser flow only: platform "Web", URI `http://localhost:3333/auth/callback`
 6. Click "Register"
 7. Copy the **Application (client) ID** → this is `OUTLOOK_CLIENT_ID`
 
@@ -60,9 +60,9 @@ The default device-code sign-in doesn't need a secret; skip this unless you'll u
 3. Click "Add permissions"
 
 ### Enable device code sign-in (the default auth method):
-1. Go to "Authentication" → "Add a platform" → "Mobile and desktop applications"
+1. Go to "Authentication" → "Add Redirect URI" (older pages: "Add a platform") → "Mobile and desktop applications"
 2. Check `https://login.microsoftonline.com/common/oauth2/nativeclient` and click "Configure"
-3. Under "Advanced settings", set "Allow public client flows" to **Yes** and save
+3. On the "Settings" tab (older pages: "Advanced settings"), turn on "Allow public client flows" and save
 
 ## First-Time Authentication
 
@@ -81,8 +81,8 @@ Add these to the same `env` block if needed:
 | Variable | Purpose |
 |----------|---------|
 | `OUTLOOK_AUTH_AUDIENCE` | `consumers` for Azure apps registered as personal-accounts-only (fixes `AADSTS9002331`); `organizations` or a tenant GUID for work-only apps. Default `common` |
-| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for calendar times, and for reading follow-up flag and automatic-reply times given without a zone (default `Australia/Melbourne`) |
-| `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` and `create-event`, which includes `manage-event` updates that add attendees but not cancellations, declines or updates to people already on an event (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks the tool |
+| `OUTLOOK_DEFAULT_TIMEZONE` | IANA timezone for displayed dates and times and for events, follow-up flags, automatic replies and mail search or export dates given without a zone (default `Australia/Melbourne`) |
+| `OUTLOOK_MAX_EMAILS_PER_SESSION` | Default per-session cap, counted separately per tool, for `send-email` (including `draft` send), `draft` create/update/reply/reply-all/forward, `manage-rules` changes and `create-event`, which includes `manage-event` updates that add attendees or may send previously unsent invitations but not cancellations, declines or deletes (override one tool with `OUTLOOK_MAX_<TOOL>_PER_SESSION`, e.g. `OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`). Unset = no limit; `0` blocks only the actions counted towards that limit |
 | `OUTLOOK_ALLOWED_RECIPIENTS` | Comma-separated allowlist of recipient domains/addresses for sends, drafts, rule forwards and event attendees |
 | `OUTLOOK_READ_ONLY` | `true` refuses every tool call that would change something (sending, drafts, moves, deletes, rules, settings, file writes), dry runs included; reads and sign-in still work |
 | `OUTLOOK_SHARED_MAILBOX` | Opt-in shared-mailbox support, work/school accounts only: `read` (every change to a shared mailbox is refused), `true` (read and organise) or `send` (also send and draft as the shared mailbox). Also add `Mail.Read.Shared` (plus `Mail.ReadWrite.Shared` for `true`, and both plus `Mail.Send.Shared` for `send`) in Azure, restart, then run `auth` with `action=authenticate` and `force=true` |
@@ -92,7 +92,7 @@ Add these to the same `env` block if needed:
 | `OUTLOOK_REQUEST_TIMEOUT_MS` | Per-attempt Graph inactivity timeout in milliseconds (default 60000); not an overall deadline |
 | `OUTLOOK_DEBUG` | `true` for detailed stderr logs while troubleshooting (addresses and IDs redacted). Off by default: one line per tool call, no arguments |
 
-Run `npx @littlebearapps/outlook-assistant --help` for the full list of environment variables.
+Run `npx -y @littlebearapps/outlook-assistant --help` for the full list of environment variables.
 
 `OUTLOOK_CONFIRM_LEVEL` is not a server variable: the plugin's safety hook reads it from the client's environment in GitHub Copilot, VS Code and Cursor (in Hermes Agent, only when the guard's own `confirm_level` setting isn't set). Don't put it in the server's `env` block.
 
@@ -129,9 +129,10 @@ After authentication, test with:
 | "Invalid client secret" (AADSTS7000215) | Use the secret **Value**, not the Secret ID. Also check it hasn't expired (`AADSTS7000222`) |
 | A tool names `OUTLOOK_CLIENT_SECRET` | Browser flow only: set the current secret's **Value** in the MCP server's `env` block and restart it. No new sign-in is needed |
 | Auth URL doesn't work | Browser flow only: start the auth server first. With the default device code flow, use the URL shown with the code (usually `login.microsoft.com/device`) |
-| Device code "invalid_client" | Enable "Allow public client flows" in Azure → Authentication → Advanced settings |
+| Device code "invalid_client" | Turn on "Allow public client flows" in Azure → Authentication → Settings (older pages: Advanced settings) and save |
 | `device-code-complete` keeps waiting | Sign-in may not have finished, for example when a passkey was picked on Microsoft's email page and the user ended on a page mentioning a phishing attempt. Leave the call waiting, open `login.microsoft.com/device` again in a private window, enter the same code (it lasts about 15 minutes) and type the email address. If the call was cancelled, check `action=status` first |
 | "Shared-mailbox support is turned off" | Set `OUTLOOK_SHARED_MAILBOX` (`send` to send or draft as the mailbox), restart, and re-authenticate with `force=true` (work/school accounts only) |
 | "EADDRINUSE :3333" | Run `npx kill-port 3333` then restart auth server |
-| "Authentication required." | Sign in with `auth` `action=authenticate`; `action=status` shows whether you're signed in |
+| Saved sign-in unreadable | If `~/.outlook-assistant-tokens.json` is a folder (`EISDIR`), move it aside or correct the Docker mount. Otherwise check the owner and permissions of `~/.outlook-assistant-tokens.json`. Without a cached session, `authenticate` needs `force=true` to replace it |
+| "Authentication required." | Run `auth action=status` first. It can renew a token Graph refused. If signed out, run `auth action=authenticate` |
 | Search returns no results | Follow the suggestions in the result: they say what was searched. Try fewer or shorter words in `query`, or `from`, `subject` or `to` with `receivedAfter`/`receivedBefore` |

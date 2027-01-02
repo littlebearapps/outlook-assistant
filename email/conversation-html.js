@@ -17,7 +17,11 @@
  * style overrides `pointer-events: none`, and `inert` also stops the reader
  * selecting text and hides the message from screen readers.
  */
-const { stripHtml } = require('../utils/response-formatter');
+const { formatMoment } = require('../utils/datetime');
+const {
+  formatEmailAddress,
+  stripHtml,
+} = require('../utils/response-formatter');
 
 const CSP_META =
   '<meta http-equiv="Content-Security-Policy" content="' +
@@ -127,16 +131,18 @@ function conversationHtml(messages, exportedAt) {
     `<style>${PAGE_STYLE}</style>`,
     '</head><body>',
     `<h1>${title}</h1>`,
-    `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${escapeHtml(exportedAt)}</p>`,
+    `<p><strong>Messages:</strong> ${messages.length} | <strong>Exported:</strong> ${escapeHtml(formatMoment(exportedAt))}</p>`,
     '<hr>',
   ];
   messages.forEach((msg, i) => {
-    const from = msg.from?.emailAddress;
+    const from = formatEmailAddress(msg.from?.emailAddress);
     page.push(
       '<div class="message">',
       '<div class="header">',
-      `<strong>From:</strong> ${escapeHtml(from?.name)} &lt;${escapeHtml(from?.address)}&gt;<br>`,
-      `<strong>Date:</strong> ${escapeHtml(msg.receivedDateTime)}<br>`,
+      ...(msg.from === undefined
+        ? []
+        : [`<strong>From:</strong> ${escapeHtml(from)}<br>`]),
+      `<strong>Date:</strong> ${escapeHtml(formatMoment(msg.receivedDateTime))}<br>`,
       `<strong>Subject:</strong> ${escapeHtml(msg.subject || '(no subject)')}`,
       '</div>',
       `<div class="body">${bodyHtml(msg.body, i + 1)}</div>`,

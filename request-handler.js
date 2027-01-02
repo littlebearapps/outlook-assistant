@@ -20,8 +20,9 @@ const { McpError, ErrorCode } = require('@modelcontextprotocol/sdk/types.js');
 const config = require('./config');
 const { coerceArgsAgainstSchema } = require('./utils/schema-coerce');
 const { schemaProblems, capProblems } = require('./utils/validate-args');
+const { checkActionFields } = require('./utils/action-fields');
 const { argProblems } = require('./utils/arg-checks');
-const { withoutNulls } = require('./utils/without-nulls');
+const { objectFields, withoutNulls } = require('./utils/without-nulls');
 const { readOnlyRefusal } = require('./utils/read-only');
 const { riskMeta, supportsDryRun, TOOL_RISK } = require('./utils/risk-classes');
 const { DRY_RUN_LABEL } = require('./utils/safety');
@@ -90,19 +91,29 @@ function dryRunRefusal(toolName, args) {
 }
 
 /**
- * Mark a supported dry run's result as a preview: `_meta.dryRun` and the
- * DRY_RUN_LABEL first line, for handlers that don't set them themselves
- * (send-email, draft create, manage-rules create/update).
- * @param {object} result
+ * Keep the preview label ahead of a field note, even when the handler
+ * already labelled the result (#605).
  */
-function labelDryRun(result) {
-  if (!result || result.isError) return result;
+function labelResult(result, dryRun, { note, stray }) {
+  if (!result || result.isError || (!dryRun && !note)) return result;
   const content = Array.isArray(result.content) ? [...result.content] : [];
   const first = content[0];
-  if (first?.type === 'text' && !first.text.startsWith(DRY_RUN_LABEL)) {
-    content[0] = { ...first, text: `${DRY_RUN_LABEL}\n\n${first.text}` };
+  if (first?.type === 'text') {
+    const parts = [];
+    let body = first.text;
+    if (dryRun) {
+      parts.push(DRY_RUN_LABEL);
+      if (body.startsWith(DRY_RUN_LABEL)) {
+        body = body.slice(DRY_RUN_LABEL.length).replace(/^\n\n?/, '');
+      }
+    }
+    if (note) parts.push(note);
+    content[0] = { ...first, text: [...parts, body].join('\n\n') };
   }
-  return { ...result, content, _meta: { ...result._meta, dryRun: true } };
+  const meta = { ...result._meta };
+  if (dryRun) meta.dryRun = true;
+  if (note) meta.unappliedFields = stray;
+  return { ...result, content, _meta: meta };
 }
 
 /**
@@ -121,6 +132,8 @@ async function runTool(tool, args, signal) {
   }
   const refusal = dryRunRefusal(tool.name, args);
   if (refusal) return refusal;
+  const fields = checkActionFields(tool.name, args);
+  if (fields.refusal) return fields.refusal;
   // Once the client cancels, the Graph client sends nothing more for this call
   // and no file is written (#506). A write already sent runs on, so
   // create-event reads the signal to know that nobody saw its result (#483),
@@ -128,7 +141,7 @@ async function runTool(tool, args, signal) {
   const result = await runCancellable(signal, () =>
     tool.handler(args, { signal })
   );
-  return args.dryRun === true ? labelDryRun(result) : result;
+  return labelResult(result, args.dryRun === true, fields);
 }
 
 /**
@@ -228,15 +241,16 @@ async function runToolCall(tool, name, args, signal) {
     // whole schema, nested values included, and the checks a schema can't
     // carry (#288). A null argument is dropped first, so everything from
     // here on, the gates included, sees it as left out (#494).
-    const given = withoutNulls(args);
+    const objects = objectFields(tool.inputSchema);
+    const given = withoutNulls(args, objects);
     if (tool.inputSchema) {
-      const coerced = coerceArgsAgainstSchema(given, tool.inputSchema);
+      const coerced = coerceArgsAgainstSchema(given, tool.inputSchema, name);
       if (coerced.error) {
         return { result: invalidArguments(name, coerced.error) };
       }
       // Once more, for nulls inside an object that was sent as JSON text, and
       // for the fillers coercion turned into null.
-      const checked = withoutNulls(coerced.args);
+      const checked = withoutNulls(coerced.args, objects);
       let problems = schemaProblems(checked, tool.inputSchema);
       if (problems.length === 0) problems = argProblems(name, checked);
       if (problems.length > 0) {

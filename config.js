@@ -4,7 +4,6 @@
  * Token-efficient configuration with field presets and response limits.
  */
 const path = require('path');
-const os = require('os');
 
 // Import new utility modules
 const {
@@ -15,16 +14,22 @@ const {
 } = require('./utils/field-presets');
 const { VERBOSITY, DEFAULT_LIMITS } = require('./utils/response-formatter');
 const { resolveClientId } = require('./auth/client-config');
+const { getHomeDir } = require('./utils/home-dir');
 const { redact } = require('./utils/logger');
 const { clipText } = require('./utils/clip-text');
 const { isTestMode, stateFileName } = require('./utils/test-mode');
 
-// Ensure we have a home directory path — never fall back to /tmp (world-readable)
-const homeDir = process.env.HOME || process.env.USERPROFILE || os.homedir();
-if (!homeDir) {
-  throw new Error(
-    'Cannot determine home directory. Set HOME or USERPROFILE environment variable.'
-  );
+// A typo mustn't send a headless client to the local browser server (#549).
+function parseAuthMethod(raw) {
+  const method = (raw || '').trim().toLowerCase();
+  if (method === 'browser') return 'browser';
+  if (method && method !== 'device-code') {
+    console.warn(
+      `[outlook-assistant] OUTLOOK_AUTH_METHOD="${redact(raw)}" is not a recognised value. ` +
+        'Expected device-code or browser. Using device-code.'
+    );
+  }
+  return 'device-code';
 }
 
 /**
@@ -57,12 +62,17 @@ const VALID_AUDIENCE_LITERALS = new Set([
 ]);
 const TENANT_GUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Keep typos visible in both logs without relaxing validation (#546).
+const TENANT_GUID_CHARS = /^[0-9a-f-]+$/i;
+const shownAudience = TENANT_GUID_CHARS.test(AUTH_AUDIENCE)
+  ? AUTH_AUDIENCE
+  : redact(AUTH_AUDIENCE);
 if (
   !VALID_AUDIENCE_LITERALS.has(AUTH_AUDIENCE) &&
   !TENANT_GUID_RE.test(AUTH_AUDIENCE)
 ) {
   console.warn(
-    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${AUTH_AUDIENCE}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_AUTH_AUDIENCE="${shownAudience}" is not a recognised value. ` +
       `Expected one of: common, consumers, organizations, or a tenant GUID. ` +
       `Proceeding anyway — Microsoft's identity platform will reject it at runtime if invalid.`
   );
@@ -150,9 +160,9 @@ function parseReadOnly(raw) {
     .toLowerCase();
   if (['true', '1', 'yes', 'on'].includes(value)) return true;
   if (['', 'false', '0', 'no', 'off'].includes(value)) return false;
-  // Redacted and capped: the value is echoed only to spot a typo.
+  // Mask before clipping, or the cut can hide the @ from redact (#546).
   console.warn(
-    `[outlook-assistant] OUTLOOK_READ_ONLY="${redact(clipText(String(raw), { units: 40 }))}" is not a recognised value. ` +
+    `[outlook-assistant] OUTLOOK_READ_ONLY="${clipText(redact(raw), { units: 40 })}" is not a recognised value. ` +
       'Expected true, 1, yes or on to switch it on, or false, 0, no or off (or unset) to switch it off. Treating it as on: read-only mode is on.'
   );
   return true;
@@ -174,7 +184,7 @@ function parseRequestTimeoutMs(raw) {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     console.warn(
-      `[outlook-assistant] OUTLOOK_REQUEST_TIMEOUT_MS="${raw}" is not a positive integer. ` +
+      `[outlook-assistant] OUTLOOK_REQUEST_TIMEOUT_MS="${redact(raw)}" is not a positive integer. ` +
         `Using the default of ${DEFAULT_REQUEST_TIMEOUT_MS} ms.`
     );
     return DEFAULT_REQUEST_TIMEOUT_MS;
@@ -205,6 +215,8 @@ module.exports = {
   parseSharedMailboxMode,
 
   // Authentication configuration
+  TENANT_GUID_RE,
+  TENANT_GUID_CHARS,
   AUTH_CONFIG: {
     // Getter, resolved on every read: OUTLOOK_CLIENT_ID → MS_CLIENT_ID →
     // ~/.outlook-assistant-config.json (saved via `auth action=authenticate
@@ -220,13 +232,14 @@ module.exports = {
     // fallbackScopes (base only) when the account rejects `.Shared`.
     scopes: [...BASE_SCOPES, ...SHARED_SCOPES],
     fallbackScopes: BASE_SCOPES,
-    tokenStorePath: path.join(homeDir, stateFileName('tokens')),
+    tokenStorePath: path.join(getHomeDir(), stateFileName('tokens')),
     authServerUrl: 'http://localhost:3333',
     audience: AUTH_AUDIENCE,
+    shownAudience,
     deviceCodeEndpoint: `https://login.microsoftonline.com/${AUTH_AUDIENCE}/oauth2/v2.0/devicecode`,
     tokenEndpoint: `https://login.microsoftonline.com/${AUTH_AUDIENCE}/oauth2/v2.0/token`,
     authorizeEndpoint: `https://login.microsoftonline.com/${AUTH_AUDIENCE}/oauth2/v2.0/authorize`,
-    defaultAuthMethod: process.env.OUTLOOK_AUTH_METHOD || 'device-code',
+    defaultAuthMethod: parseAuthMethod(process.env.OUTLOOK_AUTH_METHOD),
   },
 
   // Microsoft Graph API

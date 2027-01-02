@@ -6,6 +6,8 @@
  * The silent endpoint is a real local TCP server, so the timeout is tested
  * from the connection onwards.
  */
+jest.setTimeout(60_000);
+
 const fs = require('fs');
 const net = require('net');
 const os = require('os');

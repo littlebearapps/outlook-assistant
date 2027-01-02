@@ -270,7 +270,8 @@ describe('search-emails: a plain listing', () => {
       'GET',
       'me/mailFolders/inbox/messages',
       expect.objectContaining({ $orderby: 'receivedDateTime desc' }),
-      expect.any(Number)
+      expect.any(Number),
+      { messageIds: new Set() }
     );
   });
 });
@@ -357,7 +358,12 @@ describe('export: the search behind a batch export', () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(AUTH_TEXT);
-    expect(callGraphAPI).toHaveBeenCalledTimes(1);
+    expect(folder ? callGraphAPI : callGraphAPIPaginated).toHaveBeenCalledTimes(
+      1
+    );
+    expect(
+      folder ? callGraphAPIPaginated : callGraphAPI
+    ).not.toHaveBeenCalled();
   });
 
   test.each([

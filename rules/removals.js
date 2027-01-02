@@ -7,7 +7,7 @@
 const { findBlockedRecipients } = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const { joinNames } = require('../utils/action-fields');
-const { jsonArray } = require('../utils/schema-coerce');
+const { encodedList } = require('../utils/schema-coerce');
 const { PARAMS, paramFor, quoted, settingsOf } = require('./format');
 const {
   buildExceptions,
@@ -54,7 +54,7 @@ function asArgument(section, key, value) {
     !item.includes(',');
   const text = items.join(', ');
   // Text such as `["x"]` is refused in a call, as a list sent as JSON.
-  return items.every(survives) && !jsonArray(text)
+  return items.every(survives) && !encodedList(text, param)
     ? `${param}: ${quoted(text)}`
     : null;
 }

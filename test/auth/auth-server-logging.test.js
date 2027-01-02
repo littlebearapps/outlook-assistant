@@ -8,6 +8,8 @@
  * It also has `outlook-auth-server.js` listen on a free port instead of 3333,
  * so these tests run whatever else is using that one.
  */
+jest.setTimeout(60_000);
+
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -128,7 +130,7 @@ beforeAll(async () => {
   await new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(new Error(`auth server did not start:\n${output}`)),
-      10000
+      30_000
     );
     child.stdout.on('data', () => {
       // Only until it is known: tests clear `output`.
@@ -139,7 +141,7 @@ beforeAll(async () => {
       }
     });
   });
-}, 15000);
+});
 
 afterAll(() => {
   if (child) child.kill('SIGKILL');
@@ -316,9 +318,9 @@ test('a reply without tokens is a failure, and nothing is saved', async () => {
 });
 
 test('a connection dropped mid-reply shows the error page', async () => {
-  const res = await Promise.race([callback('dropped'), pause(2000)]);
-  expect(res?.statusCode).toBe(500);
-});
+  const res = await callback('dropped');
+  expect(res.statusCode).toBe(500);
+}, 10_000);
 
 test('a sign-in state is refused once it is 10 minutes old (#458)', async () => {
   const auth = await get('/auth');

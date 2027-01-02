@@ -55,8 +55,11 @@ let ensureAuthenticated;
 let handleCreateRule;
 let handleUpdateRule;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetModules();
+  mockSinglePage();
   ({ callGraphAPI } = require('../../utils/graph-api'));
   ({ ensureAuthenticated } = require('../../auth'));
   ensureAuthenticated.mockResolvedValue('test_token');

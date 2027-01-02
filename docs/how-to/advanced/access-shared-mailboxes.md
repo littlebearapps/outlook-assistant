@@ -26,7 +26,7 @@ Use the device-code flow (the default) to sign in. The browser flow (`npm run au
 
 If your organisation blocks user consent, an administrator has to grant consent for the shared scopes. If they won't, unset `OUTLOOK_SHARED_MAILBOX` and you'll sign in with the standard scopes again.
 
-While the setting is off, every tool's `sharedMailbox` parameter, `access-shared-mailbox` included, is refused with these setup steps before any request is made.
+While the setting is off, calls for another mailbox, including `access-shared-mailbox`, give these setup steps before sign-in, token refresh or any Graph request. On tools that also take `email`, except `access-shared-mailbox`, leaving both blank or giving `me` means your own mailbox; `send-email` and `draft` refuse a blank `sharedMailbox` and `me`. The server checks for an invalid address or two different addresses in `sharedMailbox` and `email` before sign-in too.
 
 ### Read Mode
 
@@ -44,7 +44,7 @@ params:
   sharedMailbox: "support@company.com"
 ```
 
-This returns the 25 most recent emails from the shared mailbox's inbox. `email` is accepted as an alias for `sharedMailbox`.
+This returns up to 25 recent emails from the shared mailbox's inbox. Each row shows the received time in `OUTLOOK_DEFAULT_TIMEZONE` (for example `2 Mar 2026, 9:30 am GMT+11:00` in Melbourne) and a one-line preview when available. The original preview is in `_meta.messages[].bodyPreview`. `email` is accepted as an alias for `sharedMailbox`.
 
 ## Discover the Folder Tree
 
@@ -57,7 +57,7 @@ params:
   listFolders: true
 ```
 
-This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). `folders action=list` with `sharedMailbox` gives the same tree.
+This lists the folders you can reach, with their item counts; add `outputVerbosity: "full"` to see each folder's full path and ID. If Microsoft throttles a branch, follow the wait time after the partial list before retrying. The listing is best-effort: if a branch couldn't be traversed (depth limit, throttling, or a per-folder permission error), the output says so, so check for those warnings before concluding a folder doesn't exist. A folder marked "(use the ID, not the path)" is shown with its ID: pass that as `folderId`, because its path leads to [another folder](../organise/organise-with-folders.md#when-a-name-means-two-folders). For the same folders with counts, use `folders action=list` with `sharedMailbox` and `includeItemCounts: true`.
 
 ## Browse a Specific Folder
 
@@ -91,7 +91,7 @@ params:
   outputVerbosity: "minimal"
 ```
 
-`count` goes up to 50. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives (that second is included, so the last email may appear again). In the result's `_meta`, `hasMore` is `true` and `nextReceivedBefore` is that date. It is there only when a date can reach older mail without skipping any: when all the emails read arrived in the same second, or there was only one, follow what the text says.
+Give a positive whole number for `count`. Zero and fractions are refused before sign-in. A request above 50 is capped at 50 with a note. The result is one page, newest first. When there may be more, it ends with "There may be more emails": raise `count`, or use `search-emails` with the same `sharedMailbox` and the `receivedBefore` date it gives (that second is included, so the last email may appear again). In the result's `_meta`, `hasMore` is `true` and `nextReceivedBefore` is that date. It is there only when a date can reach older mail without skipping any: when all the emails read arrived in the same second, or there was only one, follow what the text says.
 
 ![Shared mailbox email list with mailbox name in header](../../assets/screenshots/access-shared-mailboxes-01.png)
 
@@ -158,7 +158,8 @@ params:
 - `send-email` sends from the shared address and saves the sent copy in the shared mailbox's Sent Items. `saveToSentItems: false` skips that, unless an Exchange admin setting keeps a copy anyway.
 - `draft` create, update, send and delete work in the shared mailbox's Drafts; a sent draft goes to the shared mailbox's Sent Items (`draft` has no `saveToSentItems` option). Reply, reply-all and forward take a message ID from the shared mailbox, so pass the same `sharedMailbox` you found it with, and again on the follow-up `update`/`send`.
 - `draft action=send` refuses a shared draft whose From isn't the mailbox the call names (for example after the From was changed in Outlook). `draft action=update` with `sharedMailbox` sets the From back to it. A Sender that is neither that mailbox nor you is refused too; you as the Sender is normal with "Send on Behalf". The result's **From** line names both when they differ.
-- The recipient allowlist, session limits, `dryRun` and `checkRecipients` apply as for your own mailbox, with one difference: if the recipient check itself fails, `draft` create saves nothing. A `dryRun` preview shows the shared address as `From`.
+- The recipient allowlist and session limits apply as for your own mailbox. A `dryRun` preview shows the shared address as `From`.
+- With `checkRecipients: true`, an empty list flags everyone. Graph may return a primary address for an alias. Each distinct address outside the request accounts for one unmatched recipient. If there are too few, all unmatched recipients get a warning. Review the warnings before repeating `send-email` with `acknowledgeWarnings: true`. `draft` create saves the draft with warnings, but saves nothing if the check itself fails.
 
 Your account also needs permissions on the mailbox in Exchange (Exchange admin center → the shared mailbox → Delegation): **Full Access**, which Microsoft requires for sending through the shared mailbox (drafts live there too), plus one of these two:
 
@@ -169,7 +170,7 @@ Your account also needs permissions on the mailbox in Exchange (Exchange admin c
 
 Without these permissions, Graph answers 403 (often `ErrorSendAsDenied`) and nothing is sent; the tool says so and names all three permissions. `auth action=about` shows whether `Mail.Send.Shared` was granted.
 
-Tested live on a Microsoft 365 tenant with Full Access plus **Send As**. **Send on Behalf** follows Microsoft's documentation but hasn't been tested live, and neither has either permission without Full Access.
+A contributor tested this live on a Microsoft 365 tenant with Full Access plus **Send As** when it was added in v3.14.5; later versions haven't been tested there. **Send on Behalf** follows Microsoft's documentation but hasn't been tested live, and neither has either permission without Full Access.
 
 ## Required Permissions
 
@@ -192,8 +193,8 @@ Your Microsoft account must also have been granted access (Full Access / delegat
 | `folder` | Folder to read from: well-known name, display name or nested path | `inbox` |
 | `folderId` | Exact folder ID; takes precedence over `folder` | — |
 | `listFolders` | List the folder tree instead of messages | `false` |
-| `count` | Number of emails to return (max 50) | 25 |
-| `outputVerbosity` | `minimal`, `standard`, or `full` (also lists each message's ID) | `standard` |
+| `count` | Positive whole number of emails (max 50). With `listFolders`, the server still validates `count` but ignores a valid value. | 25 |
+| `outputVerbosity` | `minimal` omits dates and previews. `standard` shows up to 80 preview characters. `full` shows up to 100 and lists message IDs | `standard` |
 
 The shared mailbox address must be a plain email address in printable ASCII (for example `team@contoso.com`). User GUIDs aren't accepted.
 

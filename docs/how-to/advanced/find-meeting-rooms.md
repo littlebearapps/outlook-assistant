@@ -77,7 +77,13 @@ This is particularly useful when booking rooms for presentations (need a display
 
 Meeting rooms are a Microsoft 365 (work or school) feature. On a personal Microsoft account (Outlook.com, Hotmail, Live), Graph doesn't support room lookup, so the tool returns an error saying so.
 
-The tool first reads Graph `places`, every page up to 1,000 rooms. That needs the `Place.Read.All` permission (admin consent required), which Outlook Assistant doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)). If an administrator has granted it to your app registration, `auth action=about` shows whether it is in your token. When Graph refuses `places`, the tool falls back to the beta `findRooms` call, which needs only `User.Read` but returns names and addresses only, for at most the first 100 rooms; the result says when it did this, and `building`, `floor` and `capacity` can't be applied to it. Your Exchange administrator must also have configured room resources in your organisation's directory.
+The tool first reads up to ten pages from Graph `places`. That needs the `Place.Read.All` permission (admin consent required), which Outlook Assistant doesn't request at sign-in yet ([#337](https://github.com/littlebearapps/outlook-assistant/issues/337)). If an administrator has granted it to your app registration, `auth action=about` shows whether it is in your token. Your Exchange administrator must also have configured room resources in your organisation's directory.
+
+If Graph denies that permission before returning any rooms, the tool uses the beta `findRooms` call and says so. It needs only `User.Read` and returns names and addresses for at most the first 100 rooms. Only the `query` filter applies to these results.
+
+## Incomplete results
+
+If a later page fails after the search has read any rooms, the tool keeps matches and reports the failure in `_meta.searchFailure`. It skips the fallback. The result marks the list as incomplete (`_meta.truncated: true`), as it does when more pages remain after ten pages. The beta fallback also sets `_meta.truncated` if Graph links to another page or returns at least 100 rooms. If nothing matches, check how many rooms the search read. A room on an unread page could still match.
 
 ## Parameter Reference
 
@@ -93,8 +99,11 @@ The tool first reads Graph `places`, every page up to 1,000 rooms. That needs th
 
 | Problem | Cause | Fix |
 |---------|-------|-----|
-| No results returned | No rooms configured, or filters too narrow | Check with your Exchange admin; drop `building`/`floor`/`capacity` |
-| "Listed with the beta `findRooms` call" note | `places` was refused for want of `Place.Read.All` | Expected until [#337](https://github.com/littlebearapps/outlook-assistant/issues/337); the list has names and addresses only |
+| No matches in a complete list | No rooms configured, or filters too narrow | Check with your Exchange admin; drop `building`/`floor`/`capacity` |
+| "Listed with the beta `findRooms` call" note | `places` failed before returning any rooms, often because `Place.Read.All` is missing | Check the note for the reason. The list has names and addresses only. |
+| A later page failed (403) | Graph denied access | Check the account and permissions with `auth action=about` and report the refusal |
+| Sign-in required (401) | Graph refused the sign-in | Sign in with `auth action=authenticate` and retry |
+| Too many requests (429) | Graph is limiting requests | Wait the time shown before retrying |
 | "Couldn't list meeting rooms" error | Both `places` and the beta `findRooms` failed | Read the Graph error in the message; add the room by its email address if you know it |
 | "Meeting rooms are a Microsoft 365 … feature" error | Personal Microsoft account | Sign in with a work or school account |
 

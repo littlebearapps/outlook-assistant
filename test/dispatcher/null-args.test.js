@@ -63,7 +63,13 @@ beforeEach(() => {
   signIn = jest
     .spyOn(tokenStorage, 'getValidAccessToken')
     .mockResolvedValue('token');
-  graph.callGraphAPI.mockResolvedValue(EVENT);
+  graph.callGraphAPI.mockImplementation((_token, method, endpoint) =>
+    Promise.resolve(
+      method === 'GET' && /\/(mailFolders|childFolders)$/.test(endpoint)
+        ? { value: [] }
+        : EVENT
+    )
+  );
   graph.callGraphAPIPaginated.mockResolvedValue({ value: [] });
   graph.callGraphAPIBatch.mockImplementation(batchThrough(graph.callGraphAPI));
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-null-args-'));

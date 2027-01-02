@@ -11,9 +11,12 @@ const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   codeSpan,
+  formatDate,
+  headerKey,
   headerLine,
   jsonText,
   inlineText,
+  shortAddress,
 } = require('../utils/response-formatter');
 const {
   graphFailureError,
@@ -48,6 +51,11 @@ const IMPORTANT_HEADERS = [
   'X-Originating-IP',
   'X-Priority',
 ];
+const importantNames = new Set(IMPORTANT_HEADERS.map(headerKey));
+
+function isImportant(header) {
+  return importantNames.has(headerKey(header.name));
+}
 
 /**
  * Format headers as Markdown
@@ -76,29 +84,28 @@ function formatHeaders(headers, options = {}) {
     };
 
     headers.forEach((h) => {
-      const name = h.name;
-      if (['Message-ID', 'In-Reply-To', 'References'].includes(name)) {
+      const name = headerKey(h.name);
+      if (['message-id', 'in-reply-to', 'references'].includes(name)) {
         groups.Threading.push(h);
       } else if (
         [
-          'Authentication-Results',
-          'DKIM-Signature',
-          'ARC-Authentication-Results',
-          'Received-SPF',
+          'authentication-results',
+          'dkim-signature',
+          'arc-authentication-results',
+          'received-spf',
         ].includes(name)
       ) {
         groups.Authentication.push(h);
       } else if (
-        // Before Delivery: the spam score's name starts X-MS-Exchange too
-        name.includes('Antispam') ||
-        name.includes('SCL') ||
-        name === 'X-Spam-Status'
+        // Check SCL before Delivery, skipping "scl" in X-Disclaimer (#561).
+        /(^|-)(antispam|scl)(-|$)/.test(name) ||
+        name === 'x-spam-status'
       ) {
         groups['Spam/Security'].push(h);
-      } else if (name === 'Received' || name.startsWith('X-MS-Exchange')) {
+      } else if (name === 'received' || /^x-ms-exchange(-|$)/.test(name)) {
         groups.Delivery.push(h);
       } else if (
-        ['Content-Type', 'MIME-Version', 'Content-Transfer-Encoding'].includes(
+        ['content-type', 'mime-version', 'content-transfer-encoding'].includes(
           name
         )
       ) {
@@ -116,12 +123,11 @@ function formatHeaders(headers, options = {}) {
     }
   } else {
     // Simple list format
-    const importantSet = new Set(IMPORTANT_HEADERS);
     const importantHeaders = [];
     const otherHeaders = [];
 
     headers.forEach((h) => {
-      if (importantSet.has(h.name)) {
+      if (isImportant(h)) {
         importantHeaders.push(h);
       } else {
         otherHeaders.push(h);
@@ -208,17 +214,16 @@ async function handleGetEmailHeaders(args) {
       );
 
       if (!email) {
-        return toolError(`Email with ID ${emailId} not found.`);
+        return toolError(`Email with ID ${emailId} not found.`, {
+          nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+        });
       }
 
       const headers = email.internetMessageHeaders || [];
 
-      // Filter to important headers if requested
-      let filteredHeaders = headers;
-      if (importantOnly) {
-        const importantSet = new Set(IMPORTANT_HEADERS);
-        filteredHeaders = headers.filter((h) => importantSet.has(h.name));
-      }
+      const filteredHeaders = importantOnly
+        ? headers.filter(isImportant)
+        : headers;
 
       // Return raw JSON if requested
       if (raw) {
@@ -250,9 +255,9 @@ async function handleGetEmailHeaders(args) {
         `**Subject**: ${inlineText(email.subject) || '(no subject)'}`
       );
       output.push(
-        `**From**: ${inlineText(email.from?.emailAddress?.address) || 'unknown'}`
+        `**From**: ${inlineText(shortAddress(email.from)) || 'unknown'}`
       );
-      output.push(`**Received**: ${email.receivedDateTime || 'unknown'}`);
+      output.push(`**Received**: ${formatDate(email.receivedDateTime)}`);
       output.push(
         `**Message-ID**: ${codeSpan(email.internetMessageId || 'not available')}`
       );

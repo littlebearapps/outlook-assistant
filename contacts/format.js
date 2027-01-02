@@ -5,6 +5,8 @@
 const { characterCount, clipText } = require('../utils/clip-text');
 const {
   DEFAULT_LIMITS,
+  formatNumber,
+  formatDate,
   codeBlock,
   inlineText,
   oneLine,
@@ -18,11 +20,11 @@ const list = (values) =>
   (values || []).map(inlineText).filter(isText).join(', ');
 
 /** A line for one field: a text, or a list of them. */
-const line = (label, field) => ({
+const line = (label, field, format = inlineText) => ({
   fields: [field],
   show: (contact) => {
     const value = contact[field];
-    const text = Array.isArray(value) ? list(value) : inlineText(value);
+    const text = Array.isArray(value) ? list(value) : value && format(value);
     return text && `**${label}**: ${text}`;
   },
 });
@@ -140,8 +142,8 @@ const LINES = {
     line('Spouse or Partner', 'spouseName'),
     line('Children', 'children'),
     line('Categories', 'categories'),
-    line('Created', 'createdDateTime'),
-    line('Modified', 'lastModifiedDateTime'),
+    line('Created', 'createdDateTime', formatDate),
+    line('Modified', 'lastModifiedDateTime', formatDate),
   ],
 };
 
@@ -162,8 +164,6 @@ function contactFields(verbosity) {
   ].join(',');
 }
 
-const count = (n) => n.toLocaleString('en-AU');
-
 /**
  * The part of the notes action=get shows, and both lengths in whole
  * characters, for the text around it.
@@ -172,8 +172,8 @@ function notesInGet(notes) {
   const shown = clipText(notes, { units: DEFAULT_LIMITS.maxFullBodyChars });
   return {
     shown,
-    first: count(characterCount(shown)),
-    all: count(characterCount(notes)),
+    first: formatNumber(characterCount(shown)),
+    all: formatNumber(characterCount(notes)),
   };
 }
 

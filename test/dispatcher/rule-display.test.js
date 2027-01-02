@@ -7,6 +7,7 @@
 jest.mock('../../utils/graph-api', () => ({
   ...jest.requireActual('../../utils/graph-api'),
   callGraphAPI: jest.fn(),
+  callGraphAPIPaginated: jest.fn(),
 }));
 
 const { callGraphAPI } = require('../../utils/graph-api');
@@ -95,6 +96,7 @@ async function run(rule, args, reply = (body) => ({ ...rule, ...body })) {
     if (path.endsWith('messageRules')) {
       return Promise.resolve({ value: [rule] });
     }
+    if (path.endsWith('/mailFolders')) return Promise.resolve({ value: [] });
     return Promise.resolve({ id: 'folder-id', displayName: 'Triage' });
   });
   const result = await handler({
@@ -125,7 +127,10 @@ const halves = (text) => {
   return { before, after };
 };
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });

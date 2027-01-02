@@ -8,25 +8,13 @@ const { bodyFormatLabel } = require('./body-format');
 const { codeBlock, inlineText } = require('./response-formatter');
 const { toolError } = require('./tool-error');
 const { nothingWritten } = require('./graph-failure');
+const { RATE_LIMITED_TOOLS } = require('./session-limit-text');
 
 // Per-tool session counters for rate limiting
 const sessionCounters = {};
 
 /** Default cap for every rate-limited tool without its own setting. */
 const DEFAULT_LIMIT_ENV = 'OUTLOOK_MAX_EMAILS_PER_SESSION';
-
-/**
- * Rate-limit buckets and what each counts. `draft` action=send counts
- * against `send-email`, so blocking `send-email` blocks every send. A
- * `manage-event` update that adds attendees counts against `create-event`.
- */
-const RATE_LIMITED_TOOLS = {
-  'send-email': 'sends (send-email and draft action=send)',
-  draft: 'draft writes (create, update, reply, reply-all, forward)',
-  'create-event':
-    'calendar invitations (create-event, and manage-event updates that add attendees)',
-  'manage-rules': 'inbox rule changes (create, update, reorder, delete)',
-};
 
 /**
  * The per-tool setting for a rate-limited tool, e.g.
@@ -41,9 +29,8 @@ function sessionLimitEnvKey(toolName) {
 /**
  * Resolve the per-session cap for a tool (#302). The tool's own setting
  * wins over OUTLOOK_MAX_EMAILS_PER_SESSION. Unset or empty = no cap. A whole
- * number is the cap, and 0 refuses every call. Anything else (negative,
- * decimal, text) also refuses every call: a safety setting that can't be
- * read fails closed.
+ * number is the cap. Zero or an unreadable setting refuses the actions
+ * counted against that cap.
  * @param {string} toolName
  * @returns {{limit: number|null, envKey: string|null, raw: string|null, invalid: boolean}}
  */
@@ -78,10 +65,10 @@ function describeSessionLimits() {
     const { limit, envKey, raw, invalid } = resolveSessionLimit(tool);
     if (limit === null) return `${tool}: no limit (not set)`;
     if (invalid) {
-      return `${tool}: BLOCKED (${envKey}="${raw}" is not a whole number, so it fails closed)`;
+      return `${tool}: BLOCKED (${envKey}="${raw}" is not a whole number, so it fails closed) for ${counts}`;
     }
     if (limit === 0) {
-      return `${tool}: BLOCKED (${envKey}=0 allows no ${counts})`;
+      return `${tool}: BLOCKED (${envKey}=0) for ${counts}`;
     }
     const used = sessionCounters[tool] || 0;
     return `${tool}: ${limit} per session, ${used} used (${envKey}), for ${counts}`;
@@ -89,8 +76,8 @@ function describeSessionLimits() {
 }
 
 /**
- * Rate-limited tools the current settings block outright (cap 0 or
- * unreadable), for the server instructions.
+ * Tools whose counted actions are blocked (cap 0 or unreadable), for
+ * the server instructions (#546).
  * @returns {string[]}
  */
 function blockedTools() {
@@ -101,14 +88,15 @@ function blockedTools() {
 
 /**
  * Check rate limit for a tool. Returns null if OK, or an error response if
- * the tool is blocked (cap 0) or its cap is used up. OK takes a slot, in the
+ * the action is blocked (cap 0) or its cap is used up. OK takes a slot, in the
  * same step as the check, so overlapping calls can't exceed the cap: call it
  * right before the write, and run the write through `writeWithSlot`.
  * @param {string} toolName - The tool name to rate-limit
  * @param {number} [limit] - Override limit (tests); default from the env
+ * @param {string} [advice] - Action-specific first step on refusal
  * @returns {object|null} - MCP error response if refused, null if OK
  */
-function checkRateLimit(toolName, limit) {
+function checkRateLimit(toolName, limit, advice) {
   const resolved =
     limit === undefined
       ? resolveSessionLimit(toolName)
@@ -118,20 +106,23 @@ function checkRateLimit(toolName, limit) {
   if (resolved.limit === null) return null;
 
   const nextStep = (change) =>
-    `Tell the user it was refused by their session limit. Do not retry, and do not use another tool or action to get around it. To allow it, the user can ${change} and restart the server.`;
+    [
+      advice,
+      `Tell the user it was refused by their session limit. Do not retry, and do not use another tool or action to get around it. To allow it, the user can ${change} and restart the server.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
   if (resolved.limit === 0) {
+    const actions = RATE_LIMITED_TOOLS[toolName] || toolName;
     const why = resolved.invalid
-      ? `${envKey} is set to "${resolved.raw}", which is not a whole number, so ${toolName} is blocked (an unreadable limit fails closed)`
-      : `${envKey}=0 turns off ${RATE_LIMITED_TOOLS[toolName] || toolName}`;
-    return toolError(
-      `${toolName} is blocked: ${why}. Nothing was sent or changed.`,
-      {
-        nextStep: nextStep(
-          `set ${envKey} to a whole number above 0, or unset it for no limit,`
-        ),
-      }
-    );
+      ? `${envKey} is set to "${resolved.raw}", which is not a whole number. An unreadable limit fails closed and turns off ${actions}`
+      : `${toolName} is blocked: ${envKey}=0 turns off ${actions}`;
+    return toolError(`${why}. Nothing was sent or changed.`, {
+      nextStep: nextStep(
+        `set ${envKey} to a whole number above 0, or unset it for no limit,`
+      ),
+    });
   }
 
   if (!sessionCounters[toolName]) sessionCounters[toolName] = 0;
@@ -148,8 +139,8 @@ function checkRateLimit(toolName, limit) {
 }
 
 /**
- * The refusal checkRateLimit would give, without taking a slot: for a tool
- * that is blocked (cap 0) or has used up its cap. Lets a handler refuse
+ * The refusal checkRateLimit would give, without taking a slot, for an
+ * action blocked by a zero or exhausted cap. Lets a handler refuse
  * before it reads anything from Graph, and still count only real writes
  * (#376).
  * @param {string} toolName
@@ -269,17 +260,25 @@ function findBlockedRecipients(recipients) {
   return blocked.length > 0 ? { blocked, allowed } : null;
 }
 
+// A refusal is final, even in a preview or for recipients read back (#608).
+const ALLOWLIST_POLICY =
+  'Only the user can change OUTLOOK_ALLOWED_RECIPIENTS in the server configuration. The server must then be restarted. Do not look for a way around the allowlist or another way to reach these recipients.';
+const ALLOWLIST_NEXT_STEP = `Tell the user which recipients were refused and let them decide. ${ALLOWLIST_POLICY}`;
+const ALLOWLIST_CHECK_FAILED_STEP = `Tell the user the recipient check failed and let them decide. ${ALLOWLIST_POLICY}`;
+
 /**
  * Check recipient allowlist. Returns null if OK, or an error response if blocked.
  * @param {Array<{emailAddress: {address: string}}>} recipients - Graph API recipient objects
+ * @param {string} [nextStep] - Can include a choice for the user on a reply
  * @returns {object|null} - MCP error response if blocked, null if OK
  */
-function checkRecipientAllowlist(recipients) {
+function checkRecipientAllowlist(recipients, nextStep = ALLOWLIST_NEXT_STEP) {
   const result = findBlockedRecipients(recipients);
   if (!result) return null;
 
   return toolError(
-    `Recipient not allowed: ${result.blocked.join(', ')}. Allowed recipients/domains: ${result.allowed.join(', ')}. Configure via OUTLOOK_ALLOWED_RECIPIENTS environment variable.`
+    `Recipient not allowed: ${inlineText(result.blocked.join(', '))}. Allowed recipients/domains (OUTLOOK_ALLOWED_RECIPIENTS): ${inlineText(result.allowed.join(', '))}.`,
+    { nextStep }
   );
 }
 
@@ -370,6 +369,8 @@ module.exports = {
   sessionLimitEnvKey,
   RATE_LIMITED_TOOLS,
   DEFAULT_LIMIT_ENV,
+  ALLOWLIST_NEXT_STEP,
+  ALLOWLIST_CHECK_FAILED_STEP,
   checkRecipientAllowlist,
   findBlockedRecipients,
   getRecipientAllowlist,

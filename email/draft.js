@@ -6,6 +6,7 @@
  */
 const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
+const { currentCall } = require('../utils/cancellation');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
 const {
@@ -13,6 +14,8 @@ const {
   peekRateLimit,
   releaseRateLimit,
   writeWithSlot,
+  ALLOWLIST_NEXT_STEP,
+  ALLOWLIST_CHECK_FAILED_STEP,
   checkRecipientAllowlist,
   findBlockedRecipients,
   getRecipientAllowlist,
@@ -25,7 +28,12 @@ const {
   refuseEmptyLists,
   splitAddresses,
 } = require('../utils/recipients');
-const { inlineText } = require('../utils/response-formatter');
+const {
+  codeSpan,
+  formatDate,
+  inlineText,
+  shortAddress,
+} = require('../utils/response-formatter');
 const { joinNames, refuseUnusedFields } = require('./draft-fields');
 const { BODY_FIELDS, planBody } = require('./quoted-thread');
 const {
@@ -45,11 +53,18 @@ const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
   graphFailureError,
+  uncertainWriteStep,
+  ownError,
+  acceptedUnconfirmed,
+  usableId,
+  missingIdError,
   failureReason,
   isStaleWrite,
   isUnknownMailbox,
+  isCancelled,
   nothingWritten,
   sharedSendError,
+  SEND_HINTS,
 } = require('../utils/graph-failure');
 const {
   resolveSendMailbox,
@@ -89,6 +104,11 @@ function draftSendRetryNextStep(sharedMailbox) {
   return `A timeout or server error can come after the draft was sent: check Sent Items (\`search-emails\` with ${where}) before retrying.`;
 }
 
+/** A retry after a lost answer can leave two drafts (#570). */
+function checkCreatedDraft(sharedMailbox) {
+  return `The draft may have been created all the same: look in ${draftsOf(sharedMailbox)} first, and repeat the call only if it isn't there.`;
+}
+
 /** The Graph field each recipient argument fills. */
 const RECIPIENT_ARGS = {
   to: 'toRecipients',
@@ -98,13 +118,17 @@ const RECIPIENT_ARGS = {
 /** Graph fields holding a message's recipients. */
 const RECIPIENT_FIELDS = Object.values(RECIPIENT_ARGS);
 
-/**
- * Every to/cc/bcc recipient on a Graph message.
- * @param {object} message - Graph message
- * @returns {Array<{emailAddress: {address: string}}>}
- */
+// An absent list says nothing about who is on it (#573).
+function unreadLists(message, fields = RECIPIENT_FIELDS) {
+  return fields.filter((field) => !Array.isArray(message?.[field]));
+}
+
+/** Check visible recipients even when another list is missing. */
 function recipientsOf(message) {
-  return RECIPIENT_FIELDS.flatMap((field) => message?.[field] || []);
+  const unread = unreadLists(message);
+  return RECIPIENT_FIELDS.filter((field) => !unread.includes(field)).flatMap(
+    (field) => message[field]
+  );
 }
 
 /**
@@ -128,8 +152,14 @@ function unusedBodyFormat(reason, nextStep) {
   );
 }
 
-/** Refuse `bodyFormat` on a reply or forward with no text for it, else null. */
-function refuseFormatWithoutText({ body, comment, bodyFormat }) {
+/** Replies and forwards take one source of text to format (#608). */
+function refuseReplyText({ body, comment, bodyFormat }) {
+  if (comment && body) {
+    return toolError('Cannot use both comment and body.', {
+      nextStep:
+        'Use comment for a short prepended note, or body for full HTML/text content.',
+    });
+  }
   if (!bodyFormat || body || comment) return null;
   return unusedBodyFormat(
     'body or comment, and this call has neither',
@@ -194,12 +224,13 @@ function formatDraftResponse(
   { cleared = [], note = '' } = {}
 ) {
   let text = `${actionLabel}.\n\n`;
-  text += `**ID**: \`${draft.id}\`\n`;
+  text += `**ID**: ${codeSpan(draft.id)}\n`;
   if (draft.subject) text += `**Subject**: ${inlineText(draft.subject)}\n`;
+  const unread = unreadLists(draft);
   for (const [name, field] of Object.entries(RECIPIENT_ARGS)) {
-    const list = inlineText(
-      (draft[field] || []).map((r) => r.emailAddress?.address).join(', ')
-    );
+    const list = unread.includes(field)
+      ? ''
+      : inlineText(draft[field].map(shortAddress).filter(Boolean).join(', '));
     const shown = list || (cleared.includes(field) ? 'none (cleared)' : '');
     const label = name.charAt(0).toUpperCase() + name.slice(1);
     if (shown) text += `**${label}**: ${shown}\n`;
@@ -212,7 +243,7 @@ function formatDraftResponse(
   }
   text += note;
   if (draft.lastModifiedDateTime) {
-    text += `**Modified**: ${draft.lastModifiedDateTime}\n`;
+    text += `**Modified**: ${formatDate(draft.lastModifiedDateTime)}\n`;
   }
   if (draft.hasAttachments) text += `**Attachments**: yes\n`;
 
@@ -248,6 +279,12 @@ function draftMailboxHint() {
     : '';
 }
 
+// Re-checks borrow the write’s slot, one GET at a time (#572).
+function checkGet(accessToken, path, query, recheck) {
+  const args = [accessToken, 'GET', path, null, query];
+  return recheck ? callGraphAPI(...args, {}, recheck) : callGraphAPI(...args);
+}
+
 /**
  * Refuse to mutate anything that is not an unsent draft. Graph's PATCH,
  * DELETE and /send accept any message id, so without this check a received
@@ -257,6 +294,7 @@ function draftMailboxHint() {
  * @param {string} id - Message id the caller passed as the draft id
  * @param {string} action - The draft action being guarded (for the message)
  * @param {string[]} [extraFields] - Further fields to fetch in the same GET
+ * @param {object} [recheck] - GET options supplied by beforeRetry
  * @returns {Promise<object>} The draft, with id, isDraft, subject and extraFields
  * @throws {DraftGuardError} If the id is not a draft or does not exist
  */
@@ -265,19 +303,19 @@ async function assertIsDraft(
   prefix,
   id,
   action,
-  extraFields = []
+  extraFields = [],
+  recheck
 ) {
   const sharedMailbox = prefix === 'me' ? null : prefix.slice('users/'.length);
   let message;
   try {
-    message = await callGraphAPI(
+    message = await checkGet(
       accessToken,
-      'GET',
       `${prefix}/messages/${idSegment(id)}`,
-      null,
       {
         $select: ['id', 'isDraft', 'subject', ...extraFields].join(','),
-      }
+      },
+      recheck
     );
   } catch (error) {
     // Nothing was learned about the draft (#499)
@@ -293,14 +331,21 @@ async function assertIsDraft(
     throw error;
   }
 
+  if (recheck && typeof message?.isDraft !== 'boolean') {
+    throw ownError('Microsoft Graph did not return isDraft', {
+      nextStep: draftIdNextStep(sharedMailbox),
+    });
+  }
   if (message?.isDraft !== true) {
     const subject = message?.subject
       ? ` ("${inlineText(message.subject)}")`
       : '';
-    throw new DraftGuardError(
+    const refusal = new DraftGuardError(
       `Message \`${id}\`${subject} is not a draft, so draft action=${action} refused it and nothing was changed. update/send/delete only act on unsent drafts.`,
       notADraftNextStep(sharedMailbox)
     );
+    refusal.notDraft = true;
+    throw refusal;
   }
   return message;
 }
@@ -311,14 +356,14 @@ async function assertIsDraft(
  * by an alias gets a different string: then the draft is looked up through
  * `from` itself, which only finds it when both name the same mailbox (IDs
  * belong to their mailbox).
- * @param {string} accessToken
+ * @param {object} lookups - Sender lookups for this send only
  * @param {string|undefined} from - The draft's stored From address
  * @param {string} sharedMailbox - The mailbox the call names
  * @param {string} id - The draft's ID
  * @returns {Promise<boolean>}
  * @throws If the look-up fails for another reason (an outage, throttling)
  */
-async function isFromMailbox(accessToken, from, sharedMailbox, id) {
+async function isFromMailbox(lookups, from, sharedMailbox, id) {
   if (!from) return false;
   if (from.toLowerCase() === sharedMailbox.toLowerCase()) return true;
   let prefix;
@@ -328,16 +373,10 @@ async function isFromMailbox(accessToken, from, sharedMailbox, id) {
     return false;
   }
   if (prefix === 'me') return false;
+  if (lookups.aliases.has(prefix)) return true;
   try {
-    await callGraphAPI(
-      accessToken,
-      'GET',
-      `${prefix}/messages/${idSegment(id)}`,
-      null,
-      {
-        $select: 'id',
-      }
-    );
+    await lookups.get(`${prefix}/messages/${idSegment(id)}`, { $select: 'id' });
+    lookups.aliases.add(prefix);
     return true;
   } catch (error) {
     const { status } = failureDetails(error);
@@ -372,6 +411,21 @@ async function handleDraft(args) {
 
   const unusedError = refuseUnusedFields(args);
   if (unusedError) return unusedError;
+
+  // The source message and a saved draft need different lookups (#608).
+  const draft = ['update', 'send', 'delete'].includes(action);
+  if (
+    !args.id &&
+    (draft || ['reply', 'reply-all', 'forward'].includes(action))
+  ) {
+    const folder = draft ? ' with folder=drafts' : '';
+    return toolError(
+      `${draft ? 'Draft' : 'Message'} ID (id) is required for ${action}.`,
+      {
+        nextStep: `Find it with \`search-emails\`${folder}${sharedMailboxArg(mailbox.sharedMailbox)} and pass its ID as \`id\`.`,
+      }
+    );
+  }
 
   switch (action) {
     case 'create':
@@ -413,11 +467,7 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
   if (sharedMailbox) message.from = sharedFrom(sharedMailbox);
 
   // Check recipient allowlist if recipients specified
-  const allRecipients = [
-    ...(message.toRecipients || []),
-    ...(message.ccRecipients || []),
-    ...(message.bccRecipients || []),
-  ];
+  const allRecipients = recipientsOf(message);
   if (allRecipients.length > 0) {
     const allowlistError = checkRecipientAllowlist(allRecipients);
     if (allowlistError) return allowlistError;
@@ -492,15 +542,19 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     };
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(accessToken, 'POST', `${prefix}/messages`, message)
     );
+    const missing = missingIdError(draft, 'a draft', uncertainNextStep);
+    if (missing) return missing;
     const response = formatDraftResponse(draft, 'Draft created', bodyFormat);
     if (tipsResult) {
       response.content[0].text += `\n---\n\n${tipsResult.content[0]?.text || ''}`;
@@ -509,8 +563,9 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
     return response;
   } catch (error) {
     return handleError('creating draft', error, {
+      takesId: false,
       sharedMailbox,
-      creating: true,
+      uncertainNextStep,
     });
   }
 }
@@ -520,10 +575,6 @@ async function handleCreateDraft(args, { prefix, sharedMailbox }) {
  */
 async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
-
-  if (!id) {
-    return toolError('Draft ID (id) is required for update.');
-  }
 
   const emptyList = refuseEmptyLists(args, { canClear: true });
   if (emptyList) return emptyList;
@@ -557,11 +608,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   }
 
   // Check recipient allowlist if recipients changed
-  const allRecipients = [
-    ...(message.toRecipients || []),
-    ...(message.ccRecipients || []),
-    ...(message.bccRecipients || []),
-  ];
+  const allRecipients = recipientsOf(message);
   if (allRecipients.length > 0) {
     const allowlistError = checkRecipientAllowlist(allRecipients);
     if (allowlistError) return allowlistError;
@@ -572,6 +619,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
   const limitError = peekRateLimit('draft');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     // Refusals must not consume a rate-limit slot, so check before counting
@@ -616,6 +664,7 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = `The draft fields may have been set. Check the draft with \`read-email\` using the same id${sharedMailboxArg(sharedMailbox)} or in Outlook before changing it again.`;
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -625,6 +674,16 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         ...ifUnchanged
       )
     );
+    // The PATCH succeeded even if its answer was incomplete (#573).
+    if (!usableId(draft)) {
+      const draftId = usableId(current) || id;
+      return acceptedUnconfirmed(null, 'Draft update', {
+        details: `${note}**ID**: ${codeSpan(draftId)}`,
+        warning: 'Microsoft Graph returned no draft ID with the update.',
+        nextStep: `Check the draft with \`read-email\` using this ID${sharedMailboxArg(sharedMailbox)} or in Outlook before changing it again.`,
+        meta: { draftId },
+      });
+    }
     return formatDraftResponse(draft, 'Draft updated', bodyFormat, {
       cleared: RECIPIENT_FIELDS.filter((f) => message[f]?.length === 0),
       note,
@@ -639,7 +698,10 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
         }
       );
     }
-    return handleError('updating draft', error, { sharedMailbox });
+    return handleError('updating draft', error, {
+      sharedMailbox,
+      uncertainNextStep,
+    });
   }
 }
 
@@ -656,10 +718,17 @@ async function handleUpdateDraft(args, { prefix, sharedMailbox }) {
  * @param {object} draft - The draft, with its SENDER_FIELDS
  * @param {string|null} sharedMailbox
  * @param {string} id - The draft's ID
+ * @param {object} lookups - Sender lookups for this send only
  * @returns {Promise<object|null>} The refusal, or null to send
  * @throws If the From look-up of a shared draft fails
  */
-async function refuseOtherSender(accessToken, draft, sharedMailbox, id) {
+async function refuseOtherSender(
+  accessToken,
+  draft,
+  sharedMailbox,
+  id,
+  lookups
+) {
   const from = personIn(draft.from);
   const sender = personIn(draft.sender);
   const unchanged = `The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`;
@@ -668,7 +737,7 @@ async function refuseOtherSender(accessToken, draft, sharedMailbox, id) {
   // someone else while the call names this mailbox (#422).
   if (
     sharedMailbox &&
-    !(await isFromMailbox(accessToken, from?.address, sharedMailbox, id))
+    !(await isFromMailbox(lookups, from?.address, sharedMailbox, id))
   ) {
     return toolError(
       `Draft not sent: it is from ${from ? personLabel(from) : 'no one'}, not ${sharedMailbox}, the mailbox this call sends as. ${unchanged}`,
@@ -695,14 +764,15 @@ async function refuseOtherSender(accessToken, draft, sharedMailbox, id) {
     .map(([field, person]) => `its ${field} is ${personLabel(person)}`)
     .join(' and ');
   const unknown = `Draft not sent: ${names}, and your own address could not be read to compare`;
-  let account;
   try {
-    account = await ownAccount(accessToken);
+    lookups.account ??= await ownAccount(accessToken, lookups.get);
   } catch (error) {
+    if (lookups.recheck) throw error;
     return graphFailureError(error, unknown, {
       refused: `check of whether the draft is yours (${names}), so the draft was not sent`,
     });
   }
+  const { account } = lookups;
   if (!account.personal && account.addresses.size === 0) {
     return toolError(`${unknown}. ${unchanged}`, {
       nextStep:
@@ -755,7 +825,7 @@ function sentAs(draft) {
  * immutable IDs are on is known to be immutable; the caller's may have been
  * saved before the setting was.
  * @param {string} id - The ID the caller passed
- * @param {string|undefined} returnedId - The ID the draft's look-up returned
+ * @param {string|null} returnedId - The ID the draft's look-up returned
  * @param {string|null} sharedMailbox
  */
 function sentIdNote(id, returnedId, sharedMailbox) {
@@ -770,15 +840,103 @@ function sentIdNote(id, returnedId, sharedMailbox) {
     : `The draft ID \`${id}\` may no longer work. If it doesn't, look for the message in ${sentItems}.`;
 }
 
+function refuseSendRecipients(draft, sharedMailbox) {
+  if (!getRecipientAllowlist()) return null;
+
+  const unchanged = `The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`;
+  const unread = unreadLists(draft);
+  const missing = unread.length
+    ? `${argumentNames(unread)} could not be read to check against OUTLOOK_ALLOWED_RECIPIENTS. `
+    : '';
+  const blocked = findBlockedRecipients(recipientsOf(draft));
+  if (blocked) {
+    return toolError(
+      `Draft not sent: it is addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). ${missing}${unchanged}`,
+      {
+        nextStep: `${ALLOWLIST_NEXT_STEP} The user can choose to remove those recipients from the draft (draft action=update${sharedMailboxArg(sharedMailbox)}, with an empty string to clear a list).`,
+      }
+    );
+  }
+  if (missing) {
+    return toolError(`Draft not sent: ${missing}${unchanged}`, {
+      nextStep: ALLOWLIST_CHECK_FAILED_STEP,
+    });
+  }
+  return null;
+}
+
+// Read the recipients last, even if a changed From needs a new lookup (#572).
+async function readForSend(accessToken, prefix, id, sharedMailbox, lookups) {
+  for (let pass = 0; pass < 3; pass++) {
+    const draft = await assertIsDraft(
+      accessToken,
+      prefix,
+      id,
+      'send',
+      [...RECIPIENT_FIELDS, ...SENDER_FIELDS],
+      lookups.recheck
+    );
+    let lookedUp = false;
+    lookups.get = (path, query) => {
+      lookedUp = true;
+      return checkGet(accessToken, path, query, lookups.recheck);
+    };
+    const error =
+      refuseSendRecipients(draft, sharedMailbox) ||
+      (await refuseOtherSender(accessToken, draft, sharedMailbox, id, lookups));
+    if (error || !lookedUp) return { draft, error };
+  }
+  return {
+    error: toolError('Draft not sent. The draft keeps changing.', {
+      nextStep:
+        'Wait until editing has finished, then review the draft before sending it.',
+    }),
+  };
+}
+
+const GONE_AFTER_DELETE =
+  'The draft is gone, most likely deleted on the first attempt.';
+
+// Only DELETE retries after a server error. A missing draft then has a
+// different meaning from a failed read or a message that was sent (#572).
+function recheckError(error, sharedMailbox, checkDelete) {
+  if (error.refusal) return error.refusal;
+  const uncertain = checkDelete && error.afterServerError;
+  if (error instanceof DraftGuardError) {
+    if (uncertain && !error.notDraft) {
+      return toolError(GONE_AFTER_DELETE, {
+        nextStep: `If unsure, check ${draftsOf(sharedMailbox)} in Outlook.`,
+      });
+    }
+    return toolError(error.message, { nextStep: error.nextStep });
+  }
+  const reason = isCancelled(error) ? 'call cancelled' : failureReason(error);
+  if (uncertain) {
+    return toolError(
+      `The draft could not be checked again before the retry (${reason}). It may have been deleted on the first attempt.`,
+      {
+        nextStep: uncertainWriteStep(error, checkDelete, sharedMailbox),
+      }
+    );
+  }
+  const action = checkDelete ? 'deleted' : 'sent';
+  const check = `Check the draft in ${draftsOf(sharedMailbox)} before trying again.`;
+  return toolError(
+    `Draft not ${action}: it could not be checked again (${reason}). This call ${action} nothing.`,
+    {
+      nextStep: uncertainWriteStep(error, check, sharedMailbox),
+    }
+  );
+}
+
+// Slow re-checks can outlast the MCP client and lead to a duplicate send (#572).
+const SEND_RETRY_LIMIT_MS = 30_000;
+
 /**
  * Send an existing draft
  */
 async function handleSendDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
-
-  if (!id) {
-    return toolError('Draft ID (id) is required for send.');
-  }
 
   // A blocked or used-up limit refuses before sign-in or any Graph request
   // (#433); the slot itself is taken right before the write (#431).
@@ -787,47 +945,49 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
 
   // Only a failure of the send POST itself may have sent the draft; a failed
   // lookup or check before it gets the ordinary retry step.
-  let sendAttempted = false;
+  let uncertainNextStep;
+  const lookups = { aliases: new Set() };
   try {
     const accessToken = await ensureAuthenticated();
-    // Fetch the recipients as they are now: the draft may have been edited
-    // (here or in Outlook) since it was created.
-    const draft = await assertIsDraft(accessToken, prefix, id, 'send', [
-      ...RECIPIENT_FIELDS,
-      ...SENDER_FIELDS,
-    ]);
-    const blocked = findBlockedRecipients(recipientsOf(draft));
-    if (blocked) {
-      return toolError(
-        `Draft not sent: it is addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}). The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
-        {
-          nextStep: `Remove those recipients from the draft (in Outlook, or with draft action=update${sharedMailboxArg(sharedMailbox)}: pass the whole new to, cc or bcc list, or an empty string to clear it), or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS.`,
-        }
-      );
-    }
-
-    // After the recipients, which need no further request.
-    const refusal = await refuseOtherSender(
-      accessToken,
-      draft,
-      sharedMailbox,
-      id
-    );
-    if (refusal) return refusal;
+    const check = () =>
+      readForSend(accessToken, prefix, id, sharedMailbox, lookups);
+    let checked = await check();
+    if (checked.error) return checked.error;
 
     // Rate limit via send-email counter (shares limit with direct sends)
     const rateLimitError = checkRateLimit('send-email');
     if (rateLimitError) return rateLimitError;
 
-    sendAttempted = true;
+    const queuedAt = performance.now();
+    const beforeRetry = async (getOptions) => {
+      lookups.recheck = getOptions;
+      checked = await check();
+      let refusal = checked.error;
+      if (!refusal && performance.now() - queuedAt > SEND_RETRY_LIMIT_MS) {
+        refusal = toolError(
+          `Draft not sent: waiting and checking the draft again took too long. The draft is unchanged and still in ${draftsOf(sharedMailbox)}.`,
+          { nextStep: 'Wait a minute, then send it again.' }
+        );
+      }
+      if (refusal) {
+        throw Object.assign(new Error('Draft send refused'), { refusal });
+      }
+    };
+
+    uncertainNextStep = draftSendRetryNextStep(sharedMailbox);
     await writeWithSlot('send-email', () =>
       callGraphAPI(
         accessToken,
         'POST',
-        `${prefix}/messages/${idSegment(id)}/send`
+        `${prefix}/messages/${idSegment(id)}/send`,
+        null,
+        {},
+        {},
+        { beforeRetry, freshForMs: 1000 }
       )
     );
-    const idNote = sentIdNote(id, draft.id, sharedMailbox);
+    const { draft } = checked;
+    const idNote = sentIdNote(id, usableId(draft), sharedMailbox);
     return {
       content: [
         {
@@ -837,31 +997,46 @@ async function handleSendDraft(args, { prefix, sharedMailbox }) {
       ],
     };
   } catch (error) {
+    if (error.retryStopped) return recheckError(error, sharedMailbox);
     return handleError('sending draft', error, {
       sharedMailbox,
-      sendAttempted,
+      uncertainNextStep,
     });
   }
 }
 
-/**
- * Delete a draft
- */
+// A refused reply must still be removed if the check fails or the call
+// was cancelled. A confirmed non-draft must never be removed (#506, #572).
+function deleteDraft(accessToken, prefix, id, discard = false) {
+  const beforeRetry = async (getOptions) => {
+    if (discard && currentCall()?.cancelled) return;
+    try {
+      await assertIsDraft(accessToken, prefix, id, 'delete', [], getOptions);
+    } catch (error) {
+      if (!discard || error instanceof DraftGuardError) throw error;
+    }
+  };
+  return callGraphAPI(
+    accessToken,
+    'DELETE',
+    `${prefix}/messages/${idSegment(id)}`,
+    null,
+    {},
+    {},
+    { beforeRetry }
+  );
+}
+
 async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
   const { id } = args;
 
-  if (!id) {
-    return toolError('Draft ID (id) is required for delete.');
-  }
-
+  const check = `Check ${draftsOf(sharedMailbox)} with \`search-emails\` using folder=drafts${sharedMailboxArg(sharedMailbox)} before trying again.`;
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     await assertIsDraft(accessToken, prefix, id, 'delete');
-    await callGraphAPI(
-      accessToken,
-      'DELETE',
-      `${prefix}/messages/${idSegment(id)}`
-    );
+    uncertainNextStep = `The draft may have been deleted. ${check}`;
+    await deleteDraft(accessToken, prefix, id);
     return {
       content: [
         {
@@ -871,8 +1046,22 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
       ],
     };
   } catch (error) {
-    return handleError('deleting draft', error, { sharedMailbox });
+    if (error.retryStopped) {
+      return recheckError(error, sharedMailbox, check);
+    }
+    return handleError('deleting draft', error, {
+      sharedMailbox,
+      uncertainNextStep,
+    });
   }
+}
+
+// Only the user can choose different recipients for a reply (#608).
+function replyAllowlistStep(sharedMailbox) {
+  const where = sharedMailbox
+    ? `, both with sharedMailbox=${sharedMailbox}`
+    : '';
+  return `${ALLOWLIST_NEXT_STEP} The user can choose to contact only allowed recipients (draft action=reply just to the sender if allowed, or draft action=create addressed to them${where}).`;
 }
 
 /**
@@ -881,28 +1070,19 @@ async function handleDeleteDraft(args, { prefix, sharedMailbox }) {
 async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const { id, body, comment } = args;
 
-  if (!id) {
-    return toolError(
-      `Message ID (id) is required for ${endpoint === 'createReplyAll' ? 'reply-all' : 'reply'}.`
-    );
-  }
-
   const emptyList = refuseEmptyLists(args);
   if (emptyList) return emptyList;
 
-  if (comment && body) {
-    return toolError(
-      'Cannot use both comment and body. Use comment for a short prepended note, or body for full HTML/text content.'
-    );
-  }
-
-  const formatError = refuseFormatWithoutText(args);
-  if (formatError) return formatError;
+  const textError = refuseReplyText(args);
+  if (textError) return textError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
   const extras = newDraftFields(args);
-  const allowlistError = checkRecipientAllowlist(recipientsOf(extras));
+  const allowlistError = checkRecipientAllowlist(
+    recipientsOf(extras),
+    replyAllowlistStep(sharedMailbox)
+  );
   if (allowlistError) return allowlistError;
 
   const requestBody = {};
@@ -930,6 +1110,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
   const limitError = peekRateLimit('draft');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -940,6 +1121,7 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -955,16 +1137,15 @@ async function handleReplyDraft(args, { prefix, sharedMailbox }, endpoint) {
       draft,
       { actionName, extras, filledIn: true }
     );
-    if (finished.error) return finished.error;
-
-    return formatDraftResponse(
-      finished.draft,
+    return formatNewDraft(
+      finished,
       `${actionName.charAt(0).toUpperCase()}${actionName.slice(1)} draft created`,
-      bodyFormat
+      bodyFormat,
+      sharedMailbox
     );
   } catch (error) {
     return handleError(`creating ${actionName} draft`, error, {
-      creating: true,
+      uncertainNextStep,
       sharedMailbox,
     });
   }
@@ -983,11 +1164,15 @@ function newDraftFields({ to, cc, bcc, subject, importance }) {
 }
 
 /** Argument names of Graph message fields, for messages. */
-function fieldNames(message) {
+function argumentNames(fields) {
   const args = Object.fromEntries(
     Object.entries(RECIPIENT_ARGS).map(([name, field]) => [field, name])
   );
-  return joinNames(Object.keys(message).map((field) => args[field] || field));
+  return joinNames(fields.map((field) => args[field] || field));
+}
+
+function fieldNames(message) {
+  return argumentNames(Object.keys(message));
 }
 
 /** A recipient list with more people added, each address once. */
@@ -1011,6 +1196,26 @@ function isDraftMissing(error, sharedMailbox) {
   );
 }
 
+// Keep the last known lists for display, never to fill gaps in a check (#573).
+function mergeDraft(known, answer) {
+  const result = { ...known, ...answer, id: usableId(answer) || known.id };
+  for (const field of unreadLists(answer)) result[field] = known[field];
+  return result;
+}
+
+function formatNewDraft(finished, label, bodyFormat, sharedMailbox) {
+  if (finished.error) return finished.error;
+  const { draft, unconfirmed } = finished;
+  const result = formatDraftResponse(draft, label, bodyFormat);
+  if (!unconfirmed?.length) return result;
+  return acceptedUnconfirmed(null, 'Draft update', {
+    details: result.content[0].text.trimEnd(),
+    warning: `Microsoft Graph did not confirm ${argumentNames(unconfirmed)}.`,
+    nextStep: `Check the draft with \`read-email\` using this ID${sharedMailboxArg(sharedMailbox)} or in Outlook before sending it.`,
+    meta: result._meta,
+  });
+}
+
 /**
  * Finish a reply or forward draft Graph has just created: check everyone on
  * it against the recipient allowlist, then set the fields the call gave. A
@@ -1030,7 +1235,7 @@ function isDraftMissing(error, sharedMailbox) {
  * @param {object} options.extras - From `newDraftFields`, already checked
  *   against the allowlist
  * @param {boolean} options.filledIn - Graph chose the recipients
- * @returns {Promise<{draft: object}|{error: object}>}
+ * @returns {Promise<{draft: object, unconfirmed?: string[]}|{error: object}>}
  */
 async function finishNewDraft(
   accessToken,
@@ -1038,6 +1243,12 @@ async function finishNewDraft(
   draft,
   { actionName, extras, filledIn }
 ) {
+  const noId = missingIdError(
+    draft,
+    'a draft',
+    checkCreatedDraft(sharedMailbox)
+  );
+  if (noId) return { error: noId };
   const discard = (reason, nextStep) =>
     discardDraft(accessToken, { prefix, sharedMailbox }, draft, {
       reason,
@@ -1062,56 +1273,57 @@ async function finishNewDraft(
   let etag = draft['@odata.etag'];
   if (filledIn) {
     const allowlist = getRecipientAllowlist();
-    const needed = RECIPIENT_FIELDS.filter((f) => allowlist || extras[f]);
-    const adds = RECIPIENT_FIELDS.some((f) => extras[f]);
-    let current = draft;
-    if (
-      !needed.every((field) => Array.isArray(draft?.[field])) ||
-      (adds && !draft['@odata.etag'])
-    ) {
+    const additions = RECIPIENT_FIELDS.filter((field) => extras[field]);
+    const needed = allowlist ? RECIPIENT_FIELDS : additions;
+    const unread = unreadLists(draft, needed);
+    const refuseBlocked = (blocked) =>
+      discard(
+        `The ${actionName} draft would be addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
+        replyAllowlistStep(sharedMailbox)
+      );
+    // A later read mustn't hide someone already known to be blocked (#573).
+    const blocked = findBlockedRecipients(recipientsOf(draft));
+    if (blocked) return refuseBlocked(blocked);
+
+    if (unread.length || (additions.length && !etag)) {
+      // If the create answer passed the allowlist, keep the draft even
+      // when the read for a version fails (#573).
+      const unchecked = allowlist && unread.length > 0;
+      const failedRead = (reason) =>
+        unchecked
+          ? discard(
+              `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${reason}).`,
+              ALLOWLIST_CHECK_FAILED_STEP
+            )
+          : unfinished(reason);
+      let current;
       try {
         current = await callGraphAPI(accessToken, 'GET', path(), null, {
           $select: ['id', ...RECIPIENT_FIELDS].join(','),
         });
       } catch (error) {
-        // …unless they all came with the draft, and only its version was missing
-        const checked =
-          RECIPIENT_FIELDS.every((f) => Array.isArray(draft[f])) &&
-          !findBlockedRecipients(recipientsOf(draft));
-        if (!allowlist || checked) {
-          return isDraftMissing(error, sharedMailbox)
-            ? missing()
-            : unfinished(failureReason(error));
+        if (!unchecked && isDraftMissing(error, sharedMailbox)) {
+          return missing();
         }
-        // Unchecked recipients are treated like blocked ones.
-        return discard(
-          `The ${actionName} draft's recipients could not be checked against OUTLOOK_ALLOWED_RECIPIENTS (${failureReason(error)}).`,
-          'Try the call again.'
+        return failedRead(failureReason(error));
+      }
+      const refused = findBlockedRecipients(recipientsOf(current));
+      if (refused) return refuseBlocked(refused);
+      known = mergeDraft(draft, current);
+      const missingLists = unreadLists(current, needed);
+      if (missingLists.length) {
+        return failedRead(
+          `Microsoft Graph did not return ${argumentNames(missingLists)}`
         );
       }
-    }
-    // The result names everyone on the draft, however they were read
-    known = { ...draft };
-    for (const field of RECIPIENT_FIELDS) {
-      if (Array.isArray(current?.[field])) known[field] = current[field];
-    }
-    const blocked = findBlockedRecipients(recipientsOf(current));
-    if (blocked) {
-      const inMailbox = sharedMailbox
-        ? `, both with sharedMailbox=${sharedMailbox}`
-        : '';
-      return discard(
-        `The ${actionName} draft would be addressed to ${inlineText(blocked.blocked.join(', '))}, which OUTLOOK_ALLOWED_RECIPIENTS does not allow (allowed recipients/domains: ${blocked.allowed.join(', ')}).`,
-        `Reply only to allowed recipients (for example, action=reply rather than reply-all, or draft action=create addressed to them${inMailbox}), or ask the user to add those recipients to OUTLOOK_ALLOWED_RECIPIENTS.`
-      );
+      etag = current?.['@odata.etag'] || etag;
     }
     // The lists sent back are the ones just read: never over a newer edit
-    etag = current?.['@odata.etag'] || etag;
-    if (adds && !etag) {
+    if (additions.length && !etag) {
       return unfinished('Microsoft Graph gave no version for the draft');
     }
-    for (const field of RECIPIENT_FIELDS.filter((f) => extras[f])) {
-      const before = current?.[field] || [];
+    for (const field of additions) {
+      const before = known[field];
       const after = addRecipients(before, extras[field]);
       if (after.length > before.length) changes[field] = after;
       else delete changes[field];
@@ -1127,15 +1339,50 @@ async function finishNewDraft(
       changes,
       ...(etag ? [{}, { 'If-Match': etag }] : [])
     );
-    return { draft: { ...known, ...updated } };
+    // Only unchanged fields can still use the pre-PATCH values (#573).
+    const saved = mergeDraft(known, updated);
+    const unconfirmed = Object.keys(changes).filter((field) => {
+      const value = updated?.[field];
+      if (field === 'subject') return typeof value !== 'string';
+      if (field === 'importance') {
+        return !['low', 'normal', 'high'].includes(value);
+      }
+      return (
+        !Array.isArray(value) ||
+        value.some(
+          (person) =>
+            typeof person?.emailAddress?.address !== 'string' ||
+            !person.emailAddress.address.trim()
+        )
+      );
+    });
+    for (const field of unconfirmed) delete saved[field];
+    return { draft: saved, unconfirmed };
   } catch (error) {
     const names = fieldNames(changes);
     let reason = failureReason(error);
-    if (isDraftMissing(error, sharedMailbox)) return missing(names);
-    if (failureDetails(error).status === 412) {
+    const refused = nothingWritten(error);
+    if (isDraftMissing(error, sharedMailbox)) {
+      if (refused) return missing(names);
+      return {
+        error: toolError(
+          `The ${actionName} draft was created. Its fields may have been set before the retry failed to find it (${reason}).`,
+          {
+            nextStep: `Look for the draft in Outlook and check ${names} before editing it. Repeating the ${actionName} could make a second draft.`,
+          }
+        ),
+      };
+    }
+    const { status, code } = failureDetails(error);
+    if (refused && code === 'ErrorInvalidRecipients') {
+      reason += '. Check each recipient address';
+    }
+    if (status === 412) {
       reason = 'it was changed somewhere else in the meantime';
     }
-    if (!nothingWritten(error)) reason += ', though they may have been set';
+    if (!refused) {
+      return unfinished(`${reason}, though they may have been set`, names);
+    }
     const result = unfinished(reason, names);
     // Its text carries its own next step
     const denied = sharedSendError(
@@ -1157,19 +1404,17 @@ async function finishNewDraft(
  * @returns {object} MCP tool error
  */
 function unfinishedDraft(draft, { actionName, names, reason, sharedMailbox }) {
+  const unread = unreadLists(draft);
   const people = Object.entries(RECIPIENT_ARGS)
-    .filter(([, field]) => draft[field]?.length > 0)
+    .filter(([, field]) => !unread.includes(field) && draft[field].length > 0)
     .map(
       ([name, field]) =>
-        `${name}: ${inlineText(draft[field].map((r) => r.emailAddress?.address).join(', '))}`
+        `${name}: ${inlineText(draft[field].map(shortAddress).filter(Boolean).join(', '))}`
     );
-  const unread = Object.entries(RECIPIENT_ARGS)
-    .filter(([, field]) => !Array.isArray(draft[field]))
-    .map(([name]) => name);
   const lastRead =
     (people.length > 0 ? ` When last read it had ${people.join('; ')}.` : '') +
     (unread.length > 0
-      ? ` Who is on its ${joinNames(unread)} could not be read.`
+      ? ` Who is on its ${argumentNames(unread)} could not be read.`
       : '');
   return toolError(
     `The ${actionName} draft was created, but ${names} could not be set on it (${reason}). The draft is in ${draftsOf(sharedMailbox)} with ID \`${draft.id}\`.${lastRead}`,
@@ -1197,33 +1442,56 @@ async function discardDraft(
   { reason, nextStep }
 ) {
   try {
-    await callGraphAPI(
-      accessToken,
-      'DELETE',
-      `${prefix}/messages/${idSegment(draft.id)}`
-    );
+    await deleteDraft(accessToken, prefix, draft.id, true);
   } catch (error) {
-    // Moving a draft changes its ID, so "not found" doesn't prove it is gone
-    if (isDraftMissing(error, sharedMailbox)) {
+    if (error instanceof DraftGuardError && error.notDraft) {
+      const outcome = error.afterServerError
+        ? 'could not confirm the deletion'
+        : 'were throttled';
       return {
         error: toolError(
-          `${reason} The draft Graph created was not there to delete: it may be gone already, or have been moved to another folder.`,
+          `${reason} Microsoft Graph created the draft. We tried to delete it but ${outcome}. The latest check shows message ${codeSpan(draft.id)} is not a draft. We did not try to delete it again.`,
           {
-            nextStep:
-              `Look for it in Outlook, and delete it if it is still there. Do not send it. ${nextStep}`.trim(),
+            nextStep: `Check the message in Outlook. ${nextStep}`,
           }
         ),
       };
     }
-    const where = nothingWritten(error)
+    if (error instanceof DraftGuardError && error.afterServerError) {
+      return {
+        error: toolError(`${reason} ${GONE_AFTER_DELETE}`, {
+          nextStep: `If unsure, check ${draftsOf(sharedMailbox)} in Outlook. Do not send it. ${nextStep}`,
+        }),
+      };
+    }
+    // Moving a draft changes its ID, so "not found" doesn't prove it is gone
+    const refused = nothingWritten(error);
+    if (
+      error instanceof DraftGuardError ||
+      isDraftMissing(error, sharedMailbox)
+    ) {
+      const missing = refused
+        ? 'was not there to delete: it may be gone already, or have been moved to another folder.'
+        : 'may have been deleted on the first attempt. The retry could not find it.';
+      return {
+        error: toolError(`${reason} The draft Graph created ${missing}`, {
+          nextStep:
+            `Look for it in Outlook, and delete it if it is still there. Do not send it. ${nextStep}`.trim(),
+        }),
+      };
+    }
+    const where = refused
       ? `could not be deleted (${failureReason(error)}), so it is still in ${draftsOf(sharedMailbox)}`
       : `may not have been deleted (${failureReason(error)}), so it may still be in ${draftsOf(sharedMailbox)}`;
+    const remove = refused
+      ? 'Delete'
+      : 'Check Outlook first. If it is still there, delete';
     return {
       error: toolError(
         `${reason} The draft Graph created ${where} with ID \`${draft.id}\`. Do not send it.`,
         {
           nextStep:
-            `Delete it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
+            `${remove} it with draft action=delete id=${draft.id}${sharedMailboxArg(sharedMailbox)} (or in Outlook). ${nextStep}`.trim(),
         }
       ),
     };
@@ -1243,10 +1511,6 @@ async function discardDraft(
 async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   const { id, to, body, comment } = args;
 
-  if (!id) {
-    return toolError('Message ID (id) is required for forward.');
-  }
-
   if (splitAddresses(to).length === 0) {
     return toolError('Forward recipient (to) is required for forward.', {
       nextStep: addressNeededStep('to'),
@@ -1256,14 +1520,8 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
   const emptyList = refuseEmptyLists(args);
   if (emptyList) return emptyList;
 
-  if (comment && body) {
-    return toolError(
-      'Cannot use both comment and body. Use comment for a short prepended note, or body for full HTML/text content.'
-    );
-  }
-
-  const formatError = refuseFormatWithoutText(args);
-  if (formatError) return formatError;
+  const textError = refuseReplyText(args);
+  if (textError) return textError;
   const text = comment || body;
   const bodyFormat = text ? bodyFormatOf(text, args.bodyFormat) : null;
 
@@ -1301,12 +1559,14 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
     };
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     const rateLimitError = checkRateLimit('draft');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = checkCreatedDraft(sharedMailbox);
     const draft = await writeWithSlot('draft', () =>
       callGraphAPI(
         accessToken,
@@ -1321,55 +1581,44 @@ async function handleForwardDraft(args, { prefix, sharedMailbox }) {
       draft,
       { actionName: 'forward', extras, filledIn: false }
     );
-    if (finished.error) return finished.error;
-    return formatDraftResponse(
-      finished.draft,
+    return formatNewDraft(
+      finished,
       'Forward draft created',
-      bodyFormat
+      bodyFormat,
+      sharedMailbox
     );
   } catch (error) {
     return handleError('creating forward draft', error, {
       sharedMailbox,
-      creating: true,
+      uncertainNextStep,
     });
   }
 }
 
-/**
- * Standard error handler
- * @param {string} actionLabel - What failed, e.g. "sending draft"
- * @param {unknown} error - The caught failure
- * @param {{sharedMailbox?: string|null, sendAttempted?: boolean}} [options] -
- *   sharedMailbox: the shared mailbox acted as, if any; sendAttempted: the
- *   send POST ran, so a timeout or server error may have sent the draft
- */
+/** Only a draft create takes no ID. Give it no stale-ID advice (#570). */
 function handleError(
   actionLabel,
   error,
-  { sharedMailbox = null, sendAttempted = false, creating = false } = {}
+  { sharedMailbox, uncertainNextStep, takesId = true }
 ) {
   if (error instanceof DraftGuardError) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
 
-  const denied = sharedSendError(error, sharedMailbox, actionLabel);
-  if (denied) return denied;
+  if (!uncertainNextStep || nothingWritten(error)) {
+    const denied = sharedSendError(error, sharedMailbox, actionLabel);
+    if (denied) return denied;
+  }
 
-  // Status and code only, never the Graph body (#408).
+  const check = takesId
+    ? draftIdNextStep(sharedMailbox)
+    : 'Check the recipient addresses and draft contents before trying again.';
   return graphFailureError(error, `Error ${actionLabel}`, {
     sharedMailbox,
     refused: 'draft request',
-    byStatus: {
-      400: draftIdNextStep(sharedMailbox),
-      404: draftIdNextStep(sharedMailbox),
-    },
-    ...(sendAttempted && {
-      uncertainNextStep: draftSendRetryNextStep(sharedMailbox),
-    }),
-    // A retry after a lost answer would leave two drafts
-    ...(creating && {
-      uncertainNextStep: `The draft may have been created all the same: look in ${draftsOf(sharedMailbox)} first, and repeat the call only if it isn't there.`,
-    }),
+    byCode: SEND_HINTS,
+    byStatus: { 400: check, 404: check },
+    uncertainNextStep,
   });
 }
 

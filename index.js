@@ -46,13 +46,15 @@ Key environment variables:
   OUTLOOK_ALLOWED_RECIPIENTS        Comma-separated recipient allowlist
   OUTLOOK_MAX_EMAILS_PER_SESSION    Default cap per session for every rate-limited tool
                                     (send-email, draft, create-event, manage-rules).
-                                    A manage-event update that adds attendees counts as
-                                    create-event.
-                                    Unset or empty = no cap. 0 BLOCKS those tools; so does
-                                    any value that isn't a whole number (fails closed)
+                                    Draft send counts as send-email. A manage-event update
+                                    counts as create-event if it adds attendees or may send
+                                    unsent invitations. Dry runs, draft delete and
+                                    manage-rules list never count.
+                                    Unset or empty = no cap. 0 or an invalid value blocks
+                                    only the actions that count towards that cap.
   OUTLOOK_MAX_<TOOL>_PER_SESSION    Per-tool cap overriding the default, tool name in upper
                                     case with _ for -, e.g. OUTLOOK_MAX_SEND_EMAIL_PER_SESSION
-                                    (also covers draft action=send); 0 blocks that tool
+                                    (also covers draft action=send)
   OUTLOOK_DEFAULT_TIMEZONE          IANA timezone for times without one (default Australia/Melbourne)
   OUTLOOK_IMMUTABLE_IDS             Set to "true" for message IDs that survive folder moves
   OUTLOOK_SEARCH_SCAN_LIMIT         Local search fallback window (default 500, max 5000)
@@ -72,8 +74,9 @@ Documentation: https://github.com/littlebearapps/outlook-assistant`;
   // what else is on the command line.
   const unknown = cliArgs.find((arg) => !KNOWN_FLAGS.has(arg));
   if (unknown) {
+    const { redact } = require('./utils/logger');
     console.error(
-      `outlook-assistant: unrecognised argument '${unknown}'\nRun 'outlook-assistant --help' for usage.`
+      `outlook-assistant: unrecognised argument '${redact(unknown)}'\nRun 'outlook-assistant --help' for usage.`
     );
     process.exit(1);
   }
@@ -96,7 +99,8 @@ const { createServer } = require('./server');
 const { setToolCount } = require('./auth');
 const { TOOLS } = require('./tools');
 const { installProcessHandlers, trackCalls } = require('./utils/lifecycle');
-const { isDebugEnabled } = require('./utils/logger');
+const { isDebugEnabled, redact } = require('./utils/logger');
+const { blockedNote } = require('./utils/session-limit-text');
 const { checkSendAsMailboxes } = require('./utils/mailbox');
 const { readScanLimit } = require('./utils/scan-limit');
 const {
@@ -145,11 +149,11 @@ if (sendAsList && config.SHARED_MAILBOX_MODE !== 'send') {
 if (sendAsList?.problem) console.error(`⚠ ${sendAsList.problem}`);
 const scanLimitWarning = readScanLimit().warning;
 if (scanLimitWarning) console.error(scanLimitWarning);
-// #302: say plainly when a session limit of 0 switches a tool off.
+// Name the same actions as the model's instructions (#546).
 const blocked = blockedTools();
 if (blocked.length > 0) {
   console.error(
-    `Session limits block ${blocked.join(', ')} (0 or an unreadable value).${blocked.includes('create-event') ? ' A manage-event update that adds attendees counts as create-event.' : ''} Unset the setting for no limit. See \`auth action=about\`.`
+    `${blockedNote(blocked)} Unset the setting for no limit. See \`auth action=about\`.`
   );
 }
 
@@ -171,6 +175,6 @@ server
   .connect(transport)
   .then(() => console.error(`${config.SERVER_NAME} connected and listening`))
   .catch((error) => {
-    console.error(`Connection error: ${error.message}`);
+    console.error(`Connection error: ${redact(error.message)}`);
     process.exit(1);
   });

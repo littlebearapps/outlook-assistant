@@ -11,10 +11,18 @@
 const { callGraphAPI, callGraphAPIBatch } = require('../utils/graph-api');
 const { idSegment } = require('../utils/graph-path');
 const { ensureAuthenticated } = require('../auth');
+const { withCount } = require('../email/count');
 const { FIELD_PRESETS } = require('../utils/field-presets');
-const { tableCell, inlineText } = require('../utils/response-formatter');
+const {
+  tableCell,
+  bodyPreviewLine,
+  formatDate,
+  inlineText,
+  inlineTimeZone,
+  itemText,
+  shortAddress,
+} = require('../utils/response-formatter');
 const config = require('../config');
-const { DEFAULT_TIMEZONE } = config;
 const {
   buildMailboxPrefix,
   buildWriteMailboxPrefix,
@@ -28,23 +36,37 @@ const {
 } = require('../folder/list');
 const {
   InvalidDateTimeError,
+  formatMoment,
   toGraphDateTimeTimeZone,
   zonedParts,
-  zonedWallTimeToUtcMs,
+  wallTimeMs,
 } = require('../utils/datetime');
 const { toolMetadata } = require('../utils/risk-classes');
 const { clipText, clipWithMark } = require('../utils/clip-text');
 const { spanOf, olderMail } = require('../utils/older-mail');
-const { toolError, nextStepText } = require('../utils/tool-error');
 const {
+  toolError,
+  nextStepText,
+  AUTH_NEXT_STEP,
+} = require('../utils/tool-error');
+const { currentCall, throwIfCancelled } = require('../utils/cancellation');
+const {
+  isCancelled,
+  RETRY_NEXT_STEP,
+  isLongThrottle,
+  retryNextStep,
+  throttleWait,
   failureDetails,
   failureLabel,
   failureReason,
   graphFailureError,
+  listRows,
   batchNextSteps,
   failedItem,
+  positionRanges,
   failureLines,
   batchFailureError,
+  ownError,
   isOwnError,
   isUnknownMailbox,
   FRESH_MESSAGE_ID_NEXT_STEP,
@@ -74,16 +96,30 @@ function noMessageUpdated(verb, count, after = '') {
  * and one next step for them.
  */
 function flagBatchResult(output, results, errors, failures, meta, opts) {
-  const { summary, failureOptions } = opts;
+  const { summary } = opts;
+  const writeOptions = {
+    ...opts.failureOptions,
+    safeToRepeat: true,
+    uncertainNextStep:
+      'The flag may have been changed. Check the flag on each affected message in Outlook before trying again.',
+  };
+  // A retried GET can have the same status as an uncertain PATCH (#585).
+  const failureOptions = (i) =>
+    failures[i].readFailed ? opts.failureOptions : writeOptions;
+  const unread = failures.filter((f) => f.readFailed).map((f) => f.position);
+  const note = unread.length
+    ? `Couldn't read the flag on message(s) ${positionRanges(unread)}. Nothing was changed for those entries.`
+    : '';
   if (results.length === 0 && failures.length > 0) {
     return {
-      ...batchFailureError(summary, failures, failureOptions),
+      ...batchFailureError(summary, failures, failureOptions, note),
       _meta: meta,
     };
   }
   if (errors.length > 0) {
     output.push(`\n${errors.length} error(s):`);
     output.push(...failureLines(failures));
+    if (note) output.push(note);
     const step = nextStepText(
       batchNextSteps(
         failures.map((f) => f.error),
@@ -120,6 +156,7 @@ function formatEmail(email, verbosity = 'standard') {
         }
       : null,
     receivedDateTime: email.receivedDateTime,
+    bodyPreview: email.bodyPreview,
     isRead: email.isRead,
     hasAttachments: email.hasAttachments,
     flag: email.flag,
@@ -152,7 +189,15 @@ function moreEmailsNote(pageSize, older) {
  * a mailbox. With it on, `folder` takes a well-known name, a custom/localized
  * name, a nested path or a folder ID, and `listFolders` is available.
  */
-async function handleAccessSharedMailbox(args) {
+function handleAccessSharedMailbox(args) {
+  // A folder walk ignores a valid count, even one over 50 (#587).
+  if (args.listFolders && Number.isSafeInteger(args.count) && args.count > 0) {
+    return readSharedMailbox(args);
+  }
+  return withCount(readSharedMailbox, args, ['count'], { whole: true });
+}
+
+async function readSharedMailbox(args) {
   // F-46: accept `email` as alias for `sharedMailbox`. The original
   // param name is awkward; most callers reach for `email` first.
   const { folder, folderId, count, outputVerbosity, listFolders } = args;
@@ -160,7 +205,8 @@ async function handleAccessSharedMailbox(args) {
 
   if (!sharedMailbox) {
     return toolError(
-      "Shared mailbox email address is required (e.g., 'shared@company.com')."
+      "Shared mailbox email address is required (e.g., 'shared@company.com').",
+      { nextStep: 'Pass the mailbox address as `sharedMailbox`.' }
     );
   }
 
@@ -174,9 +220,10 @@ async function handleAccessSharedMailbox(args) {
     return toolError(error.message, { nextStep: error.nextStep });
   }
   if (mailboxPrefix === 'me') {
-    return toolError(
-      'access-shared-mailbox reads another mailbox — pass its email address. To read your own mailbox, use `search-emails`.'
-    );
+    return toolError('access-shared-mailbox reads another mailbox.', {
+      nextStep:
+        'Pass its email address as `sharedMailbox`. To read your own mailbox, use `search-emails`.',
+    });
   }
 
   // listFolders mode: enumerate the shared mailbox's folder tree so callers
@@ -186,7 +233,7 @@ async function handleAccessSharedMailbox(args) {
   }
 
   const mailFolder = folder || 'inbox';
-  const pageSize = Math.min(count || 25, 50);
+  const pageSize = count ?? 25;
   const verbosity = outputVerbosity || 'standard';
 
   try {
@@ -236,7 +283,7 @@ async function handleAccessSharedMailbox(args) {
 
     // Build endpoint for shared mailbox
     const endpoint = `${mailboxPrefix}/mailFolders/${idSegment(resolvedFolder)}/messages`;
-    const fieldSet = verbosity === 'full' ? 'read' : 'list';
+    const fieldSet = verbosity === 'minimal' ? 'shared-minimal' : 'shared-list';
     const queryParams = {
       $top: pageSize.toString(),
       $orderby: 'receivedDateTime desc',
@@ -251,7 +298,7 @@ async function handleAccessSharedMailbox(args) {
       queryParams
     );
 
-    const messages = response.value || [];
+    const messages = listRows(response);
     const hasMore = Boolean(response['@odata.nextLink']);
 
     if (messages.length === 0) {
@@ -287,14 +334,18 @@ async function handleAccessSharedMailbox(args) {
         const subject = inlineText(msg.subject);
         output.push(`${i + 1}. ${subject ? `**${subject}**` : '(no subject)'}`);
         output.push(
-          `   From: ${inlineText(msg.from?.emailAddress?.address) || 'Unknown'}`
+          `   From: ${inlineText(shortAddress(msg.from)) || 'Unknown'}`
         );
       });
     } else {
-      output.push('| # | Subject | From | Date | Read |');
-      output.push('|---|---------|------|------|------|');
+      output.push('| # | Subject | From | Date | Read | Preview |');
+      output.push('|---|---------|------|------|------|---------|');
       messages.forEach((msg, i) => {
-        const date = new Date(msg.receivedDateTime).toLocaleDateString();
+        const date = tableCell(formatDate(msg.receivedDateTime));
+        const preview = bodyPreviewLine(
+          msg.bodyPreview,
+          verbosity === 'full' ? config.DEFAULT_LIMITS.bodyPreviewLength : 80
+        );
         const from =
           msg.from?.emailAddress?.name ||
           msg.from?.emailAddress?.address ||
@@ -303,7 +354,7 @@ async function handleAccessSharedMailbox(args) {
         const attach = msg.hasAttachments ? ' 📎' : ''; // #367
         const subject = clipWithMark(msg.subject || '(no subject)', 40);
         output.push(
-          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} |`
+          `| ${i + 1} | ${tableCell(inlineText(subject))}${attach} | ${tableCell(inlineText(clipText(from, { units: 20 })))} | ${date} | ${read} | ${tableCell(inlineText(preview))} |`
         );
       });
     }
@@ -374,7 +425,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    const { folders, warnings, idNote } = await getAllFoldersHierarchy(
+    const { folders, warnings, step, idNote } = await getAllFoldersHierarchy(
       accessToken,
       true,
       sharedMailbox
@@ -418,6 +469,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
         `\n**Partial listing — ${warnings.length} branch(es) incomplete:**`
       );
       warnings.forEach((w) => output.push(`- ${w}`));
+      if (step) output.push(`\n${step}`);
     }
 
     if (idNote) output.push(`\n${idNote}`);
@@ -465,6 +517,7 @@ async function handleListSharedMailboxFolders(sharedMailbox, args) {
  * earlier than that (a start after the due would be nonsense).
  */
 function deriveFlagStart(due) {
+  const { DEFAULT_TIMEZONE } = config;
   let wall;
   if (due.timeZone === DEFAULT_TIMEZONE) {
     wall = due.dateTime;
@@ -480,49 +533,87 @@ function deriveFlagStart(due) {
     : { dateTime: nineAm, timeZone: DEFAULT_TIMEZONE };
 }
 
-/**
- * Describe a flag dateTimeTimeZone envelope as UTC plus DEFAULT_TIMEZONE,
- * e.g. "2026-03-01 09:00 UTC (2026-03-01 20:00 Australia/Melbourne)".
- */
-function describeFlagTime(envelope) {
-  const ms =
-    envelope.timeZone === 'UTC'
-      ? Date.parse(`${envelope.dateTime}Z`)
-      : zonedWallTimeToUtcMs(envelope.dateTime, envelope.timeZone);
-  const local = (date, time) =>
-    `${date} ${time.slice(0, 5)} ${DEFAULT_TIMEZONE}`;
-  if (Number.isNaN(ms)) {
-    // DEFAULT_TIMEZONE isn't an IANA zone Intl knows; show it as given.
-    return local(envelope.dateTime.slice(0, 10), envelope.dateTime.slice(11));
+function startsAfterDue(start, due) {
+  // Compare wall clocks as given, even in a skipped hour (#585).
+  if (start.timeZone === due.timeZone) {
+    return Date.parse(`${start.dateTime}Z`) > Date.parse(`${due.dateTime}Z`);
   }
-  const iso = new Date(ms).toISOString();
-  const utc = `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-  const parts =
-    DEFAULT_TIMEZONE === 'UTC' ? null : zonedParts(ms, DEFAULT_TIMEZONE);
-  return parts ? `${utc} (${local(parts.date, parts.time)})` : utc;
+  return wallTimeMs(start) > wallTimeMs(due);
+}
+
+// A refusal must still distinguish two instants in the same minute (#585).
+function describeFlagTime(envelope, { precise, asWritten } = {}) {
+  const ms = wallTimeMs(envelope);
+  if (asWritten || !Number.isFinite(ms)) {
+    return `${inlineText(envelope.dateTime)} ${inlineTimeZone(envelope.timeZone)}`;
+  }
+  return formatMoment(new Date(ms).toISOString(), { precise });
+}
+
+// Graph replaces the date on every completion, even clearing it if omitted
+// (#585). Keep one outcome per position because IDs can repeat.
+async function checkCompletions(accessToken, messages) {
+  const reads = await callGraphAPIBatch(
+    accessToken,
+    messages.map(({ path }) => ({
+      method: 'GET',
+      path,
+      queryParams: { $select: 'flag' },
+    }))
+  );
+  let kept = 0;
+  reads.forEach(({ value, error }, index) => {
+    const message = messages[index];
+    const status = value?.flag?.flagStatus;
+    if (error || typeof status !== 'string' || !status.trim()) {
+      message.readFailed = true;
+      message.error =
+        error ||
+        ownError("its flag status couldn't be read", {
+          nextStep: 'Retry the messages listed.',
+        });
+    } else if (status === 'complete') {
+      message.alreadyComplete = true;
+      if (value.flag.completedDateTime?.dateTime) kept++;
+    }
+  });
+  return kept;
 }
 
 /**
- * Set the same flag on every message (#245). Each ID is reported once, in
- * order, whether it worked or not.
+ * Report each entry in order, whether it worked or not (#245, #585).
  * @param {number[]} [places] - Where each ID was in the caller's list, from 1
  */
 async function patchFlags(accessToken, prefix, ids, flag, places) {
-  const answers = await callGraphAPIBatch(
-    accessToken,
-    ids.map((id) => ({
-      method: 'PATCH',
-      path: `${prefix}/messages/${idSegment(id)}`,
-      body: { flag },
-    }))
-  );
+  const messages = ids.map((id) => ({
+    id,
+    path: `${prefix}/messages/${idSegment(id)}`,
+  }));
+  const kept =
+    flag.flagStatus === 'complete'
+      ? await checkCompletions(accessToken, messages)
+      : 0;
+  const pending = messages.filter((m) => !m.error && !m.alreadyComplete);
+  if (pending.length) {
+    const writes = await callGraphAPIBatch(
+      accessToken,
+      pending.map(({ path }) => ({ method: 'PATCH', path, body: { flag } }))
+    );
+    writes.forEach(({ error, unconfirmed }, index) => {
+      if (error) Object.assign(pending[index], { error, unconfirmed });
+    });
+  }
   const results = [];
   const errors = [];
   const failures = [];
-  answers.forEach(({ error, unconfirmed }, index) => {
-    const id = ids[index];
+  messages.forEach((message, index) => {
+    const { id, error, unconfirmed, alreadyComplete, readFailed } = message;
     if (!error) {
-      results.push({ id, success: true });
+      results.push({
+        id,
+        success: true,
+        ...(alreadyComplete && { alreadyComplete }),
+      });
       return;
     }
     // Status and code only, never the Graph body (#408).
@@ -532,9 +623,12 @@ async function patchFlags(accessToken, prefix, ids, flag, places) {
       ...(unconfirmed && { unconfirmed }),
     });
     const place = places?.[index] ?? index + 1;
-    failures.push(failedItem('Message', place, id, error));
+    failures.push({
+      ...failedItem('Message', place, id, error, unconfirmed),
+      readFailed,
+    });
   });
-  return { results, errors, failures };
+  return { results, errors, failures, kept };
 }
 
 /**
@@ -585,14 +679,27 @@ async function handleSetMessageFlag(args) {
       // Graph requires startDateTime when dueDateTime is set.
       if (!flag.startDateTime) {
         flag.startDateTime = deriveFlagStart(flag.dueDateTime);
+      } else if (startsAfterDue(flag.startDateTime, flag.dueDateTime)) {
+        const { startDateTime: start, dueDateTime: due } = flag;
+        // A skipped hour can reverse or erase the order on display (#585).
+        const display = {
+          asWritten: wallTimeMs(start) <= wallTimeMs(due),
+          precise: describeFlagTime(start) === describeFlagTime(due),
+        };
+        return toolError(
+          `startDateTime (${describeFlagTime(start, display)}) is after dueDateTime (${describeFlagTime(due, display)}).`,
+          {
+            nextStep:
+              'Set startDateTime at or before dueDateTime, or omit startDateTime, then retry.',
+          }
+        );
       }
     }
   } catch (error) {
     if (error instanceof InvalidDateTimeError) {
-      return {
-        content: [{ type: 'text', text: error.message }],
-        isError: true,
-      };
+      return toolError(error.message, {
+        nextStep: 'Include a time with each flag date, then retry.',
+      });
     }
     throw error;
   }
@@ -667,15 +774,15 @@ async function handleClearMessageFlag(args) {
       flagStatus: markComplete ? 'complete' : 'notFlagged',
     };
 
-    // Clear completion date if marking complete
+    // Graph keeps only the UTC day. Use one instant for the batch (#585).
     if (markComplete) {
-      flag.completedDateTime = {
-        dateTime: new Date().toISOString(),
-        timeZone: 'UTC',
-      };
+      flag.completedDateTime = toGraphDateTimeTimeZone(
+        new Date().toISOString(),
+        'completedDateTime'
+      );
     }
 
-    const { results, errors, failures } = await patchFlags(
+    const { results, errors, failures, kept } = await patchFlags(
       accessToken,
       prefix,
       ids,
@@ -686,8 +793,19 @@ async function handleClearMessageFlag(args) {
     const action = markComplete ? 'marked complete' : 'cleared';
     const output = [];
 
-    if (results.length > 0) {
-      output.push(`${results.length} message(s) ${action}`);
+    const skipped = results.filter((r) => r.alreadyComplete).length;
+    if (results.length > skipped) {
+      output.push(`${results.length - skipped} message(s) ${action}`);
+    }
+    if (kept) {
+      output.push(
+        `${kept} message(s) were already complete; the completion date was kept`
+      );
+    }
+    if (skipped > kept) {
+      output.push(
+        `${skipped - kept} message(s) were already complete; nothing was changed`
+      );
     }
 
     return flagBatchResult(
@@ -754,36 +872,61 @@ function isPermissionError(error) {
   );
 }
 
-/**
- * Every room from `places/microsoft.graph.room`, following `@odata.nextLink`
- * up to ROOM_PAGE_CAP pages.
- * @returns {Promise<{rooms: object[], truncated: boolean}>}
- */
-async function listPlacesRooms(accessToken) {
-  let response = await callGraphAPI(
-    accessToken,
-    'GET',
-    'places/microsoft.graph.room'
-  );
-  const rooms = [...(response?.value || [])];
-  let pages = 1;
-  while (response?.['@odata.nextLink'] && pages < ROOM_PAGE_CAP) {
-    response = await callGraphAPI(
-      accessToken,
-      'GET',
-      response['@odata.nextLink']
-    );
-    rooms.push(...(response?.value || []));
-    pages++;
+// A missing list says nothing about whether there are rooms (#584).
+function roomRows(response) {
+  if (!Array.isArray(response?.value)) {
+    throw ownError('missing room list', { nextStep: RETRY_NEXT_STEP });
   }
-  return { rooms, truncated: Boolean(response?.['@odata.nextLink']) };
+  return response.value;
 }
 
-/**
- * Find meeting rooms handler (#240): `places` first, paged; the beta
- * `findRooms` when that fails, except on a personal account, where Graph
- * has no rooms to offer.
- */
+// A fallback with the same account cannot resolve these failures (#584).
+function throwIfRoomSearchStopped(error) {
+  throwIfCancelled(currentCall());
+  const { status } = failureDetails(error);
+  if (isCancelled(error) || status === 401 || status === 429) throw error;
+}
+
+function roomNextStep(error) {
+  const { status } = failureDetails(error);
+  if (status === 401) return AUTH_NEXT_STEP;
+  if (status === 403) return batchNextSteps([error]);
+  // Even a short wait can outlast the client's last retry (#584).
+  if (status === 429 && error.retryAfter > 0 && !isLongThrottle(error)) {
+    return `Wait at least ${throttleWait(error.retryAfter)}, then retry.`;
+  }
+  return retryNextStep(error);
+}
+
+function roomMiss(roomsRead, truncated) {
+  if (!truncated) {
+    return 'No meeting rooms found matching your criteria.\n\nTry broadening your search or check if rooms are configured in your organisation.';
+  }
+  if (!roomsRead) return 'The search stopped before it read any rooms.';
+  if (roomsRead === 1) {
+    return 'Only 1 room was read. It does not match your criteria.';
+  }
+  return `None of the ${roomsRead} rooms read matches your criteria.`;
+}
+
+// readMatches limits distinct IDs. Here we count pages and keep every row (#584).
+async function listPlacesRooms(accessToken) {
+  const rooms = [];
+  let path = 'places/microsoft.graph.room';
+  try {
+    for (let page = 0; path && page < ROOM_PAGE_CAP; page++) {
+      const response = await callGraphAPI(accessToken, 'GET', path);
+      rooms.push(...roomRows(response));
+      path = response['@odata.nextLink'];
+    }
+  } catch (error) {
+    if (isCancelled(error) || !rooms.length) throw error;
+    return { rooms, truncated: true, pageError: error };
+  }
+  return { rooms, truncated: Boolean(path) };
+}
+
+/** Try beta findRooms only when places failed before returning any rooms. */
 async function handleFindMeetingRooms(args) {
   const { query, building, floor, capacity, outputVerbosity } = args;
   const verbosity = outputVerbosity || 'standard';
@@ -794,11 +937,13 @@ async function handleFindMeetingRooms(args) {
     let rooms = [];
     let source = 'places';
     let truncated = false;
+    let pageError;
     const notes = [];
 
     try {
-      ({ rooms, truncated } = await listPlacesRooms(accessToken));
+      ({ rooms, truncated, pageError } = await listPlacesRooms(accessToken));
     } catch (placesError) {
+      throwIfRoomSearchStopped(placesError);
       if (isPersonalAccountError(placesError)) {
         return toolError(
           "Meeting rooms are a Microsoft 365 (work or school) feature. Graph doesn't support room lookup for personal Microsoft accounts (Outlook.com, Hotmail, Live), so there are no rooms to find.",
@@ -817,15 +962,18 @@ async function handleFindMeetingRooms(args) {
           'GET',
           FIND_ROOMS_BETA_URL
         );
-        rooms = (roomsResponse?.value || []).map((r) => ({
+        rooms = roomRows(roomsResponse).map((r) => ({
           displayName: r.name,
           emailAddress: r.address,
         }));
         source = 'findRooms-beta';
+        truncated =
+          Boolean(roomsResponse['@odata.nextLink']) || rooms.length >= 100;
         notes.push(
           `_Listed with the beta \`findRooms\` call (names and addresses only, at most the first 100 rooms in the organisation). ${placesWhy}_`
         );
       } catch (findRoomsError) {
+        throwIfRoomSearchStopped(findRoomsError);
         const explanation = isPermissionError(placesError)
           ? `Couldn't list meeting rooms. ${PLACE_SCOPE_NOTE}, so Graph refused it (403).`
           : `Couldn't list meeting rooms. ${placesWhy}`;
@@ -839,6 +987,7 @@ async function handleFindMeetingRooms(args) {
       }
     }
 
+    throwIfCancelled(currentCall());
     if (source === 'findRooms-beta') {
       // findRooms carries no building, floor or capacity, so filtering on
       // them would drop every room. Say so rather than return nothing.
@@ -855,13 +1004,9 @@ async function handleFindMeetingRooms(args) {
         );
       }
     }
-    if (truncated) {
-      notes.push(
-        `_Only the first ${ROOM_PAGE_CAP} pages of rooms were read, so the list may be incomplete._`
-      );
-    }
 
     // Apply filters
+    const roomsRead = rooms.length;
     if (query) {
       const q = query.toLowerCase();
       rooms = rooms.filter(
@@ -887,18 +1032,33 @@ async function handleFindMeetingRooms(args) {
       rooms = rooms.filter((r) => r.capacity >= capacity);
     }
 
+    let searchFailure;
+    if (pageError) {
+      searchFailure = isOwnError(pageError)
+        ? failureReason(pageError)
+        : failureLabel(pageError);
+      notes.push(
+        `The room list is incomplete because a page failed (${searchFailure}).`,
+        nextStepText(roomNextStep(pageError))
+      );
+    } else if (truncated && source === 'places') {
+      const state = rooms.length ? 'may be' : 'is';
+      notes.push(
+        `_Only the first ${ROOM_PAGE_CAP} pages of rooms were read, so the list ${state} incomplete._`
+      );
+    }
+    const meta = {
+      count: rooms.length,
+      rooms,
+      source,
+      truncated,
+      ...(searchFailure && { searchFailure }),
+    };
     if (rooms.length === 0) {
+      const text = [roomMiss(roomsRead, truncated), ...notes].join('\n\n');
       return {
-        content: [
-          {
-            type: 'text',
-            text: [
-              'No meeting rooms found matching your criteria.\n\nTry broadening your search or check if rooms are configured in your organisation.',
-              ...notes,
-            ].join('\n\n'),
-          },
-        ],
-        _meta: { count: 0, rooms: [], source, truncated },
+        content: [{ type: 'text', text }],
+        _meta: meta,
       };
     }
 
@@ -908,36 +1068,38 @@ async function handleFindMeetingRooms(args) {
     if (verbosity === 'minimal') {
       rooms.forEach((room) => {
         output.push(
-          `- ${room.displayName || room.name} (${room.emailAddress})`
+          `- ${itemText(room.displayName || room.name) || '(no name)'} (${inlineText(room.emailAddress)})`
         );
       });
     } else {
       rooms.forEach((room) => {
-        output.push(`## ${room.displayName || room.name}`);
-        output.push(`**Email**: ${room.emailAddress || 'N/A'}`);
+        output.push(
+          `## ${inlineText(room.displayName || room.name) || '(no name)'}`
+        );
+        output.push(`**Email**: ${inlineText(room.emailAddress || 'N/A')}`);
 
         if (room.capacity) {
-          output.push(`**Capacity**: ${room.capacity}`);
+          output.push(`**Capacity**: ${inlineText(room.capacity)}`);
         }
         if (room.building) {
-          output.push(`**Building**: ${room.building}`);
+          output.push(`**Building**: ${inlineText(room.building)}`);
         }
         if (typeof room.floorNumber === 'number') {
           output.push(`**Floor**: ${room.floorNumber}`);
         }
         if (room.floorLabel) {
-          output.push(`**Floor Label**: ${room.floorLabel}`);
+          output.push(`**Floor Label**: ${inlineText(room.floorLabel)}`);
         }
 
         if (verbosity === 'full') {
           if (room.audioDeviceName) {
-            output.push(`**Audio**: ${room.audioDeviceName}`);
+            output.push(`**Audio**: ${inlineText(room.audioDeviceName)}`);
           }
           if (room.videoDeviceName) {
-            output.push(`**Video**: ${room.videoDeviceName}`);
+            output.push(`**Video**: ${inlineText(room.videoDeviceName)}`);
           }
           if (room.displayDeviceName) {
-            output.push(`**Display**: ${room.displayDeviceName}`);
+            output.push(`**Display**: ${inlineText(room.displayDeviceName)}`);
           }
           if (typeof room.isWheelChairAccessible === 'boolean') {
             output.push(
@@ -961,16 +1123,12 @@ async function handleFindMeetingRooms(args) {
           text: output.join('\n'),
         },
       ],
-      _meta: {
-        count: rooms.length,
-        rooms: rooms,
-        source,
-        truncated,
-      },
+      _meta: meta,
     };
   } catch (error) {
     return graphFailureError(error, 'Error finding meeting rooms', {
       refused: 'room lookup',
+      byStatus: { 429: roomNextStep(error) },
     });
   }
 }
@@ -980,7 +1138,7 @@ const advancedTools = [
   {
     name: 'access-shared-mailbox',
     description:
-      "List emails or folders in a shared mailbox the signed-in user can access (read-only). Needs the server setting OUTLOOK_SHARED_MAILBOX (work/school only); while it is unset, every call is refused before any request to Microsoft Graph. Returns messages from `sharedMailbox` (alias `email`) and `folder` (default `inbox`) with id/subject/from/receivedDateTime/preview. `folder` takes a well-known name (inbox, sent, archive…), a custom/localized display name (e.g. `Archiv`), a nested path (e.g. `Inbox/Vendors/Acme`), or pass a raw `folderId`. `listFolders: true` enumerates the mailbox's folder tree (names, paths, IDs, counts). Needs the mailbox delegated to the signed-in user in Exchange (admin-configured). `outputVerbosity` sets field count and `count` (default 25, max 50) page size. `search-emails` with `sharedMailbox` searches and filters a shared mailbox.",
+      "List emails or folders in a shared mailbox the signed-in user can access (read-only). Needs the server setting OUTLOOK_SHARED_MAILBOX (work/school only); while it is unset, every call is refused before any request to Microsoft Graph. Returns messages from `sharedMailbox` (alias `email`) and `folder` (default `inbox`) with ID, subject and sender. Standard and full add the received time in OUTLOOK_DEFAULT_TIMEZONE and a one-line preview (original in `_meta.messages[].bodyPreview`). `folder` takes a well-known name (inbox, sent, archive…), a custom/localised display name (e.g. `Archiv`), a nested path (e.g. `Inbox/Vendors/Acme`), or pass a raw `folderId`. `listFolders: true` enumerates the mailbox's folder tree (names, paths, IDs, counts). Needs the mailbox delegated to the signed-in user in Exchange (admin-configured). `count` sets the page size (default 25, max 50). `search-emails` with `sharedMailbox` searches and filters a shared mailbox.",
     ...toolMetadata('access-shared-mailbox', 'Shared Mailbox'),
     inputSchema: {
       type: 'object',
@@ -997,7 +1155,7 @@ const advancedTools = [
         folder: {
           type: 'string',
           description:
-            'Folder to read from (default: inbox). Accepts a well-known name, a custom/localized display name, or a nested path like `Inbox/Subfolder`.',
+            'Folder to read from (default: inbox). Accepts a well-known name, a custom/localised display name, or a nested path like `Inbox/Subfolder`.',
         },
         folderId: {
           type: 'string',
@@ -1010,14 +1168,15 @@ const advancedTools = [
             "Enumerate the shared mailbox's full folder tree (names, paths, IDs, item counts) in place of reading messages.",
         },
         count: {
-          type: 'number',
-          minimum: 0,
-          description: 'Number of emails to retrieve (default: 25, max: 50)',
+          type: 'integer',
+          description:
+            'Whole number of emails, at least 1 (default 25). Values over 50 are cut to 50 with a note. Validated but ignored with listFolders.',
         },
         outputVerbosity: {
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
-          description: 'Output detail level (default: standard)',
+          description:
+            'For messages, minimal omits previews. Standard (default) shows up to 80 characters. Full shows up to 100 and lists IDs.',
         },
       },
       additionalProperties: false,
@@ -1028,7 +1187,7 @@ const advancedTools = [
   {
     name: 'find-meeting-rooms',
     description:
-      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads Graph `places` (all pages, up to 1,000 rooms): name, email address, building, floor, capacity and devices. `places` needs the Place.Read.All permission, which this server doesn't request yet (#337); when Graph refuses it, the tool falls back to the beta `findRooms` call (User.Read; names and addresses only, first 100 rooms), and says so in the result. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`; filters run on the returned list, and `findRooms` results can't be filtered by building, floor or capacity. Personal Microsoft accounts (Outlook.com) have no rooms: the call returns an error saying so. `outputVerbosity` controls field count.",
+      "List bookable meeting rooms in the user's Microsoft 365 organisation (read-only). Reads up to 10 pages from Graph `places` for names, addresses, buildings, floors, capacity and devices. This needs Place.Read.All, which the server doesn't request yet (#337). If Graph denies that permission before returning any rooms, the tool uses beta `findRooms` (User.Read, names and addresses only, first 100 rooms) and says so. A later page failure keeps rooms already read. `_meta.truncated` flags an incomplete list, including a fallback with a next page or at least 100 rooms. A 401 calls for sign-in and a 429 gives a wait time. A room's email address works as a `create-event` attendee with type `resource`. Filter by `query` (name or address), `building`, `floor` or minimum `capacity`. Only `query` applies to `findRooms` results. Personal Microsoft accounts (Outlook.com) get an error explaining that rooms require a work or school account. `outputVerbosity` controls field count.",
     ...toolMetadata('find-meeting-rooms', 'Meeting Rooms'),
     inputSchema: {
       type: 'object',

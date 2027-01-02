@@ -1,7 +1,7 @@
 /**
  * Email rules management module for Outlook Assistant server
  */
-const { handleListRules, getInboxRules } = require('./list');
+const { handleListRules, getInboxRules, ruleCheck } = require('./list');
 const handleCreateRule = require('./create');
 const handleUpdateRule = require('./update');
 const { callGraphAPI } = require('../utils/graph-api');
@@ -27,7 +27,7 @@ const {
   renumberNote,
   describeUnlistedSequence,
 } = require('./sequence');
-const { findRule } = require('./lookup');
+const { LIST_RULES_STEP, findRule } = require('./lookup');
 const {
   alreadySo,
   nothingToSend,
@@ -46,20 +46,23 @@ async function handleDeleteRule(args) {
   const { ruleName, ruleId } = args;
 
   if (!ruleName && !ruleId) {
-    return toolError('Either ruleName or ruleId is required.');
+    return toolError('Either ruleName or ruleId is required.', {
+      nextStep: LIST_RULES_STEP,
+    });
   }
 
   // A blocked or used-up limit refuses before any Graph read (#376).
   const limitError = peekRateLimit('manage-rules');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
     // Find the rule by ID or name, so the reply names it (#376) and an
     // unknown rule uses up no slot (#279). With an ID the DELETE doesn't need
     // the list, so if listing fails (not for sign-in or access) the delete
-    // goes ahead by ID, as it did before.
+    // goes ahead by ID even if the list stopped partway through (#558).
     let rules = null;
     try {
       rules = await getInboxRules(accessToken);
@@ -89,6 +92,7 @@ async function handleDeleteRule(args) {
     const rateLimitError = checkRateLimit('manage-rules');
     if (rateLimitError) return rateLimitError;
 
+    uncertainNextStep = ruleCheck('deleted');
     await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -108,6 +112,7 @@ async function handleDeleteRule(args) {
   } catch (error) {
     return graphFailureError(error, 'Error deleting rule', {
       refused: 'rule deletion',
+      uncertainNextStep,
       byStatus: { 404: RULE_GONE_NEXT_STEP },
     });
   }
@@ -122,7 +127,9 @@ async function handleEditRuleSequence(args) {
   const { ruleName, ruleId, sequence } = args;
 
   if (!ruleName && !ruleId) {
-    return toolError('Either ruleName or ruleId is required.');
+    return toolError('Either ruleName or ruleId is required.', {
+      nextStep: LIST_RULES_STEP,
+    });
   }
 
   const sequenceError = sequenceRefusal(sequence, { required: true });
@@ -132,6 +139,7 @@ async function handleEditRuleSequence(args) {
   const limitError = peekRateLimit('manage-rules');
   if (limitError) return limitError;
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
     const rules = await getInboxRules(accessToken);
@@ -149,6 +157,7 @@ async function handleEditRuleSequence(args) {
     if (rateLimitError) return rateLimitError;
 
     // Graph returns the updated rule
+    uncertainNextStep = ruleCheck('reordered');
     const patched = await writeWithSlot('manage-rules', () =>
       callGraphAPI(
         accessToken,
@@ -163,8 +172,10 @@ async function handleEditRuleSequence(args) {
     // The listing is read after the PATCH, so its number for this rule is
     // the one to report; the PATCH response is the fallback (#372).
     const after = await readBackRules(accessToken);
+    const stored = pickStoredSequence(after, rule.id, patched);
+    const confirmed = stored.source === 'listing';
     let order = '';
-    if (after) {
+    if (confirmed) {
       const lines = [...after]
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
         .map((r) => `${r.sequence}: ${exact(r.displayName)}`);
@@ -174,7 +185,6 @@ async function handleEditRuleSequence(args) {
     // Report what Exchange stored, never the number we asked for (#372).
     // The reorder succeeded either way; a failed listing says so plainly in
     // one note rather than dropping the renumbering check (#323, #410).
-    const stored = pickStoredSequence(after, rule.id, patched);
     const { number, note } = after
       ? describeSequence(stored, sequence)
       : describeUnlistedSequence(stored, sequence);
@@ -189,10 +199,13 @@ async function handleEditRuleSequence(args) {
           text: `${summary}${order}`,
         },
       ],
+      ...(!confirmed && { _meta: { confirmed } }),
     };
   } catch (error) {
     return graphFailureError(error, 'Error updating rule sequence', {
+      safeToRepeat: true,
       refused: 'rule update',
+      uncertainNextStep,
       byStatus: { 404: RULE_GONE_NEXT_STEP },
     });
   }
@@ -242,12 +255,12 @@ const rulesTools = [
           description:
             'Enable/disable rule (action=create default: true, action=update)',
         },
-        // No `minimum`: list and delete ignore it, so a filler 0 is harmless
-        // there. sequenceRefusal checks it for the actions that use it (#446).
+        // No minimum here so unused 0 still works on list and delete (#605).
+        // sequenceRefusal checks the actions that use it (#446).
         sequence: {
           type: 'integer',
           description:
-            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=reorder required)',
+            'Execution order, a whole number from 1, lower = higher priority (action=create default: auto, action=update optional, action=reorder required)',
         },
 
         // --- Conditions (comma-separated strings become OR arrays) ---

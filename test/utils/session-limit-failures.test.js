@@ -89,11 +89,14 @@ let savedEnv;
 /** Answers for the next writes, in order; then every write succeeds. */
 let writeOutcomes;
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.OUTLOOK_MAX_EMAILS_PER_SESSION = '1';
   jest.resetModules();
+  mockSinglePage();
   ({ callGraphAPI } = require('../../utils/graph-api'));
   ({ ensureAuthenticated } = require('../../auth'));
   ensureAuthenticated.mockResolvedValue('test_token');

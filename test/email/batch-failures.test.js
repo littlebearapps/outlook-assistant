@@ -49,6 +49,7 @@ let failing = { ids: new Set(), make: null };
 
 const MESSAGE = (id) => ({
   id,
+  flag: { flagStatus: 'flagged' },
   subject: `Subject ${id}`,
   receivedDateTime: '2026-01-01T09:00:00Z',
   from: { emailAddress: { address: 'a@example.com', name: 'A' } },
@@ -58,7 +59,10 @@ const MESSAGE = (id) => ({
   hasAttachments: false,
 });
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(tokenStorage, 'getValidAccessToken').mockResolvedValue('token');
   outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oa-batch-fail-'));
@@ -515,6 +519,7 @@ test.each(['json', 'csv'])(
         params?.$select === 'id,receivedDateTime'
       ) {
         return Promise.resolve({
+          hasMore: true,
           value: Array.from({ length: 25 }, (_, n) => ({ id: `AAMkS${n}` })),
         });
       }

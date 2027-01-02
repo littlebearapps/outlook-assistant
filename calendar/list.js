@@ -11,11 +11,16 @@ const config = require('../config');
 const { callGraphAPI } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { escapeODataString } = require('../utils/odata-helpers');
-const { parseIsoInstant } = require('../utils/datetime');
+const {
+  parseIsoInstant,
+  formatLocal,
+  withLocal,
+} = require('../utils/datetime');
 const { toolError } = require('../utils/tool-error');
 const {
   failureReason,
   graphFailureError,
+  listRows,
   isLongThrottle,
   retryNextStep,
 } = require('../utils/graph-failure');
@@ -239,7 +244,7 @@ async function readPage(accessToken, read, subject, count, nextLink) {
     { Prefer: 'outlook.timezone="UTC"' }
   );
   return {
-    events: response.value || [],
+    events: listRows(response),
     nextLink: response['@odata.nextLink'],
   };
 }
@@ -360,43 +365,6 @@ function toUtcIso(dtz) {
 }
 
 /**
- * Render a UTC ISO instant as a human-friendly local time explicitly labelled
- * with its zone offset (e.g. "3 Apr 2026, 9:00 am GMT+11:00"), so it can never
- * be mistaken for UTC or another zone. Returns '' if unrenderable.
- *
- * NB: explicit component options are used deliberately — combining
- * `dateStyle`/`timeStyle` with `timeZoneName` throws `Invalid option` in Intl.
- *
- * @param {string} utcIso - Canonical UTC ISO-8601 instant
- * @param {string} tz - IANA display timezone
- * @returns {string}
- */
-function formatLocal(utcIso, tz) {
-  const d = new Date(utcIso);
-  if (Number.isNaN(d.getTime())) return '';
-  try {
-    return d.toLocaleString('en-AU', {
-      timeZone: tz,
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-      timeZoneName: 'longOffset',
-    });
-  } catch (_e) {
-    return '';
-  }
-}
-
-/** A UTC instant with its labelled local time: "…Z (3 Apr 2026, … GMT+11:00)". */
-function withLocal(utcIso) {
-  const local = formatLocal(utcIso, config.DEFAULT_TIMEZONE);
-  return local ? `${utcIso} (${local})` : utcIso;
-}
-
-/**
  * The canonical UTC instant of an event's start or end. Falls back to the raw
  * Graph value if normalisation fails, so one odd event can't break the list.
  */
@@ -444,9 +412,23 @@ function formatEvent(event, index) {
   const subject = title ? `**${title}**` : '(no subject)';
   const location = inlineText(event.location?.displayName) || 'No location';
   const dates = event.isAllDay ? allDayDates(event) : null;
-  const show = dates ? instantOf : (dtz) => withLocal(instantOf(dtz));
+  const show = (dtz) => {
+    try {
+      const utc = toUtcIso(dtz);
+      return dates ? utc : withLocal(utc);
+    } catch {
+      return dtz?.dateTime
+        ? inlineText(`${dtz.dateTime} (${dtz.timeZone || 'UTC'})`)
+        : 'Unknown';
+    }
+  };
+  // A cancelled meeting can stay on an attendee's calendar (#580).
+  const cancelled =
+    event.isCancelled === true
+      ? "Cancelled: yes, this meeting isn't happening\n"
+      : '';
   const allDay = event.isAllDay ? `All day: ${dates || 'yes'}\n` : '';
-  return `${index + 1}. ${subject} - Location: ${location}\n${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
+  return `${index + 1}. ${subject} - Location: ${location}\n${cancelled}${allDay}Start: ${show(event.start)}\nEnd: ${show(event.end)}\nSummary: ${inlineText(event.bodyPreview)}\n${seriesLine(event)}ID: ${event.id}\n`;
 }
 
 /** What to add about the window: why it is that one, and what is missing. */
@@ -562,6 +544,7 @@ async function handleListEvents(args) {
           start: instantOf(event.start),
           end: instantOf(event.end),
           ...(event.isAllDay && { isAllDay: true }),
+          ...(event.isCancelled === true && { isCancelled: true }),
         })),
       },
     };

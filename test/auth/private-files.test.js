@@ -93,14 +93,6 @@ describe('every writer tightens an existing loose file', () => {
   });
 });
 
-posixTest('the legacy token file is tightened as it is renamed', () => {
-  const legacy = path.join(home, '.outlook-mcp-tokens.json');
-  writeLoose(legacy);
-  newStorage();
-  expect(fs.existsSync(legacy)).toBe(false);
-  expect(mode(tokenPath)).toBe(0o600);
-});
-
 describe('writePrivateFile', () => {
   const write = (...args) =>
     require('../../utils/private-file').writePrivateFile(...args);

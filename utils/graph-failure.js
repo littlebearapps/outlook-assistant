@@ -119,13 +119,26 @@ function localRefusal(error) {
 const FORBIDDEN_NEXT_STEP =
   'Run `auth` with action=about to check the signed-in account and the granted scopes. A 403 is a permission or policy decision: report it, and do not retry through another tool or address.';
 
+// Batches show only the next step, so the scope belongs here too (#564).
+function forbiddenNextStep(sharedMailbox, write) {
+  if (!sharedMailbox || sharedMailbox === 'me' || !write) {
+    return FORBIDDEN_NEXT_STEP;
+  }
+  return `${FORBIDDEN_NEXT_STEP} Check delegate access and Mail.ReadWrite.Shared. Changes need \`OUTLOOK_SHARED_MAILBOX=true\` or \`send\`. After changing the setting, restart the server and sign in again with \`auth action=authenticate force=true\`.`;
+}
+
 /** Message and next step of `forbiddenError`. */
-function forbiddenParts(error, sharedMailbox, what) {
+function forbiddenParts(error, sharedMailbox, what, write) {
   const label = failureLabel(error);
-  const message = sharedMailbox
-    ? `Access denied to shared mailbox "${sharedMailbox}" (${label}).\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect`
-    : `Microsoft Graph refused this ${what} (${label}).`;
-  return { message, nextStep: FORBIDDEN_NEXT_STEP };
+  let message = `Microsoft Graph refused this ${what} (${label}).`;
+  if (sharedMailbox && sharedMailbox !== 'me') {
+    message = `Access denied to shared mailbox "${sharedMailbox}" (${label}).`;
+    if (!write) {
+      message +=
+        "\n\n**Possible causes:**\n- You don't have access to this shared mailbox\n- The Mail.Read.Shared permission is not granted\n- The shared mailbox address is incorrect";
+    }
+  }
+  return { message, nextStep: forbiddenNextStep(sharedMailbox, write) };
 }
 
 /**
@@ -371,13 +384,18 @@ function defaultNextStep(status, error) {
   return (!status && filesystemNextStep(error)) || RETRY_NEXT_STEP;
 }
 
+/** A 4xx can describe just the retry, even for a repeatable write (#570). */
+function refusedOnRetry(status, error) {
+  return error?.afterServerError && status >= 400 && status < 500;
+}
+
 /**
  * Whether the request may have taken effect despite the error: a server
  * error, a timeout, a network failure (no status) or an unreadable 2xx
- * answer. Writes that notify people (send, book) must say to check before a
- * retry only in these cases.
+ * answer. A refusal on a retry can't rule out the earlier write (#570).
  */
 function mayHaveHappened(status, error) {
+  if (error?.afterServerError) return true;
   if (status) return status >= 500 || status === 408;
   return !filesystemNextStep(error);
 }
@@ -392,6 +410,8 @@ function mayHaveHappened(status, error) {
  */
 function nothingWritten(error) {
   if (error?.afterServerError) return false;
+  // No write yet, or it was throttled before the check stopped it (#572).
+  if (error?.retryStopped) return true;
   if (localRefusal(error) || isCancelled(error)) return true;
   const { status } = failureDetails(error);
   return status >= 400 && status < 500 && status !== 408;
@@ -463,10 +483,13 @@ function failureNextStep(error) {
  * - the Graph client's own pre-request refusal (`localRefusal`), or an
  *   error made by `ownError` (our own text, e.g. "Folder … not found") →
  *   "<what>: <message>";
+ * - an attempted write with an uncertain outcome → uncertainNextStep,
+ *   after any required sign-in or wait;
  * - 401/403 → `accessError` (403 names `refused` and the shared mailbox);
  * - a shared mailbox Graph doesn't know → its address is the next step;
  * - everything else → "<what> (<label>)." plus a next step: `byCode[code]`,
- *   then `byStatus[status]`, then `nextStep`, then a default by status.
+ *   then `byStatus[status]`, a long throttle's wait, `nextStep`, then the
+ *   default by status.
  *
  * Callers keep their own messages for errors they raise themselves
  * (validation, `OutputPathError`, `DraftGuardError`): those never carry a
@@ -476,10 +499,14 @@ function failureNextStep(error) {
  * @param {string} what - Lead phrase, e.g. "Failed to update rule"
  * @param {object} [options]
  * @param {string|null} [options.sharedMailbox] - Mailbox the call targeted (403 and unknown-mailbox text)
+ * @param {boolean} [options.write] - Whether Graph refused a change (#564)
  * @param {string} [options.refused] - What a 403 refused, e.g. "rule update"
  * @param {string} [options.nextStep] - Next step for an unclassified failure
  * @param {string} [options.uncertainNextStep] - Next step when the request
- *   may have taken effect (5xx, 408, network error, unreadable answer)
+ *   may have taken effect (5xx, 408, network error, unreadable answer or
+ *   refusal after a 5xx). Pass only for a write that was attempted.
+ * @param {boolean} [options.safeToRepeat] - Repeating the call is safe.
+ *   Use uncertainNextStep only for a 4xx after a server error (#570).
  * @param {Object<number, string>} [options.byStatus] - Next step per HTTP status
  * @param {Object<string, string>} [options.byCode] - Next step per Graph code
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
@@ -502,29 +529,45 @@ function beforeChecking(error) {
     : '';
 }
 
+/** A 403 still needs its advice after the caller checks the write (#570). */
+function uncertainWriteStep(error, check, sharedMailbox) {
+  const after =
+    classifyFailure(error) === 'forbidden'
+      ? ` ${forbiddenNextStep(sharedMailbox, true)}`
+      : '';
+  return `${beforeChecking(error)}${check}${after}`;
+}
+
 /**
- * The result of a write Graph accepted when reading it back then failed
- * (#583): a success with a warning. Reported as an error, a change that was
- * made would read as one that wasn't.
- * @param {unknown} error - The failure of the read-back
+ * A write Graph accepted but didn't confirm is a success with a warning
+ * (#583, #573). Reporting an error could lead to a duplicate change.
+ * @param {unknown} error - The failure of the read-back, or null if none
  * @param {string} what - The write, e.g. "Category update"
  * @param {object} options
  * @param {string} options.nextStep - How to check what is stored now
  * @param {string} [options.details] - What was sent, or which item it was for
+ * @param {string} [options.warning] - Reason when the write reply itself was incomplete (#573)
  * @param {object} [options.meta] - `_meta` fields besides `confirmed`
  * @returns {{content: Array<{type: 'text', text: string}>, _meta: object}}
  */
-function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
-  const label = isCancelled(error)
-    ? 'the call was cancelled'
-    : shortLabel(error);
-  log.debug(
-    `${what}: the read-back failed: ${redact(String(error?.message || error))}`
-  );
+function acceptedUnconfirmed(
+  error,
+  what,
+  { nextStep, details, meta, warning }
+) {
+  if (!warning) {
+    const label = isCancelled(error)
+      ? 'the call was cancelled'
+      : shortLabel(error);
+    log.debug(
+      `${what}: the read-back failed: ${redact(String(error?.message || error))}`
+    );
+    warning = `Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`;
+  }
   const text = [
     `${what} was accepted, but it could not be confirmed.`,
     details,
-    `**⚠ Warning**: Microsoft Graph took the change, but reading it back failed${label ? ` (${label})` : ''}, so what is stored now is unknown.`,
+    `**⚠ Warning**: ${warning}`,
     nextStepText(`${beforeChecking(error)}${nextStep}`),
   ]
     .filter(Boolean)
@@ -533,6 +576,35 @@ function acceptedUnconfirmed(error, what, { nextStep, details, meta }) {
     content: [{ type: 'text', text }],
     _meta: { ...meta, confirmed: false },
   };
+}
+
+function usableId(item) {
+  return typeof item?.id === 'string' && item.id.trim() ? item.id : null;
+}
+
+function incompleteList(reason) {
+  const detail = reason ? ` (${reason})` : '';
+  const error = ownError(
+    `Microsoft Graph returned an incomplete list${detail}.`,
+    {
+      nextStep:
+        'Retry the call. If this happens again, check the list in Outlook.',
+    }
+  );
+  error.listReason = reason || 'incomplete list';
+  return error;
+}
+
+/** Only a real list can tell us there are no matches (#558). */
+function listRows(response) {
+  if (!Array.isArray(response?.value)) throw incompleteList();
+  return response.value;
+}
+
+/** A successful create without a usable ID may still have worked (#570). */
+function missingIdError(item, what, nextStep) {
+  if (usableId(item)) return null;
+  return toolError(`Microsoft Graph didn't return ${what} ID.`, { nextStep });
 }
 
 /** The message and next step `graphFailureError` gives for a failure. */
@@ -544,6 +616,9 @@ function failureParts(
     refused = 'request',
     nextStep,
     uncertainNextStep,
+    // Only attempted writes supply a check. Mixed batches can say per item.
+    write = Boolean(uncertainNextStep),
+    safeToRepeat = false,
     byStatus = {},
     byCode = {},
   } = {}
@@ -569,19 +644,29 @@ function failureParts(
     };
   }
 
-  // An earlier attempt got a 5xx and may be the change, whatever the last one
-  // was refused for (#535). A cancel already says so itself.
-  if (uncertainNextStep && error?.afterServerError && !isOwnError(error)) {
+  // GET retries also carry afterServerError. Only an attempted write has
+  // a check to make, before acting on the last status or code (#535, #570).
+  const failed = `${what}${label ? ` (${label})` : ''}.`;
+  if (
+    uncertainNextStep &&
+    // A missing batch result uses our words but the write went out (#586).
+    (!isOwnError(error) || error.unansweredWrite) &&
+    (safeToRepeat
+      ? refusedOnRetry(status, error)
+      : mayHaveHappened(status, error))
+  ) {
     return {
-      message: `${what} (${label}).`,
-      nextStep: `${beforeChecking(error)}${uncertainNextStep}`,
+      message: error?.afterServerError
+        ? `${failed} That was the retry. The first attempt returned a server error and may have worked.`
+        : failed,
+      nextStep: uncertainWriteStep(error, uncertainNextStep, sharedMailbox),
     };
   }
 
   const kind = classifyFailure(error);
   if (kind === 'auth') return signedOut;
   if (kind === 'forbidden') {
-    return forbiddenParts(error, sharedMailbox, refused);
+    return forbiddenParts(error, sharedMailbox, refused, write);
   }
 
   let step =
@@ -589,9 +674,6 @@ function failureParts(
       unknownMailboxNextStep(sharedMailbox)) ||
     (code && byCode[code]) ||
     (status && byStatus[status]) ||
-    (uncertainNextStep && mayHaveHappened(status, error)
-      ? uncertainNextStep
-      : null) ||
     // A long throttle's wait beats a caller's generic step (#419, N3).
     (isLongThrottle(error) ? longThrottleNextStep(error.retryAfter) : null) ||
     nextStep;
@@ -605,7 +687,7 @@ function failureParts(
     };
   }
   if (!step) step = defaultNextStep(status, error);
-  return { message: `${what}${label ? ` (${label})` : ''}.`, nextStep: step };
+  return { message: failed, nextStep: step };
 }
 
 /**
@@ -615,14 +697,15 @@ function failureParts(
  * with the longest wait Graph asked for, which replaces the generic retry
  * step. Null when no failure has a step.
  * @param {unknown[]} errors - The failed items' errors
- * @param {object} [options] - As for `graphFailureError`
+ * @param {object|Function} [options] - As for `graphFailureError`, or options by failure index
  * @returns {string[]|null}
  */
 function batchNextSteps(errors, options = {}) {
   const waits = errors.filter(isLongThrottle).map((e) => e.retryAfter);
   const longest = waits.length > 0 ? Math.max(...waits) : 0;
-  const steps = errors.map((error) => {
-    const { nextStep } = failureParts(error, 'Batch item', options);
+  const steps = errors.map((error, index) => {
+    const hints = typeof options === 'function' ? options(index) : options;
+    const { nextStep } = failureParts(error, 'Batch item', hints);
     return isLongThrottle(error) &&
       nextStep === longThrottleNextStep(error.retryAfter)
       ? longThrottleNextStep(longest)
@@ -656,8 +739,23 @@ function itemLabel(noun, position, id) {
  * A failed item of such a list, as `failureLines` and `batchFailureError`
  * take it.
  */
-function failedItem(noun, position, id, error) {
-  return { label: itemLabel(noun, position, id), noun, position, error };
+function failedItem(noun, position, id, error, unconfirmed) {
+  return {
+    label: itemLabel(noun, position, id),
+    noun,
+    position,
+    error,
+    unconfirmed,
+  };
+}
+
+/** Mark the same items as _meta, even when two have the same status (#570). */
+function itemReason({ error, unconfirmed }) {
+  const reason = failureReason(error);
+  if (!unconfirmed || isOwnError(error)) return reason;
+  return refusedOnRetry(failureDetails(error).status, error)
+    ? `${reason} on retry (the change may have been made on the first attempt)`
+    : reason;
 }
 
 /** Positions in ascending order as "3, 5 to 9, 12". */
@@ -684,15 +782,16 @@ function positionRanges(positions) {
 function failureLines(failures) {
   const lines = failures
     .slice(0, MAX_BATCH_LINES)
-    .map((f) => `- ${f.label}: ${failureReason(f.error)}`);
+    .map((f) => `- ${f.label}: ${itemReason(f)}`);
   const rest = failures.slice(MAX_BATCH_LINES);
   if (rest.length === 0) return lines;
   if (!rest.every((f) => f.position)) {
     return [...lines, `- ... and ${rest.length} more`];
   }
   const byReason = new Map();
-  for (const { error, position } of rest) {
-    const reason = failureReason(error);
+  for (const item of rest) {
+    const { position } = item;
+    const reason = itemReason(item);
     if (byReason.has(reason)) byReason.get(reason).push(position);
     else byReason.set(reason, [position]);
   }
@@ -712,7 +811,7 @@ function failureLines(failures) {
  * @param {string} summary - What happened, e.g. "No message was flagged"
  * @param {Array<{label: string, error: unknown}>} failures - Each failed item, by
  *   `failedItem` if it has a place in the caller's list
- * @param {object} [options] - As for `graphFailureError`
+ * @param {object|Function} [options] - As for `graphFailureError`, or options by failure index
  * @param {string} [note] - A paragraph after the item lines
  * @returns {{content: Array<{type: 'text', text: string}>, isError: true}}
  */
@@ -784,10 +883,16 @@ module.exports = {
   accessError,
   isUnknownMailbox,
   graphFailureError,
+  uncertainWriteStep,
   acceptedUnconfirmed,
+  usableId,
+  incompleteList,
+  listRows,
+  missingIdError,
   batchNextSteps,
   itemLabel,
   failedItem,
+  positionRanges,
   failureLines,
   batchFailureError,
   ownError,

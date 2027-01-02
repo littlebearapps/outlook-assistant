@@ -383,6 +383,37 @@ test.each([
   ],
   [{ displayName: 'Cher' }, { displayName: 'Cher' }],
   [
+    { email: ' ann@example.com ' },
+    {
+      displayName: 'ann@example.com',
+      emailAddresses: [expect.objectContaining({ name: 'ann@example.com' })],
+    },
+  ],
+  [{ displayName: '  Cher  ' }, { displayName: 'Cher' }],
+  [
+    { displayName: 'Ann  Example' },
+    { displayName: 'Ann  Example', givenName: 'Ann', surname: 'Example' },
+  ],
+  [
+    { displayName: ' Ann\tvan\u00a0  Lee\n' },
+    {
+      displayName: 'Ann\tvan\u00a0  Lee',
+      givenName: 'Ann',
+      surname: 'van Lee',
+    },
+  ],
+  [
+    { firstName: ' Ann ', lastName: ' Lee ' },
+    { displayName: 'Ann Lee', givenName: 'Ann', surname: 'Lee' },
+  ],
+  [
+    { displayName: '  ', email: 'ann@example.com' },
+    {
+      displayName: 'ann@example.com',
+      emailAddresses: [{ address: 'ann@example.com', name: 'ann@example.com' }],
+    },
+  ],
+  [
     { displayName: 'Dr Jane Smith', firstName: 'Jane', lastName: 'Smith' },
     { displayName: 'Dr Jane Smith', givenName: 'Jane', surname: 'Smith' },
   ],
@@ -410,4 +441,77 @@ test('the parameters say what happens to the other names', () => {
       /A change without `displayName` makes Outlook rebuild the display name/
     );
   }
+});
+
+describe('blank contact addresses (#608)', () => {
+  const first = 'ann@example.com';
+  const second = 'home@example.com';
+
+  test.each([
+    { email: '  ' },
+    { emails: [''] },
+    { email: '\t', emails: ['', ' \u00a0'] },
+  ])(
+    'create without a name or address refuses %j before sign-in',
+    async (fields) => {
+      const result = await run({ action: 'create', ...fields });
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(
+        /^At least displayName, firstName\/lastName, email, or emails is required\.\n\nNext step: /
+      );
+      expect(ensureAuthenticated).not.toHaveBeenCalled();
+      expect(callGraphAPI).not.toHaveBeenCalled();
+    }
+  );
+
+  test('create uses the first real address for the name and skips blanks', async () => {
+    const { writes } = await run({
+      action: 'create',
+      email: ' ',
+      emails: ['', first, '\t', second],
+    });
+    expect(writes).toEqual([
+      {
+        displayName: first,
+        emailAddresses: [
+          { address: first, name: first },
+          { address: second, name: first },
+        ],
+      },
+    ]);
+  });
+
+  test('create with only a name omits blank addresses', async () => {
+    const { writes } = await run({
+      action: 'create',
+      displayName: 'Ann',
+      email: ' ',
+      emails: [''],
+    });
+    expect(writes).toEqual([{ displayName: 'Ann' }]);
+  });
+
+  test('update skips blanks and keeps the primary address first', async () => {
+    const { writes, text } = await update({
+      email: first,
+      emails: [' ', second, ''],
+    });
+    expect(writes).toEqual([
+      { emailAddresses: [{ address: first }, { address: second }] },
+    ]);
+    expect(text).toContain(`${first}, ${second}.`);
+  });
+
+  test('a list of blanks cannot clear saved addresses or change other fields', async () => {
+    const result = await update({ emails: ['', '  '], jobTitle: 'Cook' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/^Next step: .*emails: \[\]/m);
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(callGraphAPI).not.toHaveBeenCalled();
+  });
+
+  test('an empty array still clears saved addresses', async () => {
+    const { writes } = await update({ emails: [] });
+    expect(writes).toEqual([{ emailAddresses: [] }]);
+  });
 });

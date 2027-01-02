@@ -1,9 +1,9 @@
 /**
  * dryRun previews for calendar actions that email other people (#274):
- * create-event and manage-event cancel/decline/delete.
+ * create-event and manage-event update/cancel/decline/delete.
  *
  * A manage-event preview is given the event its handler read. It may read
- * the signed-in address but never writes, and says exactly who would be
+ * the signed-in address but never writes, and says who would or might be
  * emailed. "External" means an address whose domain differs from the
  * signed-in user's. That address comes from GET /me; if that read fails, the
  * organiser's address stands in on an event you organised. Otherwise the
@@ -16,15 +16,17 @@ const { bodyFormatLabel } = require('../utils/body-format');
 const {
   codeBlock,
   inlineText,
+  inlineTimeZone,
   itemText,
 } = require('../utils/response-formatter');
 const { dryRunResult } = require('../utils/safety');
 const handleListEvents = require('./list');
 const { appliesTo } = require('./series');
+const { preferAttendeeType } = require('./attendees');
 
 const { toUtcIso, formatLocal, allDayDates } = handleListEvents;
 
-/** Most attendees listed by address; the rest are summarised. */
+/** Only internal people can be left out of a long list (#579). */
 const MAX_LISTED = 25;
 
 const RESTORE_NOTE =
@@ -62,36 +64,41 @@ async function ownAddressFor(accessToken, event) {
 }
 
 /**
- * Split Graph attendees into people and rooms/resources, leaving out the
- * signed-in user, and mark each person external or not. `includesSelf`
- * says the signed-in user was on the list (#376).
- * @returns {{people: Array<{address: string, external: (boolean|null)}>, resources: string[], external: (number|null), includesSelf: boolean}}
+ * One recipient per address, excluding the signed-in user (#376, #579).
+ * A person takes precedence over a duplicate room. A change to resource
+ * keeps the person's external status in this preview.
  */
-function summariseAttendees(attendees, ownAddress) {
+function summariseAttendees(attendees, ownAddress, before) {
   const own = ownAddress ? ownAddress.toLowerCase() : null;
   const ownDomain = emailDomain(own);
-  const people = [];
-  const resources = [];
-  // An address listed twice (in any letter case) is one recipient.
-  const seen = new Set();
+  const byAddress = new Map();
   let includesSelf = false;
   for (const attendee of attendees || []) {
     const address = attendee?.emailAddress?.address;
-    if (address && address.toLowerCase() === own) includesSelf = true;
-    if (!address || address.toLowerCase() === own) continue;
-    if (seen.has(address.toLowerCase())) continue;
-    seen.add(address.toLowerCase());
-    if (attendee.type === 'resource') {
-      resources.push(address);
-    } else {
-      people.push({
-        address,
-        external: ownDomain ? emailDomain(address) !== ownDomain : null,
-      });
+    if (!address) continue;
+    const key = address.toLowerCase();
+    if (key === own) {
+      includesSelf = true;
+      continue;
     }
+    const type =
+      attendee.type === 'resource' || attendee.type === 'optional'
+        ? attendee.type
+        : 'required';
+    if (!preferAttendeeType(type, byAddress.get(key)?.type)) continue;
+    let external = ownDomain ? emailDomain(address) !== ownDomain : null;
+    if (type === 'resource') {
+      external = before?.byAddress.get(key)?.external ?? false;
+    }
+    byAddress.set(key, { address, type, external });
   }
-  const external = ownDomain ? people.filter((p) => p.external).length : null;
-  return { people, resources, external, includesSelf };
+  const recipients = [...byAddress.values()];
+  const people = recipients.filter((p) => p.type !== 'resource');
+  const resources = recipients.filter((p) => p.type === 'resource');
+  const external = ownDomain
+    ? recipients.filter((p) => p.external).length
+    : null;
+  return { byAddress, people, resources, external, includesSelf };
 }
 
 /** "Only you are an attendee" when the list held just the signed-in user. */
@@ -101,75 +108,77 @@ function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
-/** "6 attendees (2 external)" */
-function countPhrase({ people, external }) {
-  const ext =
-    external === null ? 'external count unknown' : `${external} external`;
-  return `${plural(people.length, 'attendee')} (${ext})`;
+function externalLabel(external) {
+  return external === null ? 'external count unknown' : `${external} external`;
 }
 
-/**
- * One set of numbers for a preview's headline and its `_meta`, so the two
- * can't disagree: everyone on the event (people and rooms or resources, which
- * are emailed too) plus anyone being removed, who gets a cancellation. The
- * external count covers people only. (#323)
- * @param {{people: Array, resources: string[], external: (number|null)}} summary
- * @param {{people?: Array, resources?: string[], external?: (number|null)}} [removed]
- * @returns {{notified: number, external: (number|null), phrase: string}}
- */
-function emailedTotals(summary, removed = {}) {
-  const gonePeople = (removed.people || []).length;
-  const goneRooms = (removed.resources || []).length;
-  const removedExternal = removed.external === undefined ? 0 : removed.external;
-  const notified =
-    summary.people.length + summary.resources.length + gonePeople + goneRooms;
+/** Keep the headline and metadata in step, including cancellations (#323). */
+function recipientList(summary, removed = []) {
+  const { people, resources, byAddress } = summary;
+  const notified = byAddress.size + removed.length;
   const external =
-    summary.external === null || removedExternal === null
+    summary.external === null
       ? null
-      : summary.external + removedExternal;
-  if (summary.resources.length + gonePeople + goneRooms === 0) {
-    return { notified, external, phrase: countPhrase(summary) };
-  }
-  const ext =
-    external === null ? 'external count unknown' : `${external} external`;
-  const rooms = (count) =>
-    `${count} ${count === 1 ? 'room or resource' : 'rooms or resources'}`;
+      : summary.external + removed.filter((p) => p.external).length;
+  const meta = { notified, external };
   const parts = [];
-  if (summary.people.length > 0) {
-    parts.push(plural(summary.people.length, 'attendee'));
+  if (people.length) parts.push(plural(people.length, 'attendee'));
+  if (resources.length) {
+    parts.push(
+      `${resources.length} ${resources.length === 1 ? 'room or resource' : 'rooms or resources'}`
+    );
   }
-  if (summary.resources.length > 0) parts.push(rooms(summary.resources.length));
-  if (gonePeople + goneRooms > 0) {
-    parts.push(`${gonePeople + goneRooms} removed (sent a cancellation)`);
+  if (removed.length) {
+    parts.push(`${removed.length} removed (sent a cancellation)`);
   }
-  return {
-    notified,
-    external,
-    phrase: `${plural(notified, 'recipient')} (${ext}): ${parts.join(', ')}`,
-  };
+  const phrase =
+    resources.length || removed.length
+      ? `${plural(notified, 'recipient')} (${externalLabel(external)}): ${parts.join(', ')}`
+      : `${plural(notified, 'attendee')} (${externalLabel(external)})`;
+
+  const { lines, omitted } = recipientLines(summary);
+  if (omitted) meta.recipients = [...byAddress.values(), ...removed];
+  return { phrase, lines, meta };
 }
 
-/** Who would be emailed, by address (capped). */
-function recipientLines({ people, resources }) {
+// Keep the usual order unless the cap applies. If we can't tell who's
+// external, it's unsafe to leave anyone out (#579).
+function recipientLines({ people, resources, external }) {
+  let listed = people;
+  if (people.length > MAX_LISTED && external !== null) {
+    const outside = people.filter((p) => p.external);
+    const inside = people.filter((p) => !p.external);
+    listed = outside.concat(
+      inside.slice(0, Math.max(0, MAX_LISTED - outside.length))
+    );
+  }
+  const omitted = people.length - listed.length;
   const lines = [];
-  if (people.length > 0) {
+  if (people.length) {
     lines.push('', 'Attendees:');
-    for (const person of people.slice(0, MAX_LISTED)) {
+    for (const person of listed) {
       lines.push(
         `- ${itemText(person.address)}${person.external ? ' (external)' : ''}`
       );
     }
-    if (people.length > MAX_LISTED) {
-      lines.push(`- …and ${people.length - MAX_LISTED} more`);
-    }
+    if (omitted) lines.push(`- …and ${omitted} more, none external`);
   }
-  if (resources.length > 0) {
+  if (resources.length) {
     lines.push(
       '',
-      `Rooms and resources also notified: ${inlineText(resources.join(', '))}`
+      `Rooms and resources also notified: ${addresses(resources)}`
     );
   }
-  return lines;
+  return { lines, omitted };
+}
+
+/** Addresses on one line, saying which are external (#579). */
+function addresses(recipients) {
+  return inlineText(
+    recipients
+      .map((p) => `${p.address}${p.external ? ' (external)' : ''}`)
+      .join(', ')
+  );
 }
 
 function messageLine(comment) {
@@ -205,7 +214,7 @@ function eventWhen(event) {
   if (local) return `on ${local}`;
   const raw = event.start || {};
   return raw.dateTime
-    ? `on ${raw.dateTime} (${raw.timeZone || 'UTC'})`
+    ? `on ${inlineText(raw.dateTime)} (${inlineText(raw.timeZone || 'UTC')})`
     : 'at an unknown time';
 }
 
@@ -257,13 +266,22 @@ function alreadyCancelledLines(event) {
     : [];
 }
 
-/** True when a dateTime names its own instant (`Z` or a ±hh:mm offset). */
+/** A short offset must follow the clock. A date can also end in -01 (#571). */
 function hasOwnZone(dateTime) {
-  return /([zZ]|[+-]\d{2}:?\d{2})$/.test(String(dateTime).trim());
+  const text = String(dateTime).trim();
+  return (
+    /(?:Z|GMT)$/i.test(text) ||
+    // The year in 01-03-2027 isn't an offset.
+    (/[+-]\d{2}:?\d{2}$/.test(text) &&
+      !/\d-(?:\d{1,2}|[a-z]+)-\d{4}$/i.test(text)) ||
+    /(?:\d:\d{2}(?:[.,]\d+)?|[ap]m)\s*(?:GMT\s*)?[+-]\d{1,2}(?::?\d{2})?$/i.test(
+      text
+    )
+  );
 }
 
 /**
- * One end of a create-event time. A `Z` or offset time is an instant, shown
+ * One end of a create-event time. A zoned time is an instant, shown
  * as local time with its offset in the named zone (#376): "2026-12-15T01:00Z
  * (Australia/Melbourne)" read as a contradiction. If the zone can't be
  * formatted, the instant is shown as given, without a zone label. A time
@@ -272,7 +290,8 @@ function hasOwnZone(dateTime) {
  */
 function createTime({ dateTime, timeZone }) {
   if (!hasOwnZone(dateTime)) return { text: dateTime, zone: timeZone };
-  const local = formatLocal(String(dateTime).trim(), timeZone);
+  // These explicitly zoned inputs include written dates as well as ISO (#571).
+  const local = formatLocal(Date.parse(String(dateTime).trim()), timeZone);
   return local
     ? { text: local, zone: timeZone }
     : { text: dateTime, zone: null };
@@ -282,7 +301,7 @@ function createTime({ dateTime, timeZone }) {
 function createWhen(start, end) {
   const from = createTime(start);
   const to = createTime(end);
-  const label = (zone) => (zone ? ` (${zone})` : '');
+  const label = (zone) => (zone ? ` (${inlineTimeZone(zone)})` : '');
   return from.zone === to.zone
     ? `on ${from.text} to ${to.text}${label(from.zone)}`
     : `on ${from.text}${label(from.zone)} to ${to.text}${label(to.zone)}`;
@@ -305,13 +324,13 @@ async function previewCreateEvent(event, bodyFormat) {
 
   const when = createWhen(start, end);
   const head = `Creates '${inlineText(subject)}' ${when} in your calendar`;
-  const totals = emailedTotals(summary);
+  const list = recipientList(summary);
   let lines;
   if (summary.people.length > 0) {
-    lines = [`${head} and emails invitations to ${totals.phrase}.`];
+    lines = [`${head} and emails invitations to ${list.phrase}.`];
   } else if (summary.resources.length > 0) {
     lines = [
-      `${head} and emails invitations to ${totals.phrase}. No people are invited.`,
+      `${head} and emails invitations to ${list.phrase}. No people are invited.`,
     ];
   } else {
     lines = [
@@ -323,11 +342,10 @@ async function previewCreateEvent(event, bodyFormat) {
 
   if (bodyFormat) lines.push(`Body format: ${bodyFormatLabel(bodyFormat)}`);
 
-  return dryRunResult([...lines, ...recipientLines(summary)], {
+  return dryRunResult([...lines, ...list.lines], {
     action: 'create',
     subject,
-    notified: totals.notified,
-    external: totals.external,
+    ...list.meta,
     event,
   });
 }
@@ -351,13 +369,13 @@ async function previewCancelEvent(accessToken, { eventId, comment }, event) {
     event.attendees,
     await ownAddressFor(accessToken, event)
   );
-  const totals = emailedTotals(summary);
+  const list = recipientList(summary);
   // A room or resource is emailed the cancellation too, so an event with
   // only rooms still notifies someone.
   const lines =
-    totals.notified > 0
+    list.meta.notified > 0
       ? [
-          `Cancels ${title} and emails a cancellation to ${totals.phrase}.`,
+          `Cancels ${title} and emails a cancellation to ${list.phrase}.`,
           messageLine(comment),
         ]
       : [
@@ -367,12 +385,8 @@ async function previewCancelEvent(accessToken, { eventId, comment }, event) {
         ];
 
   return dryRunResult(
-    [...lines, ...alreadyCancelledLines(event), ...recipientLines(summary)],
-    {
-      ...meta,
-      notified: totals.notified,
-      external: summary.external,
-    }
+    [...lines, ...alreadyCancelledLines(event), ...list.lines],
+    { ...meta, ...list.meta }
   );
 }
 
@@ -445,7 +459,7 @@ async function previewDeleteEvent(accessToken, { eventId }, event) {
     event.attendees,
     await ownAddressFor(accessToken, event)
   );
-  if (event.isCancelled || emailedTotals(summary).notified === 0) {
+  if (event.isCancelled || summary.byAddress.size === 0) {
     let why = 'Nobody is emailed: it has no attendees';
     if (event.isCancelled) why = "Nobody is emailed: it's already cancelled";
     else if (summary.includesSelf) {
@@ -457,18 +471,15 @@ async function previewDeleteEvent(accessToken, { eventId }, event) {
     });
   }
 
+  const list = recipientList(summary);
   return dryRunResult(
     [
-      `${head} and emails a cancellation to ${emailedTotals(summary).phrase}.`,
+      `${head} and emails a cancellation to ${list.phrase}.`,
       'To word that cancellation yourself, use action=cancel with a `comment` instead.',
       RESTORE_NOTE,
-      ...recipientLines(summary),
+      ...list.lines,
     ],
-    {
-      ...meta,
-      notified: emailedTotals(summary).notified,
-      external: summary.external,
-    }
+    { ...meta, ...list.meta }
   );
 }
 
@@ -482,19 +493,63 @@ const PERSONAL_FIELDS = new Set([
   'showAs',
 ]);
 
+/** Compare people and rooms together so a type change is one change (#579). */
+function attendeeChanges(before, after, attendeesOnly) {
+  const added = [];
+  const removed = [];
+  const changed = [];
+  const typeLines = [];
+  for (const [key, recipient] of after.byAddress) {
+    const previous = before.byAddress.get(key);
+    if (!previous) added.push(recipient);
+    else if (previous.type !== recipient.type) {
+      changed.push(recipient);
+      const note = attendeesOnly ? ' (may be emailed)' : '';
+      typeLines.push(
+        `Type changed${note}: ${addresses([recipient])} (${previous.type} → ${recipient.type})`
+      );
+    }
+  }
+  for (const [key, recipient] of before.byAddress) {
+    if (!after.byAddress.has(key)) removed.push(recipient);
+  }
+
+  const changeLines = [];
+  const addLine = (label, recipients) => {
+    if (recipients.length) {
+      changeLines.push(`${label}: ${addresses(recipients)}`);
+    }
+  };
+  const person = (p) => p.type !== 'resource';
+  const room = (p) => p.type === 'resource';
+  addLine('Added (sent an invitation)', added.filter(person));
+  addLine('Removed (sent a cancellation)', removed.filter(person));
+  addLine('Rooms or resources added (sent an invitation)', added.filter(room));
+  addLine(
+    'Rooms or resources removed (sent a cancellation)',
+    removed.filter(room)
+  );
+  return {
+    added,
+    removed,
+    changed,
+    changeLines: [...changeLines, ...typeLines],
+  };
+}
+
 /**
  * Who a manage-event update would email (#303): the attendees of an event
  * you organise, plus who is added or removed when `attendees` is replaced.
  * @param {string} accessToken
- * @param {{patch: object, event: object}} options - The PATCH body, and the
- *   event as read by `readGuardedEvent`
- * @returns {Promise<{lines: string[], notified: number, external: (number|null)}>}
+ * @param {{patch: object, event: object, unsent: boolean}} options - The PATCH
+ *   body, event as read and whether earlier invitations may still go out
+ * @returns {Promise<{lines: string[], notified: number, external: (number|null), recipients?: Array}>}
  */
-async function describeUpdateRecipients(accessToken, { patch, event }) {
+async function describeUpdateRecipients(accessToken, { patch, event, unsent }) {
   const title = eventTitle(event);
   const fields = Object.keys(patch);
 
-  if (!event.isOrganizer) {
+  if (!event.isOrganizer && !unsent) {
     return {
       lines: [
         `Updates ${title}. You aren't the organiser, so this changes only your copy and nobody is emailed.`,
@@ -505,22 +560,32 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
   }
 
   const own = await ownAddressFor(accessToken, event);
-  const before = summariseAttendees(event.attendees, own);
+  const before = summariseAttendees(
+    Array.isArray(event.attendees) ? event.attendees : [],
+    own
+  );
   const after = patch.attendees
-    ? summariseAttendees(patch.attendees, own)
+    ? summariseAttendees(patch.attendees, own, before)
     : before;
 
   const lines = [];
-  if (fields.every((field) => PERSONAL_FIELDS.has(field))) {
+  if (!unsent && fields.every((field) => PERSONAL_FIELDS.has(field))) {
     lines.push(
       `Updates ${title}. Only your own settings change (${fields.join(', ')}), so attendees aren't sent an update.`
     );
     return { lines, notified: 0, external: 0 };
   }
 
-  const empty = (summary) =>
-    summary.people.length === 0 && summary.resources.length === 0;
-  if (empty(before) && empty(after)) {
+  if (!before.byAddress.size && !after.byAddress.size) {
+    if (unsent) {
+      return {
+        lines: [
+          `Updates ${title}. The possible recipients couldn't be confirmed.`,
+        ],
+        notified: 0,
+        external: null,
+      };
+    }
     lines.push(
       after.includesSelf
         ? `Updates ${title}. ${ONLY_YOU}, so nobody else is emailed.`
@@ -529,84 +594,64 @@ async function describeUpdateRecipients(accessToken, { patch, event }) {
     return { lines, notified: 0, external: 0 };
   }
 
-  const key = (address) => address.toLowerCase();
-  const beforeSet = new Set(before.people.map((p) => key(p.address)));
-  const afterSet = new Set(after.people.map((p) => key(p.address)));
-  const added = after.people.filter((p) => !beforeSet.has(key(p.address)));
-  const removed = before.people.filter((p) => !afterSet.has(key(p.address)));
-  // Rooms and resources are emailed too: an added room gets an invitation,
-  // a dropped one a cancellation (#323).
-  const roomsBefore = new Set(before.resources.map(key));
-  const roomsAfter = new Set(after.resources.map(key));
-  const addedRooms = after.resources.filter((r) => !roomsBefore.has(key(r)));
-  const removedRooms = before.resources.filter((r) => !roomsAfter.has(key(r)));
-  const changeLines = [];
-  if (added.length > 0) {
-    changeLines.push(
-      `Added (sent an invitation): ${inlineText(added.map((p) => p.address).join(', '))}`
-    );
-  }
-  if (removed.length > 0) {
-    changeLines.push(
-      `Removed (sent a cancellation): ${inlineText(removed.map((p) => p.address).join(', '))}`
-    );
-  }
-  if (addedRooms.length > 0) {
-    changeLines.push(
-      `Rooms or resources added (sent an invitation): ${inlineText(addedRooms.join(', '))}`
-    );
-  }
-  if (removedRooms.length > 0) {
-    changeLines.push(
-      `Rooms or resources removed (sent a cancellation): ${inlineText(removedRooms.join(', '))}`
-    );
-  }
-  const removedExternal =
-    before.external === null ? null : removed.filter((p) => p.external).length;
+  const attendeesOnly = fields.length === 1 && fields[0] === 'attendees';
+  const { added, removed, changed, changeLines } = attendeeChanges(
+    before,
+    after,
+    attendeesOnly
+  );
 
-  // Graph emails only the attendees whose status changed when the PATCH
-  // carries nothing but `attendees` (except removing a distribution-list
-  // member, which updates everyone): event-update docs.
-  if (fields.length === 1 && fields[0] === 'attendees') {
-    const changed = [...added, ...removed];
-    const changedRooms = addedRooms.length + removedRooms.length;
-    if (changed.length === 0 && changedRooms === 0) {
+  // Graph doesn't say whether a type change alone sends mail. Include
+  // those addresses in the maximum and name them separately (#579).
+  if (attendeesOnly && !unsent) {
+    const definite = added.length + removed.length;
+    const notified = definite + changed.length;
+    if (!notified) {
       lines.push(
         `Updates ${title}. No attendee is added or removed, so nobody is emailed.`
       );
       return { lines, notified: 0, external: 0 };
     }
     const external =
-      after.external === null && before.external === null
+      after.external === null
         ? null
-        : changed.filter((p) => p.external).length;
-    const notified = changed.length + changedRooms;
-    const ext =
-      external === null ? 'external count unknown' : `${external} external`;
-    lines.push(
-      `Updates the attendees of ${title} and emails ${plural(notified, 'recipient')} (${ext}). Only the people and rooms added or removed are emailed; the others aren't (unless a removed address is a distribution list, when Graph emails every attendee).`,
-      ...changeLines
-    );
-    return { lines, notified, external };
+        : [...added, ...removed, ...changed].filter((p) => p.external).length;
+    const total = `${plural(notified, 'recipient')} (${externalLabel(external)})`;
+    let head = `Updates the attendees of ${title} and `;
+    if (!changed.length) {
+      head += `emails ${total}. Only the people and rooms added or removed are emailed; the others aren't (unless a removed address is a distribution list, when Graph emails every attendee).`;
+    } else if (!definite) {
+      head += `may email ${total}.`;
+    } else {
+      head += `emails ${plural(definite, 'recipient')} and may email ${changed.length} more, up to ${total}.`;
+      if (removed.length) {
+        head +=
+          ' If a removed address is a distribution list, Graph emails every attendee.';
+      }
+    }
+    return { lines: [head, ...changeLines], notified, external };
   }
 
-  // Everyone still on the event gets the update; anyone removed gets a
-  // cancellation, so they count as emailed too (#323).
-  const totals = emailedTotals(after, {
-    people: removed,
-    resources: removedRooms,
-    external: removedExternal,
-  });
-  const nobodyLeft = after.people.length + after.resources.length === 0;
-  const simple = totals.notified === after.people.length;
-  let head = `Updates ${title} and emails ${simple ? 'an update to ' : ''}${totals.phrase}.`;
+  const list = recipientList(after, removed);
+  if (unsent) {
+    return {
+      lines: [
+        `Updates ${title} and may email ${list.phrase}.`,
+        ...changeLines,
+        ...list.lines,
+      ],
+      ...list.meta,
+    };
+  }
+  const nobodyLeft = !after.byAddress.size;
+  const simple = list.meta.notified === after.people.length;
+  let head = `Updates ${title} and emails ${simple ? 'an update to ' : ''}${list.phrase}.`;
   if (nobodyLeft) head += ' Every attendee is removed.';
   else if (after.people.length === 0) {
     head +=
       ' It has no people attendees; its rooms or resources are sent the update.';
   }
-  lines.push(head, ...changeLines, ...recipientLines(after));
-  return { lines, notified: totals.notified, external: totals.external };
+  return { lines: [head, ...changeLines, ...list.lines], ...list.meta };
 }
 
 module.exports = {

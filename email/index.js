@@ -37,6 +37,12 @@ const { toolMetadata } = require('../utils/risk-classes');
 const { toolError } = require('../utils/tool-error');
 const { namedMailbox } = require('../utils/mailbox');
 
+// Search and batch export use the same date window (#587).
+const receivedAfterDescription =
+  'Only mail received at or after this ISO 8601 date or time. Without Z or an offset, use OUTLOOK_DEFAULT_TIMEZONE. A day, month or year alone means its first instant. A repeated time means its first occurrence.';
+const receivedBeforeDescription =
+  'Only mail received at or before this ISO 8601 date or time. The whole second is included unless you give a non-zero fraction. Without Z or an offset, use OUTLOOK_DEFAULT_TIMEZONE. A day, month or year alone means its first instant. A repeated time means its last occurrence.';
+
 /**
  * Which messages an `update-email` call means when it gives both `id` and
  * `ids`. An action uses only one of them, so a call where they disagree would
@@ -84,7 +90,7 @@ const emailTools = [
   {
     name: 'search-emails',
     description:
-      'Search, list, delta-sync or thread-group emails (read-only); parameters set the mode. No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state plus a `deltaToken` to pass back next time for changes only. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: the message with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. `_meta.searchMetadata` names the strategy that answered. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
+      'Search, list, sync or group emails by thread (read-only). No params: recent emails in `folder` (default `inbox`). `query`/`from`/`to`/`subject`/date filters: search, combined as an OData filter. `searchExpression` (deprecated alias `kqlQuery`): a raw Graph `$search` expression. `deltaMode: true`: current state and a `deltaToken` for later changes. `groupByConversation: true`: conversation threads. `conversationId`: the messages in one thread. `internetMessageId`: up to 10 emails with that RFC Message-ID. `sharedMailbox` (alias `email`) searches a shared/delegated mailbox, custom folders and nested paths included. Graph `$search` takes no other filter: a `query` that needs one is answered by OData filters or local matching, and a `searchExpression` reports the filters it could not apply. Only search mode returns `_meta.searchMetadata`, which names the strategy that answered, with or without matches. Returns up to `count` messages (id/subject/from/receivedDateTime/preview); `outputVerbosity` expands them.',
     ...toolMetadata('search-emails', 'Search Emails'),
     inputSchema: {
       type: 'object',
@@ -98,7 +104,7 @@ const emailTools = [
         internetMessageId: {
           type: 'string',
           description:
-            'Look up email by Message-ID header (e.g. <abc123@example.com>). For threading/deduplication. Looks in every folder; search filters are not applied, and the result names any that were given. Honors `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
+            'Look up email by Message-ID header (e.g. <abc123@example.com>). Returns up to 10 matches across all folders. A partial result says when a later page failed. Search filters are not applied, and the result names any that were given. Honours `sharedMailbox`/`email` to look up within a shared/delegated mailbox.',
         },
         conversationId: {
           type: 'string',
@@ -114,12 +120,12 @@ const emailTools = [
         query: {
           type: 'string',
           description:
-            "Free-text search. Omit for list mode. Alone or with only date and boolean filters, it is sent to Graph `$search`, which matches subject, body and sender. It matches whole words or their beginnings. The date window is sent inside that `$search`, unless `query` has a quote, bracket or backslash; boolean filters are applied to its results, newest first, reading at most 250. With `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched against each result's subject, preview and sender. If nothing passes, this falls back to a subject substring match (all words must appear in the subject) with the filters applied server-side, then, with `searchAllFolders`, to Junk Email and Deleted Items, which Graph leaves out of the first search. The response names the strategy used and says when coverage was partial.",
+            "Free-text search. Omit for list mode. Alone or with only date and boolean filters, it is sent to Graph `$search`, which matches subject, body and sender. It matches whole words or their beginnings. The date window is sent inside that `$search`, unless `query` has a quote, bracket or backslash; boolean filters are applied to its results, newest first, checking up to 250 messages per search. With `from`, `to` or `subject`, those go to Graph as a filter and `query` is matched against each result's subject, preview and sender. If nothing passes, this falls back to a subject substring match (all words must appear in the subject) with the filters applied server-side. With `searchAllFolders`, if `$search` answers but no result passes, Junk Email and Deleted Items are searched separately, even after 250 messages or a subject match. The response names the strategy used and says when coverage was partial.",
         },
         searchExpression: {
           type: 'string',
           description:
-            'Raw Microsoft Graph `$search` expression (KQL), e.g. `subject:"quarterly report" AND received>=2026-01-01`, `invoice OR receipt`. It takes the place of the other search params. It is sent to Graph as one double-quoted string, the form Graph reads as KQL (as written when it already is one, otherwise wrapped with its `"` and `\\` escaped); `receivedAfter`/`receivedBefore`/`hasAttachments`/`unreadOnly` are then not applied (they come back in `droppedFilters`), so dates go in the expression. Operators are upper-case (`AND`, `OR`, `NOT`). Terms match whole words or their beginnings; results are newest first; with `searchAllFolders: true` Graph leaves out Deleted Items and Junk Email. Exception: an expression made only of `from:`/`to:`/`subject:` terms is sent as written, and when Graph rejects it (personal accounts do) or finds nothing it is run as OData filters: substring match, date and boolean params applied, strategy `raw-kql-translated`. Any other expression that finds nothing ends with no results.',
+            'Raw Microsoft Graph `$search` expression (KQL), e.g. `invoice OR receipt`. It replaces `from`, `to`, `subject` and `query`. A date alone means a UTC day, so use a full UTC time such as `subject:"tax invoice" AND received>=2026-03-01T13:00:00Z` for the start of 2 March in Melbourne. Sent as one double-quoted string (unchanged if already quoted, otherwise wrapped with `"` and `\\` escaped). Separate `receivedAfter`, `receivedBefore`, `hasAttachments` and `unreadOnly` are listed in `droppedFilters` and do not apply. Operators are upper-case (`AND`, `OR`, `NOT`). Terms match whole words or their beginnings. Results are newest first. With `searchAllFolders: true`, Graph leaves out Deleted Items and Junk Email. An expression made only of `from:`, `to:` and `subject:` terms is sent as written. If Graph refuses it (personal accounts do) or finds nothing, OData filters retry it with substring matching and separate date and boolean filters (`raw-kql-translated`). No other expression is retried on a miss.',
         },
         kqlQuery: {
           type: 'string',
@@ -163,13 +169,11 @@ const emailTools = [
         },
         receivedAfter: {
           type: 'string',
-          description:
-            'Only emails received at or after this date/time (ISO 8601). A time without a zone is read in the server’s local time; a date alone is midnight UTC.',
+          description: receivedAfterDescription,
         },
         receivedBefore: {
           type: 'string',
-          description:
-            'Only emails received at or before this date/time (ISO 8601); the whole second is included. For older mail, pass the value a result gives (`_meta.nextReceivedBefore`) unchanged. Zones as for `receivedAfter`.',
+          description: `${receivedBeforeDescription} For older mail, pass the value a result gives (\`_meta.nextReceivedBefore\`) unchanged.`,
         },
         searchAllFolders: {
           type: 'boolean',
@@ -182,12 +186,13 @@ const emailTools = [
         count: {
           type: 'number',
           description:
-            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
+            'Number of results, 1 to 50 (list default: 25, search default: 10, conversations default: 20). With `groupByConversation`, 0 also means 20. A higher number is cut to 50 and the result says so. There is no page cursor: when the result says there may be more emails, raise `count` or pass the `receivedBefore` it gives.',
         },
         outputVerbosity: {
           type: 'string',
           enum: ['minimal', 'standard', 'full'],
-          description: 'Output detail level (default: standard)',
+          description:
+            'Output detail level (default: standard). Received times use OUTLOOK_DEFAULT_TIMEZONE. For paging, copy the exact receivedBefore value given.',
         },
         // Delta mode params
         deltaToken: {
@@ -238,14 +243,16 @@ const emailTools = [
         };
         return withCount(handleListConversations, grouped, countNames);
       }
-      // If any search params provided, use search handler
+      // Blank terms alone keep list mode and its default count (#569).
       if (
-        args.query ||
-        args.searchExpression ||
-        args.kqlQuery ||
-        args.from ||
-        args.to ||
-        args.subject ||
+        [
+          args.query,
+          args.from,
+          args.to,
+          args.subject,
+          args.searchExpression,
+          args.kqlQuery,
+        ].some((term) => term && /\S/.test(term)) ||
         args.hasAttachments ||
         args.unreadOnly ||
         args.receivedAfter ||
@@ -325,7 +332,7 @@ const emailTools = [
   {
     name: 'send-email',
     description:
-      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. For a review-before-send workflow, use `draft` (action=`create` → `update` → `send`); a draft can be checked in Outlook before it goes. Recipients: comma-separated string. `sharedMailbox` sends as a shared mailbox, with the same checks.',
+      'Compose and send an email immediately (destructive: sends external comms). Safety controls: `dryRun: true` returns the composed message for review without sending; `checkRecipients: true` runs `get-mail-tips` first and returns its warnings. If the tips show an out-of-office reply, a full mailbox, a delivery restriction, external recipients, groups with external members or recipients Graph could not check, the send is refused until repeated with `acknowledgeWarnings: true`. Personal Outlook.com accounts return no tips, and no warnings is not proof of delivery. Subject to the session limit (`OUTLOOK_MAX_SEND_EMAIL_PER_SESSION`, else `OUTLOOK_MAX_EMAILS_PER_SESSION`; 0 refuses every send) and recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`) when configured; both refuse before any Graph request. A `draft` can be reviewed in Outlook before sending. Recipients: comma-separated string. `sharedMailbox` sends as a shared mailbox, with the same checks.',
     ...toolMetadata('send-email', 'Send Email'),
     inputSchema: {
       type: 'object',
@@ -373,13 +380,13 @@ const emailTools = [
         checkRecipients: {
           type: 'boolean',
           description:
-            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions, external recipients or a recipient Graph could not check refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
+            'Check recipients with mail tips before sending (default: false). Out-of-office, mailbox full, delivery restrictions, external recipients, groups with external members or recipients Graph could not check refuse the send unless acknowledgeWarnings=true. Combine with dryRun=true for pre-send review.',
         },
         acknowledgeWarnings: {
           type: 'boolean',
           default: false,
           description:
-            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction, external recipients or a recipient Graph could not check (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
+            'Send even though checkRecipients flagged an out-of-office reply, a full mailbox, a delivery restriction, external recipients, groups with external members or recipients Graph could not check (default: false). Without it those warnings refuse the send. Pass only after the user has seen the warnings. No effect without checkRecipients.',
         },
         sharedMailbox: {
           type: 'string',
@@ -398,7 +405,7 @@ const emailTools = [
   {
     name: 'draft',
     description:
-      'Draft lifecycle for review before sending (destructive: covers `send` and `delete`). A field an action does not take is refused by name. action=`create` saves a new draft and returns its id. action=`update` changes only the fields passed: `to`/`cc`/`bcc` replace that list ("" clears it), and `body` replaces your text but keeps the quoted thread of a reply or forward, or is refused (see `replaceThread`). action=`send` counts against the `send-email` session limit (0 refuses every send). action=`delete` moves a draft to Recoverable Items. update/send/delete refuse any `id` that is not an unsent draft. action=`reply`/`reply-all`/`forward` creates a draft from a message `id`; `comment` goes above the quoted original (not with `body`). Replies add `to`/`cc`/`bcc` to the original\'s people; forward needs `to`. The recipient allowlist (OUTLOOK_ALLOWED_RECIPIENTS) covers every action but delete; a reply draft that fails it is deleted. `sharedMailbox`: act in and as a shared mailbox. Returns the draft or a status.',
+      'Manage drafts (destructive, includes `send` and `delete`). Misplaced fields are refused by name. action=`create` saves a draft and returns its id. action=`update` changes only the fields passed: `to`/`cc`/`bcc` replace that list ("" clears it), and `body` replaces your text but keeps the quoted thread of a reply or forward, or is refused (see `replaceThread`). action=`send` counts against the `send-email` session limit (0 refuses every send). action=`delete` moves a draft to Recoverable Items. update/send/delete refuse any `id` that is not an unsent draft. action=`reply`/`reply-all`/`forward` creates a draft from a message `id`; `comment` goes above the quoted original (not with `body`). Replies add `to`/`cc`/`bcc` to the original\'s people; forward needs `to`. The recipient allowlist (OUTLOOK_ALLOWED_RECIPIENTS) covers every action but delete. If a new reply fails this check, the server tries to delete it and reports the outcome. `sharedMailbox`: act in and as a shared mailbox. Returns the draft or a status.',
     ...toolMetadata('draft', 'Draft Operations'),
     inputSchema: {
       type: 'object',
@@ -419,7 +426,7 @@ const emailTools = [
         id: {
           type: 'string',
           description:
-            'Draft or message ID. Required for every action but create. send and delete take only this. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
+            'Draft or message ID. Required for every action but create. send and delete take only id and optional sharedMailbox. update/send/delete need a draft ID; reply/reply-all/forward take any message ID.',
         },
         to: {
           type: 'string',
@@ -493,7 +500,7 @@ const emailTools = [
   {
     name: 'update-email',
     description:
-      'Update message state without modifying content (idempotent — safe to retry). action=`mark-read`/`mark-unread` sets `isRead` on a single message by `id`. action=`flag` sets a follow-up flag with optional `dueDateTime`/`startDateTime`: ISO 8601 with a time, kept as that exact instant when it has `Z` or a ±hh:mm offset and read in OUTLOOK_DEFAULT_TIMEZONE when it has none; date-only or unparseable values are refused before any change. With only `dueDateTime`, the start is 09:00 on the due date, or the due time if earlier. action=`unflag` clears the flag; action=`complete` marks it done. Flag/unflag/complete take `id` (single) or `ids` (batch: up to 20 messages per Graph `$batch` request). `sharedMailbox` (alias `email`) updates messages in a shared/delegated mailbox (default: the signed-in account; needs Mail.ReadWrite.Shared and delegate access). Returns a status per message.',
+      'Update message state without modifying content (idempotent — safe to retry). action=`mark-read`/`mark-unread` sets `isRead` on a single message by `id`. action=`flag` sets a follow-up flag with optional `dueDateTime` and `startDateTime`. Give ISO 8601 times. `Z` and ±hh:mm offsets specify an instant. Times without a zone and displayed times use OUTLOOK_DEFAULT_TIMEZONE. Invalid or date-only values and a start after the due time are refused before sign-in. With only `dueDateTime`, the start is 09:00 on the due date, or the due time if earlier. action=`unflag` clears the flag. action=`complete` checks each flag before marking it done. It skips completed flags and reports unreadable flags as failures. Flag/unflag/complete take `id` (single) or `ids` (batch: up to 20 messages per Graph `$batch` request). `sharedMailbox` (alias `email`) updates messages in a shared/delegated mailbox (default: the signed-in account; needs Mail.ReadWrite.Shared and delegate access). Returns a status per message.',
     ...toolMetadata('update-email', 'Update Email'),
     inputSchema: {
       type: 'object',
@@ -523,7 +530,7 @@ const emailTools = [
         startDateTime: {
           type: 'string',
           description:
-            'Start date/time for follow-up (action=flag), same format as dueDateTime. Defaults to 09:00 on the due date in the default timezone (capped at the due time) when only dueDateTime is given.',
+            'Start date/time for follow-up (action=flag), at or before dueDateTime in the same format. Defaults to 09:00 on the due date in the default timezone (capped at the due time) when only dueDateTime is given.',
         },
         sharedMailbox: {
           type: 'string',
@@ -652,7 +659,7 @@ const emailTools = [
   {
     name: 'export',
     description:
-      'Export emails to files. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a directory (or a path ending in `/`, created if missing) gets a new, unique file name; a file path is created new and an existing file is replaced only with `overwrite: true`. target=`messages` batch-exports `emailIds`, or matches for `searchQuery`/`query`, into `outputDir`, at most 100 messages per call. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (default: a private folder), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the ids come from a shared mailbox. `includeAttachments` defaults to true for a message or conversation, false for batch.',
+      'Export emails. target=`message` (default) exports one email by `id` (mime/eml/markdown/json/csv) to `savePath`: a folder (or path ending in `/`, created if missing) gets a unique file name. An existing file is replaced only with `overwrite: true`. target=`messages` needs non-blank IDs (`emailIds`) or search criteria (`searchQuery`/`query`). Up to 100 messages per call in `outputDir`. target=`conversation` exports a thread (up to 1000 messages) by `conversationId` into `outputDir` (eml/mbox/markdown/json/html/csv; `order: "reverse"` for newest first). target=`mime` returns raw RFC-822 MIME for `id` (`headersOnly`, `base64`, `maxSize`, default 1MB). Files are written only inside the system temp directory (default: a private folder), ~/Downloads, ~/Documents or OUTLOOK_EXPORT_DIR, never to dot-prefixed names. Pass `sharedMailbox` (alias `email`) when the IDs come from a shared mailbox. For file exports, `includeAttachments` defaults to false for batches and eml or mbox conversations, true otherwise.',
     ...toolMetadata('export', 'Export Emails'),
     inputSchema: {
       type: 'object',
@@ -686,14 +693,14 @@ const emailTools = [
         includeAttachments: {
           type: 'boolean',
           description:
-            'Save attached files as separate files. Default: true for target=message and target=conversation, false for target=messages. A conversation, or a csv batch, gets a folder of attachments next to its file, each name starting with the number of its message or row; the eml and mbox files of a conversation already contain the attachments, so those two formats write separate copies only when this is set to true. Forwarded items and cloud links are not saved, only named. Messages whose only attachments are inline images count as having none.',
+            'Save attached files separately. Default: true for target=message and target=conversation, false for target=messages. A single message lists up to 50 names on disk and every full path in `_meta.attachmentPaths`. A conversation or CSV batch gets an attachment folder beside its file, with names starting with the message or row number. Conversation eml and mbox files already contain attachments, so separate copies need `includeAttachments: true`. Forwarded items and cloud links are skipped. Batch results list the first 10 with message IDs and give every `{emailId, name}` in `_meta.attachmentsSkipped`. For one message or a conversation that field holds names only. Messages with only inline images count as having no attachments.',
         },
         // Batch export
         emailIds: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Email IDs to export (target=messages). At most 100 per call: any beyond the first 100 are left out, and the result says how many.',
+            'Message IDs for target=messages. Blank entries are ignored. Non-blank IDs take precedence over a search. At most 100 per call, counted once each. The result says how many were left out.',
         },
         searchQuery: {
           type: 'object',
@@ -714,29 +721,26 @@ const emailTools = [
             },
             receivedAfter: {
               type: 'string',
-              description:
-                'Only messages received at or after this date/time (ISO 8601)',
+              description: receivedAfterDescription,
             },
             receivedBefore: {
               type: 'string',
-              description:
-                'Only messages received at or before this date/time (ISO 8601); the whole second is included',
+              description: receivedBeforeDescription,
             },
             maxResults: {
               type: 'number',
-              minimum: 0,
               description:
-                'Most messages to export (default: 25, max: 100 per call), newest first.',
+                'For a search, give a whole number of at least 1 (default 25, capped at 100), newest messages first. Ignored when exporting by ID.',
             },
           },
           additionalProperties: false,
           description:
-            'Search to find emails (target=messages, alternative to emailIds)',
+            'Search for target=messages when no non-blank emailIds are given. Blank text fields are ignored. Give at least one field or a query. A folder or maxResults alone selects the newest mail (default folder Inbox).',
         },
         query: {
           type: 'string',
           description:
-            'Free-text search shortcut (target=messages). Equivalent to passing searchQuery: { subject: <query> }. Convenience alias for callers used to search-emails.',
+            'Subject text for target=messages when searchQuery.subject is blank or absent. A blank query is ignored.',
         },
         outputDir: {
           type: 'string',

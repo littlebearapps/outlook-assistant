@@ -37,8 +37,11 @@ let handleEditRuleSequence;
 let handleDeleteRule;
 const savedEnv = {};
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
   jest.resetModules();
+  mockSinglePage();
   for (const key of [LIMIT_ENV, ALLOWLIST_ENV]) {
     savedEnv[key] = process.env[key];
     delete process.env[key];

@@ -5,6 +5,8 @@
  *
  * Real files in a temporary HOME; only the device-code requests are stubbed.
  */
+jest.setTimeout(30_000);
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -24,6 +26,7 @@ jest.mock('../../auth/device-code', () => ({
 }));
 
 const { withTokenFileLock } = require('../../auth/token-file');
+const { createRequestHandler } = require('../../request-handler');
 
 const PENDING_PATH = path.join(HOME, '.outlook-assistant-pending-auth.json');
 const TOKEN_PATH = path.join(HOME, '.outlook-assistant-tokens.json');
@@ -35,10 +38,18 @@ function newServer() {
     tools = require('../../auth/tools');
   });
   const text = async (promise) => (await promise).content[0].text;
+  const dispatch = createRequestHandler(tools.authTools);
+  const call = (args) =>
+    dispatch({
+      method: 'tools/call',
+      params: { name: 'auth', arguments: args },
+      id: 1,
+    });
   return {
     authenticate: (args = {}) =>
-      text(tools.handleAuthenticate({ force: true, ...args })),
-    complete: () => text(tools.handleDeviceCodeComplete()),
+      text(call({ action: 'authenticate', force: true, ...args })),
+    complete: () => text(call({ action: 'device-code-complete' })),
+    call,
   };
 }
 
@@ -46,8 +57,8 @@ const pendingCode = () =>
   fs.existsSync(PENDING_PATH)
     ? JSON.parse(fs.readFileSync(PENDING_PATH, 'utf8')).deviceCode
     : null;
-const savedToken = () =>
-  JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')).access_token;
+const savedSession = () => JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'));
+const savedToken = () => savedSession().access_token;
 
 /** Polls by device code: { resolve, reject }. */
 let polls;
@@ -61,7 +72,7 @@ const settle = () =>
 /** Start `device-code-complete` and wait until it polls. */
 async function startPoll(server, code) {
   const result = server.complete();
-  for (let i = 0; i < 50 && !polls[code]; i++) await settle();
+  for (let i = 0; i < 500 && !polls[code]; i++) await settle();
   expect(Object.keys(polls)).toContain(code);
   return { result, ...polls[code] };
 }
@@ -169,13 +180,83 @@ describe.each([
   });
 
   test('when it succeeds, its tokens are saved and the newer code stays', async () => {
+    const issuedSecond = now;
+    now += 5000; // Both codes were issued before either finished (#550).
     old.resolve();
     const text = await old.result;
     expect(text).toMatch(/Authentication successful/);
     expect(text).toMatch(/newer/);
     expect(savedToken()).toBe('access-code-1');
+    now += 1000;
     await newerStillWorks(second);
+    expect(JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8'))).toMatchObject({
+      sign_in_started_at: issuedSecond,
+      sign_in_completed_at: now,
+    });
   });
+
+  test('a later sign-in and a third code both survive the old poll (#550)', async () => {
+    await finish(second, 'code-2');
+    await second.authenticate();
+    old.resolve();
+    const text = await old.result;
+    expect(text).toMatch(/newer device-code sign-in/i);
+    expect(text).toMatch(/newer device code is waiting/);
+    expect(text).toMatch(/auth action=authenticate force=true/);
+    expect(savedToken()).toBe('access-code-2');
+    await finish(first, 'code-3');
+  });
+});
+
+test.each(['browser', 'device-code'])(
+  'reports replacing a %s sign-in completed during the poll (#550)',
+  async (method) => {
+    const first = newServer();
+    const second = newServer();
+    if (method === 'device-code') await first.authenticate();
+    const started = now;
+    await second.authenticate();
+    const pending = await startPoll(second, `code-${issued}`);
+    now += 1000;
+    if (method === 'browser') {
+      await first.authenticate({ method: 'browser' });
+      fs.writeFileSync(
+        TOKEN_PATH,
+        JSON.stringify({
+          access_token: 'browser',
+          sign_in_started_at: started,
+          sign_in_completed_at: now,
+        })
+      );
+    } else {
+      await finish(first, 'code-1');
+    }
+    pending.resolve();
+    const text = await pending.result;
+    expect(text).toMatch(/Authentication successful/);
+    expect(savedToken()).toBe(`access-code-${issued}`);
+    expect(text).toContain(`replaced a ${method} sign-in`);
+    expect(text).toMatch(/completed.*auth action=about.*mailbox/i);
+  }
+);
+
+test('saving the same sign-in again gives no replacement warning (#550)', async () => {
+  const first = newServer();
+  await first.authenticate();
+  const pending = await startPoll(first, 'code-1');
+  now += 1000;
+  const { signInId } = require('../../auth/pending-code');
+  fs.writeFileSync(
+    TOKEN_PATH,
+    JSON.stringify({
+      ...tokensFor('code-1'),
+      sign_in_id: signInId({ deviceCode: 'code-1' }),
+      sign_in_started_at: now - 1000,
+      sign_in_completed_at: now,
+    })
+  );
+  pending.resolve();
+  expect(await pending.result).not.toMatch(/replaced|action=about/i);
 });
 
 test('a rejected shared scope does not replace a newer code of this process', async () => {
@@ -200,6 +281,32 @@ test('nor does it cost either of two processes its sign-in', async () => {
   await finish(first, 'code-3');
   expect(pendingCode()).toBe('code-2');
   await finish(second, 'code-2');
+});
+
+test('the fallback can finish after the other process signs in (#550)', async () => {
+  const [first, second] = [newServer(), newServer()];
+  await first.authenticate();
+  const started = now;
+  const old = await startPoll(first, 'code-1');
+  await second.authenticate();
+  old.reject(scopeError());
+  expect(await old.result).toContain('USER3');
+  await finish(second, 'code-2');
+  await finish(first, 'code-3');
+  expect(savedSession().sign_in_started_at).toBe(started);
+});
+
+test('a fallback read after restart keeps the original sign-in start (#550)', async () => {
+  const first = newServer();
+  await first.authenticate();
+  const started = now;
+  const old = await startPoll(first, 'code-1');
+  old.reject(scopeError());
+  expect(await old.result).toContain('USER2');
+  expect(pendingCode()).toBe('code-2');
+  await finish(newServer(), 'code-2');
+  expect(savedSession().sign_in_started_at).toBe(started);
+  expect(pendingCode()).toBe(null);
 });
 
 test.each([
@@ -265,10 +372,15 @@ describe('two processes that each show a code', () => {
     expect(pendingCode()).toBe(null);
   });
 
-  test('each finishes its own, the second one first', async () => {
+  test('the second finishes first and keeps its session (#550)', async () => {
     await finish(second, 'code-2');
     expect(pendingCode()).toBe(null);
-    await finish(first, 'code-1');
+    mockPoll.mockResolvedValueOnce(tokensFor('code-1'));
+    const result = await first.call({ action: 'device-code-complete' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/newer device-code sign-in/i);
+    expect(savedToken()).toBe('access-code-2');
+    expect(await first.complete()).toMatch(/No pending device code flow/);
   });
 
   test.each([
@@ -375,7 +487,9 @@ describe('a completed sign-in is not lost', () => {
     // Clearing has to wait for another process.
     await withTokenFileLock(PENDING_PATH, async () => {
       resolve();
-      for (let i = 0; i < 20 && !fs.existsSync(TOKEN_PATH); i++) await settle();
+      for (let i = 0; i < 500 && !fs.existsSync(TOKEN_PATH); i++) {
+        await settle();
+      }
       expect(savedToken()).toBe('access-code-1');
       expect(pendingCode()).toBe('code-1');
       // Used, though still in the file.

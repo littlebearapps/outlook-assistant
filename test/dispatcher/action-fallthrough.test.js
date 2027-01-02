@@ -14,6 +14,7 @@ jest.mock('../../auth', () => {
   };
 });
 jest.mock('../../utils/graph-api');
+const { mockSinglePage } = require('../helpers/graph-pages');
 
 describe('action fallthrough → explicit unknown-action error', () => {
   test('manage-rules', async () => {
@@ -119,17 +120,22 @@ describe('param-name aliases', () => {
     const { rulesTools } = require('../../rules');
     const tool = rulesTools.find((t) => t.name === 'manage-rules');
     const { callGraphAPI } = require('../../utils/graph-api');
-    callGraphAPI.mockResolvedValueOnce({ value: [] });
+    mockSinglePage();
+    const rule = { id: 'r1', displayName: 'aliased-rule', sequence: 1 };
+    callGraphAPI
+      .mockResolvedValueOnce({ value: [] })
+      .mockResolvedValueOnce(rule)
+      .mockResolvedValueOnce({ value: [rule] });
 
-    // displayName instead of name should be accepted; the create
-    // handler will error for other reasons (no conditions/actions)
-    // but not for "Rule name is required".
     const result = await tool.handler({
       action: 'create',
       displayName: 'aliased-rule',
       containsSubject: 'foo',
       markAsRead: true,
     });
+    expect(result.isError).toBeUndefined();
+    expect(result._meta).toEqual({ ruleId: 'r1' });
+    expect(result.content[0].text).toContain('aliased-rule');
     expect(result.content[0].text).not.toMatch(/Rule name is required/);
   });
 

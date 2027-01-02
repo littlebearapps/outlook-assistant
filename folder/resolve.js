@@ -29,6 +29,7 @@ const { buildMailboxPrefix } = require('../utils/mailbox');
 const {
   ownError,
   isOwnError,
+  isLongThrottle,
   isUnknownMailbox,
   failureDetails,
   shortLabel,
@@ -116,9 +117,24 @@ function folderNextStep(kind, params = null) {
   return `Retry with ${where}; \`folders\` action=list shows both.`;
 }
 
+// A listing can also be a check before a change. Only a name lookup
+// can be bypassed with an ID (#586).
+function stoppedChange(message, change, idParam) {
+  let nextStep = 'Wait a minute and repeat the call.';
+  if (idParam) {
+    nextStep += ` If it happens again, retry with the folder's ID in \`${idParam}\` (take it from Outlook or an earlier listing).`;
+  }
+  return ownError(`${message} Nothing was ${change}.`, { nextStep });
+}
+
 /** An own error carrying the resolver's step of `kind`, re-worded per caller. */
 function resolverError(kind, message) {
-  const error = ownError(message, { nextStep: folderNextStep(kind) });
+  // Only resolveFolder can suggest an ID to skip the listing (#586).
+  const nextStep =
+    kind === 'walk'
+      ? 'Retry the folder listing in a minute.'
+      : folderNextStep(kind);
+  const error = ownError(message, { nextStep });
   error.stepKind = kind;
   return error;
 }
@@ -302,7 +318,8 @@ async function listChildFolders(
   accessToken,
   parentId,
   select = FOLDER_SELECT,
-  mailbox = null
+  mailbox = null,
+  { includeHiddenFolders = false, change, onThrottle } = {}
 ) {
   const prefix = buildMailboxPrefix(mailbox);
   const all = [];
@@ -310,21 +327,33 @@ async function listChildFolders(
     ? `${prefix}/mailFolders/${idSegment(parentId)}/childFolders`
     : `${prefix}/mailFolders`;
   let params = { $top: 100, $select: select };
+  if (includeHiddenFolders) params.includeHiddenFolders = 'true';
   // Follow pagination; nextLink already encodes params. Guard against a
   // repeated/malformed nextLink so a bad server response can't loop forever.
+  const walkError = (message) =>
+    change ? stoppedChange(message, change) : resolverError('walk', message);
   const seen = new Set();
   while (path) {
     if (seen.has(path)) {
-      throw resolverError(
-        'walk',
+      throw walkError(
         'Graph returned a repeated folder pagination link — aborting to avoid a loop.'
       );
     }
     seen.add(path);
-    const resp = await callGraphAPI(accessToken, 'GET', path, null, params);
-    if (Array.isArray(resp.value)) {
-      all.push(...resp.value);
+    let resp;
+    try {
+      resp = await callGraphAPI(accessToken, 'GET', path, null, params);
+    } catch (error) {
+      // Only a listing can use part of a branch, never name resolution (#586).
+      if (!onThrottle || !all.length || !isLongThrottle(error)) throw error;
+      onThrottle(error);
+      break;
     }
+    // An unread branch could hold another folder with the same name (#586).
+    if (!Array.isArray(resp?.value)) {
+      throw walkError("Microsoft Graph didn't return a folder list.");
+    }
+    all.push(...resp.value);
     path = resp['@odata.nextLink'] || null;
     params = {};
   }
@@ -389,7 +418,8 @@ async function buildTree(accessToken, topLevel, mailbox = null) {
     }
     visited.add(folder.id);
     out.push(toRecord(folder, path));
-    if (folder.childFolderCount > 0) {
+    // Only a numeric zero rules out children (#586).
+    if (folder.childFolderCount !== 0) {
       // Refuse to return a "unique" bare-name result from a truncated scan —
       // a match could exist in the unexplored remainder. Ask for a path/ID.
       if (depth >= MAX_TREE_DEPTH) {
@@ -546,7 +576,7 @@ function looksLikeFolderId(value) {
 /**
  * Resolve a folder from a name/path and/or explicit ID.
  * @param {string} accessToken
- * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, forChange?: boolean, params?: {path: string, id?: string}}} spec
+ * @param {{name?: string, id?: string, mailbox?: string|null, extraSelect?: string, forChange?: boolean, change?: 'created'|'deleted', params?: {path: string, id?: string}}} spec
  *   `extraSelect`: more fields to read when resolving by ID (e.g. item
  *   counts), returned as `fields` so the caller needn't read the folder again.
  *   `forChange`: the caller will write, so a shortcut that is also the name of
@@ -564,8 +594,11 @@ async function resolveFolder(accessToken, spec = {}) {
   } catch (error) {
     const stale = staleIdError(error, spec);
     if (stale) throw stale;
+    if (error?.stepKind === 'walk' && spec.change) {
+      throw stoppedChange(error.message, spec.change, spec.params?.id);
+    }
     // Name the caller's own parameters in the step (#416, live F5).
-    if (spec.params && error?.stepKind) {
+    if (error?.stepKind) {
       error.nextStep = folderNextStep(error.stepKind, spec.params);
     }
     throw error;
@@ -686,8 +719,15 @@ function folderShown(given) {
  * Map(folder ID → the system folder's name), for the folder list (#539).
  * Each system folder in doubt costs one read. None is in doubt in a mailbox
  * with the usual English names and no folder called `Sent`, `Spam` and so on.
+ * After a long throttle (`stopped`: already before this check) the rest map to
+ * null: not checked, so only their IDs are safe to use.
  */
-async function shortcutClashes(accessToken, top, mailbox = null) {
+async function shortcutClashes(
+  accessToken,
+  top,
+  mailbox = null,
+  { onThrottle, stopped = false } = {}
+) {
   const has = (name) => top.some((f) => sameName(f.displayName, name));
   // Beside the older name, a folder called "Junk Email" isn't Outlook's own.
   const olderJunk = has(OLDER_JUNK_NAME);
@@ -709,22 +749,30 @@ async function shortcutClashes(accessToken, top, mailbox = null) {
     }
   }
   const clashes = new Map();
-  await Promise.all(
-    [...inDoubt].map(async ([key, suspects]) => {
-      let real;
-      try {
-        real = await resolveWellKnown(accessToken, key, mailbox);
-      } catch {
-        // No such folder, or not readable: nothing to warn about for sure.
-        return;
+  let unchecked = stopped;
+  for (const [key, suspects] of inDoubt) {
+    if (unchecked) {
+      for (const folder of suspects) clashes.set(folder.id, null);
+      continue;
+    }
+    let real;
+    try {
+      real = await resolveWellKnown(accessToken, key, mailbox);
+    } catch (error) {
+      if (isLongThrottle(error)) {
+        onThrottle?.(error);
+        unchecked = true;
+        for (const folder of suspects) clashes.set(folder.id, null);
       }
-      for (const folder of suspects) {
-        if (real.id && folder.id !== real.id) {
-          clashes.set(folder.id, real.displayName);
-        }
+      // No such folder, or not readable: nothing to warn about for sure.
+      continue;
+    }
+    for (const folder of suspects) {
+      if (real.id && folder.id !== real.id) {
+        clashes.set(folder.id, real.displayName);
       }
-    })
-  );
+    }
+  }
   return clashes;
 }
 

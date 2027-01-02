@@ -15,6 +15,7 @@ const {
   callGraphAPIPaginated,
   callGraphAPIRaw,
 } = require('../../utils/graph-api');
+const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolderPath } = require('../../email/folder-utils');
 const { DATE_FILTER_FORMAT } = require('../../utils/date-filter');
@@ -28,6 +29,7 @@ const tool = (name) => TOOLS.find((t) => t.name === name).handler;
 let tmpDir;
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('token');
   resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
@@ -36,7 +38,7 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outlook-dates-'));
 });
 afterEach(() => {
-  console.error.mockRestore();
+  jest.restoreAllMocks();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -118,7 +120,10 @@ describe.each(TOOLS_UNDER_TEST)('%s, %s', (_name, key, call) => {
     const result = await call(key, value);
 
     expect(result.isError).toBeFalsy();
-    const instant = new Date(value).toISOString();
+    // Date-only inputs start at Melbourne midnight in February (#587).
+    const instant = new Date(
+      value.length === 10 ? `${value}T00:00+11:00` : value
+    ).toISOString();
     // Up to the end of a whole second: Graph compares fractions (#530).
     const clause = /After$/.test(key)
       ? `receivedDateTime ge ${instant}`

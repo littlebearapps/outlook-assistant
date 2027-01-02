@@ -5,7 +5,11 @@
  * certainty, nothing is guessed: the caller is told, and decides.
  */
 const { asHtml } = require('../utils/body-format');
-const { stripHtml } = require('../utils/response-formatter');
+const {
+  htmlTags,
+  layoutMark,
+  stripHtml,
+} = require('../utils/response-formatter');
 const { clipText } = require('../utils/clip-text');
 
 /** Graph fields `planBody` reads. */
@@ -32,8 +36,8 @@ function threadStart(html) {
 const LINE_BEFORE = /<hr\b[^<>]*>\s*$/i;
 
 /**
- * Other ways mail programs mark a quoted message, in HTML and in text. They
- * all put attributes on a <blockquote>; one without is the writer's own.
+ * Other ways mail programs mark a quoted message, in HTML and in text.
+ * A bare <blockquote> needs more context (#576).
  */
 const QUOTE_SIGNS = [
   /<blockquote\b(?!\s*>)/i,
@@ -57,18 +61,132 @@ const POSSIBLE_QUOTE_SIGNS = [
 ];
 
 /**
- * Further signs of a quote in a draft known to be a reply or forward: a line,
+ * Further signs of a quote in a draft that could be a reply or forward: a line,
  * names Exchange renamed, `>` lines, an address in brackets, a mail header.
  */
 const REPLY_QUOTE_SIGNS = [
   ...POSSIBLE_QUOTE_SIGNS,
   /<hr\b/i,
   /\s(?:id|class)\s*=\s*["']?x_/i,
-  /^[ \t]*(?:&gt;|>)/m,
   /<[^\s<>@]{1,64}@[^\s<>@]{1,255}>/,
   /^(?:[^\r\n:<>]{1,40}:[ \t][^\r\n]*\r?\n){3}/m,
   /<b>[^<>:]{1,40}:\s*<\/b>/i,
 ];
+
+// A signature can have several bold labels. After a rule we can't safely
+// tell it from a mail header, so even that signature stops the edit (#576).
+function hasHeaderAfterRule(html) {
+  if (!/<hr\b/i.test(html)) return false;
+  // Word wraps labels in spans and fonts. Strip inline formatting once,
+  // keeping bold and block boundaries so separate lines can't join (#576).
+  let at = -1;
+  let marked = '';
+  for (const { index, end, name, slash } of htmlTags(html)) {
+    if (!name) continue;
+    const tag = name.toLowerCase();
+    if (at === -1) {
+      if (tag === 'hr' && !slash) at = end;
+    } else if (tag !== 'b' && tag !== 'strong' && !layoutMark(slash, tag)) {
+      marked += html.slice(at, index);
+      at = end;
+    }
+  }
+  if (at === -1) return false;
+  marked += html.slice(at);
+  const label =
+    /<(b|strong)\b[^<>]*>[^<>:：]{1,40}(?:[:：]\s*<\/\1>|<\/\1>\s*[:：])/gi;
+  return label.test(marked) && label.test(marked);
+}
+
+// An opening alone can also introduce somebody else's words (#576).
+const INTRODUCTIONS = [
+  /^as (?:you|we|i)(?= |$)/i,
+  /^(?:you|we|i) (?:said|asked|mentioned|noted|suggested)(?= |$)/i,
+  /^here(?: is| are|'s| it is)(?= |$)/i,
+  /^(?:below (?:is|are)|see below)(?= |$)/i,
+  /^(?:from|regarding|about) (?:our|your|my)(?= |$)/i,
+];
+const REPORTING_VERBS = [
+  /\b(?:wrote|writes|said|says|sent|sends|told|tells|stated|states)\b/i,
+  /\b(?:replied|replies|responded|responds|answered|answers|asked|asks)\b/i,
+  /\b(?:mentioned|mentions|noted|suggested|suggests|commented|added|adds)\b/i,
+  /\b(?:posted|posts|forwarded|forwards|emailed|emails)\b/i,
+];
+
+// Words that only go with a person. "Emails sent:" and "Questions asked:"
+// can be labels of a table (#576).
+const ATTRIBUTION = /\b(?:wrote|writes|said|says)\b/i;
+
+function ownIntroduction(line) {
+  const text = line
+    .slice(0, -1)
+    .trimEnd()
+    .replace(/&rsquo;|’/gi, "'");
+  if (!INTRODUCTIONS.some((opening) => opening.test(text))) return false;
+  // Only the first letter and the word I may be capitals (#576).
+  if (!/^[A-Za-z][a-z'-]*(?: (?:[a-z'-]+|I))*$/.test(text)) return false;
+  // "As you said" is fine, "Here is what sam said" isn't.
+  const rest = text.replace(
+    /\b(?:you|we|i) (?:said|asked|mentioned|noted|suggested)\b/gi,
+    ' '
+  );
+  return !REPORTING_VERBS.some((verb) => verb.test(rest));
+}
+
+/** Inline tags join text. Source breaks are spaces except before a > (#576). */
+function quotesInHtml(html) {
+  let line = '';
+  let firstInCell = false;
+  let afterColon = false;
+  let attributed = false;
+  let tables = 0;
+
+  function finishLine() {
+    const visible = line.replace(/&(?:nbsp|#0*160|#x0*a0);/gi, ' ');
+    line = '';
+    // Outlook can wrap the first comparison in several blocks (#576).
+    for (const part of visible.split(/[\r\n\u2028\u2029]/)) {
+      const start = part.trimStart();
+      if (!start) continue;
+      // "Ann wrote:" before the table makes the cell a quote (#576).
+      const comparison = firstInCell && !attributed;
+      if (!comparison && /^(?:>|&gt;|&#62;|&#x3e;)/i.test(start)) return true;
+      firstInCell = false;
+    }
+    const text = visible.replace(/\s+/g, ' ').trim();
+    if (text) {
+      afterColon = /[:：]$/.test(text) && !ownIntroduction(text);
+      // Before a table it holds for every cell. In one it is a label,
+      // such as "Emails sent:".
+      if (tables === 0) {
+        attributed = afterColon && ATTRIBUTION.test(text);
+      }
+    }
+    return false;
+  }
+
+  let at = 0;
+  for (const { index, end, slash, name } of htmlTags(html)) {
+    line += html.slice(at, index);
+    at = end;
+    if (!name) continue;
+    const tag = name.toLowerCase();
+    if (tag !== 'body' && !layoutMark(slash, tag)) continue;
+    if (finishLine()) return true;
+    if (!slash && tag === 'blockquote' && (afterColon || attributed)) {
+      return true;
+    }
+    if (tag === 'table') tables = Math.max(0, tables + (slash ? -1 : 1));
+    if (tag === 'td' || tag === 'th') firstInCell = !slash;
+    else if (slash || tag === 'br') firstInCell = false;
+  }
+  line += html.slice(at);
+  return finishLine();
+}
+
+// A plain-text copy can lose even the '>' before the original (#576).
+const TEXT_QUOTE_LINE = /^[ \t]*(?:&gt;|>)/m;
+const TEXT_ATTRIBUTION = /^.+ wrote[ \t]*[:：][ \t]*$/im;
 
 /** Length of a new message's conversation index; each reply adds 5 bytes. */
 const NEW_MESSAGE_INDEX_BYTES = 22;
@@ -209,6 +327,8 @@ function splitAtThread(html) {
   if (
     quotesMail(text) ||
     POSSIBLE_QUOTE_SIGNS.some((sign) => sign.test(text)) ||
+    hasHeaderAfterRule(text) ||
+    quotesInHtml(text) ||
     fragmentProblem(text, { anyTag: true })
   ) {
     return null;
@@ -227,6 +347,8 @@ function splitTextAtThread(content) {
   const text = content.slice(0, start.index);
   const quoted = [
     quotesMail(text),
+    TEXT_ATTRIBUTION.test(text),
+    TEXT_QUOTE_LINE.test(text),
     ...REPLY_QUOTE_SIGNS.map((s) => s.test(text)),
   ];
   return quoted.includes(true) ? null : { thread: content.slice(start.index) };
@@ -249,12 +371,19 @@ function isEmpty(content) {
  * signs than a new message; one with none holds only the writer's own text,
  * as a reply created with `body` does.
  */
-function mayHaveThread({ conversationIndex }, content) {
+function mayHaveThread({ conversationIndex }, content, isHtml) {
   if (quotesMail(content)) return true;
-  const index = Buffer.from(conversationIndex || '', 'base64');
+  // Only a new message can skip the extra reply checks (#573).
+  const index =
+    typeof conversationIndex === 'string'
+      ? Buffer.from(conversationIndex, 'base64')
+      : null;
   return (
-    index.length > NEW_MESSAGE_INDEX_BYTES &&
-    REPLY_QUOTE_SIGNS.some((sign) => sign.test(content))
+    index?.length !== NEW_MESSAGE_INDEX_BYTES &&
+    (REPLY_QUOTE_SIGNS.some((sign) => sign.test(content)) ||
+      (isHtml
+        ? quotesInHtml(content)
+        : TEXT_ATTRIBUTION.test(content) || TEXT_QUOTE_LINE.test(content)))
   );
 }
 
@@ -274,12 +403,24 @@ const REPLACE_STEP =
 function planBody(draft, text, bodyFormat) {
   const whole = { contentType: bodyFormat.format, content: text };
   const { contentType, content } = draft.body || {};
-  if (!content || isEmpty(content)) return { body: whole, note: '' };
+  // An unread body could hold a whole thread (#573).
+  const type = typeof contentType === 'string' && contentType.toLowerCase();
+  if (typeof content !== 'string' || (type !== 'html' && type !== 'text')) {
+    return {
+      problem:
+        'the old body or its format could not be read, so a new body might remove a quoted thread',
+      nextStep: `Try again or edit the draft in Outlook. If you want ${REPLACE_STEP}`,
+    };
+  }
+  if (isEmpty(content)) return { body: whole, note: '' };
 
-  const isHtml = String(contentType).toLowerCase() === 'html';
+  const isHtml = type === 'html';
   const split = isHtml ? splitAtThread(content) : splitTextAtThread(content);
   if (!split) {
-    if (!mayHaveThread(draft, content)) {
+    // A thread is there, even if the index says it's a new message (#576).
+    const marked =
+      isHtml && /\sid\s*=\s*["']?(?:x_)?divRplyFwdMsg\b/i.test(content);
+    if (!marked && !mayHaveThread(draft, content, isHtml)) {
       return {
         body: whole,
         note: '**Old body**: replaced (no quoted thread was found in it)\n',

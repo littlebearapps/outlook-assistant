@@ -8,7 +8,7 @@
  * enough, long recipient and header lists are shortened, and then the oldest
  * messages are left out. File exports have no limit.
  */
-const { DEFAULT_LIMITS } = require('../utils/response-formatter');
+const { DEFAULT_LIMITS, formatNumber } = require('../utils/response-formatter');
 
 /** Below this many characters a body says too little to be worth its header. */
 const MIN_BODY_CHARS = 200;
@@ -128,7 +128,7 @@ function threadCutNote(cuts, conversationId, sharedMailbox) {
   ].filter(Boolean);
   const last = what.pop();
   const all = what.length > 0 ? `${what.join(', ')} and ${last}` : last;
-  const limit = DEFAULT_LIMITS.maxThreadChars.toLocaleString('en-AU');
+  const limit = formatNumber(DEFAULT_LIMITS.maxThreadChars);
   const one =
     cuts.bodies > 0
       ? ` For more of one message, call read-email with its id${mailbox} and outputVerbosity=full.`

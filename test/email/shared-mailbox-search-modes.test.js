@@ -36,7 +36,10 @@ function endpointOfCall(n = 0) {
   return callGraphAPI.mock.calls[n][2];
 }
 
+const { mockSinglePage } = require('../helpers/graph-pages');
+
 beforeEach(() => {
+  mockSinglePage();
   jest.clearAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue(TOKEN);

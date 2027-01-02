@@ -2,6 +2,8 @@ const handleListEvents = require('../../calendar/list');
 const { planReads } = require('../../calendar/list');
 const { callGraphAPI } = require('../../utils/graph-api');
 const { ensureAuthenticated } = require('../../auth');
+const { createRequestHandler } = require('../../request-handler');
+const { TOOLS } = require('../../tools');
 
 jest.mock('../../utils/graph-api');
 jest.mock('../../auth');
@@ -416,6 +418,68 @@ describe('list-events recurring meetings (#239)', () => {
       }),
     ]);
   });
+});
+
+describe('list-events cancelled meetings (#580)', () => {
+  const call = createRequestHandler(TOOLS);
+  const list = () =>
+    call({
+      method: 'tools/call',
+      params: { name: 'list-events', arguments: {} },
+    });
+  const offsite = event('b', '2026-12-24T00:00:00Z', {
+    subject: 'Offsite',
+    bodyPreview: 'Agenda',
+    isAllDay: true,
+    end: { dateTime: '2026-12-25T00:00:00', timeZone: 'UTC' },
+  });
+
+  beforeEach(() => {
+    callGraphAPI.mockResolvedValue({
+      value: [
+        event('a', '2026-12-23T09:00:00Z', { isCancelled: false }),
+        { ...offsite, isCancelled: true },
+        event('c', '2026-12-25T09:00:00Z'),
+      ],
+    });
+  });
+
+  test('marks only the cancelled meeting directly below its title', async () => {
+    const shown = text(await list());
+    expect(queryOf().$select.split(',')).toContain('isCancelled');
+    expect(shown).toContain('Found 3 events');
+    expect(shown).toContain(
+      '2. **Offsite** - Location: No location\n' +
+        "Cancelled: yes, this meeting isn't happening\n" +
+        'All day: 2026-12-24\n'
+    );
+    expect(shown.match(/Cancelled:/g)).toHaveLength(1);
+  });
+
+  test('keeps the count and IDs in order, marking only the cancelled ID', async () => {
+    const { returned, events } = (await list())._meta;
+    expect(returned).toBe(3);
+    expect(events.map((e) => e.id)).toEqual(['a', 'b', 'c']);
+    expect(events[0]).not.toHaveProperty('isCancelled');
+    expect(events[1]).toMatchObject({ isCancelled: true, isAllDay: true });
+    expect(events[2]).not.toHaveProperty('isCancelled');
+  });
+
+  test.each([false, undefined, 'true'])(
+    'leaves the event unchanged for isCancelled=%j',
+    async (isCancelled) => {
+      callGraphAPI.mockResolvedValue({ value: [{ ...offsite, isCancelled }] });
+      const result = await list();
+      expect(text(result).split('\n\n')[1]).toBe(
+        '1. **Offsite** - Location: No location\n' +
+          'All day: 2026-12-24\n' +
+          'Start: 2026-12-24T00:00:00.000Z\n' +
+          'End: 2026-12-25T00:00:00.000Z\n' +
+          'Summary: Agenda\nID: b\n'
+      );
+      expect(result._meta.events[0]).not.toHaveProperty('isCancelled');
+    }
+  );
 });
 
 describe('list-events: more than was shown (#239)', () => {

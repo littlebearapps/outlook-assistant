@@ -8,6 +8,8 @@ const {
   failureDetails,
   localRefusal,
   isOwnError,
+  ownError,
+  usableId,
   isCancelled,
 } = require('../utils/graph-failure');
 const { OutputPathError } = require('../utils/safe-write');
@@ -122,14 +124,17 @@ function readInOrder(messages, read) {
 }
 
 /**
- * Read each message and give the result to `save`, in order. A message that
- * fails either way is recorded and the rest go on, until the stop rule ends
- * the run.
+ * Read each message and give the result to `save`, in order. By default a
+ * failure at either step is recorded and the rest go on until the stop rule
+ * ends the run.
  * @template T
  * @param {Array<{id: string}>} messages - In the order exported
  * @param {(msg: object) => Promise<T>} read - Must not write anything: what
  *   it gives may be dropped
  * @param {(value: T, msg: object, number: number) => void} save
+ * @param {object} [options]
+ * @param {boolean} [options.singleFile] - A failed write or cancellation
+ *   invalidates the whole archive (#560)
  * @returns {Promise<{failed: Array<{number: number, emailId: string,
  *   cause: unknown}>, notTried: string[], stopped: boolean}>} `number` counts
  *   from 1; `stopped` says the stop rule ended the run, `notTried` holds the
@@ -137,24 +142,44 @@ function readInOrder(messages, read) {
  *   Up to three of those may have been on their way; they are dropped, so
  *   the result is what a one-by-one export would give
  */
-async function exportInOrder(messages, read, save) {
+async function exportInOrder(
+  messages,
+  read,
+  save,
+  { singleFile = false } = {}
+) {
   const failed = [];
   const shouldStop = createStopRule();
-  const reads = readInOrder(messages, read);
+  // An empty ID would request the whole collection.
+  const reads = readInOrder(messages, (message) => {
+    if (!usableId(message)) {
+      throw ownError('Microsoft Graph returned no usable message ID.', {
+        nextStep: 'Retry the search or check the message in Outlook.',
+      });
+    }
+    return read(message);
+  });
   let tried = 0;
   let stopped = false;
 
-  while (tried < messages.length && !stopped) {
-    const msg = messages[tried++];
-    try {
-      save(await reads.next(), msg, tried);
-      stopped = shouldStop(null);
-    } catch (cause) {
-      failed.push({ number: tried, emailId: msg.id, cause });
-      stopped = shouldStop(cause);
+  try {
+    while (tried < messages.length && !stopped) {
+      const msg = messages[tried++];
+      let writing = false;
+      try {
+        const value = await reads.next();
+        writing = true;
+        save(value, msg, tried);
+        stopped = shouldStop(null);
+      } catch (cause) {
+        if (singleFile && (writing || isCancelled(cause))) throw cause;
+        failed.push({ number: tried, emailId: msg.id, cause });
+        stopped = shouldStop(cause);
+      }
     }
+  } finally {
+    reads.close();
   }
-  reads.close();
   const notTried = messages.slice(tried).map((m) => m.id);
   return { failed, notTried, stopped };
 }

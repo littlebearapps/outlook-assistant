@@ -18,6 +18,8 @@ const {
   failureDetails,
   failureLabel,
   graphFailureError,
+  listRows,
+  missingIdError,
   isStaleWrite,
 } = require('../utils/graph-failure');
 
@@ -148,7 +150,7 @@ async function listContacts(args) {
       }
       throw error;
     }
-    const contacts = response.value || [];
+    const contacts = listRows(response);
     // Past the end of the list Graph answers `@odata.count` with `$skip`
     // itself, not the real total (live F2), so an empty page at an offset
     // states no total.
@@ -353,7 +355,7 @@ async function filterContacts(accessToken, query, fields, count) {
     );
     return null;
   }
-  let found = response?.value || [];
+  let found = listRows(response);
   if (FULL_ADDRESS.test(query)) {
     const q = query.toLowerCase();
     found = found.filter((c) => someAddress(c, (address) => address === q));
@@ -484,7 +486,9 @@ async function searchContacts(args) {
   const verbosity = args.outputVerbosity || 'standard';
 
   if (!query) {
-    return toolError('Search query is required.');
+    return toolError('Search query is required.', {
+      nextStep: 'Pass a name or email address as `query`.',
+    });
   }
 
   try {
@@ -540,7 +544,9 @@ async function handleGetContact(args) {
   const contactId = args.id;
 
   if (!contactId) {
-    return toolError('Contact ID is required.');
+    return toolError('Contact ID is required.', {
+      nextStep: CONTACT_ID_NEXT_STEP,
+    });
   }
 
   try {
@@ -576,65 +582,55 @@ async function handleGetContact(args) {
   }
 }
 
+// Skip empty entries before choosing a display name or replacing a list (#608).
+function contactAddresses({ email, emails = [] }) {
+  return [email, ...emails].map((address) => address?.trim()).filter(Boolean);
+}
+
 /**
  * Create contact handler
  */
 async function handleCreateContact(args) {
-  const {
-    displayName,
-    firstName,
-    lastName,
-    email,
-    emails,
-    mobilePhone,
-    companyName,
-    jobTitle,
-    notes,
-  } = args;
+  const displayName = args.displayName?.trim();
+  const firstName = args.firstName?.trim();
+  const lastName = args.lastName?.trim();
+  const { mobilePhone, companyName, jobTitle, notes } = args;
+  const addresses = contactAddresses(args);
 
   // F-39: derive displayName from firstName/lastName if not provided.
   const resolvedDisplayName =
     displayName ||
     [firstName, lastName].filter(Boolean).join(' ') ||
-    email ||
-    (Array.isArray(emails) && emails[0]);
+    addresses[0];
 
-  if (!resolvedDisplayName && !email && !(emails && emails.length > 0)) {
+  if (!resolvedDisplayName) {
     return toolError(
-      'At least displayName, firstName/lastName, email, or emails is required.'
+      'At least displayName, firstName/lastName, email, or emails is required.',
+      { nextStep: 'Give the contact a name or an email address.' }
     );
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
-    const contactData = {};
+    const contactData = { displayName: resolvedDisplayName };
 
-    if (resolvedDisplayName) contactData.displayName = resolvedDisplayName;
-
-    // F-39: prefer explicit givenName/surname when supplied; otherwise
-    // derive from displayName if it's a multi-word string.
+    // Keep internal spacing in displayName, but split on any whitespace (#608).
     if (firstName) contactData.givenName = firstName;
     if (lastName) contactData.surname = lastName;
-    if (
-      !contactData.givenName &&
-      !contactData.surname &&
-      displayName &&
-      displayName.includes(' ')
-    ) {
-      const parts = displayName.split(' ');
-      contactData.givenName = parts[0];
-      contactData.surname = parts.slice(1).join(' ');
+    if (!firstName && !lastName && displayName) {
+      const [givenName, ...rest] = displayName.split(/\s+/);
+      if (rest.length) {
+        contactData.givenName = givenName;
+        contactData.surname = rest.join(' ');
+      }
     }
 
-    // Email: accept either `email` (single) or `emails` (array).
-    const allEmails = [];
-    if (email) allEmails.push(email);
-    if (Array.isArray(emails)) allEmails.push(...emails);
-    if (allEmails.length > 0) {
-      contactData.emailAddresses = allEmails.map((addr) => ({
-        address: addr,
-        name: resolvedDisplayName || addr,
+    if (addresses.length > 0) {
+      contactData.emailAddresses = addresses.map((address) => ({
+        address,
+        name: resolvedDisplayName,
       }));
     }
 
@@ -643,12 +639,16 @@ async function handleCreateContact(args) {
     if (jobTitle) contactData.jobTitle = jobTitle;
     if (notes) contactData.personalNotes = notes;
 
+    uncertainNextStep =
+      'The contact may have been created. Run `manage-contact action=search` with the name or email address in `query` and check for a match before creating another.';
     const contact = await callGraphAPI(
       accessToken,
       'POST',
       'me/contacts',
       contactData
     );
+    const missing = missingIdError(contact, 'a contact', uncertainNextStep);
+    if (missing) return missing;
 
     return {
       content: [
@@ -662,6 +662,7 @@ async function handleCreateContact(args) {
   } catch (error) {
     return graphFailureError(error, 'Error creating contact', {
       refused: 'contact creation',
+      uncertainNextStep,
     });
   }
 }
@@ -757,7 +758,9 @@ async function handleUpdateContact(args) {
   const email = args.email?.trim();
 
   if (!id) {
-    return toolError('Contact ID is required.');
+    return toolError('Contact ID is required.', {
+      nextStep: CONTACT_ID_NEXT_STEP,
+    });
   }
   // "" clears other fields, but here it could only mean losing every address.
   if (email === '' && emails === undefined) {
@@ -765,6 +768,18 @@ async function handleUpdateContact(args) {
       nextStep:
         'Pass the new first address as `email`, or leave it out. To remove every address, pass `emails: []`.',
     });
+  }
+
+  // Only an explicit empty list should remove every address (#608).
+  const addresses = emails === undefined ? null : contactAddresses(args);
+  if (emails?.length && addresses.length === 0) {
+    return toolError(
+      '`emails` contains only blank entries, so nothing was changed.',
+      {
+        nextStep:
+          'Pass the addresses to keep, or pass `emails: []` to remove every address.',
+      }
+    );
   }
 
   // Every field the schema offers for update is applied; a call that would
@@ -826,7 +841,7 @@ async function handleUpdateContact(args) {
       const change =
         emails === undefined
           ? replaceFirstAddress(before.contact.emailAddresses, email)
-          : replaceAllAddresses(email ? [email, ...emails] : emails);
+          : replaceAllAddresses(addresses);
       contactData.emailAddresses = change.emailAddresses;
       addressNote = `**Email addresses**: ${inlineText(change.note)}\n\n`;
     }
@@ -907,9 +922,12 @@ async function handleDeleteContact(args) {
   const contactId = args.id;
 
   if (!contactId) {
-    return toolError('Contact ID is required.');
+    return toolError('Contact ID is required.', {
+      nextStep: CONTACT_ID_NEXT_STEP,
+    });
   }
 
+  let uncertainNextStep;
   try {
     const accessToken = await ensureAuthenticated();
 
@@ -919,6 +937,8 @@ async function handleDeleteContact(args) {
     }
 
     const endpoint = `me/contacts/${idSegment(contactId)}`;
+    uncertainNextStep =
+      'The contact may have been deleted. Check with `manage-contact action=get` using the same `id` before trying again.';
     await callGraphAPI(accessToken, 'DELETE', endpoint);
 
     return {
@@ -933,6 +953,7 @@ async function handleDeleteContact(args) {
   } catch (error) {
     return graphFailureError(error, 'Error deleting contact', {
       refused: 'contact deletion',
+      uncertainNextStep,
       byStatus: CONTACT_ID_STEPS,
     });
   }
@@ -995,7 +1016,7 @@ async function searchPeople(args) {
       null,
       queryParams
     );
-    const people = response.value || [];
+    const people = listRows(response);
 
     const output = [];
     output.push(`# People Search Results\n`);
@@ -1076,13 +1097,12 @@ const contactsTools = [
           description: 'Action to perform (default: list)',
         },
         // list params
-        // No `minimum`, and `count` isn't an integer: most actions ignore
-        // these, and a client's filler 0 would be refused on them. list and
-        // search check what they use. (#582)
+        // List and search check the paging fields they use. Keep fillers
+        // valid for other actions (#582, #605).
         count: {
           type: 'number',
           description:
-            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions ignore it.',
+            'Number of results, a whole number from 1 (action=list default: 50, max: 100; action=search default: 25, max: 50). A higher number is cut to the maximum and the result says so. Other actions accept it for compatibility and note when it was not applied.',
         },
         skip: {
           type: 'integer',
@@ -1120,7 +1140,7 @@ const contactsTools = [
         displayName: {
           type: 'string',
           description:
-            'Full name (action=create/update). On create, one with a space is split into first and last name when neither is given. On update, `firstName` and `lastName` stay as they are.',
+            'Full name (action=create/update). On create, outer whitespace is trimmed from names. If neither `firstName` nor `lastName` is given, the first word of a multi-word `displayName` becomes the given name and the rest becomes the surname. On update, `firstName` and `lastName` stay as they are.',
         },
         firstName: {
           type: 'string',
@@ -1135,13 +1155,13 @@ const contactsTools = [
         email: {
           type: 'string',
           description:
-            'Primary email address (action=create/update). On update, replaces only the first address and keeps the others; one already on the contact moves to first. With `emails`, it goes first in that list.',
+            'Primary email address (action=create/update). Blank on create counts as missing. On update, replaces only the first address and keeps the others; one already on the contact moves to first. With `emails`, it goes first in that list.',
         },
         emails: {
           type: 'array',
           items: { type: 'string' },
           description:
-            'Multiple email addresses (action=create/update). First entry is primary. On update, replaces every address the contact has, so include any to keep. On update, [] clears them.',
+            'Multiple email addresses (action=create/update). Blank entries are skipped. The first address is primary unless `email` is given. On update, replaces every address the contact has, so include any to keep. On update, [] clears them. A non-empty list of blanks without a primary address is refused on update.',
         },
         mobilePhone: {
           type: 'string',

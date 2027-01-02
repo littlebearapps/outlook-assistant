@@ -9,13 +9,17 @@ const { callGraphAPIRaw } = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { codeBlock, inlineText } = require('../utils/response-formatter');
+const {
+  codeBlock,
+  headerKey,
+  inlineText,
+} = require('../utils/response-formatter');
 const {
   graphFailureError,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
+const { CHARSET, decoderFor } = require('../utils/text-decoder');
 const { decodeWindows1252 } = require('../utils/windows-1252');
-const { clipWithMark } = require('../utils/clip-text');
 
 /**
  * The longest prefix of `text` that fits in `maxBytes` of UTF-8 without
@@ -33,28 +37,8 @@ function utf8Prefix(text, maxBytes) {
   return bytes.subarray(0, end).toString('utf8');
 }
 
-const CHARSET = /\bcharset\s*=\s*["']?([\w.:+-]+)/i;
-
-/**
- * What decodes a charset by name; windows-1252 when it can't be used. Latin-1
- * and ASCII labels mean windows-1252 too, as in browsers.
- * @param {string} [charset]
- * @returns {(bytes: Buffer) => string}
- */
-function decoderFor(charset) {
-  // A UTF-16 label on 8-bit lines is a mistake: decoding by it would garble.
-  if (charset && !/^utf-?16/i.test(charset)) {
-    try {
-      const decoder = new TextDecoder(charset, { ignoreBOM: true });
-      if (decoder.encoding !== 'windows-1252') {
-        return (bytes) => decoder.decode(bytes);
-      }
-    } catch {
-      // Not a charset this runtime knows.
-    }
-  }
-  return decodeWindows1252;
-}
+// A raw message has 8-bit lines, even with a UTF-16 label (#487, #564).
+const mimeDecoder = (charset) => decoderFor(charset) || decodeWindows1252;
 
 /**
  * A raw message as text, for showing only (#487): files and base64 use the
@@ -62,11 +46,12 @@ function decoderFor(charset) {
  * so a line that isn't UTF-8 is read in the charset last declared above it
  * (before any, the first one in the message). Never throws.
  * @param {Buffer} bytes
+ * @param {Buffer} [charsetSource] - Where to look for the first declaration
  * @returns {string}
  */
-function decodeMime(bytes) {
+function decodeMime(bytes, charsetSource = bytes) {
   if (isUtf8(bytes)) return bytes.toString('utf8');
-  let decode = decoderFor(CHARSET.exec(bytes.toString('latin1'))?.[1]);
+  let decode = mimeDecoder(CHARSET.exec(charsetSource.toString('latin1'))?.[1]);
   const lines = [];
   let start = 0;
   while (start < bytes.length) {
@@ -76,7 +61,7 @@ function decodeMime(bytes) {
     if (isUtf8(line)) {
       const text = line.toString('utf8');
       const declared = CHARSET.exec(text);
-      if (declared) decode = decoderFor(declared[1]);
+      if (declared) decode = mimeDecoder(declared[1]);
       lines.push(text);
     } else {
       lines.push(decode(line));
@@ -86,20 +71,28 @@ function decodeMime(bytes) {
   return lines.join('');
 }
 
+// Use the same blank line for both the original bytes and the text (#560).
+function headerBoundary(content) {
+  const crlf = content.indexOf('\r\n\r\n');
+  const lf = content.indexOf('\n\n');
+  if (lf !== -1 && (crlf === -1 || lf < crlf)) {
+    return { end: lf, bodyStart: lf + 2 };
+  }
+  return crlf === -1
+    ? { end: 0, bodyStart: 0 }
+    : { end: crlf, bodyStart: crlf + 4 };
+}
+
 /**
  * Parse MIME headers from raw content
  * @param {string} mimeContent - Raw MIME content
  * @returns {object} - Parsed headers and body boundary info
  */
 function parseMimeHeaders(mimeContent) {
-  // Find the first blank line (separates headers from body)
-  const headerEndIndex = mimeContent.indexOf('\r\n\r\n');
-  if (headerEndIndex === -1) {
-    return { headers: {}, headerSection: '', bodyStart: 0 };
-  }
-
-  const headerSection = mimeContent.substring(0, headerEndIndex);
-  const headers = {};
+  // Even __proto__ is a header name. Repeats stay in headerSection (#561).
+  const headers = Object.create(null);
+  const { end, bodyStart } = headerBoundary(mimeContent);
+  const headerSection = mimeContent.substring(0, end);
 
   // Parse headers (handle folded headers)
   const lines = headerSection.split(/\r?\n/);
@@ -118,7 +111,7 @@ function parseMimeHeaders(mimeContent) {
       // Start new header
       const colonIndex = line.indexOf(':');
       if (colonIndex !== -1) {
-        currentHeader = line.substring(0, colonIndex).trim();
+        currentHeader = headerKey(line.substring(0, colonIndex).trim());
         currentValue = line.substring(colonIndex + 1).trim();
       }
     }
@@ -132,7 +125,7 @@ function parseMimeHeaders(mimeContent) {
   return {
     headers,
     headerSection,
-    bodyStart: headerEndIndex + 4,
+    bodyStart,
   };
 }
 
@@ -145,18 +138,40 @@ function formatBytes(bytes) {
 /**
  * Get MIME content size info
  * @param {Buffer} raw - The message as received
- * @param {string} mimeContent - The same, as text
  * @returns {object} - Size information
  */
-function getMimeStats(raw, mimeContent) {
+function getMimeStats(raw) {
   const bytes = raw.length;
-  const lines = mimeContent.split(/\r?\n/).length;
+  // Both LF and CRLF add one line, including a final empty one (#560).
+  let lines = 1;
+  for (let i = 0; i < bytes; i++) {
+    if (raw[i] === 0x0a) lines++;
+  }
 
   return {
     bytes,
     formattedSize: formatBytes(bytes),
     lines,
   };
+}
+
+// A refused message may have a huge header too. Only finish the UTF-8
+// character at the cut, and look for a charset in the first 64 KiB (#560).
+function limitedHeaders(raw, headers, limit) {
+  const bytes = Math.floor(limit);
+  let end = bytes;
+  while (end < bytes + 3 && (headers[end] & 0xc0) === 0x80) end++;
+  let text = decodeMime(headers.subarray(0, end), raw.subarray(0, 64 * 1024));
+  // In other charsets the cut can leave half a character, shown as U+FFFD.
+  // With the bytes after it, that one reads as something else.
+  if (text.endsWith('\uFFFD') && !isUtf8(headers.subarray(0, end))) {
+    const more = headers.subarray(0, end + 4);
+    if (!decodeMime(more, raw.subarray(0, 64 * 1024)).startsWith(text)) {
+      text = text.slice(0, -1);
+    }
+  }
+  const content = utf8Prefix(text, bytes);
+  return { content, cut: headers.length > limit || content !== text };
 }
 
 /**
@@ -189,7 +204,9 @@ async function handleGetMimeContent(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!emailId) {
-    return toolError('Email ID is required.');
+    return toolError('Email ID is required.', {
+      nextStep: FRESH_MESSAGE_ID_NEXT_STEP,
+    });
   }
 
   try {
@@ -200,59 +217,26 @@ async function handleGetMimeContent(args) {
       // Fetch raw MIME content
       const raw = await callGraphAPIRaw(accessToken, emailId, prefix);
 
-      if (!raw?.length) {
-        return toolError(
-          `Failed to retrieve MIME content for email ${emailId}.`
-        );
-      }
-
-      const mimeContent = decodeMime(raw);
-      const stats = getMimeStats(raw, mimeContent);
-      const parsed = parseMimeHeaders(mimeContent);
-
-      // Check size limit
-      if (maxSize > 0 && stats.bytes > maxSize) {
-        if (headersOnly) {
-          // Return just headers if over limit, themselves capped at
-          // maxSize (#306): a large header block used to come back whole.
-          const headerBytes = Buffer.byteLength(parsed.headerSection, 'utf8');
-          const headerText =
-            headerBytes > maxSize
-              ? `${utf8Prefix(parsed.headerSection, maxSize)}\n… (headers cut at maxSize ${maxSize} bytes of ${headerBytes})`
-              : parsed.headerSection;
-          return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  `# MIME Content (Headers Only - Content Truncated)\n\n` +
-                  `**Size**: ${stats.formattedSize} (exceeds ${maxSize} byte limit)\n` +
-                  `**Lines**: ${stats.lines}\n\n` +
-                  `## MIME Headers\n\n${codeBlock(headerText)}`,
-              },
-            ],
-            _meta: {
-              emailId,
-              bytes: stats.bytes,
-              lines: stats.lines,
-              truncated: true,
-              headersOnly: true,
-            },
-          };
-        }
-
+      const overLimit = maxSize > 0 && raw.length > maxSize;
+      const stats = getMimeStats(raw);
+      const selected =
+        headersOnly || overLimit
+          ? raw.subarray(0, headerBoundary(raw).end)
+          : raw;
+      if (overLimit && !headersOnly) {
+        const { content, cut } = limitedHeaders(raw, selected, 2000);
+        const preview = cut ? `${content}\n...` : content;
         return {
-          content: [
+          ...toolError(
+            `# MIME Content Too Large\n\n` +
+              `**Size**: ${stats.formattedSize}\n` +
+              `**Limit**: ${(maxSize / 1024).toFixed(0)} KB`,
             {
-              type: 'text',
-              text:
-                `# MIME Content Too Large\n\n` +
-                `**Size**: ${stats.formattedSize}\n` +
-                `**Limit**: ${(maxSize / 1024).toFixed(0)} KB\n\n` +
-                `Use \`headersOnly: true\` to get just headers, or increase \`maxSize\` parameter.\n\n` +
-                `## MIME Headers Preview\n\n${codeBlock(clipWithMark(parsed.headerSection, 2000, '\n...'))}`,
-            },
-          ],
+              nextStep:
+                'Use `headersOnly: true` to get just headers, or increase `maxSize`.\n\n' +
+                `## MIME Headers Preview\n\n${codeBlock(preview)}`,
+            }
+          ),
           _meta: {
             emailId,
             bytes: stats.bytes,
@@ -260,19 +244,48 @@ async function handleGetMimeContent(args) {
             truncated: true,
             maxSizeExceeded: true,
           },
-          isError: true,
         };
       }
 
-      // Prepare content based on options
-      let content;
-      if (headersOnly) {
-        content = parsed.headerSection;
-      } else if (returnBase64) {
-        content = raw.toString('base64');
-      } else {
-        content = mimeContent;
+      const shown = overLimit ? selected.subarray(0, maxSize) : selected;
+      const encoded = returnBase64 ? shown.toString('base64') : null;
+      const format = returnBase64 ? 'base64' : 'raw';
+      const rawHeading = overLimit ? 'MIME Headers' : 'Raw MIME Content';
+      const heading = returnBase64 ? 'Base64 Encoded Content' : rawHeading;
+
+      if (overLimit) {
+        const { content, cut } = returnBase64
+          ? { content: encoded, cut: selected.length > shown.length }
+          : limitedHeaders(raw, selected, maxSize);
+        const note = cut
+          ? `\n\n… (headers cut at maxSize ${maxSize} bytes)`
+          : '';
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                `# MIME Content (Headers Only - Content Truncated)\n\n` +
+                `**Size**: ${stats.formattedSize} (exceeds ${maxSize} byte limit)\n` +
+                `**Lines**: ${stats.lines}\n\n` +
+                `## ${heading}\n\n${codeBlock(content)}${note}`,
+            },
+          ],
+          _meta: {
+            emailId,
+            bytes: stats.bytes,
+            lines: stats.lines,
+            truncated: true,
+            headersOnly: true,
+            format,
+          },
+        };
       }
+
+      const mimeContent = decodeMime(raw);
+      const parsed = parseMimeHeaders(mimeContent);
+      const content =
+        encoded ?? (headersOnly ? parsed.headerSection : mimeContent);
 
       // Build response
       const output = [];
@@ -281,22 +294,20 @@ async function handleGetMimeContent(args) {
       output.push(`**Lines**: ${stats.lines}`);
 
       // Show key headers
-      if (parsed.headers.Subject) {
-        output.push(`**Subject**: ${inlineText(parsed.headers.Subject)}`);
+      const { subject, from, 'content-type': contentType } = parsed.headers;
+      if (subject) {
+        output.push(`**Subject**: ${inlineText(subject)}`);
       }
-      if (parsed.headers.From) {
-        output.push(`**From**: ${inlineText(parsed.headers.From)}`);
+      if (from) {
+        output.push(`**From**: ${inlineText(from)}`);
       }
-      if (parsed.headers['Content-Type']) {
+      if (contentType) {
         output.push(
-          `**Content-Type**: ${inlineText(parsed.headers['Content-Type'].split(';')[0])}`
+          `**Content-Type**: ${inlineText(contentType.split(';')[0])}`
         );
       }
 
       // Only what is shown below counts: with headersOnly, not the body.
-      const shown = headersOnly
-        ? raw.subarray(0, Math.max(0, raw.indexOf('\r\n\r\n')))
-        : raw;
       if (!returnBase64 && !isUtf8(shown)) {
         output.push(
           '**Note**: part of this message is not UTF-8, so some characters below may differ from the original. `base64: true` returns the exact bytes.'
@@ -305,10 +316,7 @@ async function handleGetMimeContent(args) {
 
       output.push('\n---\n');
 
-      output.push(
-        returnBase64 ? '## Base64 Encoded Content\n' : '## Raw MIME Content\n',
-        codeBlock(content)
-      );
+      output.push(`## ${heading}\n`, codeBlock(content));
 
       return {
         content: [
@@ -321,10 +329,10 @@ async function handleGetMimeContent(args) {
           emailId,
           bytes: stats.bytes,
           lines: stats.lines,
-          format: returnBase64 ? 'base64' : 'raw',
+          format,
           headersOnly,
-          contentType: parsed.headers['Content-Type'] || 'unknown',
-          messageId: parsed.headers['Message-ID'] || null,
+          contentType: contentType || 'unknown',
+          messageId: parsed.headers['message-id'] || null,
         },
       };
     } catch (error) {

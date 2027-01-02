@@ -5,6 +5,10 @@
  */
 const querystring = require('querystring');
 
+/** Statuses that say "try again later", not "sign in again". */
+const isServiceProblem = (statusCode) =>
+  statusCode >= 500 || statusCode === 429 || statusCode === 408;
+
 /** Form fields of a sign-in request that must not be logged or shown. */
 const SECRET_FIELDS = ['client_secret', 'code', 'refresh_token', 'device_code'];
 
@@ -137,4 +141,18 @@ function requireAccessToken(body) {
   );
 }
 
-module.exports = { maskSecrets, readReply, parseReply, requireAccessToken };
+// A sign-in without a scope list keeps the request as its refresh list (#547).
+function signInScopes(scope, requested) {
+  return typeof scope === 'string' && scope.trim()
+    ? scope.split(' ').filter(Boolean)
+    : requested;
+}
+
+module.exports = {
+  isServiceProblem,
+  maskSecrets,
+  readReply,
+  parseReply,
+  requireAccessToken,
+  signInScopes,
+};

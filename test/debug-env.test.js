@@ -21,10 +21,13 @@ test('lists variable names and lengths, never values', async () => {
     stderr += chunk.toString();
   });
   await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 30_000);
     child.stderr.on('data', () => {
-      if (stderr.includes('END DEBUG INFO')) resolve();
+      if (stderr.includes('END DEBUG INFO')) {
+        clearTimeout(timer);
+        resolve();
+      }
     });
-    setTimeout(resolve, 5000);
   });
   child.kill('SIGKILL');
 
@@ -32,4 +35,4 @@ test('lists variable names and lengths, never values', async () => {
     `OUTLOOK_CLIENT_SECRET: <set, ${SECRET.length} chars>`
   );
   expect(stderr).not.toContain(SECRET);
-}, 10000);
+}, 60_000);

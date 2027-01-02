@@ -251,7 +251,11 @@ describe('action=create with checkRecipients (#272)', () => {
 describe('action=update', () => {
   it('should update a draft', async () => {
     callGraphAPI
-      .mockResolvedValueOnce({ id: 'draft-123', isDraft: true })
+      .mockResolvedValueOnce({
+        id: 'draft-123',
+        isDraft: true,
+        body: { contentType: 'text', content: '' },
+      })
       .mockResolvedValueOnce({
         ...mockDraftResponse,
         subject: 'Updated Subject',
@@ -306,7 +310,11 @@ describe('action=send', () => {
     expect(callGraphAPI).toHaveBeenCalledWith(
       mockAccessToken,
       'POST',
-      'me/messages/draft-123/send'
+      'me/messages/draft-123/send',
+      null,
+      {},
+      {},
+      { beforeRetry: expect.any(Function), freshForMs: 1000 }
     );
   });
 
@@ -359,7 +367,11 @@ describe('action=delete', () => {
     expect(callGraphAPI).toHaveBeenCalledWith(
       mockAccessToken,
       'DELETE',
-      'me/messages/draft-123'
+      'me/messages/draft-123',
+      null,
+      {},
+      {},
+      { beforeRetry: expect.any(Function) }
     );
   });
 

@@ -9,17 +9,23 @@ const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
 const {
   graphFailureError,
+  nothingWritten,
+  isGraphFailure,
   FRESH_MESSAGE_ID_NEXT_STEP,
 } = require('../utils/graph-failure');
 
 /** Any failure other than a foreign-mailbox ID, by status and code (#408). */
-function markFailedError(error, args, isRead) {
+function markFailedError(error, args, isRead, attempted = false) {
   return graphFailureError(
     error,
     `Failed to mark email as ${isRead ? 'read' : 'unread'}`,
     {
       sharedMailbox: namedMailbox(args),
       refused: 'update',
+      safeToRepeat: true,
+      uncertainNextStep: attempted
+        ? 'The read status may have been changed. Check it with `search-emails` using outputVerbosity=full in the same mailbox before trying again.'
+        : undefined,
       byStatus: {
         400: FRESH_MESSAGE_ID_NEXT_STEP,
         404: FRESH_MESSAGE_ID_NEXT_STEP,
@@ -81,6 +87,7 @@ async function handleMarkAsRead(args) {
       };
     } catch (error) {
       if (
+        (!isGraphFailure(error) || nothingWritten(error)) &&
         String(error?.message).includes(
           "doesn't belong to the targeted mailbox"
         )
@@ -91,7 +98,7 @@ async function handleMarkAsRead(args) {
         );
       }
       // 401/403 by status (#408), never by matching text in the message.
-      return markFailedError(error, args, isRead);
+      return markFailedError(error, args, isRead, true);
     }
   } catch (error) {
     return markFailedError(error, args, isRead);

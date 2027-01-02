@@ -1,3 +1,7 @@
+jest.setTimeout(60_000);
+
+const { expectLinear } = require('../helpers/linear-time');
+
 const {
   formatEmailsAsCSV,
   escapeCSV,
@@ -34,6 +38,7 @@ describe('stripHtml (CodeQL js/double-escaping, js/incomplete-multi-character-sa
 
   test.each([
     '<scr<script>ipt>alert(1)</script>',
+    '<<<b>script>x',
     '<<script>script>alert(1)<</script>/script>',
     '<img src=x onerror=alert(1)//',
     '<!-- <script> -->x',
@@ -42,20 +47,18 @@ describe('stripHtml (CodeQL js/double-escaping, js/incomplete-multi-character-sa
     expect(text).not.toMatch(/<\/?[a-z!]/i);
   });
 
-  test('deeply nested angle brackets are handled in linear time', () => {
+  test('deeply nested angle brackets are handled in linear time', async () => {
     const n = 20000;
-    const html = `${'<'.repeat(n)}x${'>'.repeat(n)}`;
-    const started = Date.now();
-    const text = stripHtml(html);
-    expect(Date.now() - started).toBeLessThan(500);
-    expect(text).not.toContain('<');
+    const text = await expectLinear(
+      (size) => `${'<'.repeat(size)}x${'>'.repeat(size)}`,
+      n,
+      stripHtml
+    );
+    expect(text).toBe('<'.repeat(n - 1) + '>'.repeat(n - 1));
   });
 
-  test('many unterminated tags are handled in linear time', () => {
-    const html = '<a'.repeat(50000);
-    const started = Date.now();
-    const text = stripHtml(html);
-    expect(Date.now() - started).toBeLessThan(500);
+  test('many unterminated tags are handled in linear time', async () => {
+    const text = await expectLinear((n) => '<a'.repeat(n), 50000, stripHtml);
     expect(text).toBe('a'.repeat(50000));
   });
 
@@ -242,15 +245,15 @@ describe('invisible preheader padding (#370)', () => {
     ).toBe('Hi\n\nthere');
   });
 
-  it('handles long runs of spaces and padding in linear time', () => {
-    const spaces = `a${' '.repeat(200000)}b`;
-    const padding = `a${'\u034F '.repeat(100000)}b`;
-    const mixed = `a${'\u034F'.repeat(50000)}${' '.repeat(50000)}b`;
-    const started = Date.now();
-    expect(stripZeroWidth(spaces)).toBe(spaces);
-    expect(stripZeroWidth(padding)).toBe('a b');
-    expect(stripZeroWidth(mixed)).toBe('a b');
-    expect(Date.now() - started).toBeLessThan(500);
+  it('handles long runs of spaces and padding in linear time', async () => {
+    const spaces = (n) => `a${' '.repeat(n)}b`;
+    const padding = (n) => `a${'\u034F '.repeat(n)}b`;
+    const mixed = (n) => `a${'\u034F'.repeat(n)}${' '.repeat(n)}b`;
+    expect(await expectLinear(spaces, 200000, stripZeroWidth)).toBe(
+      spaces(200000)
+    );
+    expect(await expectLinear(padding, 100000, stripZeroWidth)).toBe('a b');
+    expect(await expectLinear(mixed, 50000, stripZeroWidth)).toBe('a b');
   });
 });
 
@@ -328,13 +331,12 @@ describe('body cleanup edge cases (#370 review)', () => {
     expect(result).not.toMatch(/[\u200B-\u200F]|\u034F/);
   });
 
-  it('tidies blank lines in linear time', () => {
-    const text = `${'          x\n'.repeat(100000)}`;
-    const started = Date.now();
-    const body = bodyOf(
-      formatEmailContent(email('text', text), VERBOSITY.FULL)
+  it('tidies blank lines in linear time', async () => {
+    const body = await expectLinear(
+      (n) => '          x\n'.repeat(n),
+      100000,
+      (text) => bodyOf(formatEmailContent(email('text', text), VERBOSITY.FULL))
     );
-    expect(Date.now() - started).toBeLessThan(1000);
     expect(body.startsWith('          x\n')).toBe(true);
   });
 });
@@ -814,14 +816,9 @@ describe('stripHtml drops non-content markup (#414)', () => {
     ).toBe('A\nB');
   });
 
-  it('closing tags followed by long space runs stay linear', () => {
+  it('closing tags followed by long space runs stay linear', async () => {
     const make = (n) => `${`</tr>${' '.repeat(50)}`}x`.repeat(n);
-    const t0 = performance.now();
-    stripHtml(make(20000));
-    const tSmall = Math.max(performance.now() - t0, 1);
-    const t1 = performance.now();
-    stripHtml(make(160000));
-    expect((performance.now() - t1) / tSmall).toBeLessThan(24);
+    await expectLinear(make, 160000, stripHtml);
   });
 
   it('a comment closed with "--!>" ends there, as in browsers', () => {
@@ -848,56 +845,83 @@ describe('stripHtml drops non-content markup (#414)', () => {
   });
 
   it('leaves text after a lone "<" or "<!" in place', () => {
-    // removeTags drops the lone "<" itself, as before; the spaces either
-    // side of it collapse to one (N1).
-    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a b and c ! d');
+    expect(stripHtml('<p>a < b and c <! d</p>')).toBe('a < b and c ! d');
   });
 
-  /** Milliseconds one run of `fn` takes. */
-  const timed = (fn) => {
-    const started = performance.now();
-    fn();
-    return performance.now() - started;
-  };
+  it.each([
+    ['<img alt="a > b" src="x">T', 'T'],
+    ['<img alt="a > b"src="x">end', 'b"src="x">end'],
+    ['<img alt="a"src="a > b">end', 'end'],
+    ['<img alt="a > b"/>end', 'end'],
+    ['<a href="x>Click "here" now</a> more', 'Click "here" now more'],
+    ["<a title='x < 2 > Click 'here' now</a>", "Click 'here' now"],
+    ['<span title="a < b and c > d">A\nB</span>', 'A B'],
+    ['<div title="display:none >">Keep</div>', 'Keep'],
+    ['<a href=page?q=">Open</a> "now"', 'Open "now"'],
+    ['<p>Limit: 1 < 2 and 3 > 2</p>', 'Limit: 1 < 2 and 3 > 2'],
+    ['1 <2 > 0 </3 > 1 <', '1 <2 > 0 1 <'],
+    ['A</ p>B</>C', 'ABC'],
+    ['A</3<b>B</b> C</3', 'A</3B C</3'],
+    ['<!a="> text <b class="x">bold</b>', 'text bold'],
+    ['<?a="> text <b class="x">bold</b>', 'text bold'],
+    ['<p =">">', '">'],
+    ['<p=">">', '">'],
+    ['<img alt="a <b> c">end', 'img alt="a c">end'],
+    ["<a title='x>pay <b class='y'>here</b>", 'pay here'],
+    ['<a title="a > b < c">D</a>', 'D'],
+    ["<a title='x <3 > y < 5'>Keep</a>", 'Keep'],
+    ['<a title="x > pay < 5 <B class="y">here</B>', 'pay < 5 here'],
+    ["<p title=it's>One</p><a don't>Two</a>", 'One\n\nTwo'],
+    ['<a title="never closed>Keep <b>this</b>', 'Keep this'],
+    [`<p title = 'a > b'>One</p title="x > y">Two`, 'One\n\nTwo'],
+    ['<ol reversed title=">"><li title=">">A<li>B</ol>', '2. A\n1. B'],
+    // As in v3.14.7, a nested tag breaks the quote, even a hidden tag.
+    ['<span title="<style>">Keep</span><style>x</style>', 'span title="'],
+    ['<style title=">">css</style title=">">Visible', 'Visible'],
+    ['<p>a < b, 1<2, <3, <-</p>', 'a < b, 1<2, <3, <-'],
+    ['<p>Email <foo@example.org> or <https://example.org></p>', 'Email or'],
+    ['Start <a href=x', 'Start a href=x'],
+    ['<a title="open</body></html>', 'a title="open'],
+    ['<style x<p>A</p>', 'A'],
+    ['<style>css</style unfinished<p>Keep</p>', 'Keep'],
+    ['<style><!-- p{} </style>Text', 'Text'],
+    ['<script>if (a<b) x="</script>Text', 'Text'],
+    ['<head title=">"><!-- <body>Body', 'Body'],
+    ['<title title=">">only the tag goes', 'only the tag goes'],
+    ['<!-- <style> -->Keep</style>', 'Keep'],
+  ])('tag boundaries (#564): %s', (html, expected) => {
+    expect(stripHtml(html)).toBe(expected);
+  });
 
-  /**
-   * Linear, not quadratic: 8 times the input takes about 8 times as long
-   * (64 times if quadratic). A ratio of the fastest of three runs, not a
-   * wall-clock limit, so a slow CI machine can't fail it. The first run of
-   * each size has a generous cap, so a quadratic regression fails in
-   * seconds rather than hanging the suite.
-   */
-  const expectLinear = (make, n) => {
-    const small = make(n);
-    const big = make(n * 8);
-    const fastest = (input, cap) => {
-      let best = timed(() => stripHtml(input));
-      expect(best).toBeLessThan(cap);
-      for (let run = 0; run < 2; run++) {
-        best = Math.min(
-          best,
-          timed(() => stripHtml(input))
-        );
-      }
-      return best;
-    };
-    const tSmall = Math.max(fastest(small, 1000), 1);
-    const tBig = fastest(big, 10000);
-    expect(tBig / tSmall).toBeLessThan(24);
-  };
-
-  it('handles 1 MB of realistic marketing HTML in linear time', () => {
+  it('handles 1 MB of realistic marketing HTML in linear time', async () => {
     const block = `<!--[if mso]><table><tr><td><![endif]--><style>@media (max-width:600px){.c{width:100%}}</style><!-- <style>${CSS_LINES}</style> --><table class="c"><tr><td><p>Deal of the day</p></td></tr></table><!--[if mso]></td></tr></table><![endif]-->`;
     const page = (count) =>
       `<html><head><title>x</title></head><body>${block.repeat(count)}</body></html>`;
     const count = Math.ceil(1_000_000 / block.length);
-    const text = stripHtml(page(count));
+    const text = await expectLinear(page, Math.ceil(count / 8) * 8, stripHtml);
     expect(text.startsWith('Deal of the day')).toBe(true);
     expect(text).not.toContain('{');
-    expectLinear(page, Math.ceil(count / 8));
+  });
+
+  it('handles a million literal less-than signs in one quoted value (#564)', async () => {
+    const make = (n) => `<span title="a > ${'<'.repeat(n)} b">A</span>`;
+    expect(await expectLinear(make, 1_000_000, stripHtml)).toBe('A');
   });
 
   it.each([
+    ['quoted tag openers (#564)', (n) => '<a b="'.repeat(n)],
+    ['literal less-than signs (#564)', (n) => '<'.repeat(n * 7)],
+    ['alternating quotes (#564)', (n) => `<a b="><a b='>`.repeat(n)],
+    ['broken closing tags (#564)', (n) => '</ '.repeat(n)],
+    ['unclosed values (#564)', (n) => '<a b="x>'.repeat(n)],
+    [
+      'quotes in link text (#564)',
+      (n) => '<a href="x>Click "here" now</a>'.repeat(n),
+    ],
+    [
+      'unclosed values with comparisons (#564)',
+      (n) => '<a b="x > y < 2 '.repeat(n),
+    ],
     ['unterminated comments', (n) => '<!--'.repeat(n)],
     ['comments with no ">"', (n) => '<!-- -'.repeat(n)],
     ['comments with no end but "--!"', (n) => '<!-- --!'.repeat(n)],
@@ -910,8 +934,8 @@ describe('stripHtml drops non-content markup (#414)', () => {
       'comment ends with whitespace runs',
       (n) => `<!-- -->${' '.repeat(n * 3)}x`.repeat(2),
     ],
-  ])('pathological input (%s) stays linear', (_label, make) => {
-    expectLinear(make, 20000);
+  ])('pathological input (%s) stays linear', async (_label, make) => {
+    await expectLinear(make, 160000, stripHtml);
   });
 
   // Fourth live pass N1: text joined at opening block tags and at block
@@ -1120,8 +1144,8 @@ describe('stripHtml drops non-content markup (#414)', () => {
       (n) => '<ul><li>x<ul><li>y</ul>z'.repeat(n),
     ],
     ['closed pre blocks (Q1, I1)', (n) => '<pre>a\n</pre>\n<p>b</p>'.repeat(n)],
-  ])('layout input (%s) stays linear (N1)', (_label, make) => {
-    expectLinear(make, 20000);
+  ])('layout input (%s) stays linear (N1)', async (_label, make) => {
+    await expectLinear(make, 160000, stripHtml);
   });
 });
 
@@ -1245,21 +1269,19 @@ describe('stripHtml decodes every valid character reference (#414, fifth live pa
     );
   });
 
-  test('many references stay linear', () => {
-    const html = '&#127945;&rsquo;&#x1;&bogus;'.repeat(20000);
-    const started = Date.now();
-    stripHtml(html);
-    expect(Date.now() - started).toBeLessThan(500);
+  test('many references stay linear', async () => {
+    await expectLinear(
+      (n) => '&#127945;&rsquo;&#x1;&bogus;'.repeat(n),
+      20000,
+      stripHtml
+    );
   });
 
   test.each(['&', '&#', '&#x', '&a', '&copy', '&#1', '&#1;', '9', 'f'])(
     'a long run of %j stays linear',
-    (piece) => {
+    async (piece) => {
       for (const start of ['', '&#', '&#x', '&']) {
-        const html = start + piece.repeat(200000);
-        const started = Date.now();
-        stripHtml(html);
-        expect(Date.now() - started).toBeLessThan(1000);
+        await expectLinear((n) => start + piece.repeat(n), 200000, stripHtml);
       }
     }
   );
@@ -1286,7 +1308,7 @@ describe('stripHtml: source line breaks and list bullets (#414, fifth live pass 
     // A comment or a <style> block removed first still leaves no tags.
     expect(stripHtml('<!-- x -->a\nb')).toBe('a\nb');
     // "<" that opens no tag is text.
-    expect(stripHtml('if a < b\nthen c')).toBe('if a b\nthen c');
+    expect(stripHtml('if a < b\nthen c')).toBe('if a < b\nthen c');
   });
 
   test('one tag is enough for the browser rules', () => {

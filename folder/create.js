@@ -7,7 +7,11 @@ const { ensureAuthenticated } = require('../auth');
 const { resolveFolder, listChildFolders } = require('./resolve');
 const { buildWriteMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const { toolError } = require('../utils/tool-error');
-const { graphFailureError, isOwnError } = require('../utils/graph-failure');
+const {
+  graphFailureError,
+  isOwnError,
+  missingIdError,
+} = require('../utils/graph-failure');
 
 /** A 400 or 404 on a folder: the ID is stale or malformed (#408). */
 const FOLDER_ID_NEXT_STEP =
@@ -27,16 +31,18 @@ async function handleCreateFolder(args) {
   const sharedMailbox = namedMailbox(args);
 
   if (!folderName) {
-    return toolError('Folder name is required.');
+    return toolError('Folder name is required.', {
+      nextStep: 'Pass the new folder name as `name`.',
+    });
   }
 
+  let uncertainNextStep;
   try {
     // Before sign-in and the parent lookup, so a refused change sends nothing.
     const prefix = buildWriteMailboxPrefix(sharedMailbox);
     const accessToken = await ensureAuthenticated();
 
-    // Create folder with appropriate parent
-    const result = await createMailFolder(accessToken, prefix, folderName, {
+    const result = await prepareFolder(accessToken, prefix, folderName, {
       name: parentFolder,
       id: parentFolderId,
       mailbox: sharedMailbox,
@@ -46,35 +52,41 @@ async function handleCreateFolder(args) {
       return toolError(result.message, { nextStep: result.nextStep });
     }
 
+    uncertainNextStep =
+      'The folder may have been created. Check its path with `folders action=list` in the same mailbox before trying again.';
+    const response = await callGraphAPI(accessToken, 'POST', result.endpoint, {
+      displayName: folderName,
+    });
+    const missing = missingIdError(response, 'a folder', uncertainNextStep);
+    if (missing) return missing;
     return {
       content: [
         {
           type: 'text',
-          text: result.message,
+          text: `Successfully created folder "${folderName}" ${result.locationInfo}.\n\n**ID**: ${response.id}`,
         },
       ],
-      // F-31: surface the folder ID in _meta so callers can chain
-      // create→move→stats without an extra `folders list` round-trip.
-      ...(result.folderId && { _meta: { folderId: result.folderId } }),
+      _meta: { folderId: response.id },
     };
   } catch (error) {
     return graphFailureError(error, 'Error creating folder', {
       sharedMailbox,
       refused: 'folder creation',
+      uncertainNextStep,
       byStatus: FOLDER_ID_STEPS,
     });
   }
 }
 
 /**
- * Create a new mail folder
+ * Resolve the parent and check for a duplicate before creating a folder
  * @param {string} accessToken - Access token
  * @param {string} prefix - `me` or `users/{mailbox}`, from buildWriteMailboxPrefix
  * @param {string} folderName - Name of the folder to create
  * @param {{name?: string, id?: string, mailbox?: string|null}} parentSpec - Parent folder name/path or ID, plus optional shared mailbox
- * @returns {Promise<object>} - Result object with status and message
+ * @returns {Promise<object>} - Endpoint and location, or a refusal
  */
-async function createMailFolder(accessToken, prefix, folderName, parentSpec) {
+async function prepareFolder(accessToken, prefix, folderName, parentSpec) {
   const mailbox = parentSpec.mailbox || null;
   try {
     // Resolve the parent folder if one was specified (supports "Parent/Child"
@@ -87,6 +99,7 @@ async function createMailFolder(accessToken, prefix, folderName, parentSpec) {
         parent = await resolveFolder(accessToken, {
           ...parentSpec,
           forChange: true,
+          change: 'created',
           params: { path: 'parentFolder', id: 'parentFolderId' },
         });
       } catch (resolveError) {
@@ -110,7 +123,8 @@ async function createMailFolder(accessToken, prefix, folderName, parentSpec) {
       accessToken,
       parent ? parent.id : null,
       undefined,
-      mailbox
+      mailbox,
+      { change: 'created' }
     );
     const lower = folderName.toLowerCase();
     if (siblings.some((f) => f.displayName.toLowerCase() === lower)) {
@@ -128,39 +142,11 @@ async function createMailFolder(accessToken, prefix, folderName, parentSpec) {
       ? `${prefix}/mailFolders/${idSegment(parent.id)}/childFolders`
       : `${prefix}/mailFolders`;
 
-    // Create the folder
-    const folderData = {
-      displayName: folderName,
-    };
-
-    const response = await callGraphAPI(
-      accessToken,
-      'POST',
+    return {
+      success: true,
       endpoint,
-      folderData
-    );
-
-    if (response && response.id) {
-      const locationInfo = parent
-        ? `inside "${parent.path}"`
-        : 'at the root level';
-
-      return {
-        success: true,
-        // F-31: include the ID in the human-readable message too so it
-        // shows up for AI agents that don't read _meta.
-        message: `Successfully created folder "${folderName}" ${locationInfo}.\n\n**ID**: ${response.id}`,
-        folderId: response.id,
-      };
-    } else {
-      return {
-        success: false,
-        message:
-          "Failed to create folder. The server didn't return a folder ID.",
-        nextStep:
-          'List folders to check whether the folder was created before attempting another write.',
-      };
-    }
+      locationInfo: parent ? `inside "${parent.path}"` : 'at the root level',
+    };
   } catch (error) {
     log.debug(`Error creating folder "${folderName}": ${error.message}`);
     throw error;

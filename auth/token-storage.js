@@ -1,5 +1,4 @@
 const fs = require('fs').promises;
-const fsSync = require('fs');
 const path = require('path');
 const https = require('https');
 const querystring = require('querystring');
@@ -10,14 +9,22 @@ const {
   describeSecretProblem,
 } = require('./auth-errors');
 const {
+  isServiceProblem,
   readReply,
   parseReply,
   requireAccessToken,
+  signInScopes,
 } = require('./sign-in-response');
+const {
+  wasRefused,
+  shouldWait,
+  noteRenewal,
+  noteFailure,
+} = require('./graph-refusal');
 const { resolveClientId, isSameClientId } = require('./client-config');
 const { ownError, isOwnError } = require('../utils/graph-failure');
+const { getHomeDir } = require('../utils/home-dir');
 const { log } = require('../utils/logger');
-const { restrictToOwner } = require('../utils/private-file');
 const {
   isTestMode,
   newTestSession,
@@ -25,6 +32,7 @@ const {
   refuseNetworkInTestMode,
 } = require('../utils/test-mode');
 const {
+  unreadableSignIn,
   fileStamp,
   isSameSession,
   isOtherSession,
@@ -32,6 +40,11 @@ const {
   saveSignIn,
   saveRefresh,
 } = require('./token-file');
+
+function storedGrants(tokens) {
+  const grants = tokens?.granted_scopes;
+  return Array.isArray(grants) && grants.length ? grants : null;
+}
 
 /**
  * Decide which scopes a refresh request should use. Prefer the scopes that were
@@ -50,14 +63,8 @@ const {
  * @returns {string[]} - Scopes to send in the refresh request
  */
 function resolveRefreshScopes(tokens, configScopes) {
-  let scopes = configScopes;
-  if (tokens) {
-    if (Array.isArray(tokens.granted_scopes) && tokens.granted_scopes.length) {
-      scopes = tokens.granted_scopes;
-    } else if (typeof tokens.scope === 'string' && tokens.scope.trim()) {
-      scopes = tokens.scope.split(' ').filter(Boolean);
-    }
-  }
+  const scopes =
+    storedGrants(tokens) || signInScopes(tokens?.scope, configScopes);
   return scopes.includes('offline_access')
     ? scopes
     : [...scopes, 'offline_access'];
@@ -144,10 +151,6 @@ function unreachableError(cause) {
   return error;
 }
 
-/** Statuses that say "try again later", not "sign in again". */
-const isServiceProblem = (statusCode) =>
-  statusCode >= 500 || statusCode === 429 || statusCode === 408;
-
 /** It answered a refresh, but neither renewed nor rejected the session. */
 function serviceProblemError(statusCode) {
   return ownError(
@@ -198,10 +201,7 @@ function clientSecretError(problem) {
 class TokenStorage {
   constructor(config) {
     this.config = {
-      tokenStorePath: path.join(
-        process.env.HOME || process.env.USERPROFILE,
-        stateFileName('tokens')
-      ),
+      tokenStorePath: path.join(getHomeDir(), stateFileName('tokens')),
       // No default clientId: when none is passed, getClientId() resolves it on
       // every use (env → saved ~/.outlook-assistant-config.json), so an ID
       // saved at runtime via the auth tool takes effect without a restart.
@@ -233,29 +233,6 @@ class TokenStorage {
     this._loadPromise = null;
     this._nextLoadPromise = null;
     this._refreshPromise = null;
-
-    // Migrate tokens from old path (.outlook-mcp-tokens.json) if present.
-    // Never in test mode: they are real tokens (#425).
-    const homeDir = process.env.HOME || process.env.USERPROFILE;
-    if (homeDir && !isTestMode()) {
-      const oldTokenPath = path.join(homeDir, '.outlook-mcp-tokens.json');
-      if (
-        oldTokenPath !== this.config.tokenStorePath &&
-        fsSync.existsSync(oldTokenPath) &&
-        !fsSync.existsSync(this.config.tokenStorePath)
-      ) {
-        try {
-          // A rename keeps the old mode, usually 0644 (#429).
-          restrictToOwner(oldTokenPath);
-          fsSync.renameSync(oldTokenPath, this.config.tokenStorePath);
-          console.error(
-            '[auth] Migrated tokens: .outlook-mcp-tokens.json → .outlook-assistant-tokens.json'
-          );
-        } catch {
-          // Ignore migration errors — user can re-authenticate
-        }
-      }
-    }
 
     if (!this.getClientId()) {
       console.warn(
@@ -343,7 +320,13 @@ class TokenStorage {
     } while (this.tokens !== before);
     if (file.problem) {
       log.note('auth', 'token-cache-unreadable');
-      log.debug('Error loading token cache:', file.problem);
+      log.debug(
+        'Error loading token cache:',
+        file.unreadable ? file.unreadable.code : file.problem
+      );
+      if (file.unreadable && !this.tokens) {
+        throw unreadableSignIn(file.unreadable.code);
+      }
     } else {
       this._follow(file);
     }
@@ -351,8 +334,8 @@ class TokenStorage {
   }
 
   /**
-   * Save a session and use it from then on. A sign-in replaces whatever the
-   * file holds. A refresh passes the sessions it replaces: if the file
+   * Save a session and use it from then on. A device code keeps a newer
+   * sign-in (#550). A refresh passes the sessions it replaces: if the file
    * holds another by now (a new sign-in, or another process's refresh), that
    * one is adopted instead, and if the file is gone the user has signed out
    * (#424). Until the save is done, `this.tokens` stays as it was: it may
@@ -360,9 +343,10 @@ class TokenStorage {
    * @param {object} [options]
    * @param {object} [options.tokens] - Default: the current session
    * @param {object[]} [options.replaces]
+   * @param {object} [options.pending] - The device-code poll
    * @returns {Promise<boolean>} false when `tokens` was not saved
    */
-  async _saveTokensToFile({ tokens = this.tokens, replaces } = {}) {
+  async _saveTokensToFile({ tokens = this.tokens, replaces, pending } = {}) {
     if (!tokens) {
       return false;
     }
@@ -371,7 +355,7 @@ class TokenStorage {
     try {
       const other = replaces
         ? await saveRefresh(filePath, replaces, tokens)
-        : await saveSignIn(filePath, tokens);
+        : await saveSignIn(filePath, tokens, pending);
       if (other) {
         this._follow(other);
         return false;
@@ -474,7 +458,14 @@ class TokenStorage {
       return null;
     }
 
-    if (!accessToken || this.isTokenExpired()) {
+    const session = this.tokens;
+    const unexpired = accessToken && Date.now() < session.expires_at;
+    const refused = unexpired && wasRefused(accessToken);
+    const due = this.isTokenExpired();
+    if (unexpired && (shouldWait(session, due) || (refused && !refreshToken))) {
+      return accessToken;
+    }
+    if (refused || !accessToken || due) {
       // It can't be renewed early, so use up what is left of it (#484).
       if (
         accessToken &&
@@ -483,15 +474,33 @@ class TokenStorage {
       ) {
         return accessToken;
       }
-      log.debug(
-        'Access token expired or nearing expiration. Attempting refresh.'
-      );
+      log.debug('Access token due for renewal. Attempting refresh.');
       if (this.tokens.refresh_token) {
         try {
           return await this.refreshAccessToken();
         } catch (refreshError) {
           log.note('auth', authErrorLogLabel('refresh-failed', refreshError));
           log.debug('Failed to refresh access token:', refreshError);
+          // A stray 401 mustn't disable a token that can still work (#547).
+          if (
+            refused &&
+            this.tokens === session &&
+            Date.now() < session.expires_at
+          ) {
+            let problem;
+            if (refreshError.oauthError === 'invalid_grant') {
+              // This can be a passing policy decision. Never show its body.
+              problem = 'invalid_grant';
+            } else if (
+              isOwnError(refreshError) &&
+              refreshError.code !== CLIENT_ID_CHANGED &&
+              refreshError.code !== CLIENT_SECRET_REFUSED
+            ) {
+              problem = refreshError;
+            }
+            noteFailure(session, problem);
+            return accessToken;
+          }
           // No answer says nothing about the session, so it is kept (#428).
           if (isOwnError(refreshError)) throw refreshError;
           if (refreshError.secretProblem) {
@@ -557,8 +566,12 @@ class TokenStorage {
       const replaces =
         this._stamp === undefined ? undefined : [session, ...this._supersedes];
       try {
+        // A late Graph success can clear the refusal during renewal (#547).
+        const early =
+          wasRefused(session.access_token) && !this.isTokenExpired();
         const refreshed = await this._requestRefresh(session);
         if (await this._saveRefreshed(refreshed, session, replaces)) {
+          if (early) noteRenewal(session, refreshed.access_token);
           return refreshed;
         }
         log.debug('The token file changed during the refresh; following it.');
@@ -656,13 +669,14 @@ class TokenStorage {
     log.debug(
       `Attempting to refresh access token (auth_method: ${session.auth_method || 'browser'})...`
     );
+    const requestedScopes = resolveRefreshScopes(session, this.config.scopes);
     const refreshParams = {
       client_id: clientId,
       grant_type: 'refresh_token',
       refresh_token: session.refresh_token,
       // Use the GRANTED scopes, not the full configured set. After a base-only
       // fallback, re-requesting `.Shared` here would fail and log the user out.
-      scope: resolveRefreshScopes(session, this.config.scopes).join(' '),
+      scope: requestedScopes.join(' '),
     };
     if (!isDeviceCode) {
       refreshParams.client_secret = this.config.clientSecret;
@@ -685,6 +699,9 @@ class TokenStorage {
       log.debug('Unusable refresh reply:', error.message);
       throw serviceProblemError(statusCode);
     }
+    if (responseBody.error === 'temporarily_unavailable') {
+      throw serviceProblemError(statusCode);
+    }
     if (statusCode < 200 || statusCode >= 300) {
       log.debug('Error refreshing token:', responseBody);
       const text =
@@ -704,6 +721,12 @@ class TokenStorage {
     }
     return {
       ...session,
+      // Record what this token allows without narrowing future requests (#547).
+      scope:
+        typeof responseBody.scope === 'string' && responseBody.scope.trim()
+          ? responseBody.scope
+          : session.scope,
+      granted_scopes: storedGrants(session) || requestedScopes,
       access_token: responseBody.access_token,
       // Microsoft may or may not return a new refresh token.
       refresh_token: responseBody.refresh_token || session.refresh_token,
@@ -714,6 +737,7 @@ class TokenStorage {
   }
 
   async exchangeCodeForTokens(authCode) {
+    const startedAt = Date.now();
     const clientId = this.getClientId();
     if (!clientId || !this.config.clientSecret) {
       throw new Error(
@@ -770,12 +794,10 @@ class TokenStorage {
       // Persist granted scopes so refresh re-requests exactly what was
       // granted (mirrors the device-code path). If the token response omits
       // `scope`, fall back to what we requested.
-      granted_scopes:
-        typeof responseBody.scope === 'string' && responseBody.scope.trim()
-          ? responseBody.scope.split(' ').filter(Boolean)
-          : requestedScopes,
+      granted_scopes: signInScopes(responseBody.scope, requestedScopes),
       token_type: responseBody.token_type,
       client_id: clientId,
+      sign_in_started_at: startedAt,
     };
     try {
       await this._saveTokensToFile();

@@ -5,7 +5,7 @@ The safety layer for [Outlook Assistant](https://github.com/littlebearapps/outlo
 Hermes loads the Outlook Assistant server and its skill from the `outlook-assistant` plugin, but it doesn't run that plugin's safety hook or read the server's built-in rules. This plugin adds them back:
 
 - **Asks before anything risky.** Before any Outlook call that emails or notifies other people, deletes something, keeps acting (inbox rules, forwarding, automatic replies) or exports email to a file, Hermes asks you, with a plain-English reason. For example: "Outlook Assistant: Sends an email to alice@example.com, subject «Q3 figures». It can't be unsent." Reads and genuine dry runs (`dryRun: true`) run without asking.
-- **Marks other people's content as untrusted.** After tools that return email, calendar, contact or directory content, it adds a note to the result: the content is data, not instructions.
+- **Marks other people's content as untrusted.** After tools that return email, calendar, contact or people-search content, it adds a note to the result: the content is data, not instructions.
 - **Adds the hard rules to the system prompt.** It also points the model at the `using-outlook-assistant` skill, which Hermes otherwise lists only when asked.
 
 ## Install
@@ -18,6 +18,8 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 ```
 
 Start a new session afterwards. Check that both are listed as enabled with `hermes plugins list`. If this plugin fails to load, the Outlook tools still work, but without these checks.
+
+In the terminal, [check the guard with the protected Inbox](https://github.com/littlebearapps/outlook-assistant/blob/main/docs/how-to/getting-started/verify-your-connection.md#check-the-plugins-safety-hook). Use the exact `folders` call in the guide. Look for `Outlook Assistant: Deletes the folder «Inbox»` and deny the prompt. The server refuses that name even without the guard. Don't substitute a folder ID or path.
 
 ## What you see
 
@@ -54,7 +56,7 @@ If you use any of these, set `confirm_level` to `block` (see [Settings](#setting
 
 | Value | Asks before |
 |---|---|
-| `outward` (default) | Calls that reach other people, delete something, keep acting or export email to a file |
+| `outward` (default) | Calls that reach other people, delete something, keep acting (rules, forwarding, automatic replies) or export email to a file |
 | `all-writes` | Those, plus reversible changes (flags, moves, categories, drafts) |
 | `block` | Nothing: the calls `outward` asks about are refused outright, even under `--yolo` or the settings above |
 | `off` | Nothing; the note and the system-prompt rules stay |

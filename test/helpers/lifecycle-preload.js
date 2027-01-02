@@ -12,9 +12,25 @@ const after = (ms, value) =>
     setTimeout(() => resolve(value), ms);
   });
 
+// Observe the grace period directly, even when the parent runs late (#609).
+const schedule = global.setTimeout;
+global.setTimeout = (fn, ms, ...args) => {
+  if (fn.name !== 'finish') return schedule(fn, ms, ...args);
+  return schedule(() => {
+    process.stderr.write(`stop timer fired after ${ms} ms\n`);
+    fn(...args);
+  }, ms);
+};
+
 const HANDLERS = {
-  'list-events': () => after(400, text('x'.repeat(1024 * 1024))),
-  'search-people': () => after(60000, text('too late')),
+  'list-events': () => {
+    process.stderr.write('started list-events\n');
+    return after(400, text('x'.repeat(1024 * 1024)));
+  },
+  'search-people': () => {
+    process.stderr.write('started search-people\n');
+    return after(60000, text('too late'));
+  },
   'read-email': () => {
     setTimeout(() => {
       throw Object.assign(new TypeError(SECRET), { code: 'ETEST' });

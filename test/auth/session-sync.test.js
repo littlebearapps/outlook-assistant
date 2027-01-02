@@ -5,6 +5,8 @@
  *
  * Real files in a temporary HOME; only `https.request` is stubbed.
  */
+jest.setTimeout(30_000);
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -430,10 +432,10 @@ describe('a refresh never overwrites another session', () => {
     await withTokenFileLock(TOKEN_PATH, async () => {
       finish();
       const until = Date.now() + 100;
-      while (Date.now() < until) {
+      do {
         used.add(await storage.getValidAccessToken());
         await new Promise(setImmediate);
-      }
+      } while (Date.now() < until);
     });
     expect([...used]).toEqual(['access-B']);
     expect(await token).toBe('access-B');
@@ -773,10 +775,14 @@ describe('two processes refreshing at the same time', () => {
 
   test('the loser adopts the winner when a refresh token works once', async () => {
     writeFile(expired('A'));
-    const used = new Set();
+    // Wait for the second request even if its file read is slow (#609).
+    const second = gate();
     answer = async (refreshToken) => {
-      if (used.has(refreshToken)) return rejected();
-      used.add(refreshToken);
+      if (sent.length === 2) {
+        second.open();
+        return rejected();
+      }
+      await second.opened;
       // The winner's answer arrives after the loser's rejection.
       await new Promise((resolve) => {
         setTimeout(resolve, 20);

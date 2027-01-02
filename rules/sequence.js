@@ -46,7 +46,7 @@ const RENUMBER_NOTE =
 const CHECK_ORDER = 'Run `manage-rules` action=`list` to see the rule order.';
 
 const FROM_REPLY_NOTE =
-  "That number comes from Graph's reply to the change; the rule list couldn't be read back to confirm it.";
+  "That number comes from Graph's reply to the change. The rule list didn't confirm it.";
 
 const DRY_RUN_SEQUENCE_NOTE =
   'The sequence shown is the one that will be requested. Exchange may store a different number and renumber other rules.';

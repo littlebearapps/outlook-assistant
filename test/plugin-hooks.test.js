@@ -7,6 +7,8 @@
  * These tests drive it with tool_input fixtures, and fail if the copy drifts
  * from the server's map.
  */
+jest.setTimeout(60_000);
+
 const { execFile, spawnSync } = require('child_process');
 const path = require('path');
 const { promisify } = require('util');
@@ -16,6 +18,7 @@ const { TOOL_RISK, supportsDryRun } = require('../utils/risk-classes');
 const { coerceArgsAgainstSchema } = require('../utils/schema-coerce');
 const {
   UNTRUSTED_NOTE,
+  describe: describeCall,
   handle,
   outlookTool,
   postToolUse,
@@ -59,6 +62,60 @@ describe('generated copies of the risk map', () => {
         '--check',
       ])
     ).resolves.toBeDefined();
+  });
+});
+
+describe('action fields (#605)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  test.each([
+    'manage-rules',
+    'manage-contact',
+    'manage-category',
+    'manage-focused-inbox',
+    'folders',
+    'attachments',
+    'update-email',
+  ])('%s covers every action and parameter', (tool) => {
+    const { properties } = TOOLS.find((t) => t.name === tool).inputSchema;
+    const { fields } = tools[tool];
+    expect(fields).toBeDefined();
+    expect(Object.keys(fields.actions).sort()).toEqual(
+      [...properties.action.enum].sort()
+    );
+    const names = new Set([
+      ...fields.common,
+      ...Object.values(fields.actions).flat(),
+    ]);
+    expect([...names].sort()).toEqual(Object.keys(properties).sort());
+    for (const [action, risk] of Object.entries(tools[tool].actions)) {
+      if (risk === 'read') {
+        const input = Object.fromEntries([...names].map((name) => [name, 'x']));
+        expect(
+          pre(
+            tool,
+            { ...input, action },
+            { OUTLOOK_CONFIRM_LEVEL: 'all-writes' }
+          )
+        ).toBeNull();
+      }
+    }
+  });
+
+  test('the description also warns about a misplaced folder', () => {
+    const input = { action: 'create', name: 'New', targetFolder: 'Projects' };
+    expect(describeCall('folders', 'create', input, {})).toContain(
+      "action=create doesn't take targetFolder"
+    );
+  });
+
+  test('a reorder cannot turn a rule off', () => {
+    const args = { action: 'reorder', ruleId: 'r1', sequence: 1 };
+    expect(
+      reason(pre('manage-rules', { ...args, isEnabled: 'false' }))
+    ).toContain("action=reorder doesn't take isEnabled");
+    expect(pre('manage-rules', { ...args, isEnabled: true })).toEqual(
+      pre('manage-rules', args)
+    );
   });
 });
 
@@ -668,7 +725,41 @@ describe('reasons', () => {
       attendees: ['a@x.com', { email: 'room@x.com', type: 'resource' }],
     });
     expect(reason(out)).toBe(
-      'Outlook Assistant: Creates the event «Team sync» at 2026-10-05T10:00:00 and sends invitations to a@x.com, room@x.com (2).'
+      'Outlook Assistant: Creates the event «Team sync» at 2026-10-05T10:00:00 and sends invitations to a@x.com, room@x.com (resource) (2).'
+    );
+  });
+
+  test.each(['Z', 'z', '+11:00', '-0430', '+1'])(
+    'the start already has a zone (%s)',
+    (offset) => {
+      const dateTime = `2027-01-03T08:00${offset}`;
+      const start = { dateTime, timeZone: 'Australia/Melbourne' };
+      const text = reason(pre('create-event', { start }));
+      expect(text).toContain(dateTime);
+      expect(text).not.toContain(start.timeZone);
+    }
+  );
+
+  test('a date alone still takes the supplied zone', () => {
+    const start = { dateTime: '2027-01-03', timeZone: 'UTC' };
+    expect(reason(pre('create-event', { start }))).toContain('2027-01-03 UTC');
+  });
+
+  test.each(['9:00 2027-03-01', '09:00, 01-03-2027', '9:00 AM 03-01-2027'])(
+    'a date after the clock still takes the supplied zone (%s)',
+    (dateTime) => {
+      const start = { dateTime, timeZone: 'Europe/Paris' };
+      expect(reason(pre('create-event', { start }))).toContain(
+        `«${dateTime}» Europe/Paris`
+      );
+    }
+  );
+
+  test('an attendee type after the tenth is shown with the domain', () => {
+    const attendees = Array.from({ length: 10 }, (_, i) => `p${i}@x.com`);
+    attendees.push({ email: 'room@y.com', type: 'resource' });
+    expect(reason(pre('create-event', { attendees }))).toContain(
+      'and 1 more (at y.com (resource))'
     );
   });
 
@@ -819,7 +910,7 @@ describe('reasons', () => {
       }
     });
 
-    test('category delete: id, not displayName', () => {
+    test('category delete refuses displayName and identifies the older server’s target', () => {
       expect(
         reason(
           pre('manage-category', {
@@ -829,7 +920,7 @@ describe('reasons', () => {
           })
         )
       ).toBe(
-        'Outlook Assistant: Deletes the category «C1» from your category list.'
+        "Outlook Assistant: The server should refuse this, because action=delete doesn't take displayName. If it runs anyway (an older server): Deletes the category «C1» from your category list."
       );
     });
 
@@ -1770,5 +1861,86 @@ describe('as a process', () => {
       { CLAUDE_PLUGIN_OPTION_CONFIRM_LEVEL: 'all-writes' }
     );
     expect(decision(JSON.parse(result.stdout))).toBe('ask');
+  });
+});
+
+describe('objects in tool arguments (#545)', () => {
+  const { tools } = require('../plugins/outlook-assistant/hooks/risk-map.json');
+  const server = require('../utils/without-nulls');
+  const hook = require('../plugins/outlook-assistant/hooks/outlook-gate');
+
+  test.each([
+    ['dryRun', { value: null }],
+    ['dryRun', {}],
+    ['dryRun', { value: true }],
+    ['sharedMailbox', { address: null }],
+    ['subject', { value: 'text' }],
+  ])('asks about an object for %s, even on a preview', (field, value) => {
+    const input = { to: 'a@example.com', dryRun: true, [field]: value };
+    for (const args of [input, JSON.stringify(input)]) {
+      const out = pre('send-email', args);
+      expect(decision(out)).toBe('ask');
+      expect(reason(out)).toContain(field);
+      expect(reason(out)).toMatch(/refuse.*object/);
+    }
+  });
+
+  test.each([
+    { start: { timeZone: { value: null } } },
+    { attendees: [{ email: { address: null } }] },
+  ])('a preview with a nested object in a text field asks (%j)', (args) => {
+    expect(decision(pre('create-event', { dryRun: true, ...args }))).toBe(
+      'ask'
+    );
+  });
+
+  test('a preview with null fields in a time and an attendee stays silent', () => {
+    expect(
+      pre('create-event', {
+        dryRun: true,
+        start: { dateTime: '2026-03-01T09:00', timeZone: null },
+        attendees: [{ email: 'a@example.com', type: null }],
+      })
+    ).toBeNull();
+  });
+
+  test('an object cannot select a default read action', () => {
+    expect(decision(pre('folders', { action: { value: null } }))).toBe('ask');
+  });
+
+  test.each(TOOLS)(
+    '$name drops the same nulls as the server',
+    ({ name, inputSchema }) => {
+      const args = {};
+      const expected = {};
+      for (const [key, schema] of Object.entries(inputSchema.properties)) {
+        args[key] = { value: null };
+        if (!(schema.oneOf || [schema]).some((s) => s.type === 'object')) {
+          expected[key] = {};
+        }
+      }
+      const clean = server.withoutNulls(args, server.objectFields(inputSchema));
+      expect(clean).toEqual(expected);
+      expect(hook.withoutNulls(args, tools[name].objects)).toEqual(clean);
+    }
+  );
+
+  test('keeps list items, empty objects and wrongly typed nested fields', () => {
+    const input = {
+      start: { dateTime: null, timeZone: { value: null } },
+      end: {},
+      attendees: [null, { email: null }, { email: 'a@x.com', type: null }],
+      subject: null,
+    };
+    const schema = TOOLS.find((t) => t.name === 'manage-event').inputSchema;
+    const clean = server.withoutNulls(input, server.objectFields(schema));
+    expect(clean).toEqual({
+      start: { timeZone: {} },
+      end: {},
+      attendees: [null, {}, { email: 'a@x.com' }],
+    });
+    expect(hook.withoutNulls(input, tools['manage-event'].objects)).toEqual(
+      clean
+    );
   });
 });

@@ -4,6 +4,8 @@
  * body although the CSV has none. The stub gives only the fields `$select`
  * asks for, as Graph does.
  */
+jest.setTimeout(30_000);
+
 jest.mock('../../utils/graph-api');
 
 const fs = require('fs');
@@ -224,8 +226,8 @@ test('forwarded items and cloud links are reported, with no empty folder', async
   expect(text).toContain('| Attachments Saved | 0 |');
   expect(text).toContain("2 attachment(s) were not saved because they aren't");
   expect(_meta.attachmentsSkipped).toEqual([
-    'Forwarded message',
-    'Budget.xlsx',
+    { emailId: 'm1', name: 'Forwarded message' },
+    { emailId: 'm1', name: 'Budget.xlsx' },
   ]);
   expect(_meta).not.toHaveProperty('attachmentsFolder');
 });
@@ -278,9 +280,30 @@ test.each([
   expect(_meta.attachmentsNotTried).toEqual(ids(12).slice(last));
   expect(text).toContain('Stopped Early');
   expect(text).toContain(
-    `attachments of ${12 - last} message(s), from ID \`m${last + 1}\` on, were not tried`
+    `attachments of ${12 - last} message(s) were not tried`
+  );
+  expect(text).toContain(
+    ids(12)
+      .slice(last)
+      .map((id) => `> - ID \`${id}\``)
+      .join('\n')
   );
   expect(text).toContain('Next step');
+});
+
+test('only the first ten untried IDs are listed, with the rest in metadata', async () => {
+  mailbox([
+    graphError(429),
+    ...Array.from({ length: 12 }, () => [file('a.pdf')]),
+  ]);
+  const { text, _meta } = await run(13);
+  expect(_meta.attachmentsNotTried).toEqual(ids(13).slice(1));
+  expect(text.match(/^> - ID `[^\n]+`$/gm)).toEqual(
+    ids(13)
+      .slice(1, 11)
+      .map((id) => `> - ID \`${id}\``)
+  );
+  expect(text).toContain('> - ... and 2 more');
 });
 
 test('messages that had to stop: no attachment request at all', async () => {

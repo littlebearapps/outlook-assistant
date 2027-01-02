@@ -20,7 +20,7 @@ params:
   end: "2026-03-02T09:30:00"
 ```
 
-Times use ISO 8601 format. The server uses your configured timezone (default: Australia/Melbourne). A date in words ("tomorrow") or one that doesn't exist, such as 30 February, is refused before anything is sent.
+For `start` and `end`, we recommend ISO 8601 (`2027-03-01T09:00`). You can also give a date alone (`2027-03-01`, read as midnight), replace `T` with a space or use a written date such as `1 March 2027 9:00 am`. Times without a zone use your configured time zone (Australia/Melbourne by default). The server refuses blank times, words such as “tomorrow”, impossible dates such as 30 February and invalid times such as `24:00` before sign-in.
 
 ## Add Attendees
 
@@ -51,7 +51,7 @@ params:
     - { email: "boardroom@company.com", type: "resource" }
 ```
 
-Give each attendee their own entry: one holding several addresses, or no address, is refused before anything is sent.
+Give each attendee one plain email address without a display name. Blank entries, spaces inside an email address and multiple addresses in one entry are refused before sign-in.
 
 ### Preview the invitations first
 
@@ -67,21 +67,23 @@ params:
   dryRun: true
 ```
 
-The preview starts with `DRY RUN — nothing was changed.` and lists each attendee, counting and marking the **external** ones: addresses whose domain differs from your own (read from your signed-in account). If your own address can't be read, the external count is shown as unknown rather than guessed. Rooms and resources are listed separately.
+The preview starts with `DRY RUN — nothing was changed.` It counts and marks **external** people whose domain differs from yours. Rooms and resources appear separately. With more than 25 people, the list shows every external person first, then internal people up to 25 in total. If the server can't read your address, it lists everyone and shows the external count as unknown. Only when the list leaves people out does `_meta.recipients` give the full list of people and rooms, with `address`, `type` and `external` for each.
 
 ### Allowed attendees
 
 If the server has a recipient allowlist (`OUTLOOK_ALLOWED_RECIPIENTS`), every attendee, rooms included, must be on it. One address that isn't allowed refuses the whole event: nothing is created and nobody is invited, and the error lists the blocked addresses. A `dryRun` reports the same refusal. Each attendee must be a single plain email address. The same check applies to the attendee list you set with `manage-event` action=`update`. See [Send Email Safely](../email/send-email-safely.md#recipient-allowlist) for what the allowlist does and doesn't cover.
 
-`create-event` also counts towards the session rate limit when one is set (`OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, or `OUTLOOK_MAX_EMAILS_PER_SESSION`); previews don't count, and neither does a call that is refused, fails at sign-in or is rejected by Microsoft Graph. A timeout or server error does count, because the event may have been created. A limit of `0` blocks `create-event` entirely (unset means no limit). Adding attendees to an existing event with `manage-event` action=`update` counts towards the same limit; see [Manage Event Responses](manage-event-responses.md).
+Creating an event and [adding attendees to an existing event](manage-event-responses.md) share a session limit. The server uses `OUTLOOK_MAX_CREATE_EVENT_PER_SESSION`, falling back to `OUTLOOK_MAX_EMAILS_PER_SESSION`. If both are unset, there is no limit. An update to a meeting with unsent changes and attendees besides the organiser also counts, even if it adds nobody. A limit of `0` blocks all three. Dry runs still show previews.
+
+Previews, sign-in failures and clear refusals don't count towards the limit. A timeout or server error counts because the event may have been created.
 
 ### If a create fails partway
 
 A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it lists only your next 10 events), and only call `create-event` again if the event isn't there.
 
-If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
+Outlook Assistant remembers up to 50 unanswered creates for five minutes, dropping the oldest first. While it remembers yours, repeating the call with exactly the same details reuses the `transactionId` so Graph can return the same event. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 
-The same applies when your AI client gives up waiting and cancels the call. A create that hasn't been sent yet is dropped, but one already sent may still be booked; an identical call within five minutes then returns that event. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
+The same applies when your AI client gives up waiting and cancels the call. A create that hasn't been sent yet is dropped, but one already sent may still be booked; an identical call can return that event while the server remembers it. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
 
 To book two identical events on purpose, call `create-event` twice, one after the other. Once a create has succeeded or been refused, the next identical call is a new event. Two identical calls running at the same moment count as one.
 
@@ -100,6 +102,10 @@ params:
   body: "Agenda:\n1. Q2 goals review\n2. Resource planning\n3. Team feedback"
 ```
 
+## All-Day Events
+
+`create-event` can't make an all-day event, and `manage-event` can't turn an event into one. Create the event, then turn on **All day** in Outlook.
+
 ## Set a Location
 
 `create-event` doesn't take a location. Create the event, then set it with `manage-event`, using the ID from the response:
@@ -117,14 +123,16 @@ params:
 | Parameter | What it does | Required |
 |-----------|-------------|----------|
 | `subject` | Event title | Yes |
-| `start` | Start time (ISO 8601) | Yes |
-| `end` | End time (ISO 8601) | Yes |
+| `start` | Start time (ISO 8601 recommended) | Yes |
+| `end` | End time (ISO 8601 recommended) | Yes |
 | `attendees` | Email addresses (required attendees) or `{email, type}` objects (`type`: `required`, `optional` or `resource`) | No |
 | `body` | Event description or agenda (plain text or HTML) | No |
 | `bodyFormat` | `text` (line breaks and `<` kept as written) or `html`; guessed from `body` when left out | No |
 | `dryRun` | Preview who would be invited (with an external count) without creating the event | No |
 
 ## Timezone Handling
+
+The result gives each time in UTC and in `OUTLOOK_DEFAULT_TIMEZONE`, for example `2026-04-02T22:00:00.000Z (3 Apr 2026, 9:00 am GMT+11:00)`. If the event zone cannot be converted, the result keeps the original time and zone.
 
 Times are interpreted using the server's configured timezone (default: `Australia/Melbourne`). To ensure correct scheduling:
 

@@ -7,7 +7,12 @@ const { ensureAuthenticated } = require('../auth');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 const { previewCancelEvent } = require('./preview');
-const { EVENT_ID_STEPS, doneResult, readGuardedEvent } = require('./series');
+const {
+  EVENT_ID_STEPS,
+  eventCheck,
+  doneResult,
+  readGuardedEvent,
+} = require('./series');
 
 /**
  * Cancel event handler
@@ -23,6 +28,7 @@ async function handleCancelEvent(args, { signal } = {}) {
     return toolError('Event ID is required to cancel an event.');
   }
 
+  let uncertainNextStep;
   try {
     // Get access token
     const accessToken = await ensureAuthenticated();
@@ -48,6 +54,7 @@ async function handleCancelEvent(args, { signal } = {}) {
     }
 
     // Make API call
+    uncertainNextStep = eventCheck('cancelled');
     await callGraphAPI(accessToken, 'POST', endpoint, body);
 
     return doneResult(event, eventId, 'cancelled');
@@ -55,6 +62,7 @@ async function handleCancelEvent(args, { signal } = {}) {
     return graphFailureError(error, 'Error cancelling event', {
       refused: 'cancellation',
       byStatus: EVENT_ID_STEPS,
+      uncertainNextStep,
     });
   }
 }

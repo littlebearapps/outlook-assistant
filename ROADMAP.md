@@ -1,12 +1,8 @@
 # Roadmap
 
-Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2026-12-30, for v3.14.7). Issues are listed under their current titles.
+Active milestones for the Outlook Assistant MCP server. Items may shift or be cut as priorities evolve. The authoritative source is the [GitHub milestones page](https://github.com/littlebearapps/outlook-assistant/milestones); this document is a periodic snapshot (last synced 2027-01-02, for v3.14.8). Issues are listed under their current titles.
 
 For shipped work, see [`CHANGELOG.md`](CHANGELOG.md).
-
-## v3.14.8 — Small fixes from the code review
-
-Milestone #16: the 42 low-severity issues left from the full code review of v3.14.6 (#543–#588, apart from the four fixed in v3.14.7). They cover clearer sign-in messages (#547–#551), search notes and edge cases (#565–#569), what export results say (#559–#563), event times and previews (#571, #578–#580), and safer retries after a timeout (#570).
 
 ## v3.15.0 — Structured outputs & paging
 
@@ -63,6 +59,12 @@ No milestone yet.
 
 ## Recently shipped
 
+- **v3.14.8** (Jan 2027) — **Code review fixes, part 2** (milestone #16, 47 issues).
+  Dates you give and see follow your time zone (#587); after a timeout or server
+  error the advice says what to check before repeating a change (#570); replies say
+  when Outlook kept something else (#578, #606); all-folders searches find more in
+  Junk Email and Deleted Items (#566, #607); clearer sign-in messages (#547–#551).
+  Two community PRs, from @sambstudio (#610) and @Beehtrix (#614).
 - **v3.14.7** (Dec 2026) — **Code review fixes** (milestone #15, 24 issues)
   and a few more fixes. Reading a thread shows each message's real text and details (#526); going
   back to older mail no longer skips messages (#530), and grouped listings apply every
@@ -130,9 +132,9 @@ No milestone yet.
   Outlook.com account only; the Microsoft 365 check (#334) is still open.
 - **v3.14.1** (Oct 2026) — **Live-test fixes** (milestone #9), from the
   2026-10-05 live test of all 22 tools on v3.14.0:
-  - **A session limit of `0` now blocks the tool** instead of meaning "no
-    limit" (#302); so does any value that isn't a whole number. Unset still
-    means no limit. Blocked tools are named in the server `instructions`,
+  - **A session limit of `0` now blocks only the actions it counts** (#302).
+    The same applies to any value that isn't a whole number. Unset still
+    means no limit. The server lists the limits in its `instructions`,
     `auth action=about` and the startup log. This is the one upgrade note.
   - `manage-rules` uses Graph's `hasAttachments` rule property, so rules
     with "has attachments" conditions no longer fail with a 400 (#300); an
@@ -234,11 +236,12 @@ No milestone yet.
   tool resolves folders by slash-path (`Triage/Delete`), explicit ID, or bare
   name (ambiguous names return candidate paths + IDs); `folders list` surfaces
   each folder's full path and ID; `search-emails folder=` resolves nested paths
-  too. **Cross-folder search** (#169): `searchAllFolders=true` now returns a
-  superset of inbox results (scan depth decoupled from result count), multi-word
-  queries match non-contiguous subject words, the scope is labelled "all
-  folders", and `kqlQuery` is renamed to `searchExpression` (deprecated alias
-  kept). Validated with a live E2E sweep.
+  too. **Cross-folder search** (#169) now scans recent mail up to a limit
+  independent of the requested result count. Newer mail elsewhere can still
+  displace older inbox matches. Multi-word queries match non-contiguous
+  subject words, the scope is labelled "all folders", and `kqlQuery` is
+  renamed to `searchExpression` (deprecated alias kept). Validated with a
+  live E2E sweep.
 - **v3.8.3** (Jul 2026) — security + calendar patch: cleared the two HIGH
   transitive advisories (`hono`, `fast-uri`) that blocked the `npm audit`
   CI gate via in-range `overrides` (#215); `openWorldHint: true` on tools that

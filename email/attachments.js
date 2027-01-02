@@ -15,6 +15,7 @@ const {
   outputDirFor,
   OutputPathError,
 } = require('../utils/safe-write');
+const { decodeAttachment } = require('../utils/text-decoder');
 const { toolError } = require('../utils/tool-error');
 const { graphFailureError } = require('../utils/graph-failure');
 
@@ -78,6 +79,12 @@ function attachmentBytes(att) {
     : null;
 }
 
+function missingContent() {
+  return toolError('Error: No content found in attachment', {
+    nextStep: 'Open the message in Outlook to check the attachment.',
+  });
+}
+
 /** Whether an attachment is a file, not a forwarded item or a cloud link. */
 function isFileAttachment(att) {
   return att['@odata.type'] === '#microsoft.graph.fileAttachment';
@@ -126,7 +133,8 @@ async function handleListAttachments(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Call Graph API to get attachments
+    // Personal account, 31 Dec 2026 (#558): no next link in 600 messages.
+    // Graph ignored $top=1 and returned up to 23 files with or without $select.
     const endpoint = `${prefix}/messages/${idSegment(messageId)}/attachments`;
     const params = {
       $select: 'id,name,contentType,size,isInline',
@@ -192,7 +200,9 @@ async function handleDownloadAttachment(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
-    return toolError('Error: Both messageId and attachmentId are required');
+    return toolError('Error: Both messageId and attachmentId are required', {
+      nextStep: ATTACHMENT_ID_NEXT_STEP,
+    });
   }
 
   // Determine save location before fetching anything. F-19: default to the
@@ -224,16 +234,16 @@ async function handleDownloadAttachment(args) {
     );
 
     if (!metadata) {
-      return toolError('Error: Attachment not found');
+      return toolError('Error: Attachment not found', {
+        nextStep: ATTACHMENT_ID_NEXT_STEP,
+      });
     }
 
     // For file attachments, the content is base64 encoded in contentBytes
     if (isFileAttachment(metadata)) {
       const buffer = attachmentBytes(metadata);
 
-      if (!buffer) {
-        return toolError('Error: No content found in attachment');
-      }
+      if (!buffer) return missingContent();
 
       // The filename is sender-controlled (GHSA-755c-c45g-69rv): reduce it
       // to a safe basename and never overwrite or follow a symlink.
@@ -263,7 +273,8 @@ async function handleDownloadAttachment(args) {
     } else if (metadata['@odata.type'] === '#microsoft.graph.itemAttachment') {
       // Item attachments (embedded emails, calendar items) need different handling
       return toolError(
-        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`
+        `This is an embedded item attachment (${shownName(metadata)}). Item attachments cannot be downloaded as files directly. They contain embedded Outlook items like emails or calendar events.`,
+        { nextStep: 'Open the embedded item in Outlook.' }
       );
     } else if (
       metadata['@odata.type'] === '#microsoft.graph.referenceAttachment'
@@ -279,7 +290,8 @@ async function handleDownloadAttachment(args) {
       };
     } else {
       return toolError(
-        `Unknown attachment type: ${oneLine(metadata['@odata.type'])}`
+        `Unknown attachment type: ${inlineText(metadata['@odata.type'])}`,
+        { nextStep: 'Open the message in Outlook to check the attachment.' }
       );
     }
   } catch (error) {
@@ -302,7 +314,9 @@ async function handleGetAttachmentContent(args) {
   const prefix = buildMailboxPrefix(namedMailbox(args));
 
   if (!messageId || !attachmentId) {
-    return toolError('Error: Both messageId and attachmentId are required');
+    return toolError('Error: Both messageId and attachmentId are required', {
+      nextStep: ATTACHMENT_ID_NEXT_STEP,
+    });
   }
 
   try {
@@ -314,10 +328,14 @@ async function handleGetAttachmentContent(args) {
     const response = await callGraphAPI(accessToken, 'GET', endpoint, null, {});
 
     if (!response) {
-      return toolError('Error: Attachment not found');
+      return toolError('Error: Attachment not found', {
+        nextStep: ATTACHMENT_ID_NEXT_STEP,
+      });
     }
 
-    const contentType = response.contentType || 'application/octet-stream';
+    const contentType = String(response.contentType || '')
+      .trim()
+      .toLowerCase();
     const name = shownName(response);
     const type = shownType(response);
     const sizeBytes = response.size || 0;
@@ -335,7 +353,8 @@ async function handleGetAttachmentContent(args) {
       const isText = textTypes.some((t) => contentType.startsWith(t));
 
       const bytes = attachmentBytes(response);
-      if (bytes?.length === 0) {
+      if (!bytes) return missingContent();
+      if (bytes.length === 0) {
         return {
           content: [
             {
@@ -346,8 +365,8 @@ async function handleGetAttachmentContent(args) {
         };
       }
 
-      if (isText && bytes) {
-        const content = bytes.toString('utf-8');
+      if (isText) {
+        const content = decodeAttachment(bytes, contentType);
         return {
           content: [
             {

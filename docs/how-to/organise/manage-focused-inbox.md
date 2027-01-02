@@ -18,6 +18,8 @@ params:
   action: "list"
 ```
 
+The server reads all pages before changing an override. A failed page, a missing list, a repeated page link or ten consecutive pages with no new IDs and a link onwards leave the list incomplete and stop the change. An empty list still allows a new override.
+
 ## Force a Sender to Focused
 
 > "Always show emails from sarah@company.com in Focused"
@@ -66,6 +68,8 @@ params:
   emailAddress: "marketing@example.com"
 ```
 
+Pass just the address to `delete`. A sender name or `classifyAs: "other"` stops the deletion.
+
 Spaces before or after the address make no difference. An old override may have been saved with such spaces, so one sender can have two. `delete` removes one at a time and says if another is left: an address typed with the same spaces removes that one, otherwise the one without spaces goes first. If only several saved with different spaces are left, it lists them and asks which one to remove. `set` always saves the address without spaces, and says if an older override is still there.
 
 ## Parameter Reference
@@ -73,7 +77,7 @@ Spaces before or after the address make no difference. An old override may have 
 | Parameter | What it does | Used with |
 |-----------|-------------|-----------|
 | `action` | `list`, `set`, or `delete` | All |
-| `emailAddress` | Sender email address | `set`, `delete` |
+| `emailAddress` | One plain address for `set` (put the display name in `name`), or the saved address for `delete` | `set`, `delete` |
 | `name` | Sender display name (optional; without it, an override you update keeps its name) | `set` |
 | `classifyAs` | `focused` or `other` | `set` |
 

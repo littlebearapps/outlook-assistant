@@ -5,6 +5,7 @@
  */
 const { handleSearchEmails } = require('../../email/search');
 const { callGraphAPIPaginated } = require('../../utils/graph-api');
+const config = require('../../config');
 const { ensureAuthenticated } = require('../../auth');
 const { resolveFolderPath } = require('../../email/folder-utils');
 const { makeGraph, msg, day } = require('../helpers/fake-graph');
@@ -62,12 +63,13 @@ async function run(args, opts = {}, box = BOX) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.replaceProperty(config, 'DEFAULT_TIMEZONE', 'Australia/Melbourne');
   jest.spyOn(console, 'error').mockImplementation(() => {});
   ensureAuthenticated.mockResolvedValue('token');
   resolveFolderPath.mockResolvedValue('me/mailFolders/inbox/messages');
 });
 afterEach(() => {
-  console.error.mockRestore();
+  jest.restoreAllMocks();
 });
 
 describe('`query` sends its date window inside `$search` (#339)', () => {
@@ -98,7 +100,7 @@ describe('`query` sends its date window inside `$search` (#339)', () => {
     ],
     [
       { receivedAfter: '2025-07-01', receivedBefore: '2025-07-25T10:00+10:00' },
-      '"(tax invoice) AND received>=2025-06-30T23:59:58Z AND received<=2025-07-25T00:00:02Z"',
+      '"(tax invoice) AND received>=2025-06-30T13:59:58Z AND received<=2025-07-25T00:00:02Z"',
     ],
     [
       { receivedBefore: '2025-07-25T09:17:05.900Z' },
@@ -557,17 +559,29 @@ describe('Junk Email and Deleted Items, which an all-folders `$search` leaves ou
     expect(text).not.toContain('Junk Email');
   });
 
-  test.each([
-    [401, 'InvalidAuthenticationToken'],
-    [403, 'ErrorAccessDenied'],
-  ])('a %i stops the search with an error', async (status, code) => {
+  test('a 401 stops the search with an error', async () => {
     const { result } = await run(
       { query: 'zebra' },
-      failIn('deleteditems', graphError(status, code)),
+      failIn('deleteditems', graphError(401, 'InvalidAuthenticationToken')),
       box
     );
 
     expect(result.isError).toBe(true);
+  });
+
+  test('a 403 leaves the search incomplete and keeps matches', async () => {
+    const { result, ids, text, meta } = await run(
+      { query: 'zebra' },
+      failIn('deleteditems', graphError(403, 'ErrorAccessDenied')),
+      box
+    );
+
+    expect(result.isError).toBeUndefined();
+    expect(ids).toEqual(['d2030', 'd2010']);
+    expect(meta.incomplete).toBe(true);
+    expect(meta.partialCoverage).toBe(true);
+    expect(text).toContain('403 ErrorAccessDenied');
+    expect(text).toContain('Deleted Items could not be searched');
   });
 
   test('a cancelled call is reported as one', async () => {

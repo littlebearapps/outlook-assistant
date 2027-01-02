@@ -53,6 +53,8 @@ params:
 
 ## Apply a Category to an Email
 
+The server warns about missing category names only if it could read the category list on every page.
+
 > "Mark that email as Urgent"
 
 ```
@@ -129,6 +131,8 @@ params:
   action: "delete"
   id: "category-id..."
 ```
+
+Check the ID with `list` first. The server refuses `delete` with a `displayName`, even if the name matches.
 
 Deleting a category removes it from your list but doesn't untag emails that already carry it; they keep the label until you remove it with `apply-category` action `remove`.
 

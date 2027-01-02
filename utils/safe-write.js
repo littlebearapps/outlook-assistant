@@ -30,7 +30,9 @@
  *
  * No file or directory is created for a tool call that was cancelled (#506).
  * Writes are synchronous, so a cancel never interrupts one: files already
- * written are whole and are kept, as when a later message fails.
+ * finished are kept. An mbox stays open between messages (#560). Each append
+ * checks the path again, and a failed write, cancellation or server exit
+ * discards the unfinished archive.
  *
  * Files are created with mode 0600 and directories the server creates with
  * 0700, set explicitly so the umask can't widen or narrow them; existing
@@ -427,13 +429,12 @@ function folderChangedError(folder) {
 const NO_FILE_ID = new Set([0n, -1n, 0xffffffffffffffffn]);
 
 /**
- * Whether the entry at `filePath` is the file open as `fd`.
- * @param {number} fd
+ * Whether the entry at `filePath` matches the file we opened.
+ * @param {fs.BigIntStats} opened
  * @param {string} filePath
  * @returns {boolean|null} null when the filesystem can't tell
  */
-function isOpenFile(fd, filePath) {
-  const opened = fs.fstatSync(fd, { bigint: true });
+function isSameFile(opened, filePath) {
   const entry = fs.lstatSync(filePath, {
     bigint: true,
     throwIfNoEntry: false,
@@ -446,9 +447,8 @@ function isOpenFile(fd, filePath) {
 }
 
 /**
- * Check a file that was just created, while it is still empty: it must be the
- * one at `filePath`, and its folder must be in place. From here on what is
- * written goes to this file, wherever the path leads later.
+ * Check that the open file is the one at `filePath` and its folder is still
+ * in place. Writes go through the descriptor even if the path changes.
  * @param {number} fd
  * @param {string} filePath
  * @throws {OutputPathError}
@@ -456,7 +456,9 @@ function isOpenFile(fd, filePath) {
 function assertOpenedInPlace(fd, filePath) {
   const folder = path.dirname(filePath);
   assertInPlace(folder);
-  if (isOpenFile(fd, filePath) === false) throw folderChangedError(folder);
+  const opened = fs.fstatSync(fd, { bigint: true });
+  if (isSameFile(opened, filePath) === false) throw folderChangedError(folder);
+  return opened;
 }
 
 /** Stands for the private folder, where the caller gave no path (#589). */
@@ -544,23 +546,25 @@ function forceMode(chmod) {
   }
 }
 
-/**
- * Create `filePath` exclusively (`wx`: fails on any existing entry,
- * including a symlink), set its mode, and write `data`. Its folder is checked
- * before and after the file is created. If anything fails after that, the file
- * this call created is emptied and removed before rethrowing.
- * @param {string} filePath
- * @param {string|Buffer} data
- * @param {string} [encoding]
- * @param {number} [mode]
- */
-function writeNewFile(filePath, data, encoding, mode = FILE_MODE) {
+/** Create exclusively and check the folder again before writing. */
+function openNewFile(filePath, mode = FILE_MODE) {
   throwIfCancelled(currentCall());
   assertInPlace(path.dirname(filePath));
   const fd = fs.openSync(filePath, 'wx', mode);
   try {
     assertOpenedInPlace(fd, filePath);
     forceMode(() => fs.fchmodSync(fd, mode));
+    return fd;
+  } catch (error) {
+    discardOpenFile(fd, filePath);
+    throw error;
+  }
+}
+
+/** Write a new file in one go, removing it if the write fails. */
+function writeNewFile(filePath, data, encoding, mode) {
+  const fd = openNewFile(filePath, mode);
+  try {
     fs.writeFileSync(fd, data, { encoding });
   } catch (error) {
     discardOpenFile(fd, filePath);
@@ -751,21 +755,28 @@ function claimUniquePath(outputDir, base, extension, claimed) {
  * is removed only if it is this file.
  * @param {number} fd
  * @param {string} filePath
+ * @param {object} [options]
+ * @param {boolean} [options.requireFileId] - After waiting for a download,
+ *   the folder alone can't tell us whether the name is still ours (#560).
  */
-function discardOpenFile(fd, filePath) {
-  let ours = false;
+function discardOpenFile(fd, filePath, { requireFileId = false } = {}) {
+  let opened;
   try {
     fs.ftruncateSync(fd, 0);
   } catch {
     // Best effort: the caller reports the original error.
   }
   try {
-    ours = isOpenFile(fd, filePath) ?? isInPlace(path.dirname(filePath));
+    opened = fs.fstatSync(fd, { bigint: true });
   } catch {
     // Can't tell: leave it.
   }
-  fs.closeSync(fd);
-  if (ours) removePartialFile(filePath);
+  try {
+    fs.closeSync(fd);
+  } catch {
+    // A close error mustn't hide the original write failure (#560).
+  }
+  if (opened) removePartialFile(filePath, opened, requireFileId);
 }
 
 /**
@@ -773,9 +784,17 @@ function discardOpenFile(fd, filePath) {
  * (e.g. ENOSPC/EIO), so no truncated file is left under the claimed name.
  * Only called for non-EEXIST errors: with EEXIST the entry isn't ours.
  * @param {string} candidate
+ * @param {fs.BigIntStats} [opened] - Identity recorded before closing
+ * @param {boolean} [requireFileId] - Leave an unidentifiable file in place
  */
-function removePartialFile(candidate) {
+function removePartialFile(candidate, opened, requireFileId = true) {
   try {
+    if (opened) {
+      const ours =
+        isSameFile(opened, candidate) ??
+        (!requireFileId && isInPlace(path.dirname(candidate)));
+      if (!ours) return;
+    }
     fs.unlinkSync(candidate);
   } catch {
     // Already gone (ENOENT) or not removable; the original error matters more.
@@ -797,13 +816,20 @@ function removePartialFile(candidate) {
  * @returns {string} - Absolute path actually written
  */
 function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
+  return withClaimedPath(outputDir, base, extension, claimed, (candidate) => {
+    writeNewFile(candidate, data, encoding);
+    return candidate;
+  });
+}
+
+/** Retry a clash even if another writer took the name after the claim. */
+function withClaimedPath(outputDir, base, extension, claimed, create) {
   assertConfined(outputDir);
   const seen = claimed || new Set();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const candidate = claimUniquePath(outputDir, base, extension, seen);
     try {
-      writeNewFile(candidate, data, encoding);
-      return candidate;
+      return create(candidate);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
@@ -811,6 +837,50 @@ function writeClaimedFile(outputDir, base, extension, claimed, data, encoding) {
   throw ownError(oneLine(`Too many files named ${base} in ${outputDir}`), {
     nextStep: CLEAR_DIR_NEXT_STEP,
   });
+}
+
+/**
+ * Keep a single descriptor between downloads (#560). The caller must close
+ * the completed file or discard it on any failure, including cancellation.
+ */
+function openClaimedFile(outputDir, base, extension) {
+  const { fd, filePath } = withClaimedPath(
+    outputDir,
+    base,
+    extension,
+    null,
+    (candidate) => ({ fd: openNewFile(candidate), filePath: candidate })
+  );
+  let closed = false;
+  const check = () => {
+    throwIfCancelled(currentCall());
+    return assertOpenedInPlace(fd, filePath);
+  };
+  return {
+    path: filePath,
+    append(bytes) {
+      check();
+      // On an open descriptor Node advances the offset and retries short writes.
+      fs.writeFileSync(fd, bytes);
+    },
+    close() {
+      if (closed) return;
+      const opened = check();
+      // Even a failed close can release the descriptor for reuse (#560).
+      closed = true;
+      try {
+        fs.closeSync(fd);
+      } catch (error) {
+        removePartialFile(filePath, opened);
+        throw error;
+      }
+    },
+    discard() {
+      if (closed) return;
+      closed = true;
+      discardOpenFile(fd, filePath, { requireFileId: true });
+    },
+  };
 }
 
 /**
@@ -951,6 +1021,7 @@ module.exports = {
   removeCreatedDirs,
   writeInDir,
   writeClaimedFile,
+  openClaimedFile,
   makeClaimedDir,
   removeIfEmpty,
   writeExplicitFile,

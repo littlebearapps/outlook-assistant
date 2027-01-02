@@ -9,7 +9,8 @@
 # 2. workflow_dispatch (from auto-tag.yml): gh workflow run publish.yml --ref v3.4.1
 #    GitHub exempts workflow_dispatch from the GITHUB_TOKEN trigger restriction,
 #    so auto-tag can chain into publish without needing a PAT.
-# Either way the ref must be the tag for package.json's version.
+# The tag must match package.json and be on main's first-parent line,
+# including for prereleases. Older commits on that line still pass on re-runs.
 #
 # Prerequisites:
 # 1. npm Trusted Publisher configured at
@@ -81,6 +82,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Need main and its history for the ancestry check (#557).
 
       - name: Read version and check the ref
         id: meta
@@ -90,6 +93,14 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           # A run on main, or on a tag for another version, stops here.
           node scripts/release-check.js ref "$REF" "$VERSION"
+          # A merged branch can contain the version bump without the final fixes.
+          # Finish both Git lookups before checking for an exact match (#557).
+          COMMIT=$(git rev-parse HEAD)
+          MAIN_COMMITS=$(git rev-list --first-parent refs/remotes/origin/main)
+          if ! grep -Fxq -- "$COMMIT" <<< "$MAIN_COMMITS"; then
+            echo "::error::$REF must point to a commit on main's first-parent line." >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           node scripts/release-check.js prerelease "$VERSION" >> "$GITHUB_OUTPUT"
 

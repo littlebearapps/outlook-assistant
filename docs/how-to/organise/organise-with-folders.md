@@ -38,7 +38,9 @@ params:
 
 ![Folder list output showing folder hierarchy](../../assets/screenshots/organise-with-folders-01.png)
 
-Without `includeChildren`, every folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
+Folder listings omit hidden folders. Listings and name lookups check for subfolders when Graph omits the child count. If Graph returns a page without a folder list, a lookup by name stops. When this happens in a branch, `folders action=list` and `access-shared-mailbox` with `listFolders: true` keep the other branches and mark the listing as partial. If the top-level list fails, both tools return an error. Retry the listing before relying on it. If a missing list stops a create or delete, nothing changed. Wait a minute and repeat the call.
+
+Without `includeChildren`, every visible folder, nested ones included, is listed with its **full path** (e.g. `Deleted Items/Receipts`) and its ID as `[id: …]`. With `includeChildren: true` you get an indented tree showing each folder's name and ID, without the path. Copy a path or an ID to address that folder in a `move`, `stats`, or `delete` call. A folder marked **(use the ID, not the path)** needs its ID: see [When a name means two folders](#when-a-name-means-two-folders).
 
 ## When a Name Means Two Folders
 
@@ -78,7 +80,7 @@ params:
   parentFolder: "Finance"
 ```
 
-`parentFolder` also accepts a nested path (case-insensitive), e.g. `Clients/Acme`. To target the parent unambiguously by its ID, use `parentFolderId` instead.
+`parentFolder` also accepts a nested path (case-insensitive), e.g. `Clients/Acme`. To target the parent unambiguously by its ID, use `parentFolderId` instead. Passing `targetFolder` or `targetFolderId` stops creation. Those fields are for moves.
 
 ## Move Emails to a Folder
 
@@ -92,9 +94,9 @@ params:
   targetFolder: "Project Alpha"
 ```
 
-Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (`sourceFolder` is accepted but not used).
+Email IDs are comma-separated. Each email is moved by its ID from whichever folder it's in, so you don't need to name the source folder (the result notes that `sourceFolder` was not applied).
 
-A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. The result's `_meta.moved` lists each old and new ID, so use the new one for any follow-up call. If a move got no clear answer (a timeout or server error), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
+A moved email gets a new ID unless `OUTLOOK_IMMUTABLE_IDS=true` is set. Use `newId` in `_meta.moved` for follow-up calls. If it's `null`, the move succeeded but Graph gave no new ID. Find the message with `search-emails` in the target folder. If a move got no clear answer (a timeout, server error or missing result in a batch), look in the target folder before repeating it: the email may already be there. See [Batch Operations](../advanced/batch-operations.md).
 
 ### Move into a nested folder
 
@@ -130,6 +132,8 @@ params:
 ```
 
 This returns the total and unread counts, plus how many pages a listing would take — useful for planning pagination or understanding email volume.
+
+When both dates are available, the range shows local days in `OUTLOOK_DEFAULT_TIMEZONE`. With `outputVerbosity: "full"`, the oldest and newest messages show times too, for example `2 Mar 2026, 9:30 am GMT+11:00`.
 
 `folder` accepts a well-known alias (`inbox`, `sent`, …), a nested path (e.g. `Clients/Acme`), or a bare folder name. To target a folder by its ID instead, pass `folderId`.
 
@@ -172,10 +176,12 @@ The preview starts:
 ```
 DRY RUN — nothing was changed.
 
-Deletes folder 'Clients/Acme' and everything in it: 42 items (5 unread), plus 3 subfolders holding 20 more items.
+Deletes folder 'Clients/Acme' and everything in it: 42 items (5 unread), plus 3 subfolders (1 hidden) holding 20 more items.
 ```
 
-The preview counts up to 100 subfolders; beyond that it says "at least".
+Deleting a folder also deletes its hidden subfolders. The preview includes them in the total and gives their number in `_meta.hiddenSubfolders` when it finds any.
+
+The preview stops exploring deeper once it has counted 100 subfolders. If there are branches left to check, Graph leaves out a count or it lists fewer subfolders than it counts, the preview sets `_meta.partial: true`. More items or subfolders may be lost than the preview shows.
 
 ## Parameter Reference
 
@@ -192,6 +198,7 @@ The preview counts up to 100 subfolders; beyond that it says "at least".
 | `targetFolderId` | Destination folder ID (alternative to `targetFolder`) | `move` |
 | `folder` | Folder to get stats for (alias, path, or name) | `stats` |
 | `folderId` | Folder ID (stats or delete) | `stats`, `delete` |
+| `outputVerbosity` | `minimal` (counts only), `standard` (default) or `full` (adds IDs and exact times) | `stats` |
 | `folderName` | Folder name or path to delete (resolved to ID) | `delete` |
 | `dryRun` | Preview the folder, items and subfolders that would be lost, without deleting | `delete` |
 | `sharedMailbox` | Act on a shared mailbox's folders instead of your own (alias `email`; opt-in, `create`/`move`/`delete` need `OUTLOOK_SHARED_MAILBOX=true` or `send` and are refused with `read`) | All |

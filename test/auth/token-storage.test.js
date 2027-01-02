@@ -76,13 +76,16 @@ describe('TokenStorage', () => {
       consoleErrorSpy.mockRestore();
     });
 
-    it('should return null and log error for other read errors', async () => {
+    it('reports a read failure without logging its detail (#547)', async () => {
       delete process.env.OUTLOOK_DEBUG;
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-      fsSync.writeFileSync(tokenStorePath, '{}');
-      jest.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('Read error'));
-      const loaded = await tokenStorage._loadTokensFromFile();
-      expect(loaded).toBeNull();
+      tokenStorage.config.tokenStorePath = TEST_HOME;
+      await expect(tokenStorage._loadTokensFromFile()).rejects.toMatchObject({
+        code: 'TOKEN_FILE_UNREADABLE',
+        ownMessage: true,
+        message: expect.stringContaining('EISDIR'),
+        nextStep: expect.stringContaining('owner and permissions'),
+      });
       expect(tokenStorage.tokens).toBeNull();
       // Default level: a short note only, never the error text (#278)
       expect(consoleErrorSpy.mock.calls).toEqual([
@@ -94,12 +97,13 @@ describe('TokenStorage', () => {
     it('logs the read error detail only under OUTLOOK_DEBUG', async () => {
       process.env.OUTLOOK_DEBUG = 'true';
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
-      fsSync.writeFileSync(tokenStorePath, '{}');
-      jest.spyOn(fs, 'readFile').mockRejectedValueOnce(new Error('Read error'));
+      tokenStorage.config.tokenStorePath = TEST_HOME;
       try {
-        await tokenStorage._loadTokensFromFile();
+        await expect(tokenStorage._loadTokensFromFile()).rejects.toThrow(
+          /EISDIR/
+        );
         expect(consoleErrorSpy).toHaveBeenCalledWith(
-          '[debug] Error loading token cache: Read error'
+          expect.stringContaining('[debug] Error loading token cache: EISDIR')
         );
       } finally {
         delete process.env.OUTLOOK_DEBUG;

@@ -9,8 +9,9 @@
  * The plugin skill and hook (`plugins/outlook-assistant/`) restate these
  * rules; keep them in step when changing the wording here.
  *
- * Pure text with no requires, so any module (or script) can load it.
+ * Pure text with no runtime configuration, so scripts can load it too.
  */
+const { blockedNote } = require('./session-limit-text');
 
 /** Characters some clients read; the hard rules must fit inside this. */
 const HARD_RULES_LIMIT = 512;
@@ -37,14 +38,6 @@ const READ_ONLY_ON =
 const READ_ONLY_OFF =
   'Read-only mode (OUTLOOK_READ_ONLY) is off: changes can run, subject to the rules above.';
 
-/**
- * Line naming tools blocked by zero or invalid session limits (#302, #373).
- * @param {string[]} tools
- * @returns {string}
- */
-const blockedNote = (tools) =>
-  `Session limits block ${tools.join(', ')} (OUTLOOK_MAX_*_PER_SESSION is 0 or invalid): every such call is refused with nothing sent or changed.${tools.includes('create-event') ? ' A manage-event update that adds attendees counts as create-event.' : ''} Tell the user; never use another tool or action to get around it.`;
-
 const SKILL_POINTER =
   'If a `using-outlook-assistant` skill is available, read it before the first Outlook tool call.';
 
@@ -60,7 +53,11 @@ function serverInstructions({ readOnly = false, blockedTools = [] } = {}) {
     HARD_RULES,
     TIPS,
     readOnly ? READ_ONLY_ON : READ_ONLY_OFF,
-    ...(blockedTools.length > 0 ? [blockedNote(blockedTools)] : []),
+    ...(blockedTools.length > 0
+      ? [
+          `${blockedNote(blockedTools)} Tell the user and never use another tool or action to get around it.`,
+        ]
+      : []),
     SKILL_POINTER,
   ].join('\n\n');
 }

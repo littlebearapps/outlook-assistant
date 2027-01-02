@@ -2,6 +2,8 @@
  * scripts/release-check.js decides, for auto-tag and publish, whether a push
  * changed the version and whether that version is a prerelease (#319).
  */
+jest.setTimeout(60_000);
+
 const { execFileSync } = require('child_process');
 const path = require('path');
 const {
@@ -14,6 +16,8 @@ const {
 } = require('../../scripts/release-check');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'scripts', 'release-check.js');
+const COMMIT = 'a'.repeat(40);
+const OTHER = 'b'.repeat(40);
 const run = (...args) =>
   execFileSync('node', [SCRIPT, ...args], {
     encoding: 'utf8',
@@ -108,12 +112,19 @@ describe('decideRelease', () => {
 // after a failure has to finish what is missing, whichever step failed (#455).
 describe('planRelease', () => {
   const TAG = 'v3.14.4';
-  const TAGGED = `0123abcd\trefs/tags/${TAG}`;
+  const TAGGED = `${COMMIT}\trefs/tags/${TAG}`;
+  const wrong = `${OTHER}\trefs/tags/${TAG}`;
+  const annotated = `${wrong}\n${TAGGED}^{}`;
   const RELEASED = [{ tagName: TAG, isDraft: false }];
-  const publishRun = (status, conclusion = '') => ({ status, conclusion });
+  const publishRun = (status, conclusion = '', headSha = COMMIT) => ({
+    status,
+    conclusion,
+    headSha,
+  });
   const plan = (facts) =>
     planRelease({
       tag: TAG,
+      commit: COMMIT,
       tagRefs: '',
       releases: [],
       publishRuns: [],
@@ -143,6 +154,90 @@ describe('planRelease', () => {
       dispatchPublish: true,
     });
   });
+
+  // Auto-tag creates annotated tags. Only the peeled SHA is the commit (#557).
+  test.each([
+    [[], true],
+    [RELEASED, false],
+  ])('an annotated tag resumes with releases %j', (releases, createRelease) => {
+    expect(
+      plan({
+        tagRefs: annotated,
+        releases,
+        publishRuns: [publishRun('completed', 'failure')],
+      })
+    ).toMatchObject({ createTag: false, createRelease, dispatchPublish: true });
+  });
+
+  test.each([
+    ['lightweight', wrong],
+    ['annotated', `${TAGGED}\n${wrong}^{}`],
+  ])('a wrong %s tag stops the release', (_kind, tagRefs) => {
+    const attempt = () => plan({ tagRefs });
+    for (const value of [TAG, COMMIT, OTHER]) expect(attempt).toThrow(value);
+    expect(attempt).toThrow(/cancel its publish run/i);
+    expect(attempt).toThrow(/delete .*only if nothing was released/i);
+    expect(attempt).toThrow(/next version/i);
+  });
+
+  test.each(['', 'abc', 'z'.repeat(40), undefined])(
+    'refuses release commit %j even with no tag',
+    (commit) => {
+      expect(() => plan({ commit })).toThrow(/commit/i);
+    }
+  );
+
+  test.each([
+    `abcd\trefs/tags/${TAG}`,
+    `${COMMIT} refs/tags/${TAG}`,
+    `${COMMIT}\trefs/tags/${TAG}\textra`,
+    `${TAGGED}\nunreadable`,
+    `${TAGGED}\nxyz\trefs/tags/${TAG}^{}`,
+    `${wrong}\n${TAGGED}`,
+    `${TAGGED}^{}`,
+  ])('refuses unreadable tag refs %j', (tagRefs) => {
+    expect(() => plan({ tagRefs })).toThrow(/tag ref/i);
+  });
+
+  // Deleting a wrong tag doesn't stop a run dispatched on it (#557).
+  test.each(['queued', 'in_progress', 'waiting', 'pending'])(
+    'a different commit still %s must be cancelled first',
+    (status) => {
+      const attempt = () =>
+        plan({ publishRuns: [publishRun(status, '', OTHER)] });
+      expect(attempt).toThrow(OTHER);
+      expect(attempt).toThrow(/cancel .*first/i);
+    }
+  );
+
+  test('a successful run on another commit may have taken this version', () => {
+    const attempt = () =>
+      plan({
+        publishRuns: [
+          publishRun('completed', 'success'),
+          publishRun('completed', 'success', OTHER),
+        ],
+      });
+    expect(attempt).toThrow(OTHER);
+    expect(attempt).toThrow(/npm.*next version/i);
+  });
+
+  test.each(['failure', 'cancelled'])(
+    'ignores a different commit that ended in %s',
+    (conclusion) => {
+      expect(
+        plan({ publishRuns: [publishRun('completed', conclusion, OTHER)] })
+      ).toMatchObject({ createTag: true, dispatchPublish: true });
+    }
+  );
+
+  test.each([undefined, null, '', 'abc', 'z'.repeat(40), [COMMIT]])(
+    'stops on an unreadable publish headSha %j',
+    (headSha) => {
+      const failed = { status: 'completed', conclusion: 'failure', headSha };
+      expect(() => plan({ publishRuns: [failed] })).toThrow(/couldn't tell/i);
+    }
+  );
 
   // A successful publish run includes npm, the MCP Registry and the website.
   test('a successful publish run: nothing remains', () => {
@@ -191,7 +286,7 @@ describe('planRelease', () => {
   test('other tags and releases, and a draft for this tag, do not count', () => {
     expect(
       plan({
-        tagRefs: `0123abcd\trefs/tags/${TAG}0\n0123abcd\trefs/tags/${TAG}-rc.1`,
+        tagRefs: `${wrong}0\n${wrong}-rc.1\n${wrong}-rc.1^{}`,
         releases: [
           { tagName: 'v3.14.3', isDraft: false },
           { tagName: `${TAG}-rc.1`, isDraft: false },
@@ -298,7 +393,8 @@ describe('CLI', () => {
       run(
         'plan',
         'v3.14.4',
-        '0123abcd\trefs/tags/v3.14.4',
+        COMMIT,
+        `${COMMIT}\trefs/tags/v3.14.4`,
         '[{"tagName":"v3.14.3","isDraft":false}]',
         '[]'
       )
@@ -306,7 +402,7 @@ describe('CLI', () => {
   });
 
   test('plan exits non-zero on a lookup it cannot read', () => {
-    expect(() => run('plan', 'v3.14.4', '', '', '[]')).toThrow();
+    expect(() => run('plan', 'v3.14.4', COMMIT, '', '', '[]')).toThrow();
   });
 
   test('compare prints GITHUB_OUTPUT lines', () => {

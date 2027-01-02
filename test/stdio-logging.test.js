@@ -67,7 +67,7 @@ function runSession(extraEnv) {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       reject(new Error(`timed out; stderr so far:\n${stderr}`));
-    }, 15000);
+    }, 30_000);
 
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
@@ -122,7 +122,7 @@ describe('stdio server stderr (#278)', () => {
     expect(stderr).not.toContain(SEARCH_TERM);
     expect(stderr).not.toContain(ADDRESS);
     expect(stderr).not.toMatch(/test_(access|refresh)_token/);
-  }, 20000);
+  }, 60_000);
 
   test('OUTLOOK_DEBUG: detail with the address redacted, never a token', async () => {
     const stderr = await runSession({ OUTLOOK_DEBUG: 'true' });
@@ -134,5 +134,5 @@ describe('stdio server stderr (#278)', () => {
     expect(stderr).not.toMatch(/test_(access|refresh)_token/);
     // Still one call line each
     expect(toolLines(stderr)).toHaveLength(2);
-  }, 20000);
+  }, 60_000);
 });

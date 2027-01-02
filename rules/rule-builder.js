@@ -3,7 +3,11 @@
  * Converts flat MCP tool parameters into Microsoft Graph API rule objects.
  */
 const { resolveFolder, looksLikeFolderId } = require('../folder/resolve');
-const { checkRecipientAllowlist } = require('../utils/safety');
+const { inlineText } = require('../utils/response-formatter');
+const {
+  ALLOWLIST_NEXT_STEP,
+  checkRecipientAllowlist,
+} = require('../utils/safety');
 const { toolError } = require('../utils/tool-error');
 const {
   failureDetails,
@@ -11,10 +15,6 @@ const {
   ownError,
   shortLabel,
 } = require('../utils/graph-failure');
-
-/** A forward/redirect the allowlist refuses: final, never routed around. */
-const ALLOWLIST_NEXT_STEP =
-  'Use only allowed recipients, or ask the user to add these to OUTLOOK_ALLOWED_RECIPIENTS.';
 
 const VALID_IMPORTANCE = ['low', 'normal', 'high'];
 const VALID_SENSITIVITY = ['normal', 'personal', 'private', 'confidential'];
@@ -388,7 +388,7 @@ async function buildActions(args, accessToken) {
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
         throw ownError(
-          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.forwardTo}`,
+          `forwardTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${inlineText(args.forwardTo)}`,
           { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
@@ -403,7 +403,7 @@ async function buildActions(args, accessToken) {
     if (recipients.length > 0) {
       if (checkRecipientAllowlist(recipients)) {
         throw ownError(
-          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${args.redirectTo}`,
+          `redirectTo recipients blocked by OUTLOOK_ALLOWED_RECIPIENTS: ${inlineText(args.redirectTo)}`,
           { nextStep: ALLOWLIST_NEXT_STEP }
         );
       }
@@ -462,11 +462,8 @@ function checkRuleRecipients(args, { operation = 'create', dryRun } = {}) {
     : `${subject} refused`;
   const outcome = operation === 'update' ? 'changed' : 'created';
   return toolError(
-    `${lead}: OUTLOOK_ALLOWED_RECIPIENTS does not allow ${blocked.join('; ')}. Nothing was ${outcome}; a rule is refused whole rather than saved without the blocked forwarding.`,
-    {
-      nextStep:
-        'Remove the blocked addresses from forwardTo/redirectTo and retry, or ask the user to add them to OUTLOOK_ALLOWED_RECIPIENTS in the server configuration and restart the server.',
-    }
+    `${lead}: OUTLOOK_ALLOWED_RECIPIENTS does not allow ${inlineText(blocked.join('; '))}. Nothing was ${outcome}; a rule is refused whole rather than saved without the blocked forwarding.`,
+    { nextStep: ALLOWLIST_NEXT_STEP }
   );
 }
 

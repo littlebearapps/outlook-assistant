@@ -4,21 +4,31 @@
  * Manages email conversation threads - listing, retrieving, and exporting.
  */
 const path = require('path');
-const { callGraphAPI, callGraphAPIRaw } = require('../utils/graph-api');
+const {
+  callGraphAPI,
+  callGraphAPIRaw,
+  MAX_EMPTY_PAGES,
+} = require('../utils/graph-api');
 const { ensureAuthenticated } = require('../auth');
 const {
   getEmailFields,
   getReadFieldPreset,
+  mergeFields,
 } = require('../utils/field-presets');
 const { fitThread, threadCutNote } = require('./thread-fit');
 const { resolveFolderPath } = require('./folder-utils');
 const { formatRefusal } = require('./export-formats');
 const { conversationHtml } = require('./conversation-html');
 const { createStopRule, exportInOrder } = require('./export-in-order');
-const { saveAttachments } = require('./export');
+const {
+  saveAttachments,
+  savedAttachmentLines,
+  skippedName,
+} = require('./export');
 const { buildMailboxPrefix, namedMailbox } = require('../utils/mailbox');
 const {
   writeClaimedFile,
+  openClaimedFile,
   writeInDir,
   makeClaimedDir,
   removeCreatedDirs,
@@ -33,6 +43,10 @@ const { readReceivedWindow } = require('../utils/date-filter');
 const { nearerSpan, spanOf, olderMail } = require('../utils/older-mail');
 const {
   prepareEmailContent,
+  formatDate,
+  formatDateRangeDay,
+  formatEmailAddress,
+  shortAddress,
   codeSpan,
   inlineText,
   quoteBlock,
@@ -44,6 +58,8 @@ const {
 const { toolError, nextStepText } = require('../utils/tool-error');
 const {
   graphFailureError,
+  ownError,
+  usableId,
   failureReason,
   batchNextSteps,
   batchFailureError,
@@ -53,7 +69,7 @@ const {
 const { looksLikeFolderId, folderShown } = require('../folder/resolve');
 const { unappliedNote } = require('./unapplied-filters');
 const { MAX_COUNT } = require('./count');
-const { searchCopied } = require('./copied-text');
+const { searchCopied, trimSearchTerms } = require('./copied-text');
 const {
   readForGrouping,
   activeWindowFilters,
@@ -72,6 +88,8 @@ const CONVERSATION_ID_NEXT_STEP =
 function formatDateForFilename(isoDate) {
   if (!isoDate) return 'unknown-date';
   const date = new Date(isoDate);
+  // An unreadable date must not stop the export before it can show it (#587).
+  if (Number.isNaN(date.getTime())) return 'unknown-date';
   return date.toISOString().split('T')[0];
 }
 
@@ -128,7 +146,7 @@ function groupIntoThreads(messages) {
  * address, senders first: only the first few are shown, and in Sent Items the
  * recipients are who the thread is with (#531).
  * @param {Array<object>} messages
- * @returns {string[]} Addresses as first seen
+ * @returns {string[]} Addresses or names as first seen
  */
 function participantsOf(messages) {
   const people = new Map();
@@ -136,8 +154,8 @@ function participantsOf(messages) {
     ...messages.map((msg) => msg.from),
     ...messages.flatMap((msg) => msg.toRecipients || []),
   ]) {
-    const address = person?.emailAddress?.address;
-    const key = address?.toLowerCase();
+    const address = shortAddress(person);
+    const key = address.toLowerCase();
     if (address && !people.has(key)) people.set(key, address);
   }
   return [...people.values()];
@@ -197,11 +215,7 @@ async function handleListConversations(args) {
   const verbosity = args.outputVerbosity || VERBOSITY.STANDARD;
   // Optional: scope to a shared/delegated mailbox instead of the signed-in user.
   const sharedMailbox = namedMailbox(args);
-  const searchTerms = {
-    from: args.from || '',
-    to: args.to || '',
-    subject: args.subject || '',
-  };
+  const searchTerms = trimSearchTerms(args);
   const filterTerms = {
     hasAttachments: args.hasAttachments,
     unreadOnly: args.unreadOnly,
@@ -230,7 +244,7 @@ async function handleListConversations(args) {
             filterTerms,
             GROUPED_FIELDS
           ),
-        (result) => result.messages.length > 0,
+        (result) => result.failure?.throttled || result.messages.length > 0,
         noteBothReads
       );
     const threads = groupIntoThreads(messages);
@@ -332,7 +346,7 @@ async function handleListConversations(args) {
         `- **Participants**: ${inlineText(participants.slice(0, 5).join(', '))}${participants.length > 5 ? '...' : ''}`
       );
       output.push(
-        `- **Date Range**: ${formatDateForFilename(thread.at(-1).receivedDateTime)} → ${formatDateForFilename(latest.receivedDateTime)}`
+        `- **Date Range**: ${formatDateRangeDay(thread.at(-1).receivedDateTime)} → ${formatDateRangeDay(latest.receivedDateTime)}`
       );
       output.push(`- **Conversation ID**: \`${latest.conversationId}\``);
 
@@ -354,6 +368,7 @@ async function handleListConversations(args) {
         conversationsMatched: threads.length,
         totalMessagesScanned: read,
         messagesMatched: messages.length,
+        ...(more && { hasMore: true }),
         ...((more || failure) && { partialCoverage: true }),
         ...(more && unsorted && { unsorted: true }),
         // Only when the text gives it, as in a search (#530).
@@ -404,6 +419,8 @@ async function fetchConversationMessages(
   let messages = [];
   let truncated = false;
   const seenLinks = new Set();
+  const seenIds = new Set();
+  let emptyPages = 0;
   let url = `${prefix}/messages`;
   let queryParams = {
     $select: selectFields,
@@ -421,14 +438,28 @@ async function fetchConversationMessages(
       null,
       queryParams
     );
-    messages.push(...(response.value || []));
+    if (!Array.isArray(response?.value)) {
+      truncated = true;
+      break;
+    }
+    const before = messages.length;
+    for (const row of response.value) {
+      const id = usableId(row);
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      messages.push(row);
+    }
+    emptyPages = messages.length === before ? emptyPages + 1 : 0;
     const nextLink = response['@odata.nextLink'];
     if (messages.length > limit) {
       messages = messages.slice(0, limit);
       truncated = true;
       break;
     }
-    if (nextLink && seenLinks.has(nextLink)) {
+    if (
+      nextLink &&
+      (seenLinks.has(nextLink) || emptyPages === MAX_EMPTY_PAGES)
+    ) {
       truncated = true;
       break;
     }
@@ -437,6 +468,11 @@ async function fetchConversationMessages(
     queryParams = {}; // the nextLink already carries every parameter
   }
 
+  if (truncated && !messages.length) {
+    throw ownError('Microsoft Graph returned an incomplete list of messages.', {
+      nextStep: 'Retry the call or check the conversation in Outlook.',
+    });
+  }
   return { messages: sortByReceivedDate(messages, newestFirst), truncated };
 }
 
@@ -511,7 +547,8 @@ async function handleGetConversation(args) {
 
     if (messages.length === 0) {
       return toolError(
-        `No messages found for conversation ID: ${conversationId}`
+        `No messages found for conversation ID: ${conversationId}`,
+        { nextStep: CONVERSATION_ID_NEXT_STEP }
       );
     }
 
@@ -638,26 +675,66 @@ async function writeEmlFiles(accessToken, prefix, messages, dir, folderBase) {
   return { ...run, folder, files, bytes };
 }
 
+// Shutdown can cut several archives short while downloads are pending (#560).
+const openArchives = new Set();
+function discardOpenArchives() {
+  // The first export into a shared folder removes it once the others are gone.
+  for (const discard of [...openArchives].reverse()) discard();
+}
+
 /**
  * The messages as one mbox: a "From " line, the message and a blank line
  * each. A message that can't be downloaded is left out (#510).
- * @returns {Promise<object>} `exportInOrder` result, with the `content` (empty
- *   when no message could be downloaded)
+ * Write each one as it arrives in order, keeping only the current downloads
+ * in memory (#560).
  */
-async function buildMbox(accessToken, prefix, messages) {
-  const parts = [];
-  const download = (msg) => callGraphAPIRaw(accessToken, msg.id, prefix);
-  const run = await exportInOrder(messages, download, (mime, msg) => {
+async function writeMbox(accessToken, prefix, messages, dir, base) {
+  let file;
+  let created = [];
+  let bytes = 0;
+  const discard = () => {
+    file?.discard();
+    removeCreatedDirs(created);
+  };
+  const append = (data) => {
+    file.append(data);
+    bytes += data.length;
+  };
+  const save = (mime, msg) => {
+    if (!file) {
+      const opened = openOutputDir(dir);
+      created = opened.created;
+      file = openClaimedFile(opened.folder, base, 'mbox');
+      openArchives.add(discard);
+      if (openArchives.size === 1) process.once('exit', discardOpenArchives);
+    }
     const from = msg.from?.emailAddress?.address || 'unknown@unknown.com';
-    const msgDate = new Date(msg.receivedDateTime);
+    // Only the separator needs a date, even for undated mail (#562, #587).
+    let ms = Date.parse(msg.receivedDateTime);
+    if (Number.isNaN(ms)) ms = Date.parse(msg.sentDateTime);
+    const msgDate = new Date(Number.isNaN(ms) ? 0 : ms);
     const mboxDate = msgDate.toUTCString().replace('GMT', '+0000');
-    parts.push(
-      Buffer.from(`From ${from} ${mboxDate}\n`),
-      escapeFromLines(mime),
-      Buffer.from('\n\n')
+    append(Buffer.from(`From ${from} ${mboxDate}\n`));
+    append(escapeFromLines(mime));
+    append(Buffer.from('\n\n'));
+  };
+
+  try {
+    const run = await exportInOrder(
+      messages,
+      (msg) => callGraphAPIRaw(accessToken, msg.id, prefix),
+      save,
+      { singleFile: true }
     );
-  });
-  return { ...run, content: Buffer.concat(parts) };
+    file?.close();
+    return { ...run, files: file ? [file.path] : [], bytes };
+  } catch (error) {
+    discard();
+    throw error;
+  } finally {
+    openArchives.delete(discard);
+    if (!openArchives.size) process.removeListener('exit', discardOpenArchives);
+  }
 }
 
 /**
@@ -695,7 +772,7 @@ function escapeFromLines(mime) {
 
 /** How a result names one message of a conversation. */
 const messageLabel = ({ number, emailId }) =>
-  `Message ${number} (ID \`${emailId}\`)`;
+  emailId ? `Message ${number} (ID ${codeSpan(emailId)})` : `Message ${number}`;
 
 /** Most failed messages a result lists one by one, as in a batch export. */
 const MAX_FAILURE_LINES = 10;
@@ -853,9 +930,6 @@ function attachmentMeta(attachments) {
   };
 }
 
-/** Most saved attachments a result lists by name. */
-const MAX_ATTACHMENT_LINES = 50;
-
 /** At most `limit` of `lines`, then how many were left out. */
 function capLines(lines, limit) {
   if (lines.length <= limit) return lines;
@@ -875,13 +949,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     lines.push(
       `\n## Attachments (${saved.length}, ${formatSize(total)})\n`,
       `Saved in ${codeSpan(folder)}, each named after its message's number:\n`,
-      ...capLines(
-        saved.map(
-          (att) =>
-            `- ${codeSpan(path.basename(att.path))} (${att.size.toLocaleString()} bytes)`
-        ),
-        MAX_ATTACHMENT_LINES
-      )
+      ...savedAttachmentLines(saved)
     );
   }
   if (failed.length > 0) {
@@ -903,7 +971,7 @@ function attachmentLines({ folder, saved, skipped, failed, notTried }) {
     lines.push(
       `\n${skipped.length} attachment(s) were not saved because they aren't files (a forwarded item or a cloud link):\n`,
       ...capLines(
-        skipped.map((s) => `- ${codeSpan(s.name)} (message ${s.number})`),
+        skipped.map((s) => `- ${skippedName(s.name)} (message ${s.number})`),
         MAX_FAILURE_LINES
       )
     );
@@ -945,7 +1013,10 @@ async function handleExportConversation(args) {
   if (refusal) return refusal;
 
   if (!conversationId) {
-    return toolError('Conversation ID is required.');
+    return toolError('Conversation ID is required.', {
+      nextStep:
+        'Find the thread with `search-emails` and groupByConversation=true, then pass its `conversationId`.',
+    });
   }
 
   // Resolve and check the directory before fetching anything; write only to
@@ -962,12 +1033,14 @@ async function handleExportConversation(args) {
   try {
     const accessToken = await ensureAuthenticated();
 
-    // Get all messages in conversation
+    const preset = format === 'csv' ? 'export-csv' : 'export';
     const { messages, truncated } = await fetchConversationMessages(
       accessToken,
       prefix,
       conversationId,
-      getEmailFields(format === 'csv' ? 'export-csv' : 'export'),
+      format === 'mbox'
+        ? mergeFields('export-mime', ['sentDateTime'])
+        : getEmailFields(attachmentsInside ? 'export-mime' : preset),
       {
         limit: EXPORT_CONVERSATION_MESSAGE_LIMIT,
         newestFirst: order === 'reverse',
@@ -976,7 +1049,8 @@ async function handleExportConversation(args) {
 
     if (messages.length === 0) {
       return toolError(
-        `No messages found for conversation ID: ${conversationId}`
+        `No messages found for conversation ID: ${conversationId}`,
+        { nextStep: CONVERSATION_ID_NEXT_STEP }
       );
     }
 
@@ -999,9 +1073,10 @@ async function handleExportConversation(args) {
     let mime = null;
 
     switch (format) {
-      case 'eml': {
-        // One .eml file per message, into a directory this export creates.
-        mime = await writeEmlFiles(
+      case 'eml':
+      case 'mbox': {
+        const write = format === 'eml' ? writeEmlFiles : writeMbox;
+        mime = await write(
           accessToken,
           prefix,
           messages,
@@ -1016,20 +1091,6 @@ async function handleExportConversation(args) {
         break;
       }
 
-      case 'mbox': {
-        // All messages in one file, written once they are downloaded.
-        mime = await buildMbox(accessToken, prefix, messages);
-        const { content } = mime;
-        if (content.length === 0) {
-          return noMessageError(messages, mime, sharedMailbox);
-        }
-        exportedFiles.push(
-          writeExport(resolvedDir, filenameBase, 'mbox', content)
-        );
-        exportStats.bytes = content.length;
-        break;
-      }
-
       case 'markdown': {
         // Export as threaded Markdown document
         const mdContent = [];
@@ -1037,7 +1098,7 @@ async function handleExportConversation(args) {
         mdContent.push(
           `# Email Conversation: ${inlineText(messages[0].subject) || '(no subject)'}\n`
         );
-        mdContent.push(`**Exported**: ${new Date().toISOString()}`);
+        mdContent.push(`**Exported**: ${formatDate(new Date().toISOString())}`);
         mdContent.push(`**Messages**: ${messages.length}`);
         mdContent.push(`**Conversation ID**: \`${conversationId}\`\n`);
         mdContent.push('---\n');
@@ -1045,18 +1106,22 @@ async function handleExportConversation(args) {
         for (let i = 0; i < messages.length; i++) {
           const msg = messages[i];
           mdContent.push(`## Message ${i + 1}/${messages.length}\n`);
-          mdContent.push(
-            `**From**: ${inlineText(`${msg.from?.emailAddress?.name || ''} <${msg.from?.emailAddress?.address || ''}>`)}`
-          );
-          mdContent.push(
-            `**To**: ${inlineText(msg.toRecipients?.map((r) => r.emailAddress?.address).join(', '))}`
-          );
-          if (msg.ccRecipients?.length) {
+          if (msg.from !== undefined) {
             mdContent.push(
-              `**CC**: ${inlineText(msg.ccRecipients.map((r) => r.emailAddress?.address).join(', '))}`
+              `**From**: ${inlineText(formatEmailAddress(msg.from?.emailAddress))}`
             );
           }
-          mdContent.push(`**Date**: ${msg.receivedDateTime}`);
+          if (msg.toRecipients !== undefined) {
+            mdContent.push(
+              `**To**: ${inlineText(msg.toRecipients?.map(shortAddress).filter(Boolean).join(', '))}`
+            );
+          }
+          if (msg.ccRecipients?.length) {
+            mdContent.push(
+              `**CC**: ${inlineText(msg.ccRecipients.map(shortAddress).filter(Boolean).join(', '))}`
+            );
+          }
+          mdContent.push(`**Date**: ${formatDate(msg.receivedDateTime)}`);
           mdContent.push(
             `**Subject**: ${inlineText(msg.subject) || '(no subject)'}\n`
           );

@@ -19,6 +19,7 @@ const mockPlan = { failAt: 0, make: null, calls: 0 };
 
 /** One answer that satisfies the common success paths well enough. */
 const MOCK_OK = {
+  flag: { flagStatus: 'flagged' },
   id: 'AAMkAGI2THVSAAA=',
   isDraft: true,
   displayName: 'Inbox',
@@ -269,6 +270,137 @@ test.each(cases)(
 const MAILBOX_ACTIONS = ACTIONS.filter(
   ([, tool]) => tool.inputSchema?.properties?.sharedMailbox
 );
+
+// fullArgs takes the Message-ID branch. Exercise the other routes too (#543).
+const SEARCHES = [
+  {},
+  { subject: 'x' },
+  { query: 'x' },
+  { searchExpression: 'subject:x' },
+  { searchAllFolders: true },
+  { groupByConversation: true },
+  { conversationId: 'c' },
+  { internetMessageId: '<m@example.com>' },
+  { deltaMode: true },
+];
+
+const mailboxRoutes = MAILBOX_ACTIONS.flatMap(([label, tool, action]) => {
+  const search = tool.name === 'search-emails';
+  const modes = search ? SEARCHES : [fullArgs(tool, action)];
+  const fields = tool.inputSchema.properties.email
+    ? ['sharedMailbox', 'email']
+    : ['sharedMailbox'];
+  return modes.flatMap((mode) => {
+    const args = { ...mode, ...(action && { action }) };
+    // Drop the sample address on access-shared-mailbox to test the alias alone.
+    delete args.sharedMailbox;
+    const route = search ? `${label} ${JSON.stringify(mode)}` : label;
+    return fields.map((field) => ({
+      label: `${route} by ${field}`,
+      name: tool.name,
+      field,
+      args,
+    }));
+  });
+});
+
+describe('shared mailbox checks before sign-in or refresh (#543)', () => {
+  beforeEach(() => {
+    // Keep the real expiry check, but never read a token file or renew a token.
+    tokenStorage.getValidAccessToken.mockRestore();
+    jest.spyOn(tokenStorage, 'getValidAccessToken');
+    jest.spyOn(tokenStorage, 'getTokens').mockResolvedValue(null);
+    jest.spyOn(tokenStorage, 'refreshAccessToken').mockResolvedValue('token');
+    jest.replaceProperty(tokenStorage, 'tokens', null);
+    config.SHARED_MAILBOX_MODE = 'off';
+  });
+
+  async function refused(name, args, reason) {
+    const result = await call({
+      method: 'tools/call',
+      params: { name, arguments: args },
+      id: 1,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(reason);
+    expect(result.content[0].text).toContain('Next step:');
+    expect(tokenStorage.refreshAccessToken).not.toHaveBeenCalled();
+    expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
+    for (const fn of graphFns()) expect(fn).not.toHaveBeenCalled();
+    return result.content[0].text;
+  }
+
+  test.each(mailboxRoutes)(
+    '$label gives setup steps',
+    async ({ name, field, args }) => {
+      const text = await refused(
+        name,
+        { ...args, [field]: 'team@example.com' },
+        /Shared-mailbox support is turned off/
+      );
+      expect(text).toContain('OUTLOOK_SHARED_MAILBOX=read');
+      expect(text).toContain('restart the server');
+      expect(text).toContain('auth action=authenticate force=true');
+    }
+  );
+
+  test.each(mailboxRoutes)(
+    '$label checks the address',
+    async ({ name, field, args }) => {
+      config.SHARED_MAILBOX_MODE = 'send';
+      await refused(name, { ...args, [field]: 'team' }, /Invalid mailbox/);
+      if (field === 'email') {
+        await refused(
+          name,
+          {
+            ...args,
+            sharedMailbox: 'team@example.com',
+            email: 'a@example.com',
+          },
+          /name different mailboxes/
+        );
+      }
+    }
+  );
+
+  test.each(mailboxRoutes)(
+    '$label skips refresh',
+    async ({ name, field, args }) => {
+      tokenStorage.tokens = { refresh_token: 'expired-session' };
+      await refused(
+        name,
+        { ...args, [field]: 'team@example.com' },
+        /Shared-mailbox support is turned off/
+      );
+    }
+  );
+
+  test.each([
+    { action: 'create', name: 'New' },
+    { action: 'move', emailIds: 'm', targetFolder: 'Projects' },
+    { action: 'delete', folderId: 'f' },
+  ])('read mode refuses folders $action', async (args) => {
+    config.SHARED_MAILBOX_MODE = 'read';
+    await refused(
+      'folders',
+      { ...args, email: 'team@example.com' },
+      /Changing a shared mailbox is turned off/
+    );
+  });
+
+  test.each([
+    ['search-emails', {}],
+    ['search-emails', { query: 'x' }],
+    ['folders', { action: 'list' }],
+  ])('%s %j still needs sign-in for your own mailbox', async (name, args) => {
+    const result = await call({
+      method: 'tools/call',
+      params: { name, arguments: args },
+      id: 1,
+    });
+    expect(result.content[0].text).toContain('Authentication required');
+  });
+});
 
 describe('shared-mailbox refusals are shown, not swallowed (#338, #408)', () => {
   beforeEach(() => {

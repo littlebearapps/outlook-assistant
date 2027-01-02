@@ -259,3 +259,23 @@ describe('a link naming another mailbox follows the opt-in (#338)', () => {
       ));
   });
 });
+
+test.each([
+  ['me', undefined, 'me'],
+  ['users/Team%40example.com', 'team@example.com', 'Team@example.com'],
+  [`users/${GUID}`, undefined, GUID],
+  [`users('${GUID}@${TENANT}')`, 'team@example.com', `${GUID}@${TENANT}`],
+])(
+  'delta reports the mailbox read from %s (#564)',
+  async (path, sharedMailbox, expected) => {
+    config.SHARED_MAILBOX_MODE = 'read';
+    const deltaToken = `${V1}/${path}/mailFolders/inbox/messages/delta?$deltatoken=a`;
+    const result = await callTool({ deltaToken, sharedMailbox });
+    expect(result.isError).toBeFalsy();
+    expect(requested()).toEqual([new URL(deltaToken).href]);
+    expect(result._meta.mailbox).toBe(expected);
+    if (sharedMailbox && path.includes(GUID)) {
+      expect(result.content[0].text).not.toContain(sharedMailbox);
+    }
+  }
+);

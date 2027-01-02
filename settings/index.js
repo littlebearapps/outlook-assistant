@@ -14,14 +14,20 @@ const { stripODataKeys } = require('../utils/odata-helpers');
 const {
   graphFailureError,
   acceptedUnconfirmed,
-  retryNextStep,
 } = require('../utils/graph-failure');
 const {
   characterCount,
   clipText,
   clipWithMark,
 } = require('../utils/clip-text');
-const { codeBlock, codeSpan } = require('../utils/response-formatter');
+const { currentCall, throwIfCancelled } = require('../utils/cancellation');
+const { compareHours, hourMinute } = require('./working-hours');
+const {
+  codeBlock,
+  codeSpan,
+  formatNumber,
+  inlineText,
+} = require('../utils/response-formatter');
 
 /** A 400 on a settings write: Graph refused the values as sent (#408). */
 const SETTINGS_REFUSED_NEXT_STEP =
@@ -55,7 +61,9 @@ const DAYS_OF_WEEK = [
 function formatTime(timeString) {
   if (!timeString) return NOT_GIVEN;
   // Graph API returns time in ISO format like "08:00:00.0000000"
-  return clipText(timeString, { units: 5 });
+  return (
+    hourMinute(timeString) || inlineText(clipText(timeString, { units: 5 }))
+  );
 }
 
 /**
@@ -64,15 +72,17 @@ function formatTime(timeString) {
 function formatWorkingHours(settings) {
   const workingHours = settings || {};
   const lines = [];
-  lines.push(`**Time Zone**: ${workingHours.timeZone?.name || NOT_GIVEN}`);
+  lines.push(
+    `**Time Zone**: ${inlineText(workingHours.timeZone?.name) || NOT_GIVEN}`
+  );
   lines.push(`**Start Time**: ${formatTime(workingHours.startTime)}`);
   lines.push(`**End Time**: ${formatTime(workingHours.endTime)}`);
 
-  if (workingHours.daysOfWeek && workingHours.daysOfWeek.length > 0) {
+  if (Array.isArray(workingHours.daysOfWeek)) {
     const days = workingHours.daysOfWeek.map(
       (d) => d.charAt(0).toUpperCase() + d.slice(1)
     );
-    lines.push(`**Work Days**: ${days.join(', ')}`);
+    lines.push(`**Work Days**: ${inlineText(days.join(', ')) || 'none'}`);
   }
 
   return lines.join('\n');
@@ -93,7 +103,7 @@ function storedReply(message) {
   const shown = clipText(message, { units: STORED_REPLY_CHARS });
   if (shown.length === message.length) return codeBlock(shown);
   const [first, all] = [shown, message].map((text) =>
-    characterCount(text).toLocaleString('en-AU')
+    formatNumber(characterCount(text))
   );
   return `${codeBlock(shown)}\n_Reply cut at ${first} of ${all} characters. Outlook has the rest, and a new message replaces all of it._`;
 }
@@ -494,9 +504,10 @@ function buildAutomaticReplies(args) {
   // announced "Automatic replies updated!" with no actual state change.
   if (Object.keys(settings).length === 0) {
     return {
-      error: toolError(
-        'No automatic-reply settings were provided. To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.'
-      ),
+      error: toolError('No automatic-reply settings were provided.', {
+        nextStep:
+          'To change state, pass `enabled: true|false` or `startDateTime` + `endDateTime`. To update messages or audience, pass `internalReplyMessage`, `externalReplyMessage`, or `externalAudience`.',
+      }),
     };
   }
 
@@ -663,27 +674,31 @@ async function handleSetAutomaticReplies(args) {
 /**
  * Set working hours handler
  */
-async function handleSetWorkingHours(args) {
+function handleSetWorkingHours(args) {
   const { startTime, endTime, daysOfWeek, timeZone } = args;
 
   // Validate inputs
   if (!startTime && !endTime && !daysOfWeek && !timeZone) {
     return toolError(
-      'At least one of startTime, endTime, daysOfWeek, or timeZone is required.'
+      'At least one of startTime, endTime, daysOfWeek, or timeZone is required.',
+      {
+        nextStep:
+          'Pass the working hours you want to change, for example `startTime: "09:00"`.',
+      }
     );
   }
 
-  // Validate time format (HH:MM or HH:MM:SS)
+  // One or two hour digits, with optional seconds.
   const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$/;
   if (startTime && !timeRegex.test(startTime)) {
-    return toolError(
-      "startTime must be in HH:MM or HH:MM:SS format (e.g., '09:00' or '09:00:00')."
-    );
+    return toolError('startTime must be in HH:MM or HH:MM:SS format.', {
+      nextStep: 'Pass a 24-hour startTime such as 9:00 or 09:00.',
+    });
   }
   if (endTime && !timeRegex.test(endTime)) {
-    return toolError(
-      "endTime must be in HH:MM or HH:MM:SS format (e.g., '17:00' or '17:00:00')."
-    );
+    return toolError('endTime must be in HH:MM or HH:MM:SS format.', {
+      nextStep: 'Pass a 24-hour endTime such as 9:30 or 17:00.',
+    });
   }
 
   // Validate days of week
@@ -692,70 +707,89 @@ async function handleSetWorkingHours(args) {
       (d) => !DAYS_OF_WEEK.includes(d.toLowerCase())
     );
     if (invalidDays.length > 0) {
-      return toolError(
-        `Invalid days: ${invalidDays.join(', ')}. Valid days: ${DAYS_OF_WEEK.join(', ')}`
-      );
+      return toolError(`Invalid days: ${codeSpan(invalidDays.join(', '))}.`, {
+        nextStep: `Use these names in daysOfWeek: ${DAYS_OF_WEEK.join(', ')}.`,
+      });
     }
   }
 
-  // The whole workingHours of the PATCH, once it is tried, and whether Graph
-  // accepted it (#535)
-  let workingHours = null;
+  // Graph merges these fields. Sending the others could undo an edit (#581).
+  const workingHours = {};
+  if (startTime) workingHours.startTime = graphTime(startTime);
+  if (endTime) workingHours.endTime = graphTime(endTime);
+  if (daysOfWeek) {
+    workingHours.daysOfWeek = daysOfWeek.map((d) => d.toLowerCase());
+  }
+  if (timeZone) workingHours.timeZone = { name: timeZone };
+
+  const result = hoursQueue.then(() => updateWorkingHours(workingHours));
+  hoursQueue = result.then(
+    () => {},
+    () => {}
+  );
+  return result;
+}
+
+function graphTime(time) {
+  const [hour, minute, second = '00'] = time.split(':');
+  return `${hour.padStart(2, '0')}:${minute}:${second}.0000000`;
+}
+
+// Overlapping PATCHes can conflict. Keep the read-back in the same turn
+// so it cannot see the next call's change (#581, #606).
+let hoursQueue = Promise.resolve();
+
+async function updateWorkingHours(workingHours) {
+  let attempted = false;
   let accepted = false;
-
   try {
+    throwIfCancelled(currentCall());
     const accessToken = await ensureAuthenticated();
-
-    // Get current settings first
-    const current = await callGraphAPI(
-      accessToken,
-      'GET',
-      'me/mailboxSettings/workingHours'
-    );
-    if (!current) throw new Error('the current working hours came back empty');
-
-    // Build update
-    const padTime = (t) =>
-      t.length === 5 ? `${t}:00.0000000` : `${t}.0000000`;
-    workingHours = {
-      startTime: startTime ? padTime(startTime) : current.startTime,
-      endTime: endTime ? padTime(endTime) : current.endTime,
-      daysOfWeek: daysOfWeek
-        ? daysOfWeek.map((d) => d.toLowerCase())
-        : current.daysOfWeek,
-      timeZone: timeZone ? { name: timeZone } : current.timeZone,
-    };
-
-    // Apply settings
+    attempted = true;
     await callGraphAPI(accessToken, 'PATCH', 'me/mailboxSettings', {
       workingHours,
     });
     accepted = true;
 
-    // Get updated settings
     const updated = await callGraphAPI(
       accessToken,
       'GET',
       'me/mailboxSettings/workingHours'
     );
-    const asked = { startTime, endTime, daysOfWeek, timeZone };
-    if (Object.keys(asked).some((key) => asked[key] && !updated?.[key])) {
+    const comparison = compareHours(workingHours, updated);
+    if (!comparison) {
       throw new Error('the read-back left out a requested value');
     }
 
+    const { applied, notApplied, notes } = comparison;
+    const none = notApplied.length === Object.keys(workingHours).length;
     const output = [];
-    output.push('Working hours updated!\n');
-    output.push(formatWorkingHours(updated));
-
+    if (!notes.length) output.push('Working hours updated!');
+    else if (none) output.push('Working hours change was not applied.');
+    else {
+      if (!applied.length && !notApplied.length) {
+        output.push('Microsoft accepted the change. Check the time zone.');
+      }
+      if (applied.length && notApplied.length) {
+        output.push('Working hours change was partially applied.');
+      }
+      if (applied.length) output.push(`Applied: ${applied.join(', ')}.`);
+      if (notApplied.length) {
+        output.push(`Not applied: ${notApplied.join(', ')}.`);
+      }
+    }
+    output.push(...notes, '', formatWorkingHours(updated));
+    const text = output.join('\n');
     return {
-      content: [
-        {
-          type: 'text',
-          text: output.join('\n'),
-        },
-      ],
+      ...(none
+        ? toolError(text, {
+            nextStep:
+              'Do not repeat the same call. Check the working hours in Outlook on the web (Settings > Calendar > Work hours and location).',
+          })
+        : { content: [{ type: 'text', text }] }),
       _meta: {
         settings: stripODataKeys(updated),
+        ...(notApplied.length && { notApplied }),
       },
     };
   } catch (error) {
@@ -766,16 +800,19 @@ async function handleSetWorkingHours(args) {
         meta: { requested: stripODataKeys(workingHours) },
       });
     }
-    if (!workingHours) {
-      return graphFailureError(error, 'Error setting working hours', {
-        refused: 'read of the current working hours, so nothing was changed',
-        nextStep: `Nothing was changed: the current working hours couldn't be read first. ${retryNextStep(error)}`,
-      });
-    }
     return graphFailureError(error, 'Error setting working hours', {
       refused: 'settings update',
-      byStatus: { 400: SETTINGS_REFUSED_NEXT_STEP },
-      uncertainNextStep: `${MAYBE_CHANGED}${CHECK_HOURS}`,
+      byCode: {
+        ErrorInvalidTimeSettings:
+          'startTime must be before endTime. You can pass both in one call.',
+      },
+      byStatus: {
+        400: SETTINGS_REFUSED_NEXT_STEP,
+        412: 'Another update conflicted with this one. Nothing was changed by this call. Retry once.',
+      },
+      uncertainNextStep: attempted
+        ? `${MAYBE_CHANGED}${CHECK_HOURS}`
+        : undefined,
     });
   }
 }
@@ -839,7 +876,7 @@ const settingsTools = [
   {
     name: 'mailbox-settings',
     description:
-      'Read or update mailbox-level settings (idempotent; sets are PATCH-style and merge with existing state). action=`get` (default) returns settings — use `section` to filter (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`, or `all`). action=`set-auto-replies` configures out-of-office: `enabled` true/false, or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither; a time without `Z` or an offset is read in `OUTLOOK_DEFAULT_TIMEZONE`), `internalReplyMessage` and (optionally) `externalReplyMessage` and `externalAudience` (none/contactsOnly/all); pass `dryRun: true` to preview who would get replies without changing anything. action=`set-working-hours` updates the schedule: `startTime`/`endTime` (HH:MM) and `daysOfWeek` (array of `monday`..`sunday`). Set actions return the updated settings; when they cannot be read back, `_meta.confirmed` is false: check with action=`get` before repeating. A field that belongs to another action is refused.',
+      'Read or update mailbox settings. action=`get` (default) returns all settings or one `section` (`language`, `timeZone`, `workingHours`, `automaticRepliesSetting`). action=`set-auto-replies` configures out-of-office with `enabled` or a schedule from `startDateTime` to `endDateTime` (ISO 8601, both or neither, times without Z or an offset use OUTLOOK_DEFAULT_TIMEZONE), `internalReplyMessage`, optional `externalReplyMessage` and `externalAudience` (none/contactsOnly/all). Pass `dryRun: true` to preview who would get replies. action=`set-working-hours` changes only supplied fields. Pass `startTime` before `endTime` (9:00 or 09:00, whole minutes stored), `daysOfWeek` (monday to sunday, [] clears all days) or `timeZone`. Check `_meta.notApplied` for differences. If none matched, the call reports an error. When a change cannot be read back, `_meta.confirmed` is false. Check with action=`get` before repeating. Fields for another action are refused.',
     ...toolMetadata('mailbox-settings', 'Mailbox Settings'),
     inputSchema: {
       type: 'object',
@@ -902,12 +939,12 @@ const settingsTools = [
         startTime: {
           type: 'string',
           description:
-            "Work start time in HH:MM format, e.g. '09:00' (action=set-working-hours)",
+            "24-hour start time, e.g. '9:00' or '09:00:00'. Outlook stores whole minutes (action=set-working-hours).",
         },
         endTime: {
           type: 'string',
           description:
-            "Work end time in HH:MM format, e.g. '17:00' (action=set-working-hours)",
+            "24-hour end time after startTime, e.g. '17:00' or '17:00:00'. Outlook stores whole minutes (action=set-working-hours).",
         },
         daysOfWeek: {
           type: 'array',
@@ -916,7 +953,7 @@ const settingsTools = [
             enum: DAYS_OF_WEEK,
           },
           description:
-            "Work days, e.g. ['monday','tuesday','wednesday','thursday','friday'] (action=set-working-hours)",
+            "Work days, e.g. ['monday','friday']. An empty list clears all work days (action=set-working-hours).",
         },
         timeZone: {
           type: 'string',

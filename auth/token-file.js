@@ -6,8 +6,23 @@
  * still holds the session it started from.
  */
 const fs = require('fs');
+const { ownError } = require('../utils/graph-failure');
 const { log } = require('../utils/logger');
 const { writePrivateFile } = require('../utils/private-file');
+
+const TOKEN_FILE_UNREADABLE = 'TOKEN_FILE_UNREADABLE';
+
+function unreadableSignIn(code) {
+  const error = ownError(
+    `The saved sign-in couldn't be read${code ? ` (${code})` : ''}.`,
+    {
+      nextStep:
+        'Check the owner and permissions of `~/.outlook-assistant-tokens.json` for the account running this server, then try again.',
+    }
+  );
+  error.code = TOKEN_FILE_UNREADABLE;
+  return error;
+}
 
 /** Tries to read a file that may be half-written, and the wait between. */
 const READ_ATTEMPTS = 3;
@@ -179,12 +194,44 @@ const writeTokens = (filePath, tokens) =>
   writePrivateFile(filePath, JSON.stringify(tokens, null, 2));
 
 /**
- * Save a new sign-in, replacing whatever session the file holds.
+ * A fallback continues an earlier sign-in but can still finish over a
+ * session started before the fallback code itself was issued (#427, #550).
  * @param {string} filePath
  * @param {object} tokens
+ * @param {object} [pending] - The poll, marked with replacedMethod on overlap
+ * @returns {Promise<object|null>} The session kept instead, or null if saved
  */
-function saveSignIn(filePath, tokens) {
-  return withTokenFileLock(filePath, () => writeTokens(filePath, tokens));
+function saveSignIn(filePath, tokens, pending) {
+  return withTokenFileLock(filePath, async () => {
+    if (pending) {
+      const file = await readTokenFile(filePath);
+      const current = file.tokens;
+      const now = Date.now();
+      // A corrected clock can put either saved time in the future (#550).
+      const after = (time, since) =>
+        Number.isFinite(time) && time <= now && time > since;
+      pending.replacedMethod = undefined;
+      if (current && current.sign_in_id !== tokens.sign_in_id) {
+        if (
+          after(current.sign_in_started_at, pending.issuedAt) ||
+          (pending.droppedAt !== undefined &&
+            after(current.sign_in_completed_at, pending.droppedAt))
+        ) {
+          return file;
+        }
+        // Another process may have dropped the code. Report the overlap.
+        if (after(current.sign_in_completed_at, pending.issuedAt)) {
+          pending.replacedMethod =
+            current.auth_method === 'device-code' ? 'device-code' : 'browser';
+        }
+      }
+    }
+    if (Number.isFinite(tokens.sign_in_started_at)) {
+      tokens.sign_in_completed_at = Date.now();
+    }
+    writeTokens(filePath, tokens);
+    return null;
+  });
 }
 
 /**
@@ -217,6 +264,8 @@ function saveRefresh(filePath, replaces, refreshed) {
 }
 
 module.exports = {
+  TOKEN_FILE_UNREADABLE,
+  unreadableSignIn,
   fileStamp,
   isSameSession,
   isOtherSession,

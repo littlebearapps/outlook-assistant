@@ -4,6 +4,7 @@
 const https = require('https');
 const config = require('../config');
 const mockData = require('./mock-data');
+const { noteGraphStatus } = require('../auth/graph-refusal');
 const { idSegment } = require('./graph-path');
 const { log, graphPathShape } = require('./logger');
 const { refuseNetworkInTestMode } = require('./test-mode');
@@ -11,10 +12,13 @@ const { currentCall, throwIfCancelled } = require('./cancellation');
 const { clipText } = require('./clip-text');
 const {
   cancelledError,
+  incompleteList,
+  listRows,
   isCancelled,
   isOwnError,
   nothingWritten,
   ownError,
+  usableId,
 } = require('./graph-failure');
 
 /** A Graph error code as `failureDetails` also accepts it from a message. */
@@ -486,15 +490,30 @@ function sleep(ms, call) {
   });
 }
 
-/** Send once, as soon as a slot is free. Cancelling the call ends the wait. */
-async function sendInSlot(request) {
-  await acquireSlot(request.call);
+// Keep the write's turn while its checks run. Queuing again can starve
+// every send, and taking another slot for a GET can deadlock all four (#572).
+async function sendInSlot(request, freshUntil, retrying) {
+  const borrowed =
+    request.inWriteSlot && request.method === 'GET' && request.retry === false;
+  if (!borrowed) await acquireSlot(request.call);
   try {
     // The slot may have come in the same moment as the cancel.
     throwIfCancelled(request.call);
+    if (
+      request.beforeRetry &&
+      (retrying || (freshUntil != null && performance.now() > freshUntil))
+    ) {
+      try {
+        await request.beforeRetry({ retry: false, inWriteSlot: true });
+      } catch (error) {
+        error.retryStopped = true;
+        throw error;
+      }
+      throwIfCancelled(request.call);
+    }
     return await sendOnce(request);
   } finally {
-    releaseSlot();
+    if (!borrowed) releaseSlot();
   }
 }
 
@@ -597,17 +616,33 @@ async function sendWithRetry(request) {
   const timeoutMs = request.timeoutMs || config.REQUEST_TIMEOUT_MS;
   const { call } = request;
   const retries = new Retries(method);
+  const freshUntil =
+    request.freshForMs == null
+      ? undefined
+      : performance.now() + request.freshForMs;
+  let retrying = false;
 
   for (;;) {
     const outcome = {};
     try {
-      outcome.response = await sendInSlot({ ...request, method, timeoutMs });
+      outcome.response = await sendInSlot(
+        { ...request, method, timeoutMs },
+        freshUntil,
+        retrying
+      );
     } catch (error) {
+      if (error.retryStopped) {
+        if (retries.afterServerError) error.afterServerError = true;
+        throw error;
+      }
       if (isCancelled(error)) throw retries.cancelled();
       outcome.error = error;
     }
 
-    const delayMs = retries.delayAfter(outcome);
+    const stop =
+      request.retry === false ||
+      (request.retry === 'throttle' && outcome.response?.status !== 429);
+    const delayMs = stop ? null : retries.delayAfter(outcome);
     if (delayMs === null) {
       if (outcome.error) throw outcome.error;
       outcome.response.afterServerError = retries.afterServerError;
@@ -617,19 +652,22 @@ async function sendWithRetry(request) {
     await sleep(delayMs, call).catch(() => {
       throw retries.cancelled();
     });
+    retrying = true;
   }
 }
 
 /**
  * sendWithRetry, noting a final failure on the current tool call's log line
  * as status (or network error code), method and a PII-free path shape (#278).
+ * @param {string} accessToken
  * @param {object} request - See sendWithRetry
  * @returns {Promise<{status: number, headers: object, text: string}>}
  */
-async function requestWithRetry(request) {
+async function requestWithRetry(accessToken, request) {
   const method = String(request.method).toUpperCase();
   try {
     const response = await sendWithRetry(request);
+    noteGraphStatus(accessToken, response.status);
     if (response.status >= 400) {
       log.note(
         'graph',
@@ -641,7 +679,7 @@ async function requestWithRetry(request) {
     }
     return response;
   } catch (error) {
-    if (isCancelled(error)) throw error;
+    if (isCancelled(error) || error.retryStopped) throw error;
     log.note(
       'graph',
       `${error.code || 'network-error'} ${method} ${graphPathShape(request.url)}`
@@ -755,6 +793,13 @@ function noteGeneratedDraft(method, path, id) {
  * @param {object} data - Data to send for POST/PUT requests
  * @param {object} queryParams - Query parameters (never mutated)
  * @param {object} extraHeaders - Additional headers (e.g. Prefer for immutable IDs)
+ * @param {object} [options]
+ * @param {(getOptions: object) => Promise<void>} [options.beforeRetry] - After
+ *   waiting, check in the write slot using sequential GETs. Throw to stop.
+ * @param {boolean} [options.inWriteSlot] - A GET inside beforeRetry (#572)
+ * @param {number} [options.freshForMs] - Also repeat beforeRetry if queued longer
+ * @param {boolean|'throttle'} [options.retry] - false for one attempt (#572),
+ *   'throttle' to retry only on 429
  * @returns {Promise<object>} - The API response
  * @throws {Error} 'UNAUTHORIZED' if the server returns HTTP 401 (token expired or invalid)
  * @throws {Error} If the HTTP status is outside 2xx, or if JSON parsing or network fails
@@ -765,7 +810,8 @@ async function callGraphAPI(
   path,
   data = null,
   queryParams = {},
-  extraHeaders = {}
+  extraHeaders = {},
+  { beforeRetry, freshForMs, retry, inWriteSlot } = {}
 ) {
   const call = callThatStops(method, path);
   throwIfCancelled(call);
@@ -795,15 +841,20 @@ async function callGraphAPI(
 
   let response;
   try {
-    response = await requestWithRetry({
+    response = await requestWithRetry(accessToken, {
       url: finalUrl,
       method,
       headers,
       body,
       call,
+      beforeRetry,
+      freshForMs,
+      retry,
+      inWriteSlot,
     });
   } catch (error) {
-    throw isCancelled(error) ? error : networkFailure(error);
+    if (isCancelled(error) || error.retryStopped) throw error;
+    throw networkFailure(error);
   }
 
   if (response.status >= 200 && response.status < 300) {
@@ -821,14 +872,22 @@ async function callGraphAPI(
   throw httpFailure(response, 'API call failed');
 }
 
+// Reads that drop repeats can loop under fresh links (#558, #566).
+const MAX_STALLED_PAGES = 10;
+// Ordinary lists can have long runs of empty pages (#566). Bound even a
+// stream of fresh links that never delivers another message.
+const MAX_EMPTY_PAGES = 100;
+
 /**
  * Calls Graph API with pagination support to retrieve all results up to maxCount
  *
  * Reports truncation (#279): `hasMore` is true when it stopped with more
  * available (at maxCount with items trimmed or a further page, or because
- * Graph repeated a nextLink). `@odata.count` is set only when every item was
- * returned, so a page size is never presented as a total. `@odata.nextLink`
- * is kept only when it continues exactly after the returned items.
+ * a plain read stalled). Reads tracking IDs throw on a stall, keeping
+ * earlier rows like any failed page (#558). `@odata.count` is
+ * set only when every item was returned, so a page size is never presented
+ * as a total. `@odata.nextLink` is kept only when it continues exactly after
+ * the returned items.
  *
  * `hasMore` means there may be more: Graph links on from any exactly full
  * page, and the page behind that link can be empty (#486). `moreSeen` is set
@@ -838,7 +897,12 @@ async function callGraphAPI(
  * @param {string} path - API endpoint path
  * @param {object} queryParams - Initial query parameters
  * @param {number} maxCount - Maximum number of items to retrieve (0 = all)
- * @returns {Promise<{value: Array<object>, hasMore: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
+ * @param {object} [options]
+ * @param {boolean} [options.onePage] - Return one whole page with its link.
+ *   A narrowing read decides how many pages it needs after filtering (#566).
+ * @param {boolean} [options.distinctById] - Count overlapping IDs once (#558).
+ * @param {Set} [options.messageIds] - Ordinary mail, including a resumed read.
+ * @returns {Promise<{value: Array<object>, hasMore: boolean, stalled?: boolean, moreSeen?: boolean, '@odata.count'?: number, '@odata.nextLink'?: string}>}
  * @throws {Error} If method is not 'GET'
  * @throws {Error} If any page request fails for any other reason. When a
  *   later page fails, the error carries `partial: {value, pages, nextLink}`:
@@ -850,7 +914,8 @@ async function callGraphAPIPaginated(
   method,
   path,
   queryParams = {},
-  maxCount = 0
+  maxCount = 0,
+  { onePage = false, distinctById = false, messageIds } = {}
 ) {
   if (method !== 'GET') {
     throw new Error('Pagination only supports GET requests');
@@ -859,6 +924,9 @@ async function callGraphAPIPaginated(
   const allItems = [];
   let pagesRead = 0;
   const seenLinks = new Set();
+  const seenIds = distinctById ? new Set() : messageIds;
+  let stalledPages = 0;
+  const stallLimit = distinctById ? MAX_STALLED_PAGES : MAX_EMPTY_PAGES;
   let currentUrl = path;
   let currentParams = { ...queryParams };
   let nextLink;
@@ -874,11 +942,22 @@ async function callGraphAPIPaginated(
         currentParams
       );
 
+      const rows = listRows(response);
       pagesRead++;
-      if (response.value && Array.isArray(response.value)) {
-        allItems.push(...response.value);
-      }
       nextLink = response['@odata.nextLink'];
+      const before = distinctById ? seenIds.size : allItems.length;
+      for (const row of rows) {
+        const id = seenIds && usableId(row);
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        allItems.push(row);
+      }
+      const after = distinctById ? seenIds.size : allItems.length;
+      stalledPages = after === before ? stalledPages + 1 : 0;
+      if (onePage) {
+        hasMore = Boolean(nextLink);
+        break;
+      }
 
       // Stop at the desired count; more remain if items were trimmed, and
       // may if there is another page.
@@ -889,7 +968,14 @@ async function callGraphAPIPaginated(
       }
       if (!nextLink) break;
       // A repeated link would loop forever; stop and say there is more.
-      if (seenLinks.has(nextLink)) {
+      if (seenLinks.has(nextLink) || stalledPages === stallLimit) {
+        if (seenIds) {
+          throw incompleteList(
+            seenLinks.has(nextLink)
+              ? 'repeated page link'
+              : 'no new items for several pages in a row'
+          );
+        }
         hasMore = true;
         nextLink = undefined;
         break;
@@ -899,10 +985,12 @@ async function callGraphAPIPaginated(
       currentParams = {};
     }
 
-    const finalItems = maxCount > 0 ? allItems.slice(0, maxCount) : allItems;
+    const finalItems =
+      !onePage && maxCount > 0 ? allItems.slice(0, maxCount) : allItems;
     return {
       value: finalItems,
       hasMore,
+      ...(hasMore && stalledPages === stallLimit && { stalled: true }),
       ...(allItems.length > finalItems.length && { moreSeen: true }),
       ...(!hasMore && { '@odata.count': finalItems.length }),
       ...(hasMore && nextLink && { '@odata.nextLink': nextLink }),
@@ -914,6 +1002,7 @@ async function callGraphAPIPaginated(
         value: allItems,
         pages: pagesRead,
         nextLink: currentUrl,
+        ...(error.listReason && { reason: error.listReason }),
       };
     }
     throw error;
@@ -948,12 +1037,17 @@ function splitIntoBatches(entries) {
 /** Graph took the batch but gave no readable result for this request. */
 function unansweredError(method) {
   const what = "Microsoft Graph's batch answer had no result for this one";
-  return method === 'GET'
-    ? ownError(what, { nextStep: 'Repeat the call for it.' })
-    : ownError(`${what}, so the change may or may not have been made`, {
-        nextStep:
-          'Check whether the change was made before repeating the call.',
-      });
+  if (method === 'GET') {
+    return ownError(what, { nextStep: 'Repeat the call for it.' });
+  }
+  const error = ownError(
+    `${what}, so the change may or may not have been made`,
+    {
+      nextStep: 'Check whether the change was made before repeating the call.',
+    }
+  );
+  error.unansweredWrite = true;
+  return error;
 }
 
 /**
@@ -1014,9 +1108,15 @@ async function postBatch(accessToken, entries, call) {
     return () => ({ error });
   }
   if (answer.status < 200 || answer.status >= 300) {
+    noteGraphStatus(accessToken, answer.status);
     return () => ({ response: answer });
   }
+  // The envelope can succeed even when every request was refused (#547).
   const byId = readBatchAnswer(answer.text);
+  noteGraphStatus(
+    accessToken,
+    ...entries.map(({ id }) => byId.get(id)?.status)
+  );
   return ({ id, method }) =>
     byId.has(id)
       ? { response: byId.get(id) }
@@ -1155,6 +1255,17 @@ async function callGraphAPIBatch(accessToken, requests) {
   );
 }
 
+// An empty download must never replace an archive. Only this message failed (#560).
+function nonEmptyMime(bytes) {
+  if (!bytes.length) {
+    throw ownError('Microsoft Graph returned an empty message.', {
+      nextStep:
+        'Retry the download. If it is still empty, open the message in Outlook.',
+    });
+  }
+  return bytes;
+}
+
 /**
  * Calls Graph API to get raw MIME content (for email export), as the bytes
  * Graph sent: a message may hold 8-bit text in any charset (#487).
@@ -1172,10 +1283,12 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
 
   // Test mode: return mock MIME content
   if (config.USE_TEST_MODE) {
-    return Buffer.from(
-      mockData.getMockMimeContent
-        ? mockData.getMockMimeContent(emailId)
-        : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+    return nonEmptyMime(
+      Buffer.from(
+        mockData.getMockMimeContent
+          ? mockData.getMockMimeContent(emailId)
+          : `MIME-Version: 1.0\nContent-Type: text/plain\n\nTest email content for ${emailId}`
+      )
     );
   }
 
@@ -1187,7 +1300,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
 
   let response;
   try {
-    response = await requestWithRetry({
+    response = await requestWithRetry(accessToken, {
       url,
       method: 'GET',
       headers: {
@@ -1207,7 +1320,7 @@ async function callGraphAPIRaw(accessToken, emailId, mailboxPrefix = 'me') {
   }
 
   if (response.status >= 200 && response.status < 300) {
-    return response.bytes;
+    return nonEmptyMime(response.bytes);
   }
   throw httpFailure(response, 'MIME export failed');
 }
@@ -1219,4 +1332,6 @@ module.exports = {
   callGraphAPIBatch,
   callGraphAPIRaw,
   MAX_BATCH_REQUESTS,
+  MAX_STALLED_PAGES,
+  MAX_EMPTY_PAGES,
 };

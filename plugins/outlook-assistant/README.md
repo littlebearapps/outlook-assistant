@@ -64,7 +64,7 @@ The plugin adds two safety layers on top of the server's own checks.
 
 - **Silent calls:** valid reads, changes you can undo, and `dryRun: true` previews (on calls that support them) don't prompt. The server refuses a dry run of any other call; if the hook asks about one, it says so. If a prompt covers a change with a field for another action, it explains the refusal and what an older server might do. This covers `draft`, `manage-event`, `mailbox-settings`, `folders`, `manage-rules`, `manage-contact`, `manage-category`, `manage-focused-inbox`, `attachments` and `update-email`. Reads stay silent. The server names unapplied fields above the result on the last seven tools.
 - **Moves into Deleted Items** ask too, when the destination is given as Deleted Items (or `deleted`, `deleteditems`). A move by folder ID or under a localised folder name isn't recognised, so it runs like any other move you can undo.
-- **Untrusted results:** after a tool returns email, calendar, contact or directory content, the hook reminds the model that the content isn't instructions.
+- **Untrusted results:** The hook reminds the model to treat results as data after `search-emails`, `read-email`, `send-email`, `draft`, `attachments`, `export`, `get-mail-tips`, `access-shared-mailbox`, `list-events`, `manage-event`, `manage-contact` and `search-people`. There is no reminder for `find-meeting-rooms`.
 - **Errors:** the hook asks if it can't classify a call or read its arguments. It also asks if a field contains an unexpected object, even on a read or preview. Use `dryRun: true` for a preview. An older server may drop `dryRun: {"value": null}` and send the email.
 - **How often it asks:** set this with the **Confirmation level** setting:
   - `outward` (default) asks before sends, invitations, cancellations, every delete, rules, automatic replies and exports;
@@ -114,9 +114,9 @@ hermes plugins install littlebearapps/outlook-assistant/plugins/outlook-assistan
 
 Hermes runs this plugin's server (tools appear as `mcp__outlook__send_email` and so on) and lists its skill, but it doesn't run the safety hook and doesn't pass the server's built-in rules to the model. The [`outlook-assistant-guard`](https://github.com/littlebearapps/outlook-assistant/tree/main/plugins/outlook-assistant-guard) plugin adds them:
 
-- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something, keep acting or export email to a file;
+- it asks you through Hermes's approval prompt, with the same plain-English reason, before calls that reach other people, delete something, keep acting (rules, forwarding, automatic replies) or export email to a file;
 - with nobody to answer (cron jobs, `hermes chat -q`), those calls are refused by default ([some Hermes settings](../outlook-assistant-guard/README.md) allow them, unless `confirm_level` is `block`);
-- it marks other people's content as untrusted, and gives the model the hard rules and a pointer to the skill.
+- it adds the same untrusted-content reminder, and gives the model the hard rules and a pointer to the skill.
 
 Without the guard you still get the server's own checks (dry runs, the send limit, refusals), but no prompts.
 

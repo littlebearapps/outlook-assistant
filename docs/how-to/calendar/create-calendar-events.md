@@ -81,9 +81,9 @@ Previews, sign-in failures and clear refusals don't count towards the limit. A t
 
 A timeout, a dropped connection or a server error can arrive after Microsoft Graph has booked the event and sent the invitations. The error says so. Check `list-events` first, with `startAfter` and `startBefore` around the event's date (on its own it lists only your next 10 events), and only call `create-event` again if the event isn't there.
 
-If you do repeat the call with exactly the same details within five minutes, Outlook Assistant sends it with the same `transactionId`, so Graph recognises the repeat and returns the one event instead of booking a second. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
+Outlook Assistant remembers up to 50 unanswered creates for five minutes, dropping the oldest first. While it remembers yours, repeating the call with exactly the same details reuses the `transactionId` so Graph can return the same event. The result says it was a repeat. Changing any detail makes it a new event, and so does restarting the server or waiting longer.
 
-The same applies when your AI client gives up waiting and cancels the call. A create that hasn't been sent yet is dropped, but one already sent may still be booked; an identical call within five minutes then returns that event. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
+The same applies when your AI client gives up waiting and cancels the call. A create that hasn't been sent yet is dropped, but one already sent may still be booked; an identical call can return that event while the server remembers it. This relies on the client telling the server that it cancelled, as the MCP specification asks. With a client that doesn't, the server can't know its answer was missed, so a repeat books a second event: check `list-events` first.
 
 To book two identical events on purpose, call `create-event` twice, one after the other. Once a create has succeeded or been refused, the next identical call is a new event. Two identical calls running at the same moment count as one.
 

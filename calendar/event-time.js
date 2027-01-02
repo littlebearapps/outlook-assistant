@@ -53,8 +53,13 @@ function possibleDay(date) {
   return true;
 }
 
+// Date.parse skips words it doesn't know, so "next Tuesday 2027" would
+// read as 1 January. Graph refuses them (#571).
+const RELATIVE_DAY = /\b(?:today|tonight|tomorrow|next|this|sometime)\b/i;
+
 function isEventTime(value) {
   const text = value.trim();
+  if (RELATIVE_DAY.test(text)) return false;
   if (!/\d{4}/.test(text) || /^\d{8}(?!\d)/.test(text)) return false;
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?!\d)(.*)$/s.exec(text);
   if (iso) {
@@ -78,11 +83,14 @@ function isEventTime(value) {
   if (iso) return true;
 
   // Keep the old readability check. Graph also reads clocks such as 9am
-  // that Date.parse doesn't, so try the date on its own too.
+  // that Date.parse doesn't, so try the date on its own too, if it has a
+  // day as well as a year: "Easter 2027" would read as 1 January.
   const date = text.replace(CLOCK, ' ');
+  const hasDay = (date.match(/\d+/g) || []).length > 1;
   return (
     possibleDay(date) &&
-    (!Number.isNaN(Date.parse(text)) || !Number.isNaN(Date.parse(date)))
+    (!Number.isNaN(Date.parse(text)) ||
+      (hasDay && !Number.isNaN(Date.parse(date))))
   );
 }
 

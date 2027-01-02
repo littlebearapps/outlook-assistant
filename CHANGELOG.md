@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Safety
 
+- **Calendar confirmations** show supplied time zones and attendee
+  types, and warn that a type change may email the attendee.
+- **File confirmations** count distinct message IDs as supplied, flag
+  refused batch exports and show where attachment downloads save files.
+- **Rule updates** now say that a rule only acts on new mail if it is on.
 - **Bug reports warn about personal details** (#553). The guide, FAQ and
   issue form explain what to remove from diagnostics and logs. `auth`
   with `action=about` can show your mailbox and full recipient allowlist.
@@ -111,7 +116,8 @@ Tool arguments
   sign-in, even on a dry run. A blank `start.dateTime` could appear as
   `[object Object]`, and two addresses could count as one attendee.
   Written dates such as `1 March 2027 9am` work, but 30 February and
-  impossible clock times are refused. Create previews now recognise
+  impossible clock times are refused,
+  and so are `tomorrow 9am 2027` and `next Tuesday 9am 2027`. Create previews now recognise
   `GMT` and short offsets such as `+10`. If the preview can't convert
   an instant, it shows the original time without adding a zone label.
 - **A field meant for another action no longer disappears** (#605).
@@ -358,6 +364,9 @@ Development
 
 ### Upgrade notes
 
+- **Folder lookups** (#586). If Graph omits a folder list, `folders`
+  now stops a delete or move by name even if it found a match elsewhere.
+  Use `folderId` for a delete or `targetFolderId` for a move.
 - **Automatic replies** (#444). `mailbox-settings` now compares the
   start and end down to milliseconds, even on a dry run. Give an
   `endDateTime` strictly later than `startDateTime`.

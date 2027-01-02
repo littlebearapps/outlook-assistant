@@ -93,4 +93,4 @@ If `_meta.truncated` is true, tell the user the room list is incomplete, even wh
 
 `create-event` and the `manage-event` actions are not safe to replay. `manage-event` reads the event before acting: an error that says `could not read it first, so nothing was changed` is safe to retry. After an ambiguous failure (any other timeout, a dropped connection or a server error), the change may have gone through: check with `list-events` (a `subject` filter, with `startAfter` and `startBefore` around the event's date) before trying again.
 
-If a `create-event` isn't there after such a failure, repeat it with exactly the same details within five minutes: Graph then recognises a repeat and returns one event. A result that calls itself a repeat means one event, not two; tell the user so. Changing any detail first makes it a new event.
+If a `create-event` isn't there after such a failure, repeat it with exactly the same details. The server remembers up to 50 unanswered creates for five minutes so Graph can recognise a repeat. A result that calls itself a repeat means one event, not two; tell the user so. Changing any detail first makes it a new event.

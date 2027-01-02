@@ -15,7 +15,9 @@ Shared-mailbox support is work/school only and off by default. The user (not you
 
 After changing it, the user restarts the server and you run `auth action=authenticate force=true`, so the new token carries the shared scopes. A token refresh never adds them on its own. `auth action=about` (Shared mailboxes row) shows whether each shared scope was actually granted. If the organisation blocks consent, an administrator has to grant it; that is final for you.
 
-When the setting is off, any `sharedMailbox` parameter, and every `access-shared-mailbox` call, is refused with these steps before any request is made. Relay them; don't retry the call without `sharedMailbox` on the same ID.
+When the setting is off, the server refuses calls for another mailbox, including `access-shared-mailbox`, before any request. Relay the setup steps. Don't retry without `sharedMailbox` on the same ID.
+
+On tools that also take `email`, a blank `sharedMailbox` or `me` means your own mailbox; `send-email` and `draft` refuse both.
 
 With `read`, the server refuses every change to a shared mailbox before any request, dry runs included, whatever the token allows: `update-email`, `apply-category`, and `folders` create, move and delete say "Changing a shared mailbox is turned off". The user may have chosen `read` on purpose. Tell them, and don't make the change another way or in another mailbox. For the user's own mailbox leave `sharedMailbox` out: their own address there counts as a shared mailbox.
 

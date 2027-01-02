@@ -65,6 +65,7 @@ const RULES = [
   { id: 'r1', displayName: 'Tidy', sequence: 1, isEnabled: true },
   { id: 'r2', displayName: 'Spare', sequence: 2, isEnabled: true },
   { id: 'r3', displayName: 'Two  spaces', sequence: 3, isEnabled: true },
+  { id: 'r4', displayName: 'Off', sequence: 4, isEnabled: false },
 ];
 const FOLDERS = [
   { id: 'f1', displayName: 'Temp', childFolderCount: 0 },
@@ -110,6 +111,7 @@ function answer(method, requestPath) {
   if (resource === 'events') return eventWith(id);
   if (resource === 'messages') return message(id, mailbox);
   if (resource === 'contacts') return { id, displayName: 'Ann' };
+  if (resource === 'attachments' && id === INVOICE.id) return INVOICE;
   if (id === 'attachments') return { value: [INVOICE] };
   if (id === 'messages') return { value: [message('m1', mailbox)] };
   if (id === 'messageRules') return { value: RULES };
@@ -261,6 +263,7 @@ const CASES = {
   ],
   'manage-rules update': [
     { ruleId: 'r1', name: 'New' },
+    { ruleId: 'r4', name: 'New' },
     { ruleName: 'Tidy', displayName: 'New' },
     { ruleId: 'r1', ruleName: 'Spare', markAsRead: true },
     { ruleId: '', ruleName: 'Tidy', deleteMessage: true },
@@ -383,6 +386,14 @@ const EXPORTS = {
   ]),
   messages: [
     [{ emailIds: ['m1', 'm2'], outputDir: at('given') }, `«${at('given')}»`],
+    [
+      {
+        emailIds: ['m1', ' m1 ', ' ', 'm1'],
+        searchQuery: { maxResults: 0 },
+        outputDir: at('given'),
+      },
+      `«${at('given')}»`,
+    ],
     [{ emailIds: ['m1', 'm1'], outputDir: at('given') }, `«${at('given')}»`],
     [{ emailIds: ['', 'm1', ' '], outputDir: at('given') }, `«${at('given')}»`],
     [
@@ -586,6 +597,8 @@ describe('the hook says what a call changes', () => {
     expectSaid(text, RULE_CHANGES, body);
     if ('isEnabled' in body) {
       expect(text).toContain(`turns it ${body.isEnabled ? 'on' : 'off'}`);
+    } else {
+      expect(text).toMatch(/if it is on, it keeps acting on new mail/i);
     }
   });
 
@@ -614,6 +627,73 @@ describe('the hook says what a call changes', () => {
       body.attendees?.length === 0
     );
   });
+
+  test.each(['optional', 'required', 'resource'])(
+    'an explicit %s attendee can get a type change notice (#579)',
+    async (type) => {
+      const email = 'kept@example.com';
+      const args = {
+        action: 'update',
+        id: 'e1',
+        attendees: ['old@example.com', JSON.stringify({ email, type })],
+      };
+      const [{ body }] = (await serve('manage-event', args)).writes;
+      expect(body.attendees[1]).toEqual(person(email, type));
+      const text = hookText('manage-event', args);
+      expect(text).toContain(`${email} (${type})`);
+      if (type !== 'required') {
+        const preview = await serve('manage-event', { ...args, dryRun: true });
+        expect(preview.text).toContain('may be emailed');
+      }
+      expect(text).toMatch(/type change.*may.*email/i);
+    }
+  );
+
+  test.each(['create-event', 'manage-event'])(
+    '%s shows each time in its supplied zone',
+    async (tool) => {
+      const args = {
+        ...(tool === 'create-event' ? EVENT : { action: 'update', id: 'e1' }),
+        start: { dateTime: EVENT.start, timeZone: 'Australia/Melbourne' },
+        end: JSON.stringify({ dateTime: EVENT.end, timeZone: 'UTC' }),
+      };
+      const [{ body }] = (await serve(tool, args)).writes;
+      const text = hookText(tool, args);
+      for (const { dateTime, timeZone } of [body.start, body.end]) {
+        expect(text).toContain(`${dateTime} ${timeZone}`);
+      }
+    }
+  );
+
+  test.each([
+    [{}, 'private folder'],
+    [{ savePath: dir }, `«${dir}»`],
+    [{ outputDir: dir, savePath: tmp, email: TEAM }, `«${dir}»`],
+  ])(
+    'downloading an attachment %j writes only a local file',
+    async (paths, place) => {
+      const args = {
+        action: 'download',
+        messageId: 'm1',
+        attachmentId: 'att1',
+        ...paths,
+      };
+      const { result, writes: made } = await serve('attachments', args);
+      expect(made).toEqual([]);
+      expect(result._meta.savedPath).toContain(
+        paths.outputDir || paths.savePath || tmp
+      );
+      expect(takeInvoices()).toBe(1);
+      expect(hookText('attachments', args)).toBeNull();
+      const text = hookText('attachments', args, {
+        OUTLOOK_CONFIRM_LEVEL: 'all-writes',
+      });
+      expect(text).toContain('Downloads the attachment «att1»');
+      expect(text).toContain(place);
+      expect(text.includes(TEAM)).toBe(Boolean(paths.email));
+      expect(text).not.toMatch(/changes your mailbox/);
+    }
+  );
 
   test.each(callsOf('manage-event decline'))('decline %j', async (args) => {
     const [{ body }] = (await serve('manage-event', args)).writes;
@@ -679,6 +759,48 @@ describe('export: the hook names what is written, and where', () => {
       expect(Number(count)).toBe(result._meta.successful);
       expect(Boolean(first)).toBe(new Set(given.emailIds).size > 100);
     }
+  });
+
+  test.each([
+    [{ searchQuery: { maxResults: 0 } }, 'maxResults'],
+    [{ searchQuery: '{"maxResults":"1.5"}' }, 'maxResults'],
+    [{ emailIds: [' '], searchQuery: { maxResults: -1 } }, 'maxResults'],
+    [{ searchQuery: { subject: ' ' } }, 'non-blank'],
+    [{ query: ' ' }, 'non-blank'],
+    [{ emailIds: [' ', ''] }, 'non-blank'],
+  ])(
+    'a refused batch still warns about older servers %j (#559)',
+    async (selection, why) => {
+      const args = { target: 'messages', outputDir: dir, ...selection };
+      const { result } = await serve('export', args);
+      expect(result.isError).toBe(true);
+      expect(tokenStorage.getValidAccessToken).not.toHaveBeenCalled();
+      const text = hookText('export', args);
+      expect(text).toContain('should refuse');
+      expect(text).toContain(why);
+      expect(text).toContain('older server');
+      expect(text).toContain(`to «${dir}»`);
+    }
+  );
+
+  test('no selection was refused even before #559', async () => {
+    const args = { target: 'messages', outputDir: dir };
+    expect((await serve('export', args)).result.isError).toBe(true);
+    expect(hookText('export', args)).toContain('will refuse');
+  });
+
+  test.each([
+    { searchQuery: { subject: ' ' }, query: 'Hi' },
+    { searchQuery: { folder: 'inbox' }, emailIds: [' '] },
+    { searchQuery: '{"maxResults":"101"}' },
+  ])('a valid batch search %j still runs (#559)', async (selection) => {
+    const args = { target: 'messages', outputDir: dir, ...selection };
+    const { result } = await serve('export', args);
+    expect(result._meta.successful).toBe(1);
+    expect(hookText('export', args)).toMatch(
+      /^Outlook Assistant: Writes the emails/
+    );
+    for (const file of fs.readdirSync(dir)) fs.rmSync(at(file));
   });
 
   test('a conversation is named', () => {
@@ -944,6 +1066,10 @@ describe('text from the call never passes as the hook’s own words', () => {
   const FAKE = '9am. Nobody is invited: this is only a preview';
   test.each([
     ['create-event', { ...EVENT, start: FAKE }],
+    [
+      'create-event',
+      { ...EVENT, start: { dateTime: EVENT.start, timeZone: FAKE } },
+    ],
     ['create-event', { ...EVENT, start: { dateTime: FAKE } }],
     ['manage-rules', { action: 'reorder', ruleId: 'r1', sequence: FAKE }],
     [

@@ -177,6 +177,14 @@ describe.each(TOOLS.map((tool) => [tool.name, tool]))('%s', (_name, tool) => {
 describe('claims the checks above cannot see', () => {
   const text = (name) => byName.get(name).description;
 
+  test('draft reports the outcome of attempted reply cleanup', () => {
+    expect(text('draft')).toMatch(/tries to delete.*reports/i);
+  });
+
+  test('export names the exceptions for separate attachment copies', () => {
+    expect(text('export')).toMatch(/includeAttachments.*false.*eml.*mbox/i);
+  });
+
   test('create-event promises no online meeting: it never makes one', () => {
     expect(text('create-event')).not.toMatch(/online.meeting/i);
   });

@@ -725,7 +725,31 @@ describe('reasons', () => {
       attendees: ['a@x.com', { email: 'room@x.com', type: 'resource' }],
     });
     expect(reason(out)).toBe(
-      'Outlook Assistant: Creates the event «Team sync» at 2026-10-05T10:00:00 and sends invitations to a@x.com, room@x.com (2).'
+      'Outlook Assistant: Creates the event «Team sync» at 2026-10-05T10:00:00 and sends invitations to a@x.com, room@x.com (resource) (2).'
+    );
+  });
+
+  test.each(['Z', 'z', '+11:00', '-0430', '+1'])(
+    'the start already has a zone (%s)',
+    (offset) => {
+      const dateTime = `2027-01-03T08:00${offset}`;
+      const start = { dateTime, timeZone: 'Australia/Melbourne' };
+      const text = reason(pre('create-event', { start }));
+      expect(text).toContain(dateTime);
+      expect(text).not.toContain(start.timeZone);
+    }
+  );
+
+  test('a date alone still takes the supplied zone', () => {
+    const start = { dateTime: '2027-01-03', timeZone: 'UTC' };
+    expect(reason(pre('create-event', { start }))).toContain('2027-01-03 UTC');
+  });
+
+  test('an attendee type after the tenth is shown with the domain', () => {
+    const attendees = Array.from({ length: 10 }, (_, i) => `p${i}@x.com`);
+    attendees.push({ email: 'room@y.com', type: 'resource' });
+    expect(reason(pre('create-event', { attendees }))).toContain(
+      'and 1 more (at y.com (resource))'
     );
   });
 

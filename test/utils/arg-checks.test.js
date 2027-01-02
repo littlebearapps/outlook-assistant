@@ -145,6 +145,13 @@ describe('isEventTime', () => {
     '2027-03-01 noon',
     'tomorrow',
     'tomorrow at 9:00',
+    'tomorrow 2027',
+    'tomorrow 9:00 2027',
+    'next Tuesday 9am 2027',
+    'next week 9am, 2027',
+    '9am sometime in 2027',
+    'Easter 2027 9am',
+    'end of March 2027 9am',
     'next Monday 9:00',
     '09:00',
     '5',
@@ -175,7 +182,6 @@ function acceptedBefore(value) {
 // These measured refusals are outside the mistakes we check for (#571).
 test.each([
   'Tue, 01 Mar 2027 09:00:00 GMT',
-  'tomorrow 2027',
   '2027',
   '1st March 2027 09:00',
   'March 1 2027 09:00 EST',

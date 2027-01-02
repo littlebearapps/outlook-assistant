@@ -103,7 +103,7 @@ A good confirmation is one short message the user can approve without opening Ou
 
 - Say who is notified, or what is lost, in plain words. Count external recipients.
 - For a series or a bulk change, give the count and a few examples, not a wall of IDs.
-- After a dry run, show its preview and ask once. When the user agrees, make the same call without `dryRun`, changing nothing else.
+- After a dry run, show the preview and any warnings, then ask once. Repeat the approved call without `dryRun`. The only other change allowed is to add `acknowledgeWarnings: true` to `send-email` if the user explicitly approves sending despite the recipient warnings.
 - If the user changes any detail, confirm the new version.
 
 ## When something goes wrong
